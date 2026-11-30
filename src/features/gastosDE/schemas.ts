@@ -18,8 +18,8 @@ export const gastosDESchema = z.object({
 export const gastosDEUpdateSchema = z.object({
   gastosDEId: z.string().min(1),
   tipo: z.string().optional().nullable(),
-  conceptoId: z.string().optional().nullable(),
-  elementoId: z.string().optional().nullable(),
+  conceptoId: z.string().optional().nullable().transform((v) => (v === '' ? null : v)),
+  elementoId: z.string().optional().nullable().transform((v) => (v === '' ? null : v)),
   proveedor: z.string().min(1).optional(),
   proveedorId: z.string().min(1).optional().nullable(),
   monto: z.coerce.number().positive().optional(),
