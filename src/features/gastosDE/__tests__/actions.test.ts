@@ -53,7 +53,7 @@ describe('GastosDE Actions', () => {
       vi.mocked(prisma.gastosDE.update).mockResolvedValue({} as any);
       await updateGastosDEAction({ gastosDEId: 'g1', tipo: 'Tipo nuevo' });
       expect(vi.mocked(prisma.gastosDE.update)).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ tipo: 'Tipo nuevo' }) })
+        expect.objectContaining({ data: { tipo: 'Tipo nuevo' } })
       );
     });
 
@@ -86,6 +86,18 @@ describe('GastosDE Actions', () => {
       await updateGastosDEAction({ gastosDEId: 'g1', periodo: '2026-06' });
       expect(vi.mocked(prisma.gastosDE.update)).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ periodo: '2026-06' }) })
+      );
+    });
+
+    it('guarda un gasto sin clasificación con las relaciones opcionales en null', async () => {
+      vi.mocked(getCurrentUser).mockResolvedValue(u);
+      vi.mocked(prisma.gastosDE.findFirst).mockResolvedValue(existing as any);
+      vi.mocked(prisma.gastosDE.update).mockResolvedValue({} as any);
+
+      await updateGastosDEAction({ gastosDEId: 'g1', conceptoId: '', elementoId: '' });
+
+      expect(prisma.gastosDE.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { conceptoId: null, elementoId: null } })
       );
     });
 
