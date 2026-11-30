@@ -51,6 +51,8 @@ export default async function EditarGastoDEPage({ params }: Props) {
               elementoId: gastoDE.elementoId,
               numeroFactura: gastoDE.numeroFactura,
               proveedor: gastoDE.proveedor,
+              proveedorId: gastoDE.proveedorId,
+              empleadoId: gastoDE.empleadoId,
               monto: gastoDE.monto,
               descripcion: gastoDE.descripcion,
               periodo: gastoDE.periodo,
