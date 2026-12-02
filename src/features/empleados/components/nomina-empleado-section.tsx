@@ -42,6 +42,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { createPagoSalarioAction } from "@/features/pago-salario/actions";
 import { deleteEmpleadoAction } from "@/features/empleados/actions";
+import { getConfigDesglosePagoAction } from "@/features/pago-salario/actions-config-desglose";
+import { getPayrollPaymentAmount } from "@/features/pago-salario/payroll-amounts";
+import { calcularMontoHorasExtras } from "@/lib/payroll-formulas";
+import type { HorasExtrasConfig } from "@/lib/payroll-formulas";
 import { Plus, CreditCard, Users } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -75,6 +79,21 @@ export function NominaEmpleadoSection({
   const [empleadoToDelete, setEmpleadoToDelete] = useState<string | null>(null);
   const [selectedEmpleado, setSelectedEmpleado] = useState<Empleado | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [config, setConfig] = useState<(HorasExtrasConfig & { monedaPago: string }) | null>(null);
+  const [configError, setConfigError] = useState(false);
+
+  useEffect(() => {
+    if (!isDialogOpen) return;
+    let active = true;
+    setConfig(null);
+    setConfigError(false);
+    getConfigDesglosePagoAction().then((result) => {
+      if (!active) return;
+      if (!result.success || !result.data) { setConfigError(true); return; }
+      setConfig(result.data);
+    }).catch(() => { if (active) setConfigError(true); });
+    return () => { active = false; };
+  }, [isDialogOpen]);
 
   useEffect(() => {
     setEmpleados(initialEmpleados);
@@ -84,7 +103,7 @@ export function NominaEmpleadoSection({
     setPagos(initialPagos);
   }, [initialPagos]);
 
-  const { register, handleSubmit, reset } = useForm<PagoSalarioFormValues>({
+  const { register, handleSubmit, reset, watch } = useForm<PagoSalarioFormValues>({
     defaultValues: {
       salario: 0,
       bonificaciones: 0,
@@ -93,6 +112,20 @@ export function NominaEmpleadoSection({
       observaciones: "",
     },
   });
+
+  const [salario, bonosInput, deduccionesInput, horasInput] = watch(
+    ["salario", "bonificaciones", "deducciones", "horasExtras"],
+  );
+  const bonificaciones = bonosInput || 0;
+  const deducciones = deduccionesInput || 0;
+  const horasExtras = horasInput || 0;
+  const valoresValidos = [salario, bonificaciones, deducciones, horasExtras]
+    .every((valor) => Number.isFinite(valor) && valor >= 0);
+  const montoHorasExtras = config && selectedEmpleado && valoresValidos
+    ? calcularMontoHorasExtras(horasExtras, selectedEmpleado.salarioBases ?? 0, config)
+    : null;
+  const neto = montoHorasExtras === null ? null
+    : getPayrollPaymentAmount({ salario, bonificaciones, deducciones, montoHorasExtras });
 
   const handleOpenPagoDialog = (empleado: Empleado) => {
     setSelectedEmpleado(empleado);
@@ -276,9 +309,20 @@ export function NominaEmpleadoSection({
                   {...register("horasExtras", { valueAsNumber: true })}
                 />
                 <p className="text-xs text-muted-foreground">
-                  Cantidad de horas; se pagan a 1.5× la tarifa horaria del salario base.
+                  Cantidad de horas. La tarifa se calcula con el salario base de la ficha del empleado.
                 </p>
               </div>
+            </div>
+            <div aria-live="polite" className="rounded-md bg-muted p-3 text-sm space-y-1">
+              {configError ? <p>No se pudo cargar la configuración para calcular el desglose.</p>
+                : !config ? <p>Cargando configuración de nómina...</p>
+                : neto === null ? <p>Introduce valores válidos para ver el desglose.</p>
+                : <>
+                  <p>Salario de la ficha para horas extra: {selectedEmpleado?.salarioBases ?? 0} {config.monedaPago}</p>
+                  <p>Horas extra: {horasExtras} × ({selectedEmpleado?.salarioBases ?? 0} / {config.horasMensualesEstandar}) × {config.tarifaHoraExtra} = {montoHorasExtras} {config.monedaPago}</p>
+                  <p className="font-semibold">Importe neto estimado: {neto.toLocaleString('es-ES')} {config.monedaPago}</p>
+                  <p>El servidor recalcula el importe al registrar el pago.</p>
+                </>}
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
               <Label htmlFor="observaciones" className="text-right">

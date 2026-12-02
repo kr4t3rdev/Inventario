@@ -22,6 +22,10 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../.
 
 assertDisposableDatabase(process.env);
 
+// Las operaciones reales contabilizan con la fecha de ejecución.
+const operationDate = new Date().toISOString().slice(0, 10);
+const operationPeriodStart = operationDate.slice(0, 7) + '-01';
+
 const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -228,6 +232,7 @@ describe('primeros flujos tras el corte — PostgreSQL', { timeout: 180_000 }, (
       await prisma.asientoLinea.deleteMany({ where: { tenantId } });
       await prisma.asiento.deleteMany({ where: { tenantId } });
       await prisma.aperturaPeriodo.deleteMany({ where: { tenantId } });
+      await prisma.auditoriaPeriodo.deleteMany({ where: { tenantId } });
       await prisma.periodoContable.deleteMany({ where: { tenantId } });
       await prisma.tenantAccountingPolicy.deleteMany({ where: { tenantId } });
       await prisma.diario.deleteMany({ where: { tenantId } });
@@ -250,7 +255,7 @@ describe('primeros flujos tras el corte — PostgreSQL', { timeout: 180_000 }, (
     const key = `first-flows-${tenantId.slice(0, 8)}`;
     const request = {
       idempotencyKey: key,
-      fechaCorte: '2026-11-01',
+      fechaCorte: operationPeriodStart,
       monedaFuncional: 'CUP',
       cuentas: [{
         nombreCuenta: 'Cuenta CUP', nombreBanco: 'Banco QA',
@@ -291,7 +296,7 @@ describe('primeros flujos tras el corte — PostgreSQL', { timeout: 180_000 }, (
     // 2. Cobro de la CxC inicial: parcial 200 y final 300.
     const cobro1 = await settleReceivable({
       cuentaPorCobrarId: cxc.id, cuentaId: banco.cuentaId, tipoPagoId,
-      monto: '200', fechaEfectiva: '2026-11-05', referencia: 'cobro-ff-1',
+      monto: '200', fechaEfectiva: operationDate, referencia: 'cobro-ff-1',
     });
     expect(cobro1.success).toBe(true);
     if (!cobro1.success) throw new Error(JSON.stringify(cobro1));
@@ -300,7 +305,7 @@ describe('primeros flujos tras el corte — PostgreSQL', { timeout: 180_000 }, (
     expect(String(cxcParcial.montoPagado)).toBe('200');
     const cobro2 = await settleReceivable({
       cuentaPorCobrarId: cxc.id, cuentaId: banco.cuentaId, tipoPagoId,
-      monto: '300', fechaEfectiva: '2026-11-06', referencia: 'cobro-ff-2',
+      monto: '300', fechaEfectiva: operationDate, referencia: 'cobro-ff-2',
     });
     expect(cobro2.success).toBe(true);
     if (!cobro2.success) throw new Error(JSON.stringify(cobro2));
@@ -311,7 +316,7 @@ describe('primeros flujos tras el corte — PostgreSQL', { timeout: 180_000 }, (
     // 3. Pago de la CxP inicial: 300.
     const pago = await settlePayable({
       cuentaPorPagarId: cxp.cuentaPorPagarId, cuentaId: banco.cuentaId,
-      monto: '300', fechaEfectiva: '2026-11-06', referencia: 'pago-ff-1',
+      monto: '300', fechaEfectiva: operationDate, referencia: 'pago-ff-1',
     });
     expect(pago.success).toBe(true);
     if (!pago.success) throw new Error(JSON.stringify(pago));

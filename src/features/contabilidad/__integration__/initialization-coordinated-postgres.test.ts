@@ -8,6 +8,9 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../.
 
 assertDisposableDatabase(process.env);
 
+// Las operaciones reales contabilizan con la fecha de ejecución.
+const operationPeriodStart = new Date().toISOString().slice(0, 7) + '-01';
+
 const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -89,6 +92,7 @@ describe('inicialización coordinada de banco/caja — PostgreSQL', { timeout: 1
       await prisma.asientoLinea.deleteMany({ where: { tenantId } });
       await prisma.asiento.deleteMany({ where: { tenantId } });
       await prisma.aperturaPeriodo.deleteMany({ where: { tenantId } });
+      await prisma.auditoriaPeriodo.deleteMany({ where: { tenantId } });
       await prisma.periodoContable.deleteMany({ where: { tenantId } });
       await prisma.tenantAccountingPolicy.deleteMany({ where: { tenantId } });
       await prisma.diario.deleteMany({ where: { tenantId } });
@@ -319,7 +323,7 @@ describe('inicialización coordinada de banco/caja — PostgreSQL', { timeout: 1
     const { tenantId, user } = await makeTenant();
     const tipoPagoId = tipoPagoByTenant.get(tenantId)!;
     const request = {
-      idempotencyKey: `replay-mov-${tenantId.slice(0, 8)}`, fechaCorte: '2026-11-01', monedaFuncional: 'CUP',
+      idempotencyKey: `replay-mov-${tenantId.slice(0, 8)}`, fechaCorte: operationPeriodStart, monedaFuncional: 'CUP',
       cuentas: [
         { nombreCuenta: 'Operaciones', nombreBanco: 'Banco QA', numeroCuenta: 'REPLAY-MOV-001', tipoCuenta: 'CORRIENTE', moneda: 'CUP', saldoInicial: '50000', origen: { tipo: 'CAPITAL_SOCIAL' as const, tercero: 'Socio QA' } },
       ],

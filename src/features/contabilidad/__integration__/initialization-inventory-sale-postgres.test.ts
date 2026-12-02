@@ -33,6 +33,9 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../.
 
 assertDisposableDatabase(process.env);
 
+// Las operaciones reales contabilizan con la fecha de ejecución.
+const operationPeriodStart = new Date().toISOString().slice(0, 7) + '-01';
+
 const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -98,7 +101,7 @@ async function makeInventorySetup(tenantId: string) {
 function inventoryRequest(tenantId: string, productoId: string, almacenId: string, costoUnitario = '25', cantidad = '4') {
   return {
     idempotencyKey: `inventory-sale-${tenantId.slice(0, 8)}`,
-    fechaCorte: '2026-11-01',
+    fechaCorte: operationPeriodStart,
     monedaFuncional: 'CUP',
     cuentas: [{
       nombreCuenta: 'Cuenta sin saldo',
@@ -338,6 +341,7 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
       await prisma.asientoLinea.deleteMany({ where: { tenantId } });
       await prisma.asiento.deleteMany({ where: { tenantId } });
       await prisma.aperturaPeriodo.deleteMany({ where: { tenantId } });
+      await prisma.auditoriaPeriodo.deleteMany({ where: { tenantId } });
       await prisma.periodoContable.deleteMany({ where: { tenantId } });
       await prisma.tenantAccountingPolicy.deleteMany({ where: { tenantId } });
       await prisma.diario.deleteMany({ where: { tenantId } });
