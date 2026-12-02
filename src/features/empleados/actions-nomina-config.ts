@@ -22,7 +22,7 @@ import {
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
 /** Defaults vigentes cuando el tenant no tiene config guardada. */
-export const NOMINA_CONFIG_DEFAULTS = {
+const NOMINA_CONFIG_DEFAULTS = {
 	tarifaHoraExtra: OVERTIME_RATE_MULTIPLIER,
 	horasMensualesEstandar: STANDARD_MONTHLY_HOURS,
 	monedaPago: "CUP",
