@@ -68,10 +68,12 @@ export async function collectFinancialAuxiliaryEvidence(params: {
     await Promise.all([
       db.cuentaBancaria.findMany({
         where: { tenantId: params.tenantId, isActive: true },
+        orderBy: { cuentaId: 'asc' },
         select: { cuentaId: true, nombreBanco: true, tipoCuenta: true, saldo: true, moneda: true },
       }),
       db.stockUbicacion.findMany({
         where: { tenantId: params.tenantId, cantidad: { gt: 0 } },
+        orderBy: { id: 'asc' },
         select: {
           id: true,
           productoId: true,
@@ -86,6 +88,7 @@ export async function collectFinancialAuxiliaryEvidence(params: {
           tenantId: params.tenantId,
           compraDocumento: { deletedAt: null },
         },
+        orderBy: { compraDocumentoItemId: 'asc' },
         select: {
           compraDocumentoItemId: true,
           compraDocumentoId: true,
@@ -97,6 +100,7 @@ export async function collectFinancialAuxiliaryEvidence(params: {
       }),
       db.cuentaPorCobrar.findMany({
         where: { tenantId: params.tenantId },
+        orderBy: { id: 'asc' },
         select: {
           id: true,
           montoDeuda: true,
@@ -107,6 +111,7 @@ export async function collectFinancialAuxiliaryEvidence(params: {
       }),
       db.cuentaPorPagar.findMany({
         where: { tenantId: params.tenantId, deletedAt: null },
+        orderBy: { cuentaPorPagarId: 'asc' },
         select: {
           cuentaPorPagarId: true,
           saldoPendiente: true,
@@ -119,6 +124,7 @@ export async function collectFinancialAuxiliaryEvidence(params: {
           cuentaBancaria: { tenantId: params.tenantId },
           fechaRegistro: { lte: params.cutoffAt },
         },
+        orderBy: { id: 'asc' },
         select: {
           id: true,
           tipo: true,
