@@ -512,7 +512,7 @@ async function handlePaymentInTransaction(
 
 		const cuentaBancaria = await tx.cuentaBancaria.findUnique({
 			where: { cuentaId },
-			select: { cuentaId: true, isActive: true, tipoCuenta: true },
+			select: { cuentaId: true, isActive: true, tipoCuenta: true, moneda: true },
 		});
 
 		if (!cuentaBancaria || !cuentaBancaria.isActive) {
@@ -554,6 +554,10 @@ async function handlePaymentInTransaction(
 			);
 		}
 
+		const saldoADescontar = isForeignCurrency
+			? (conversion.montoConvertido ?? montoConvertido ?? totalCost)
+			: totalCost;
+
 		const reconciliacion = await tx.reconciliacionGasto.create({
 			data: {
 				tipoGasto: "compra",
@@ -562,6 +566,9 @@ async function handlePaymentInTransaction(
 				tipoPagoId: tipoPagoData?.tipoId ?? "",
 				gastoCompraId,
 				monto: reconciliacionMonto,
+				montoBanco: String(saldoADescontar),
+				monedaBanco: cuentaBancaria.moneda,
+				fechaReconciliacion: now,
 				moneda: reconciliacionMoneda,
 				tasaCambio: conversion.tasaCambio,
 				montoConvertido: conversion.montoConvertido,
@@ -573,10 +580,6 @@ async function handlePaymentInTransaction(
 				tenantId,
 			},
 		});
-
-		const saldoADescontar = isForeignCurrency
-			? (conversion.montoConvertido ?? montoConvertido ?? totalCost)
-			: totalCost;
 
 		await tx.cuentaBancaria.update({
 			where: { cuentaId },
