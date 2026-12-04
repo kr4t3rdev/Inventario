@@ -28,6 +28,7 @@ export const TIPOS_MOVIMIENTO_INVENTARIO = [
   'PRODUCCION',
   'CONTEO',
   'DEVOLUCION_COMPRA',
+  'INVENTARIO_INICIAL',
 ] as const;
 
 export type TipoMovimientoInventario = (typeof TIPOS_MOVIMIENTO_INVENTARIO)[number];
@@ -52,6 +53,7 @@ export interface RegistrarMovimientoInput {
    */
   secuencia?: string;
   creadoPorId?: string;
+  createdAt?: Date;
 }
 
 export interface FiltrosKardex {
@@ -207,6 +209,7 @@ export async function registrarMovimiento(
       costoTotal: input.cantidad * input.costoUnitario,
       secuencia,
       creadoPorId: input.creadoPorId,
+      ...(input.createdAt ? { createdAt: input.createdAt } : {}),
     },
     update: {},
   });
