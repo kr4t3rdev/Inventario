@@ -523,3 +523,126 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
     error: { code: 'APERTURA_SALDOS_NO_VERIFICABLES' },
   });
   expect(await prisma.periodoContable.count({
+    where: { tenantId: tenant.tenantId, tipo: 'DIARIO', fechaInicio: unsupportedStart },
+  })).toBe(0);
+  expect(await prisma.financialAuxiliaryCheckpoint.findUnique({
+    where: { tenantId_cutoffAt: { tenantId: tenant.tenantId, cutoffAt: boundary.cutoff } },
+  })).toBeNull();
+  const checkpoint = await prisma.$transaction((tx) =>
+    captureFinancialAuxiliaryCheckpoint({
+      tenantId: tenant.tenantId,
+      capturedBy: 'QA',
+      schemaVersion: 3,
+      requestedCutoffAt: boundary.cutoff,
+      client: tx,
+      collectEvidence: async (client, cutoffAt) => {
+        const auxiliaries = await collectFinancialAuxiliaryEvidence({
+          client,
+          tenantId: tenant.tenantId,
+          cutoffAt,
+          functionalCurrency: 'CUP',
+        });
+        return {
+          functionalCurrency: 'CUP',
+          balance: { functionalCurrency: 'CUP', cutoffAt: cutoffAt.toISOString() },
+          result: { functionalCurrency: 'CUP', reconciledResult: '0' },
+          resultThrough: cutoffAt.toISOString(),
+          sourceFingerprints: { fixture: suffix },
+          appliedFxEvidence: [],
+          auxiliaries,
+        };
+      },
+    }),
+  );
+  const checkpointPayload = checkpoint.payload as {
+    version: number;
+    cutoffAt: string;
+    capturedAt: string;
+    auxiliaries: {
+      bankAccounts: Array<{ sourceType: string; originalAmount: string }>;
+      inventory: Array<{ originalAmount: string }>;
+      receivables: Array<{ originalAmount: string }>;
+      payables: Array<{ originalAmount: string }>;
+      debt: Array<{ originalAmount: string }>;
+      capital: Array<{ originalAmount: string }>;
+    };
+  };
+  expect(checkpointPayload).toMatchObject({
+    version: 3,
+    cutoffAt: boundary.cutoff.toISOString(),
+    auxiliaries: {
+      bankAccounts: [
+        { sourceType: 'BANK_ACCOUNT', originalAmount: '100' },
+        { sourceType: 'CAJA_PRINCIPAL_CONTROL_TOTAL', originalAmount: '0' },
+      ],
+      inventory: [{ originalAmount: '250' }],
+      receivables: [
+        { originalAmount: '200' },
+        { originalAmount: '30' },
+        { originalAmount: '20' },
+      ],
+      payables: [{ originalAmount: '100' }, { originalAmount: '15' }],
+      debt: [{ originalAmount: '80' }],
+      capital: [
+        { originalAmount: String(capitalAmount) },
+        { originalAmount: '25' },
+        { originalAmount: String(resultAmount) },
+      ],
+    },
+  });
+  expect(new Date(checkpointPayload.capturedAt).getTime())
+    .toBeGreaterThan(boundary.cutoff.getTime());
+  const collectOnRetry = vi.fn();
+  const retry = await prisma.$transaction((tx) =>
+    captureFinancialAuxiliaryCheckpoint({
+      tenantId: tenant.tenantId,
+      capturedBy: 'QA',
+      schemaVersion: 3,
+      requestedCutoffAt: boundary.cutoff,
+      client: tx,
+      collectEvidence: collectOnRetry,
+    }),
+  );
+  expect(retry.checkpointId).toBe(checkpoint.checkpointId);
+  expect(collectOnRetry).not.toHaveBeenCalled();
+  await expect(prisma.aperturaPeriodo.count({ where: { periodoId: nextPeriod.periodoId } }))
+    .resolves.toBe(1);
+  const [currentBoundary] = await prisma.$queryRaw<Array<{ cutoff: Date }>>`
+    SELECT statement_timestamp() AS "cutoff"
+  `;
+  const currentControlBalances = await prisma.$transaction((tx) =>
+    readFinancialControlBalancesAtCutoffInTransaction(tx, {
+      tenantId: tenant.tenantId, cutoff: currentBoundary.cutoff,
+    }),
+  );
+  expect(currentControlBalances).toEqual([
+    { role: 'CAJA_PRINCIPAL', accountId: cashLedger.cuentaContableId, amount: '0' },
+    { role: 'CXC_CLIENTES', accountId: receivableLedger.cuentaContableId, amount: '175' },
+    { role: 'CXP_PROVEEDORES', accountId: payableLedger.cuentaContableId, amount: '80' },
+    { role: 'DEUDAS_RECIBIDAS', accountId: debtLedger.cuentaContableId, amount: '80' },
+    { role: 'CAPITAL_SOCIAL', accountId: capitalLedger.cuentaContableId, amount: String(capitalAmount) },
+    { role: 'ANTICIPOS_CLIENTES', accountId: customerAdvanceLedger.cuentaContableId, amount: '15' },
+    { role: 'PRESTAMOS_OTORGADOS', accountId: loanLedger.cuentaContableId, amount: '30' },
+    { role: 'ANTICIPOS_PROVEEDORES', accountId: supplierAdvanceLedger.cuentaContableId, amount: '20' },
+    { role: 'RESULTADOS_ACUMULADOS', accountId: retainedLedger.cuentaContableId, amount: '25' },
+    { role: 'RESULTADO_PERIODO', accountId: currentResultLedger.cuentaContableId, amount: String(resultAmount) },
+  ]);
+  await expect(prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stock.id } }))
+    .resolves.toMatchObject({ cantidad: 7 });
+  await prisma.$transaction((tx) => insertarAsientoConNumeracion(
+    tx, { tenantId: tenant.tenantId, userId: actor.userId }, {
+      diarioId: journal.diarioId, periodoId: period.periodoId, fecha: closed.fechaFin,
+      origenTipo: 'qa-cuentas-sin-cobertura', origenId: suffix,
+      descripcion: 'Partidas compensadas sin evidencia auxiliar', createdBy: actor.userId,
+      lineas: [
+        { cuentaId: lateBankLedger.cuentaContableId, orden: 1, debe: 50,
+          monedaOriginal: 'CUP', montoOriginal: 50 },
+        { cuentaId: contra.cuentaContableId, orden: 2, haber: 50,
+          monedaOriginal: 'CUP', montoOriginal: 50 },
+      ].map(toPostingLine),
+    },
+  ));
+  await expect(prisma.$transaction((client) => collectFinancialAuxiliaryEvidence({
+    client, tenantId: tenant.tenantId, cutoffAt: boundary.cutoff, functionalCurrency: 'CUP',
+  }))).rejects.toThrow('Hay cuentas del mayor con saldo al corte sin evidencia auxiliar');
+});
