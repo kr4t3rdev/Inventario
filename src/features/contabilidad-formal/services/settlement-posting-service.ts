@@ -65,6 +65,7 @@ export interface SettlementPostingParams {
 	fxEvidenceFingerprint?: string | null;
 	/** Tipo de la cuenta bancaria emisora (EFECTIVO = CAJA, resto = BANCOS). */
 	treasuryAccountType?: string | null;
+	cuentaBancariaId?: string;
 	/** Referencia externa del evento. */
 	referencia?: string;
 	/** Descripcion legible del evento. */
@@ -167,18 +168,18 @@ export async function construirEventoLiquidacion(
 	};
 
 	if (params.origenExterno === 'cobro_cxc_externo') {
-		return buildCobroCxcExternoEvent({
+		return { ...buildCobroCxcExternoEvent({
 			...base,
 			functionalAmount: toFunctionalAmountString(montoFuncional),
 			valorContableAplicado: params.valorContableAplicado,
-		});
+		}), ...(params.cuentaBancariaId ? { cuentaBancariaId: params.cuentaBancariaId } : {}) };
 	}
 	if (params.origenExterno === 'pago_cxp_externo') {
-		return buildPagoCxpExternoEvent({
+		return { ...buildPagoCxpExternoEvent({
 			...base,
 			functionalAmount: toFunctionalAmountString(montoFuncional),
 			valorContableAplicado: params.valorContableAplicado,
-		});
+		}), ...(params.cuentaBancariaId ? { cuentaBancariaId: params.cuentaBancariaId } : {}) };
 	}
 	return params.tipo === 'COBRO_CXC'
 		? buildCobroCxcEvent(base)

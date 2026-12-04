@@ -2429,6 +2429,7 @@ model ReconciliacionVenta {
   fxEvidenceJson              Json?
   fxEvidenceFingerprint       String?
   fxEvidenceVersion           Int?
+  efectosBancarios            Json?
   fechaReconciliacion         DateTime       @default(now())
   observaciones               String?
   reconciliadoPor             String

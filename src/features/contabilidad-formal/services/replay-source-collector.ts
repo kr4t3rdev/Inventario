@@ -386,7 +386,7 @@ export async function recolectarCandidatos(
 		}),
 		client.cuentaBancaria.findMany({
 			where: { tenantId },
-			select: { cuentaId: true, tipoCuenta: true },
+			select: { cuentaId: true, tipoCuenta: true, cuentaContableInicialId: true },
 		}),
 		client.reconciliacionGasto.findMany({
 			where: { tenantId },
@@ -646,6 +646,9 @@ export async function recolectarCandidatos(
 	const tipoCuentaPorCuenta = new Map(
 		cuentasBancarias.map((cuenta) => [cuenta.cuentaId, cuenta.tipoCuenta]),
 	);
+	const bancosVinculados = new Set(cuentasBancarias
+		.filter((cuenta) => cuenta.cuentaContableInicialId && cuenta.tipoCuenta !== 'EFECTIVO')
+		.map(({ cuentaId }) => cuentaId));
 	const cxPorFactura = new Map(
 		cuentasPorCobrar
 			.filter((cuenta) => cuenta.facturaId !== null)
@@ -1221,6 +1224,7 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 							fxEvidenceFingerprint: cobro.fxEvidenceFingerprint,
 							valorContableAplicado: calculo.appliedBookFunctional,
 							origenExterno: 'cobro_cxc_externo',
+							cuentaBancariaId: bancosVinculados.has(cobro.cuentaId) ? cobro.cuentaId : undefined,
 							treasuryAccountType: tipoCuenta,
 							descripcion: cobro.observaciones ?? 'Cobro de cuenta por cobrar inicial',
 						},
@@ -1337,6 +1341,8 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 							fxEvidenceFingerprint: pago.fxEvidenceFingerprint,
 							valorContableAplicado: calculo.appliedBookFunctional,
 							origenExterno: 'pago_cxp_externo',
+							cuentaBancariaId: pago.cuentaId && bancosVinculados.has(pago.cuentaId)
+								? pago.cuentaId : undefined,
 							treasuryAccountType: tipoCuenta,
 							descripcion: pago.observaciones ?? 'Pago de cuenta por pagar inicial',
 						},
