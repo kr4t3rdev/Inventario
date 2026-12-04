@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { persistInitialInventory } from './initial-inventory-persistence';
 import { hashInitialInventoryEvidence } from './initial-inventory-evidence';
 
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
   upsertStockUbicacion: vi.fn(),
+}));
+vi.mock('@/features/inventario/movimientos', () => ({
+  registrarMovimiento: vi.fn(),
 }));
 
 const tx = {
@@ -78,6 +82,12 @@ describe('persistencia de inventario inicial', () => {
       ubicacionId: 'almacen-a',
       ubicacionHijaId: 'ubicacion-a',
       delta: 4,
+    }));
+    expect(registrarMovimiento).toHaveBeenCalledWith(tx, expect.objectContaining({
+      tenantId: 'tenant-a', productoId: 'producto-a', tipoOrigen: 'INVENTARIO_INICIAL',
+      origenId: 'init-a', tipoUbicacion: 'almacen', ubicacionId: 'almacen-a',
+      ubicacionHijaId: 'ubicacion-a', cantidad: 4, costoUnitario: 0, secuencia: 'fila-1',
+      createdAt: new Date('2026-11-10T00:00:00.000Z'),
     }));
     const sourceData = mockedTx.inventarioInicialFuente.create.mock.calls[0][0].data;
     expect(sourceData).toMatchObject({

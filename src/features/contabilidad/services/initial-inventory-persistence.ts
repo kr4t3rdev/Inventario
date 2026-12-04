@@ -1,6 +1,7 @@
 import { Prisma } from '@/generated/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { registrarMovimiento } from '@/features/inventario/movimientos';
 
 import {
   initialInventoryContract,
@@ -193,6 +194,21 @@ export async function persistInitialInventory(
         evidenciaHash: hash,
       },
       select: { id: true, loteId: true },
+    });
+    // El kardex lleva cantidad y fecha de corte; la valoración vive en la capa
+    // inicial firmada, porque el kardex no identifica moneda funcional.
+    await registrarMovimiento(tx, {
+      tenantId: input.tenantId,
+      productoId: row.productoId,
+      tipoOrigen: 'INVENTARIO_INICIAL',
+      origenId: input.inicializacionId,
+      tipoUbicacion: 'almacen',
+      ubicacionId: row.almacenId,
+      ubicacionHijaId: row.ubicacionId,
+      cantidad: Number(row.cantidad),
+      costoUnitario: 0,
+      secuencia: row.referenciaFila,
+      createdAt: fechaCorte,
     });
     totalFuncional = totalFuncional.plus(valued.amount);
     fuentes.push({

@@ -120,7 +120,13 @@ describe('aislamiento por tenant de la inicialización — PostgreSQL', { timeou
     else process.env.CONTABILIDAD_FORMAL_MODE = previousFormalMode;
     if (previousNonCashMode === undefined) delete process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE;
     else process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE = previousNonCashMode;
+    let retainedInventory = false;
     for (const { tenantId, userId } of tenants) {
+      if (await prisma.stockMoveLine.count({ where: { tenantId } })) {
+        // El kardex conserva el producto; el tenant aleatorio vive hasta resetear la BD aislada.
+        retainedInventory = true;
+        continue;
+      }
       await prisma.auditLog.deleteMany({ where: { usuarioId: userId } });
       await prisma.pagoCuentaPorPagar.deleteMany({ where: { tenantId } });
       await prisma.reconciliacionVenta.deleteMany({ where: { tenantId } });
@@ -152,8 +158,8 @@ describe('aislamiento por tenant de la inicialización — PostgreSQL', { timeou
       await prisma.user.deleteMany({ where: { userId } });
       await prisma.tenant.deleteMany({ where: { tenantId } });
     }
-    if (cupCreated) await prisma.moneda.deleteMany({ where: { codigo: 'CUP' } });
-    if (usdCreated) await prisma.moneda.deleteMany({ where: { codigo: 'USD' } });
+    if (!retainedInventory && cupCreated) await prisma.moneda.deleteMany({ where: { codigo: 'CUP' } });
+    if (!retainedInventory && usdCreated) await prisma.moneda.deleteMany({ where: { codigo: 'USD' } });
     await prisma.$disconnect();
   });
 
