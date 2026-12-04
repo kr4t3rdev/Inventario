@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 
+vi.mock('./verified-inventory-quantities-at-cutoff', () => ({
+  readVerifiedInventoryQuantitiesAtCutoffInTransaction: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('./inventory-ledger-valuation-at-cutoff', () => ({
+  readInventoryLedgerValuationAtCutoff: vi.fn().mockResolvedValue({
+    accountId: 'inventory', amount: '0', currency: 'CUP',
+  }),
+}));
+
 import { collectFinancialAuxiliaryEvidence } from './financial-auxiliary-checkpoint-service';
 
 describe('financial auxiliary evidence collector', () => {
@@ -23,8 +32,6 @@ describe('financial auxiliary evidence collector', () => {
 		});
 
 		expect(sources.cuentaBancaria.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { cuentaId: 'asc' } }));
-		expect(sources.stockUbicacion.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { id: 'asc' } }));
-		expect(sources.compraDocumentoItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { compraDocumentoItemId: 'asc' } }));
 		expect(sources.cuentaPorCobrar.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { id: 'asc' } }));
 		expect(sources.cuentaPorPagar.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { cuentaPorPagarId: 'asc' } }));
 		expect(sources.inyeccionCapital.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { id: 'asc' } }));
