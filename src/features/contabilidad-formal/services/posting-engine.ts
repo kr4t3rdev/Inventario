@@ -856,7 +856,8 @@ async function postEventoInterno(
 		cuentaVinculada.cuentaContableInicial.naturaleza !== 'DEUDORA')) {
 		throw new ActionError('La cuenta bancaria no tiene un vínculo contable válido', 'CUENTA_SIN_MAPEAR');
 	}
-	if (cuentaVinculada?.cuentaContableInicial) {
+	if (cuentaVinculada?.cuentaContableInicial &&
+		cuentaVinculada.cuentaContableInicial.cuentaContableId !== rolACuenta.get('BANCOS')?.cuentaContableId) {
 		const cuentaId = cuentaVinculada.cuentaContableInicial.cuentaContableId;
 		const sharing = await tx.cuentaBancaria.count({
 			where: { tenantId: ctx.tenantId, cuentaContableInicialId: cuentaId },
