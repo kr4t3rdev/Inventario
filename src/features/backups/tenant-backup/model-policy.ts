@@ -56,7 +56,9 @@ const DIRECT_TENANT_MODELS = [
   'CheckpointContableFormal',
   'CuentaRolTenant', 'SnapshotPeriodo', 'AperturaPeriodo', 'AperturaPeriodoSolicitud', 'InicializacionContable',
   'InventarioInicialFuente', 'SaldoSnapshot',
-  'AuditoriaPeriodo', 'Review', 'ReviewPrompt', 'TipoContratoCustom',
+  'AuditoriaPeriodo', 'AuditoriaEscrituraBancaria', 'AuditoriaEscrituraInventario',
+  'AuditoriaMovimientoInventario', 'EvidenciaReversoBancario',
+  'Review', 'ReviewPrompt', 'TipoContratoCustom',
   'ConfiguracionContratos',
   // CRM y Fidelización
   'BasketAnalysis', 'ClienteAnalytics', 'ClienteDuplicado', 'ClienteLealtad',
@@ -68,7 +70,7 @@ const DIRECT_TENANT_MODELS = [
 const REFERENCE_ONLY_MODELS = [
   'Tenant', 'User', 'Plan', 'ReferralPerkCatalog',
   'Moneda', 'CatalogoReparacionConfig', 'TasaCambio', 'ConfiguracionSistema',
-  'VendorCodeSequence', 'PlantillaAsiento',
+  'VendorCodeSequence', 'PlantillaAsiento', 'CapturaInicialAuditoriaInventario',
 ] as const;
 const EXCLUDED_MODELS = [
   'TenantMembership', 'TenantRole', 'TenantLicense', 'CloudinaryAsset',
@@ -116,7 +118,9 @@ const BUSINESS_MODEL_NAMES = [
   'CheckpointContableFormal',
   'CuentaRolTenant', 'SnapshotPeriodo', 'AperturaPeriodo', 'AperturaPeriodoSolicitud', 'InicializacionContable',
   'InventarioInicialFuente', 'SaldoSnapshot',
-  'AuditoriaPeriodo', 'Review', 'ReviewPrompt', 'TipoContratoCustom',
+  'AuditoriaPeriodo', 'AuditoriaEscrituraBancaria', 'AuditoriaEscrituraInventario',
+  'AuditoriaMovimientoInventario', 'EvidenciaReversoBancario',
+  'Review', 'ReviewPrompt', 'TipoContratoCustom',
 ] as const;
 const CHILD_OWNER_PATHS = {
   VentaItem: 'Venta.tenantId AND Producto.tenantId',
@@ -145,6 +149,8 @@ const PROTECTED_EVIDENCE_CANDIDATES = [
   'FiscalDocument', 'FiscalEmisionEvent', 'CashPaymentInterestAllocation',
   'Asiento', 'AsientoLinea', 'SnapshotPeriodo', 'AperturaPeriodoSolicitud', 'InicializacionContable',
   'InventarioInicialFuente',
+  'AuditoriaEscrituraBancaria', 'AuditoriaEscrituraInventario',
+  'AuditoriaMovimientoInventario', 'EvidenciaReversoBancario',
   'CheckpointContableFormal',
   'PurchaseAllocation', 'PurchaseReceiptInvoiceAllocation',
 ] as const;
@@ -254,6 +260,18 @@ const MANIFEST_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
   InventarioInicialFuente:
     'InventarioInicialFuente preserves the tenant opening inventory source and its immutable FIFO evidence; '
     + 'include only after relation and field validation.',
+  AuditoriaEscrituraBancaria:
+    'Immutable bank write audit supports verified historical account balances; '
+    + 'include only after relation and field validation.',
+  AuditoriaEscrituraInventario:
+    'Immutable physical stock write audit supports verified historical quantities; '
+    + 'include only after relation and field validation.',
+  AuditoriaMovimientoInventario:
+    'Immutable Kardex audit corroborates historical inventory movements; '
+    + 'include only after relation and field validation.',
+  EvidenciaReversoBancario:
+    'Preserved reversal evidence supports historical bank reconstruction after source deletion; '
+    + 'include only after relation and field validation.',
 };
 
 const MANIFEST_PRODUCT_IMPACT_OVERRIDES: Readonly<Record<string, string>> = {
@@ -276,6 +294,14 @@ const MANIFEST_PRODUCT_IMPACT_OVERRIDES: Readonly<Record<string, string>> = {
   InventarioInicialFuente:
     'Omission can lose opening inventory FIFO provenance and cost evidence; '
     + 'restore eligibility is not yet approved.',
+  AuditoriaEscrituraBancaria:
+    'Omission can make historical bank cutoffs unverifiable; restore eligibility is not yet approved.',
+  AuditoriaEscrituraInventario:
+    'Omission can make historical inventory quantities unverifiable; restore eligibility is not yet approved.',
+  AuditoriaMovimientoInventario:
+    'Omission can break Kardex corroboration at historical cutoffs; restore eligibility is not yet approved.',
+  EvidenciaReversoBancario:
+    'Omission can lose deleted-reversal provenance; restore eligibility is not yet approved.',
 };
 
 /**

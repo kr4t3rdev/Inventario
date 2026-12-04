@@ -282,28 +282,4 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     reason: 'Locks FOR UPDATE para serializar el cobro/pago de CxC/CxP iniciales: bloquean la cuenta, la cuenta bancaria y la CxC/CxP antes de leer y actualizar.',
     tenantGuarantee: 'Cada query parametrizada filtra por tenantId del usuario autenticado y por el id de la fila del mismo tenant.',
   },
-  {
-    file: 'src/features/contabilidad/services/bank-ledger-coverage.ts',
-    occurrences: 1,
-    reason: 'Correlaciona movimientos bancarios auditados con transacciones de asientos del mayor.',
-    tenantGuarantee: 'El query exige tenantId y limita por IDs de asiento ya resueltos en el mismo tenant.',
-  },
-  {
-    file: 'src/features/contabilidad/services/inventory-fifo-consumption-audit.ts',
-    occurrences: 2,
-    reason: 'Reconstruye consumos FIFO desde evidencia inmutable de movimientos y escrituras de inventario.',
-    tenantGuarantee: 'Todas las consultas vinculan tenantId autenticado y los productos/ubicaciones auditados de ese tenant.',
-  },
-  {
-    file: 'src/features/contabilidad/services/verified-bank-balance-at-cutoff.ts',
-    occurrences: 1,
-    reason: 'Reconstruye el saldo bancario a corte desde la auditoría bancaria y el libro mayor.',
-    tenantGuarantee: 'Las consultas parametrizan tenantId, cuentaId y el corte, y solo usan fuentes del tenant.',
-  },
-  {
-    file: 'src/features/contabilidad/services/verified-inventory-quantities-at-cutoff.ts',
-    occurrences: 1,
-    reason: 'Reconstruye cantidades de inventario a corte desde auditorías físicas y Kardex.',
-    tenantGuarantee: 'Las consultas incluyen tenantId y limitan productos/ubicaciones a la solicitud autenticada.',
-  },
 ] as const;
