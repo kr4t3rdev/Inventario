@@ -282,4 +282,10 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     reason: 'Locks FOR UPDATE para serializar el cobro/pago de CxC/CxP iniciales: bloquean la cuenta, la cuenta bancaria y la CxC/CxP antes de leer y actualizar.',
     tenantGuarantee: 'Cada query parametrizada filtra por tenantId del usuario autenticado y por el id de la fila del mismo tenant.',
   },
+  {
+    file: 'src/features/contabilidad/services/bank-ledger-coverage.ts',
+    occurrences: 1,
+    reason: 'Correlaciona movimientos bancarios auditados con transacciones de asientos del mayor.',
+    tenantGuarantee: 'El query exige tenantId y limita por IDs de asiento ya resueltos en el mismo tenant.',
+  },
 ] as const;
