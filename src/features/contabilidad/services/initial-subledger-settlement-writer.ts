@@ -147,7 +147,10 @@ async function resolveBankAccount(
 	tenantId: string,
 	cuentaId: string,
 	moneda: string,
-): Promise<{ tipoCuenta: string | null; saldo: number }> {
+): Promise<{
+	cuentaId: string; moneda: string; tipoCuenta: string | null; saldo: number;
+	cuentaContableInicialId: string | null;
+}> {
 	await tx.$queryRaw`
 		SELECT 1 FROM "CuentaBancaria"
 		WHERE "cuentaId" = ${cuentaId} AND "tenantId" = ${tenantId}
@@ -155,7 +158,10 @@ async function resolveBankAccount(
 	`;
 	const cuenta = await tx.cuentaBancaria.findFirst({
 		where: { cuentaId, tenantId },
-		select: { cuentaId: true, moneda: true, saldo: true, isActive: true, tipoCuenta: true },
+		select: {
+			cuentaId: true, moneda: true, saldo: true, isActive: true, tipoCuenta: true,
+			cuentaContableInicialId: true,
+		},
 	});
 	if (!cuenta || !cuenta.isActive) {
 		fail('INITIAL_SETTLEMENT_CUENTA_INVALIDA', 'Cuenta bancaria no encontrada o inactiva');
@@ -166,7 +172,9 @@ async function resolveBankAccount(
 			`La cuenta bancaria está en ${cuenta.moneda} y el cobro/pago es en ${moneda}`,
 		);
 	}
-	return { tipoCuenta: cuenta.tipoCuenta, saldo: Number(cuenta.saldo) };
+	return { cuentaId: cuenta.cuentaId, moneda: cuenta.moneda,
+		tipoCuenta: cuenta.tipoCuenta, saldo: Number(cuenta.saldo),
+		cuentaContableInicialId: cuenta.cuentaContableInicialId };
 }
 
 interface SettlementValuation {
@@ -326,6 +334,9 @@ export async function settleInitialReceivable(
 				tipoPagoId: params.tipoPagoId,
 				monto,
 				moneda: obligationCurrency,
+				efectosBancarios: [{
+					cuentaId: bank.cuentaId, moneda: bank.moneda, delta: monto.toFixed(),
+				}],
 				montoConvertido: new Prisma.Decimal(valuation.paymentFunctional),
 				tasaCambio: new Prisma.Decimal(valuation.rate.tasa),
 				functionalCurrency,
@@ -365,6 +376,8 @@ export async function settleInitialReceivable(
 			valorContableAplicado: settlement.appliedBookFunctional,
 			origenExterno: 'cobro_cxc_externo',
 			treasuryAccountType: bank.tipoCuenta,
+			cuentaBancariaId: bank.cuentaContableInicialId && bank.tipoCuenta !== 'EFECTIVO'
+				? bank.cuentaId : undefined,
 			descripcion: params.observaciones ?? 'Cobro de cuenta por cobrar inicial',
 		},
 	);
@@ -556,6 +569,8 @@ export async function settleInitialPayable(
 			valorContableAplicado: settlement.appliedBookFunctional,
 			origenExterno: 'pago_cxp_externo',
 			treasuryAccountType: bank.tipoCuenta,
+			cuentaBancariaId: bank.cuentaContableInicialId && bank.tipoCuenta !== 'EFECTIVO'
+				? bank.cuentaId : undefined,
 			descripcion: params.observaciones ?? 'Pago de cuenta por pagar inicial',
 		},
 	);

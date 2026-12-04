@@ -107,6 +107,7 @@ export interface EventoContableInput {
 	fxEvidenceFingerprint?: string | null;
 	/** CAJA (default) o BANCOS: sustituye el rol CAJA_PRINCIPAL por BANCOS. */
 	medioCobro?: 'CAJA' | 'BANCOS';
+	cuentaBancariaId?: string;
 	referencia?: string;
 	auxiliares?: AuxiliaresEvento;
 }
@@ -846,11 +847,31 @@ async function postEventoInterno(
 	}
 
 	const esBanco = evento.medioCobro === 'BANCOS';
+	const cuentaVinculada = evento.cuentaBancariaId ? await tx.cuentaBancaria.findFirst({
+		where: { tenantId: ctx.tenantId, cuentaId: evento.cuentaBancariaId, isActive: true },
+		select: { moneda: true, cuentaContableInicial: true },
+	}) : null;
+	if (evento.cuentaBancariaId && (!esBanco || cuentaVinculada?.moneda !== evento.moneda ||
+		cuentaVinculada.cuentaContableInicial?.tipo !== 'ACTIVO' ||
+		cuentaVinculada.cuentaContableInicial.naturaleza !== 'DEUDORA')) {
+		throw new ActionError('La cuenta bancaria no tiene un vínculo contable válido', 'CUENTA_SIN_MAPEAR');
+	}
+	if (cuentaVinculada?.cuentaContableInicial &&
+		cuentaVinculada.cuentaContableInicial.cuentaContableId !== rolACuenta.get('BANCOS')?.cuentaContableId) {
+		const cuentaId = cuentaVinculada.cuentaContableInicial.cuentaContableId;
+		const sharing = await tx.cuentaBancaria.count({
+			where: { tenantId: ctx.tenantId, cuentaContableInicialId: cuentaId },
+		});
+		if (sharing !== 1 || roles.some(({ cuenta }) => cuenta.cuentaContableId === cuentaId)) {
+			throw new ActionError('El vínculo contable de la cuenta bancaria debe ser exclusivo', 'CUENTA_SIN_MAPEAR');
+		}
+	}
 	const lineas = lineasResueltas.map(({ linea, monto }, index) => {
 		const rol = (esBanco && linea.rolCuenta === 'CAJA_PRINCIPAL'
 			? 'BANCOS'
 			: linea.rolCuenta) as RolCuentaClave;
-		const cuenta = rolACuenta.get(rol);
+		const cuenta = (rol === 'BANCOS' ? cuentaVinculada?.cuentaContableInicial : null) ??
+			rolACuenta.get(rol);
 		if (!cuenta) {
 			throw new ActionError(
 				`Falta asignar la cuenta para ${rol} en Configuración contable`,

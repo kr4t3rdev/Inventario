@@ -34,6 +34,7 @@ export interface SettlementEvent {
 	tasaCambio: SettlementDecimalInput | null;
 	fxEvidenceFingerprint: string | null;
 	medioCobro?: 'CAJA' | 'BANCOS';
+	cuentaBancariaId?: string;
 	referencia?: string;
 	auxiliares?: { diferenciaFx?: SettlementDecimalInput };
 }
