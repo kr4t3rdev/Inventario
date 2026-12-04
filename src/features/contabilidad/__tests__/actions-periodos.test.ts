@@ -869,6 +869,38 @@ describe("abrirPeriodoAction", () => {
 		}));
 	});
 
+	it("rechaza un checkpoint anual si cambió la evidencia reconstruida al corte", async () => {
+		const fechaFin = new Date("2026-11-30T23:59:59.999Z");
+		mockPrisma.periodoContable.findFirst.mockResolvedValue(makePeriodo({
+			tipo: TipoPeriodo.ANUAL,
+			estado: EstadoPeriodo.ABIERTO,
+			fechaFin,
+		}));
+		const cutoffAt = "2026-12-01T00:00:00.000Z";
+		checkpointMocks.captureFinancialAuxiliaryCheckpoint.mockResolvedValueOnce({
+			payload: {
+				version: 3,
+				cutoffAt,
+				capturedAt: "2026-12-02T00:00:00.000Z",
+				functionalCurrency: "CUP",
+				auxiliaries: {
+					bankAccounts: [{ sourceId: "bank-1", functionalAmount: "100" }],
+					inventory: [], receivables: [], payables: [], debt: [], capital: [],
+				},
+			},
+		});
+
+		const response = await cerrarPeriodoAction({ periodoId: "p-1" });
+
+		expect(expectActionFailure(response).error?.code).toBe("CUTOFF_EVIDENCE_UNAVAILABLE");
+		expect(checkpointMocks.collectFinancialAuxiliaryEvidence).toHaveBeenCalledWith({
+			client: mockPrisma, tenantId: TENANT, cutoffAt: new Date(cutoffAt),
+			functionalCurrency: "CUP",
+		});
+		expect(financialSnapshotV3Mocks.approveFinancialSnapshotV3).not.toHaveBeenCalled();
+		expect(mockPrisma.periodoContable.update).not.toHaveBeenCalled();
+	});
+
 	it("captura el checkpoint una sola vez en el flujo anual completo", async () => {
 		const periodo = makePeriodo({
 			tipo: TipoPeriodo.ANUAL,
