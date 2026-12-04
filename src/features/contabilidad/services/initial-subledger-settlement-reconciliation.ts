@@ -40,11 +40,14 @@ export interface SettlementReconciliationSettlement {
 export interface SettlementReconciliationInput {
 	cuentas: readonly SettlementReconciliationAccount[];
 	liquidaciones: readonly SettlementReconciliationSettlement[];
+	corteExclusivo?: Date;
+	importesMayor?: ReadonlyMap<string, string>;
 }
 
 export interface SettlementReconciliationResult {
 	conciliado: boolean;
 	discrepancias: string[];
+	saldosAlCorte?: Array<{ cuentaId: string; original: string; funcional: string }>;
 }
 
 import { Prisma } from '@/generated/prisma';
@@ -98,9 +101,27 @@ export function reconcileInitialSubledgerSettlements(
 	input: SettlementReconciliationInput,
 ): SettlementReconciliationResult {
 	const discrepancias: string[] = [];
+	const saldosAlCorte: NonNullable<SettlementReconciliationResult['saldosAlCorte']> = [];
+	const corte = input.corteExclusivo?.getTime();
+	if (corte !== undefined && !Number.isFinite(corte)) {
+		return { conciliado: false, discrepancias: ['La fecha de corte no es válida'] };
+	}
 	const cuentas = new Map(input.cuentas.map((cuenta) => [cuenta.id, cuenta]));
 	const porCuenta = new Map<string, SettlementReconciliationSettlement[]>();
+	const vistas = new Set<string>();
 	for (const liquidacion of input.liquidaciones) {
+		const fecha = liquidacion.fecha.getTime();
+		if (!Number.isFinite(fecha)) {
+			discrepancias.push(`La liquidación ${liquidacion.id} no tiene fecha válida`);
+			continue;
+		}
+		if (corte !== undefined && fecha >= corte) continue;
+		const clave = `${liquidacion.tipo}:${liquidacion.id}`;
+		if (vistas.has(clave)) {
+			discrepancias.push(`La liquidación ${liquidacion.id} está duplicada`);
+			continue;
+		}
+		vistas.add(clave);
 		const cuenta = cuentas.get(liquidacion.cuentaId);
 		if (!cuenta) {
 			discrepancias.push(
@@ -169,6 +190,14 @@ export function reconcileInitialSubledgerSettlements(
 					paymentOriginal: liquidacion.montoOriginal,
 					paymentFunctional: liquidacion.montoFuncional,
 				});
+				if (input.importesMayor) {
+					const importe = input.importesMayor.get(`${liquidacion.tipo}:${liquidacion.id}`);
+					if (importe === undefined || !new Decimal(importe).eq(calculo.appliedBookFunctional)) {
+						discrepancias.push(
+							`La liquidación ${liquidacion.id} no coincide con el importe aplicado en el mayor`,
+						);
+					}
+				}
 				sumaOriginal = sumaOriginal.plus(calculo.appliedOriginal);
 				sumaAplicado = sumaAplicado.plus(calculo.appliedBookFunctional);
 				balanceOriginal = new Decimal(calculo.remainingOriginal);
@@ -182,6 +211,19 @@ export function reconcileInitialSubledgerSettlements(
 			}
 		}
 		if (!recorridoOk) continue;
+		if (corte !== undefined) {
+			if (cuenta.estado === 'ANULADA' || !balanceOriginal.isFinite() ||
+				!balanceFunctional.isFinite() || balanceOriginal.lt(0) || balanceFunctional.lt(0)) {
+				discrepancias.push(`La cuenta ${cuenta.id} no tiene un saldo histórico verificable`);
+				continue;
+			}
+			saldosAlCorte.push({
+				cuentaId: cuenta.id,
+				original: balanceOriginal.toFixed(4),
+				funcional: balanceFunctional.toFixed(4),
+			});
+			continue;
+		}
 		try {
 			if (!sumaOriginal.eq(new Decimal(cuenta.montoPagado))) {
 				discrepancias.push(
@@ -223,5 +265,9 @@ export function reconcileInitialSubledgerSettlements(
 			);
 		}
 	}
-	return { conciliado: discrepancias.length === 0, discrepancias };
+	return {
+		conciliado: discrepancias.length === 0,
+		discrepancias,
+		...(corte !== undefined && discrepancias.length === 0 ? { saldosAlCorte } : {}),
+	};
 }
