@@ -128,9 +128,9 @@ model InyeccionCapital {
   pagos              PagoDeuda[]
   deudaCash          DeudaCash?
 
+  @@unique([tenantId, idempotencyKey])
   @@index([cuentaId, createdAt])
   @@index([tenantId])
-  @@unique([tenantId, idempotencyKey])
 }
 
 model PagoDeuda {
@@ -721,6 +721,52 @@ model UnidadConversion {
 
   @@unique([tenantId, productoId, unidadId])
   @@index([tenantId, productoId, baseUnidadId])
+}
+
+/// Límite común de la captura inicial de cantidades de inventario.
+model CapturaInicialAuditoriaInventario {
+  id             String   @id
+  registradaAt   DateTime @db.Timestamptz(3)
+  hastaSecuencia BigInt
+  transaccion    String
+
+  @@map("captura_inicial_auditoria_inventario")
+}
+
+/// Escrituras físicas de cantidades de las ubicaciones padre.
+model AuditoriaEscrituraInventario {
+  secuencia       BigInt   @id @default(autoincrement())
+  tenantId        String
+  stockId         String
+  productoId      String
+  tipoUbicacion   String
+  ubicacionId     String
+  operacion       String
+  transaccion     String
+  registradaAt    DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  cantidadAntes   Int?
+  cantidadDespues Int?
+  identidadAntes  Json?
+
+  @@index([tenantId, stockId, registradaAt])
+  @@map("auditoria_escrituras_inventario")
+}
+
+/// Inserciones inmutables del kardex, correlacionadas con la escritura física.
+model AuditoriaMovimientoInventario {
+  secuencia     BigInt   @id @default(autoincrement())
+  movimientoId  String   @unique
+  tenantId      String
+  productoId    String
+  tipoUbicacion String
+  ubicacionId   String
+  cantidad      Int
+  transaccion   String
+  registradaAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  fechaEfectiva DateTime @db.Timestamptz(3)
+
+  @@index([tenantId, registradaAt])
+  @@map("auditoria_movimientos_inventario")
 }
 
 model StockUbicacion {
@@ -2042,9 +2088,9 @@ model VentaServicios {
   factura          Factura?
   tenant           Tenant                   @relation(fields: [tenantId], references: [tenantId])
 
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId])
   @@index([ventaId])
-  @@unique([tenantId, idempotencyKey])
 }
 
 model CompraServicio {
@@ -2147,11 +2193,11 @@ model GastosDE {
   tenant           Tenant                @relation(fields: [tenantId], references: [tenantId])
   reconciliaciones ReconciliacionGasto[]
 
+  @@unique([tenantId, claveIdempotencia])
   @@index([tenantId])
   @@index([tenantId, createdAt])
   @@index([proveedorId])
   @@index([empleadoId])
-  @@unique([tenantId, claveIdempotencia])
 }
 
 /// F-4 — Plantilla que genera GastosDE idempotentes por período.
@@ -2180,9 +2226,9 @@ model GastoRecurrente {
   tenant            Tenant         @relation(fields: [tenantId], references: [tenantId])
   gastos            GastosDE[]
 
+  @@unique([tenantId, gastoRecurrenteId])
   @@index([tenantId, activo])
   @@index([tenantId, proximaGeneracion])
-  @@unique([tenantId, gastoRecurrenteId])
   @@map("gastos_recurrentes")
 }
 
@@ -2390,6 +2436,41 @@ model CuentaBancaria {
   @@index([tenantId])
 }
 
+/// Escrituras físicas observadas desde la activación del trigger bancario.
+model AuditoriaEscrituraBancaria {
+  secuencia          BigInt   @id @default(autoincrement())
+  tenantId           String
+  cuentaId           String
+  operacion          String
+  transaccion        String
+  registradaAt       DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  saldoAntes         Float?
+  saldoDespues       Float?
+  monedaAntes        String?
+  monedaDespues      String?
+  cuentaMayorAntes   String?
+  cuentaMayorDespues String?
+
+  @@index([tenantId, cuentaId, registradaAt])
+  @@map("auditoria_escrituras_bancarias")
+}
+
+/// Evidencia operativa que sobrevive al borrado de una conciliación revertida.
+model EvidenciaReversoBancario {
+  tenantId             String
+  origenTipo           String
+  origenId             String
+  cuentaId             String
+  moneda               String
+  montoOriginalFirmado Decimal?
+  fechaOriginal        DateTime
+  fechaReverso         DateTime
+
+  @@id([tenantId, origenTipo, origenId, cuentaId])
+  @@index([tenantId, cuentaId, fechaOriginal])
+  @@index([tenantId, cuentaId, fechaReverso])
+}
+
 model TipoPago {
   tipoId                   String                   @id @default(cuid())
   tenantId                 String
@@ -2451,13 +2532,13 @@ model ReconciliacionVenta {
   venta                       Venta?         @relation(fields: [ventaId], references: [ventaId])
   cuentaPorCobrar           CuentaPorCobrar? @relation(fields: [cuentaPorCobrarId], references: [id])
 
+  @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, reconciliacionId])
   @@index([tenantId])
   @@index([cuentaPorCobrarId])
   @@index([tenantId, fxProvenanceKind])
   @@index([tenantId, fechaReconciliacion])
   @@index([tenantId, cuentaId, fechaReconciliacion])
-  @@unique([tenantId, idempotencyKey])
-  @@unique([tenantId, reconciliacionId])
 }
 
 model ReconciliacionServicio {
@@ -2477,6 +2558,7 @@ model ReconciliacionServicio {
   fxEvidenceJson        Json?
   fxEvidenceFingerprint String?
   fxEvidenceVersion     Int?
+  efectosBancarios      Json?
   fechaReconciliacion   DateTime       @default(now())
   observaciones         String?
   reconciliadoPor       String
@@ -2502,6 +2584,8 @@ model ReconciliacionGasto {
   cuentaId              String
   tipoPagoId            String
   monto                 Decimal
+  montoBanco            Decimal?
+  monedaBanco           String?
   moneda                String          @default("CUP")
   tasaCambio            Decimal?
   montoConvertido       Decimal?
@@ -2560,10 +2644,10 @@ model AjusteBancario {
   cuentaBancaria  CuentaBancaria @relation(fields: [cuentaId], references: [cuentaId])
   tenant          Tenant         @relation(fields: [tenantId], references: [tenantId])
 
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId])
   @@index([tenantId, fechaOperacion])
   @@index([tenantId, cuentaId, fechaOperacion])
-  @@unique([tenantId, idempotencyKey])
 }
 
 model TransferenciaBancaria {
@@ -2991,8 +3075,8 @@ model CuentaPorCobrar {
   // C-5: Restrict — ninguna vía de borrado deja CxC de servicio huérfana.
   ventaServicio    VentaServicios?       @relation(fields: [ventaServicioId], references: [ventaServicioId], onDelete: Restrict)
 
-  @@index([tenantId])
   @@unique([tenantId, inicializacionId, referenciaInicial])
+  @@index([tenantId])
 }
 
 model CuentaPorPagar {
@@ -3041,12 +3125,12 @@ model CuentaPorPagar {
   pagos            PagoCuentaPorPagar[]
   reconciliaciones ReconciliacionGasto[]
 
+  @@unique([tenantId, inicializacionId, referenciaInicial])
   @@index([tenantId])
   @@index([estado])
   @@index([tipo])
   @@index([numeroFactura])
   @@index([deletedAt])
-  @@unique([tenantId, inicializacionId, referenciaInicial])
 }
 
 model DeudaCash {
@@ -3388,8 +3472,8 @@ model Receta {
   RecetaIngrediente RecetaIngrediente[]
   SubrecetasIngrediente RecetaIngrediente[] @relation("SubrecetaBOM")
 
-  @@index([tenantId])
   @@unique([tenantId, recetaId], map: "Receta_tenantId_recetaId_key")
+  @@index([tenantId])
 }
 
 model RecetaIngrediente {
@@ -3926,6 +4010,7 @@ model Asiento {
   hashAnterior   String?
   hashVersion    String?
   tenantSequence BigInt?
+  transaccion    String?
   revertidoPorId String?
   replayRunId    String?
   observaciones  String?
@@ -4117,7 +4202,6 @@ model CheckpointContableFormal {
   @@map("contabilidad_checkpoints_formales")
 }
 
-
 model ShadowPosteoOutbox {
   id          String   @id @default(cuid())
   tenantId    String
@@ -4220,8 +4304,8 @@ model AperturaPeriodoSolicitud {
   updatedAt              DateTime        @updatedAt
   tenant                 Tenant          @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
 
-  @@index([tenantId, estado, createdAt])
   @@unique([tenantId, solicitadaPor, idempotencyKey])
+  @@index([tenantId, estado, createdAt])
   @@map("apertura_periodo_solicitudes")
 }
 
@@ -4748,6 +4832,7 @@ enum TipoOrigenMovimiento {
   PRODUCCION
   CONTEO
   DEVOLUCION_COMPRA
+  INVENTARIO_INICIAL
 }
 
 // ============================================================================
