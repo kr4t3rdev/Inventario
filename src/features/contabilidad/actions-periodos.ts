@@ -38,6 +38,7 @@ import {
 	collectFinancialAuxiliaryEvidence,
 	type FinancialAuxiliaryCheckpointPayload,
 	} from "@/features/contabilidad/services/financial-auxiliary-checkpoint-service";
+import { getExclusivePeriodCutoff } from "@/features/contabilidad/services/exclusive-period-cutoff";
 import {
 	acquireAccountingTenantLock,
 	tryAcquireAccountingOpeningLock,
@@ -1064,6 +1065,26 @@ export const abrirPeriodoAction = withAction(
 		// Transacción: período + apertura se crean juntos o nada
 		const { periodo } = await prisma.$transaction(async (tx) => {
 			await acquireAccountingTenantLock(tx, tenantId);
+			const existing = await tx.periodoContable.findFirst({
+				where: {
+					tenantId, tipo: parsed.tipo, fechaInicio, fechaFin,
+					categoria: parsed.categoria ?? "ORDINARIO",
+					modoContable: parsed.modoContable ?? "CAJA",
+					observaciones: parsed.observaciones ?? null,
+					estado: "ABIERTO",
+					apertura: {
+						is: { tenantId, detalleJson: {
+							path: ["origen"], equals: "RECONSTRUCCION_AUDITADA",
+						} },
+					},
+				},
+			});
+			if (existing) {
+				await AperturaPeriodoService.createAperturaPeriodo(
+					existing.periodoId, tenantId, user.userId, tx,
+				);
+				return { periodo: existing };
+			}
 			const p = await PeriodoContableService.abrirPeriodo(
 				{
 					tenantId,
@@ -1180,6 +1201,7 @@ export const cerrarPeriodoAction = withAction(
 						tenantId,
 						capturedBy: user.userId,
 						schemaVersion: 3,
+						requestedCutoffAt: getExclusivePeriodCutoff(periodoEnTransaccion.fechaFin),
 						client: tx,
 						collectEvidence: async (checkpointClient, checkpointCutoffAt) => {
 							collectedResult = await getReconciledResultForYear({
@@ -1254,6 +1276,21 @@ export const cerrarPeriodoAction = withAction(
 							"La evidencia auxiliar v3 no está disponible para el cierre anual",
 							"CUTOFF_EVIDENCE_UNAVAILABLE",
 						);
+					}
+					if (!collectedBalance) {
+						const verified = await collectFinancialAuxiliaryEvidence({
+							client: tx,
+							tenantId,
+							cutoffAt: checkpointCutoffAt,
+							functionalCurrency: checkpointPayload.functionalCurrency,
+						});
+						if (hashImmutableFinancialEvidence(verified) !==
+							hashImmutableFinancialEvidence(auxiliaries)) {
+							throw new ActionError(
+								"La evidencia auxiliar del checkpoint no coincide con la reconstrucción al corte",
+								"CUTOFF_EVIDENCE_UNAVAILABLE",
+							);
+						}
 					}
 					const resultRecord = result as unknown as Record<string, unknown>;
 					const incidents = Array.isArray(resultRecord.incidents)
