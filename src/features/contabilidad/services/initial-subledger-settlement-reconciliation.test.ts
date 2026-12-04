@@ -74,6 +74,22 @@ const cxc: SettlementReconciliationAccount = {
 };
 
 describe('reconcileInitialSubledgerSettlements', () => {
+	it('reconstruye el remanente antes del corte sin usar el saldo pagado actual', () => {
+		const corteExclusivo = new Date('2026-12-01T00:00:00Z');
+		const resultado = reconcileInitialSubledgerSettlements({
+			cuentas: [{ ...cxc, montoPagado: '80', montoPagadoFuncional: '1920' }],
+			liquidaciones: [
+				liquidacion({ id: 'nov', cuentaId: cxc.id }),
+				liquidacion({ id: 'dic', cuentaId: cxc.id, fecha: corteExclusivo }),
+			],
+			corteExclusivo,
+		});
+		expect(resultado).toMatchObject({
+			conciliado: true,
+			saldosAlCorte: [{ cuentaId: cxc.id, original: '60.0000', funcional: '1440.0000' }],
+		});
+	});
+
 	it('concilia un cobro parcial en divisa con su aplicado recalculado', () => {
 		const resultado = reconcileInitialSubledgerSettlements({
 			cuentas: [cxc],
