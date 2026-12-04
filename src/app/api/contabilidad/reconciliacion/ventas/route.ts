@@ -699,6 +699,27 @@ export async function POST(request: NextRequest) {
 					);
 				}
 
+				const origenBancario = cuentaOrigenLocked?.cuentaId !== cuentaDestinoLocked.cuentaId
+					? cuentaOrigenLocked
+					: null;
+				const saldoDecrementoOrigen = origenBancario
+					? convertMontoToCuentaMoneda(
+						montoBase, validatedData.moneda, origenBancario.moneda, tasaCambio,
+					)
+					: 0;
+				const efectosBancarios = [
+					{
+						cuentaId: cuentaDestinoLocked.cuentaId,
+						moneda: cuentaDestinoLocked.moneda,
+						delta: String(montoDestino),
+					},
+					...(origenBancario ? [{
+						cuentaId: origenBancario.cuentaId,
+						moneda: origenBancario.moneda,
+						delta: String(-saldoDecrementoOrigen),
+					}] : []),
+				];
+
 				// Crear la reconciliación
 				const reconciliacion = await tx.reconciliacionVenta.create({
 					data: {
@@ -712,6 +733,7 @@ export async function POST(request: NextRequest) {
 							tasaCambio: validatedData.tasaCambio,
 						}),
 						montoConvertido: montoDestino,
+						efectosBancarios,
 						...(evidenciaFx
 							? {
 									functionalCurrency: evidenciaFx.functionalCurrency,
@@ -774,18 +796,10 @@ export async function POST(request: NextRequest) {
 				// Actualizar el saldo de las cuentas bancarias
 				const saldoIncrementoDestino = parseFloat(montoDestino.toString());
 
-				if (cuentaOrigen && tipoPago.cuentaDefecto !== validatedData.cuentaId) {
-					const montoOrigen = convertMontoToCuentaMoneda(
-						montoBase,
-						validatedData.moneda,
-						cuentaOrigenLocked?.moneda || validatedData.moneda,
-						tasaCambio,
-					);
-					const saldoDecrementoOrigen = parseFloat(montoOrigen.toString());
-
+				if (origenBancario) {
 					// Transferir: decrementar de cuenta origen e incrementar en cuenta destino
 					const cuentaOrigenUpdate = await tx.cuentaBancaria.updateMany({
-						where: { cuentaId: tipoPago.cuentaDefecto!, tenantId },
+						where: { cuentaId: origenBancario.cuentaId, tenantId },
 						data: {
 							saldo: {
 								decrement: saldoDecrementoOrigen,
