@@ -448,6 +448,8 @@ export async function deleteNominaHandler(
           estado: true,
           moneda: true,
           tasaCambio: true,
+          fechaReconciliacion: true,
+          fxProvenanceSource: true,
         },
       });
 
