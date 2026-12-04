@@ -1,0 +1,175 @@
+import { settleInitialPayableAction, settleInitialReceivableAction } from
+  '@/features/contabilidad/actions-subledger-settlement';
+import { seedPlantillasGlobales } from
+  '@/features/contabilidad-formal/services/seed-plan-contable';
+import { recolectarCandidatos } from '@/features/contabilidad-formal/services/replay-source-collector';
+import { Prisma } from '@/generated/prisma';
+import { writeFileSync } from 'node:fs';
+import { insertarAsientoConNumeracion } from
+  '@/features/contabilidad-formal/services/posting-engine';
+import { abrirPeriodoAction, cerrarPeriodoAction } from '@/features/contabilidad/actions-periodos';
+import { getCurrentUser } from '@/lib/server-actions/get-current-user';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import {
+  assertDisposableDatabase,
+  assertDisposableDatabaseIdentity,
+} from '../../../../scripts/ci/disposable-database.mjs';
+import { prisma } from '@/lib/prisma';
+import {
+  captureFinancialAuxiliaryCheckpoint,
+  collectFinancialAuxiliaryEvidence,
+} from '../services/financial-auxiliary-checkpoint-service';
+import { readFinancialControlBalancesAtCutoffInTransaction } from
+  '../services/financial-control-balances-at-cutoff';
+
+function toPostingLine(line: {
+  orden: number; cuentaId: string; debe?: number; haber?: number;
+  monedaOriginal: string; montoOriginal: number; referencia?: string;
+}) {
+  return {
+    ...line,
+    debe: new Prisma.Decimal(line.debe ?? 0),
+    haber: new Prisma.Decimal(line.haber ?? 0),
+    montoOriginal: new Prisma.Decimal(line.montoOriginal),
+    tasaCambio: null,
+    fxEvidenceFingerprint: null,
+    referencia: line.referencia ?? null,
+  };
+}
+
+assertDisposableDatabase(process.env);
+vi.mock('@/lib/server-actions/get-current-user');
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+
+afterAll(async () => prisma.$disconnect());
+afterAll(() => vi.unstubAllEnvs());
+
+beforeAll(async () => {
+  const [identity] = await prisma.$queryRaw<Array<{
+    databaseName: string; roleName: string; serverPort: number;
+  }>>`
+    SELECT current_database() AS "databaseName", current_user AS "roleName",
+      inet_server_port() AS "serverPort"
+  `;
+  assertDisposableDatabaseIdentity(identity, process.env);
+});
+
+it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', async (resultAmount) => {
+  const clockFile = process.env.TCP_TEST_POSTGRES_CLOCK_FILE;
+  if (clockFile) writeFileSync(clockFile, '-604800');
+  const isLoss = resultAmount < 0;
+  const capitalAmount = 380 - resultAmount;
+  const suffix = crypto.randomUUID().replaceAll('-', '');
+  const tenant = await prisma.tenant.create({ data: { nombre: `checkpoint-${suffix}` } });
+  await prisma.moneda.upsert({
+    where: { codigo: 'CUP' }, create: { codigo: 'CUP', nombre: 'Peso cubano', simbolo: '$' },
+    update: {},
+  });
+  await prisma.tenantAccountingPolicy.create({
+    data: { tenantId: tenant.tenantId, functionalCurrencyCode: 'CUP', updatedBy: 'QA' },
+  });
+  const ledger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '102', nombre: 'Banco',
+      tipo: 'ACTIVO', naturaleza: 'DEUDORA' },
+  });
+  const cashLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '101', nombre: 'Caja',
+      tipo: 'ACTIVO', naturaleza: 'DEUDORA' },
+  });
+  const contra = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '301', nombre: 'Capital',
+      tipo: 'PATRIMONIO', naturaleza: 'ACREEDORA' },
+  });
+  const inventoryLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '103', nombre: 'Inventario',
+      tipo: 'ACTIVO', naturaleza: 'DEUDORA' },
+  });
+  const expenseLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '501', nombre: 'Costo de venta',
+      tipo: 'GASTO', naturaleza: 'DEUDORA' },
+  });
+  const receivableLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '121', nombre: 'CxC clientes',
+      tipo: 'ACTIVO', naturaleza: 'DEUDORA' },
+  });
+  const payableLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '211', nombre: 'CxP proveedores',
+      tipo: 'PASIVO', naturaleza: 'ACREEDORA' },
+  });
+  const debtLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '221', nombre: 'Deuda externa',
+      tipo: 'PASIVO', naturaleza: 'ACREEDORA' },
+  });
+  const capitalLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '302', nombre: 'Capital social',
+      tipo: 'PATRIMONIO', naturaleza: 'ACREEDORA' },
+  });
+  const customerAdvanceLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '213', nombre: 'Anticipos de clientes',
+      tipo: 'PASIVO', naturaleza: 'ACREEDORA' },
+  });
+  const loanLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '123', nombre: 'Préstamos otorgados',
+      tipo: 'ACTIVO', naturaleza: 'DEUDORA' },
+  });
+  const supplierAdvanceLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '124', nombre: 'Anticipos a proveedores',
+      tipo: 'ACTIVO', naturaleza: 'DEUDORA' },
+  });
+  const retainedLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '303', nombre: 'Resultados acumulados',
+      tipo: 'PATRIMONIO', naturaleza: 'ACREEDORA' },
+  });
+  const currentResultLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '304', nombre: 'Resultado del período',
+      tipo: 'PATRIMONIO', naturaleza: 'ACREEDORA' },
+  });
+  const incomeLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '401', nombre: 'Ingreso QA',
+      tipo: 'INGRESO', naturaleza: 'ACREEDORA' },
+  });
+  await prisma.cuentaRolTenant.create({
+    data: { tenantId: tenant.tenantId, cuentaId: inventoryLedger.cuentaContableId,
+      rol: 'INVENTARIOS' },
+  });
+  await prisma.cuentaRolTenant.createMany({ data: [
+    { tenantId: tenant.tenantId, cuentaId: cashLedger.cuentaContableId,
+      rol: 'CAJA_PRINCIPAL' },
+    { tenantId: tenant.tenantId, cuentaId: receivableLedger.cuentaContableId,
+      rol: 'CXC_CLIENTES' },
+    { tenantId: tenant.tenantId, cuentaId: payableLedger.cuentaContableId,
+      rol: 'CXP_PROVEEDORES' },
+    { tenantId: tenant.tenantId, cuentaId: debtLedger.cuentaContableId,
+      rol: 'DEUDAS_RECIBIDAS' },
+    { tenantId: tenant.tenantId, cuentaId: capitalLedger.cuentaContableId,
+      rol: 'CAPITAL_SOCIAL' },
+    { tenantId: tenant.tenantId, cuentaId: customerAdvanceLedger.cuentaContableId,
+      rol: 'ANTICIPOS_CLIENTES' },
+    { tenantId: tenant.tenantId, cuentaId: loanLedger.cuentaContableId,
+      rol: 'PRESTAMOS_OTORGADOS' },
+    { tenantId: tenant.tenantId, cuentaId: supplierAdvanceLedger.cuentaContableId,
+      rol: 'ANTICIPOS_PROVEEDORES' },
+    { tenantId: tenant.tenantId, cuentaId: retainedLedger.cuentaContableId,
+      rol: 'RESULTADOS_ACUMULADOS' },
+    { tenantId: tenant.tenantId, cuentaId: currentResultLedger.cuentaContableId,
+      rol: 'RESULTADO_PERIODO' },
+  ] });
+  const [bankCreation] = await prisma.$queryRaw<Array<{ fecha: Date }>>`
+    SELECT statement_timestamp() AS fecha
+  `;
+  const account = await prisma.cuentaBancaria.create({
+    data: { tenantId: tenant.tenantId, nombreBanco: 'QA', numeroCuenta: suffix.slice(0, 16),
+      tipoCuenta: 'corriente', moneda: 'CUP', saldo: 100,
+      cuentaContableInicialId: ledger.cuentaContableId, createdAt: bankCreation.fecha },
+  });
+  const anchor = await prisma.auditoriaEscrituraBancaria.findFirstOrThrow({
+    where: { tenantId: tenant.tenantId, cuentaId: account.cuentaId, operacion: 'INSERT' },
+  });
+  const openedAt = new Date(anchor.registradaAt.getTime() - 1);
+  const period = await prisma.periodoContable.create({
+    data: { tenantId: tenant.tenantId, tipo: 'MENSUAL', estado: 'ABIERTO', fechaInicio: openedAt,
+      fechaFin: new Date(Date.now() + 86_400_000) },
+  });
+  const journal = await prisma.diario.create({
+    data: { tenantId: tenant.tenantId, codigo: suffix.slice(0, 8), nombre: 'QA',
+      tipo: 'APERTURA_CIERRE' },
