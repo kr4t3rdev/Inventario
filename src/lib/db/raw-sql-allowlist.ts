@@ -288,4 +288,10 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     reason: 'Correlaciona movimientos bancarios auditados con transacciones de asientos del mayor.',
     tenantGuarantee: 'El query exige tenantId y limita por IDs de asiento ya resueltos en el mismo tenant.',
   },
+  {
+    file: 'src/features/contabilidad/services/verified-bank-balance-at-cutoff.ts',
+    occurrences: 1,
+    reason: 'Reconstruye el saldo bancario a corte desde la auditoría bancaria y el libro mayor.',
+    tenantGuarantee: 'Las consultas parametrizan tenantId, cuentaId y el corte, y solo usan fuentes del tenant.',
+  },
 ] as const;
