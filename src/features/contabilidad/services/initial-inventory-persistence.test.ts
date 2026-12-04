@@ -8,6 +8,10 @@ vi.mock('@/lib/services/stock-ubicacion-service', () => ({
   upsertStockUbicacion: vi.fn(),
 }));
 
+vi.mock('@/features/inventario/movimientos', () => ({
+  registrarMovimiento: vi.fn(),
+}));
+
 const tx = {
   inicializacionContable: { findFirst: vi.fn() },
   producto: {
