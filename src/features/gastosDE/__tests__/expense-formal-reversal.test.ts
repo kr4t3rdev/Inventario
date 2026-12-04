@@ -40,7 +40,9 @@ describe('reversa formal de gastos reconciliados', () => {
 						montoConvertido: 100,
 						moneda: 'CUP',
 						tasaCambio: null,
-						estado: 'PAGADO',
+						estado: 'PAGADA',
+						fechaReconciliacion: new Date('2026-11-20T00:00:00Z'),
+						fxProvenanceSource: 'pago-gastos-workflow',
 						cuentaPorPagarId: null,
 					},
 				]),
@@ -54,6 +56,7 @@ describe('reversa formal de gastos reconciliados', () => {
 				}),
 				updateMany: vi.fn().mockResolvedValue({ count: 1 }),
 			},
+			evidenciaReversoBancario: { createMany: vi.fn() },
 			cuentaPorPagar: { findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
 			pagoCuentaPorPagar: { deleteMany: vi.fn() },
 			transaccionMoneda: { deleteMany: vi.fn() },
@@ -77,6 +80,27 @@ describe('reversa formal de gastos reconciliados', () => {
 			{ tenantId: 'tenant-1', userId: 'user-1' },
 			[{ tipo: 'reconciliacion_gasto', id: 'rec-1' }],
 		);
+	});
+
+	it.each([
+		{ source: 'pago-gastos-workflow', amount: '-100' },
+		{ source: null, amount: null },
+	])('archiva el pago antes de borrarlo ($source)', async ({ source, amount }) => {
+		const tx = crearTxGasto();
+		const [row] = await tx.reconciliacionGasto.findMany();
+		tx.reconciliacionGasto.findMany.mockResolvedValue([{ ...row, fxProvenanceSource: source }]);
+
+		await reverseExpenseEffects(tx as never, {
+			tenantId: 'tenant-1', referenciaId: 'gasto-1', tipoGasto: 'gastoDE', usuarioId: 'user-1',
+		});
+
+		expect(tx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({ data: [{
+			tenantId: 'tenant-1', cuentaId: 'cuenta-1', origenTipo: 'reconciliacion-gasto',
+			origenId: 'rec-1', moneda: 'CUP', montoOriginalFirmado: amount,
+			fechaOriginal: row.fechaReconciliacion, fechaReverso: expect.any(Date),
+		}] });
+		expect(tx.evidenciaReversoBancario.createMany.mock.invocationCallOrder[0])
+			.toBeLessThan(tx.reconciliacionGasto.deleteMany.mock.invocationCallOrder[0]);
 	});
 
 	it('anula tambien el asiento formal de la compra de servicio', async () => {

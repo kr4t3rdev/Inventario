@@ -4,6 +4,7 @@ import { expectActionFailure, expectActionSuccess } from "@/test/action-response
 const tx = vi.hoisted(() => ({
   gastosDE: { findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   reconciliacionGasto: { findMany: vi.fn(), deleteMany: vi.fn() },
+  evidenciaReversoBancario: { createMany: vi.fn() },
   cuentaBancaria: { updateMany: vi.fn(), findUnique: vi.fn() },
   cuentaPorPagar: { findUnique: vi.fn(), delete: vi.fn() },
   pagoCuentaPorPagar: { deleteMany: vi.fn() },
@@ -43,6 +44,7 @@ beforeEach(() => {
   tx.gastosDE.deleteMany.mockResolvedValue({ count: 1 });
   tx.reconciliacionGasto.findMany.mockResolvedValue([]);
   tx.reconciliacionGasto.deleteMany.mockResolvedValue({ count: 0 });
+  tx.evidenciaReversoBancario.createMany.mockResolvedValue({ count: 1 });
   tx.transaccionMoneda.deleteMany.mockResolvedValue({ count: 0 });
 });
 
@@ -67,6 +69,9 @@ describe('deleteGastosDEAction financial reversal', () => {
     }));
     expect(tx.reconciliacionGasto.deleteMany).toHaveBeenCalledWith({
       where: { tenantId: 'tenant-1', tipoGasto: 'gastoDE', referenciaId: 'g-1' },
+    });
+    expect(tx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ tenantId: 'tenant-1', origenId: 'rec-1', cuentaId: 'cash-1' })],
     });
   });
 
@@ -120,6 +125,9 @@ describe('deleteGastosDEAction financial reversal', () => {
       where: { tenantId: 'tenant-1', cuentaPorPagarId: 'cxp-1' },
     }));
     expect(tx.cuentaPorPagar.delete).toHaveBeenCalledWith({ where: { cuentaPorPagarId: 'cxp-1' } });
+    expect(tx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ tenantId: 'tenant-1', origenId: 'rec-1', cuentaId: 'cash-1' })],
+    });
   });
 
   it('rejects a CxP owned by another GastosDE source', async () => {
