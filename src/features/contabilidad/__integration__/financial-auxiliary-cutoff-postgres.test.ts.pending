@@ -173,3 +173,178 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
   const journal = await prisma.diario.create({
     data: { tenantId: tenant.tenantId, codigo: suffix.slice(0, 8), nombre: 'QA',
       tipo: 'APERTURA_CIERRE' },
+  });
+  const { catId } = await prisma.categoria.create({
+    data: { tenantId: tenant.tenantId, nombre: `QA-${suffix}` },
+  });
+  const { almacenId } = await prisma.almacen.create({
+    data: { tenantId: tenant.tenantId, nombre: `QA-${suffix}` },
+  });
+  const { id: productoId } = await prisma.producto.create({
+    data: { tenantId: tenant.tenantId, nombre: `QA-${suffix}`, precioCosto: 25,
+      precioVenta: 50, stock: 10, categoriaId: catId, almacenId },
+  });
+  const location = { productoId, tipoUbicacion: 'almacen', ubicacionId: almacenId };
+  const inventoryOpeningAt = new Date(openedAt.getTime() + 1);
+  const stock = await prisma.$transaction(async (tx) => {
+    const created = await tx.stockUbicacion.create({
+      data: { ...location, tenantId: tenant.tenantId, cantidad: 10, cantidadDisponible: 10 },
+    });
+    await tx.stockMoveLine.create({
+      data: { tenantId: tenant.tenantId, productoTenantId: tenant.tenantId, productoId,
+        tipoOrigen: 'INVENTARIO_INICIAL', origenId: `qa-opening-${suffix}`, ...location,
+        cantidad: 10, costoUnitario: 25, costoTotal: 250, createdAt: inventoryOpeningAt },
+    });
+    return created;
+  });
+  const initialization = await prisma.inicializacionContable.create({
+    data: { tenantId: tenant.tenantId, idempotencyKey: suffix, payloadHash: suffix.repeat(2) },
+  });
+  const customer = await prisma.cliente.create({
+    data: { tenantId: tenant.tenantId, nombre: 'Cliente externo QA' },
+  });
+  const receivable = await prisma.cuentaPorCobrar.create({
+    data: {
+      tenantId: tenant.tenantId, inicializacionId: initialization.inicializacionId,
+      clienteId: customer.clienteId, referenciaInicial: 'AR-QA', tipoCuenta: 'APERTURA_EXTERNA',
+      monedaOriginal: 'CUP', monedaFuncional: 'CUP', montoDeuda: 200, montoDeudaFuncional: 200, montoPagadoFuncional: 0,
+    },
+  });
+  const vendor = await prisma.vendor.create({
+    data: { tenantId: tenant.tenantId, nombre: 'Proveedor externo QA' },
+  });
+  const payable = await prisma.cuentaPorPagar.create({
+    data: {
+      tenantId: tenant.tenantId, inicializacionId: initialization.inicializacionId,
+      referenciaInicial: 'AP-QA', tipo: 'inicial_externa', saldoPendiente: 100,
+      proveedorId: vendor.vendorId, fechaEmision: null,
+      monedaOriginal: 'CUP', monedaFuncional: 'CUP', montoDeuda: 100, montoDeudaFuncional: 100, montoPagadoFuncional: 0,
+    },
+  });
+  await prisma.$transaction((tx) => insertarAsientoConNumeracion(
+    tx, { tenantId: tenant.tenantId, userId: 'QA' }, {
+      diarioId: journal.diarioId, periodoId: period.periodoId, fecha: openedAt,
+      origenTipo: 'inicializacion_contable', origenId: suffix,
+      descripcion: 'Partidas externas QA', createdBy: 'QA',
+      lineas: [
+        { cuentaId: receivableLedger.cuentaContableId, orden: 1, debe: 200,
+          monedaOriginal: 'CUP', montoOriginal: 200, referencia: 'Apertura AR-QA' },
+        { cuentaId: payableLedger.cuentaContableId, orden: 2, haber: 100,
+          monedaOriginal: 'CUP', montoOriginal: 100, referencia: 'Apertura AP-QA' },
+        { cuentaId: retainedLedger.cuentaContableId, orden: 3, haber: 100,
+          monedaOriginal: 'CUP', montoOriginal: 100 },
+      ].map(toPostingLine),
+    },
+  ));
+  await prisma.$transaction((tx) => insertarAsientoConNumeracion(tx, { tenantId: tenant.tenantId, userId: 'QA' }, { diarioId: journal.diarioId,
+      periodoId: period.periodoId, origenTipo: 'qa-apertura',
+      origenId: account.cuentaId, fecha: openedAt, descripcion: 'Apertura QA',
+      createdBy: 'QA', lineas: [
+        { cuentaId: ledger.cuentaContableId, orden: 1, debe: 100,
+          monedaOriginal: 'CUP', montoOriginal: 100 },
+        { cuentaId: inventoryLedger.cuentaContableId, orden: 2, debe: 250,
+          monedaOriginal: 'CUP', montoOriginal: 250 },
+        { cuentaId: debtLedger.cuentaContableId, orden: 5, haber: 80,
+          monedaOriginal: 'CUP', montoOriginal: 80 },
+        { cuentaId: capitalLedger.cuentaContableId, orden: 6, haber: capitalAmount,
+          monedaOriginal: 'CUP', montoOriginal: capitalAmount },
+        { cuentaId: customerAdvanceLedger.cuentaContableId, orden: 7, haber: 15,
+          monedaOriginal: 'CUP', montoOriginal: 15 },
+        { cuentaId: loanLedger.cuentaContableId, orden: 8, debe: 30,
+          monedaOriginal: 'CUP', montoOriginal: 30 },
+        { cuentaId: supplierAdvanceLedger.cuentaContableId, orden: 9, debe: 20,
+          monedaOriginal: 'CUP', montoOriginal: 20 },
+        { cuentaId: retainedLedger.cuentaContableId, orden: 10, debe: 75,
+          monedaOriginal: 'CUP', montoOriginal: 75 },
+        { cuentaId: isLoss ? expenseLedger.cuentaContableId : incomeLedger.cuentaContableId,
+          orden: 11, debe: isLoss ? 10 : 0, haber: isLoss ? 0 : 10,
+          monedaOriginal: 'CUP', montoOriginal: 10 },
+      ].map(toPostingLine),
+    }));
+  const [current] = await prisma.$queryRaw<Array<{ cutoff: Date }>>`
+    SELECT statement_timestamp() AS "cutoff"
+  `;
+  const boundary = clockFile ? { cutoff: new Date('2026-12-01T00:00:00.000Z') } : current;
+  if (clockFile) {
+    expect(current.cutoff.getTime()).toBeLessThan(boundary.cutoff.getTime());
+    writeFileSync(clockFile, '0');
+  }
+  await prisma.periodoContable.update({
+    where: { periodoId: period.periodoId },
+    data: { fechaFin: new Date(boundary.cutoff.getTime() - 1) },
+  });
+  const postingPeriod = await prisma.periodoContable.create({
+    data: {
+      tenantId: tenant.tenantId,
+      tipo: 'DIARIO',
+      fechaInicio: boundary.cutoff,
+      estado: 'ABIERTO',
+      fechaFin: new Date(boundary.cutoff.getTime() + 86_400_000 - 1),
+    },
+  });
+  const lateBankLedger = await prisma.cuentaContable.create({
+    data: { tenantId: tenant.tenantId, codigo: '104', nombre: 'Banco posterior',
+      tipo: 'ACTIVO', naturaleza: 'DEUDORA' },
+  });
+  await prisma.cuentaBancaria.create({
+    data: { tenantId: tenant.tenantId, nombreBanco: 'QA posterior',
+      numeroCuenta: `late-${suffix.slice(0, 10)}`, tipoCuenta: 'corriente',
+      moneda: 'CUP', saldo: 900, cuentaContableInicialId: lateBankLedger.cuentaContableId,
+      createdAt: boundary.cutoff },
+  });
+  await prisma.$transaction(async (tx) => {
+    await tx.cuentaBancaria.update({
+      where: { cuentaId: account.cuentaId }, data: { saldo: { increment: 30 } },
+    });
+    const adjustment = await tx.ajusteBancario.create({
+      data: { tenantId: tenant.tenantId, cuentaId: account.cuentaId, tipo: 'ingreso',
+        monto: 30, moneda: 'CUP', fechaOperacion: new Date(), motivo: 'QA',
+        descripcion: 'Movimiento posterior al corte', realizadoPor: 'QA' },
+    });
+    await insertarAsientoConNumeracion(tx, { tenantId: tenant.tenantId, userId: 'QA' }, { diarioId: journal.diarioId,
+        periodoId: postingPeriod.periodoId, origenTipo: 'ajuste_bancario',
+        origenId: adjustment.ajusteId, fecha: adjustment.fechaOperacion,
+        descripcion: adjustment.descripcion, createdBy: 'QA', hash: `${suffix}-movement`,
+        lineas: [
+          { cuentaId: ledger.cuentaContableId, orden: 1, debe: 30,
+            monedaOriginal: 'CUP', montoOriginal: 30 },
+          { cuentaId: contra.cuentaContableId, orden: 2, haber: 30,
+            monedaOriginal: 'CUP', montoOriginal: 30 },
+        ].map(toPostingLine),
+    });
+    const postCutoffAt = boundary.cutoff;
+    await tx.stockUbicacion.update({ where: { id: stock.id }, data: { cantidad: 7 } });
+    await tx.stockMoveLine.create({
+      data: { tenantId: tenant.tenantId, productoTenantId: tenant.tenantId, productoId,
+        tipoOrigen: 'VENTA', origenId: `qa-sale-${suffix}`, ...location,
+        cantidad: -3, costoUnitario: 25, costoTotal: -75, createdAt: postCutoffAt },
+    });
+    await insertarAsientoConNumeracion(tx, { tenantId: tenant.tenantId, userId: 'QA' }, { diarioId: journal.diarioId,
+        periodoId: postingPeriod.periodoId, origenTipo: 'venta_costo',
+        origenId: `qa-sale-${suffix}`, fecha: postCutoffAt,
+        descripcion: 'Costo posterior al corte', createdBy: 'QA', hash: `${suffix}-cost`,
+        lineas: [
+          { cuentaId: inventoryLedger.cuentaContableId, orden: 1, haber: 75,
+            monedaOriginal: 'CUP', montoOriginal: 75 },
+          { cuentaId: expenseLedger.cuentaContableId, orden: 2, debe: 75,
+            monedaOriginal: 'CUP', montoOriginal: 75 },
+        ].map(toPostingLine),
+    });
+    if (clockFile) return;
+    await tx.cuentaBancaria.update({
+      where: { cuentaId: account.cuentaId }, data: { saldo: { increment: 5 } },
+    });
+    const settlement = await tx.ajusteBancario.create({
+      data: { tenantId: tenant.tenantId, cuentaId: account.cuentaId, tipo: 'ingreso',
+        monto: 5, moneda: 'CUP', fechaOperacion: postCutoffAt, motivo: 'QA',
+        descripcion: 'Liquidación posterior de CxC y CxP', realizadoPor: 'QA' },
+    });
+    await insertarAsientoConNumeracion(tx, { tenantId: tenant.tenantId, userId: 'QA' }, { diarioId: journal.diarioId,
+        periodoId: postingPeriod.periodoId, origenTipo: 'ajuste_bancario',
+        origenId: settlement.ajusteId, fecha: postCutoffAt,
+        descripcion: settlement.descripcion, createdBy: 'QA', hash: `${suffix}-settlement`,
+        lineas: [
+          { cuentaId: ledger.cuentaContableId, orden: 1, debe: 5,
+            monedaOriginal: 'CUP', montoOriginal: 5 },
+          { cuentaId: payableLedger.cuentaContableId, orden: 2, debe: 20,
+            monedaOriginal: 'CUP', montoOriginal: 20 },
