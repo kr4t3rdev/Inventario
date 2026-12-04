@@ -294,4 +294,10 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     reason: 'Reconstruye el saldo bancario a corte desde la auditoría bancaria y el libro mayor.',
     tenantGuarantee: 'Las consultas parametrizan tenantId, cuentaId y el corte, y solo usan fuentes del tenant.',
   },
+  {
+    file: 'src/features/contabilidad/services/verified-inventory-quantities-at-cutoff.ts',
+    occurrences: 1,
+    reason: 'Reconstruye cantidades de inventario a corte desde auditorías físicas y Kardex.',
+    tenantGuarantee: 'Las consultas incluyen tenantId y limitan productos/ubicaciones a la solicitud autenticada.',
+  },
 ] as const;
