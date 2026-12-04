@@ -23,6 +23,48 @@ export class FinancialAuxiliaryCheckpointError extends Error {
   }
 }
 
+function assertCheckpointIntegrity(
+  checkpoint: {
+    tenantId: string;
+    schemaVersion: number | null;
+    cutoffAt: Date;
+    capturedAt: Date;
+    functionalCurrencyCode: string;
+    payload: unknown;
+    hashIntegridad: string;
+  },
+  tenantId: string,
+  expectedVersion?: 1 | 3,
+): FinancialAuxiliaryCheckpointPayload {
+  const payload = checkpoint.payload as FinancialAuxiliaryCheckpointPayload;
+  const payloadVersion = payload?.version;
+  if (expectedVersion !== undefined && payloadVersion !== expectedVersion) {
+    throw new FinancialAuxiliaryCheckpointError(
+      'La versión del checkpoint existente no cubre la evidencia solicitada',
+      'CHECKPOINT_PAYLOAD_INCOMPLETE',
+    );
+  }
+  if (
+    checkpoint.tenantId !== tenantId ||
+    hashImmutableFinancialEvidence(checkpoint.payload) !== checkpoint.hashIntegridad ||
+    (payloadVersion !== 1 && payloadVersion !== 3) ||
+    payload.cutoffAt !== checkpoint.cutoffAt.toISOString() ||
+    payload.capturedAt !== checkpoint.capturedAt.toISOString() ||
+    payload.functionalCurrency !== checkpoint.functionalCurrencyCode ||
+    (payloadVersion === 3 && (
+      payload.tenantId !== tenantId ||
+      checkpoint.schemaVersion !== 3 ||
+      !isCompleteV3CheckpointPayload(payload)
+    ))
+  ) {
+    throw new FinancialAuxiliaryCheckpointError(
+      'La integridad del checkpoint contable no es válida',
+      'CHECKPOINT_INTEGRITY_FAILED',
+    );
+  }
+  return payload;
+}
+
 /** Evidencia mínima inmutable necesaria para servir balance y resultados sin relecturas. */
 export interface FinancialAuxiliaryCheckpointPayloadV1 {
   version: 1;
@@ -287,7 +329,8 @@ export interface CaptureCheckpointParams {
 }
 
 /**
- * @description Captura evidencia actual bajo aislamiento serializable y lock tenant-scoped.
+ * @description Captura evidencia al corte solicitado o al instante transaccional
+ * bajo lock tenant-scoped.
  * @param {CaptureCheckpointParams} params - Tenant, actor y recolector canónico.
  * @returns {Promise<object>} Checkpoint persistido.
  */
@@ -304,7 +347,10 @@ export async function captureFinancialAuxiliaryCheckpoint(params: CaptureCheckpo
           },
         },
       });
-      if (requestedCheckpoint) return requestedCheckpoint;
+      if (requestedCheckpoint) {
+        assertCheckpointIntegrity(requestedCheckpoint, params.tenantId, params.schemaVersion);
+        return requestedCheckpoint;
+      }
     }
 
     const [boundary] = await tx.$queryRaw<Array<{ cutoffAt: Date }>>`
@@ -316,31 +362,34 @@ export async function captureFinancialAuxiliaryCheckpoint(params: CaptureCheckpo
         'CUTOFF_EVIDENCE_UNAVAILABLE',
       );
     }
-    if (
-      params.requestedCutoffAt &&
-      params.requestedCutoffAt.getTime() !== boundary.cutoffAt.getTime()
-    ) {
+    if (params.requestedCutoffAt &&
+      (!Number.isFinite(params.requestedCutoffAt.getTime()) ||
+        params.requestedCutoffAt > boundary.cutoffAt)) {
       throw new FinancialAuxiliaryCheckpointError(
-        'No existe evidencia inmutable para el corte solicitado',
+        'El corte solicitado es posterior al límite actual de la transacción',
         'CUTOFF_EVIDENCE_UNAVAILABLE',
       );
     }
+    const cutoffAt = params.requestedCutoffAt ?? boundary.cutoffAt;
 
     const existing = await tx.financialAuxiliaryCheckpoint.findUnique({
       where: {
         tenantId_cutoffAt: {
           tenantId: params.tenantId,
-          cutoffAt: boundary.cutoffAt,
+          cutoffAt,
         },
       },
     });
-    if (existing) return existing;
+    if (existing) {
+      assertCheckpointIntegrity(existing, params.tenantId, params.schemaVersion);
+      return existing;
+    }
 
-    const evidence = await params.collectEvidence(tx, boundary.cutoffAt);
+    const evidence = await params.collectEvidence(tx, cutoffAt);
     const [completion] = await tx.$queryRaw<Array<{ capturedAt: Date }>>`
       SELECT clock_timestamp() AS "capturedAt"
     `;
-    if (!completion || completion.capturedAt < boundary.cutoffAt) {
+    if (!completion || completion.capturedAt < cutoffAt) {
       throw new FinancialAuxiliaryCheckpointError(
         'La cronología del checkpoint no es válida',
         'CUTOFF_EVIDENCE_UNAVAILABLE',
@@ -349,13 +398,13 @@ export async function captureFinancialAuxiliaryCheckpoint(params: CaptureCheckpo
     const payload = params.schemaVersion === 3
       ? buildV3CheckpointPayload({
           tenantId: params.tenantId,
-          cutoffAt: boundary.cutoffAt,
+          cutoffAt,
           capturedAt: completion.capturedAt,
           evidence,
         })
       : {
           version: 1 as const,
-          cutoffAt: boundary.cutoffAt.toISOString(),
+          cutoffAt: cutoffAt.toISOString(),
           capturedAt: completion.capturedAt.toISOString(),
           resultThrough: evidence.resultThrough,
           functionalCurrency: evidence.functionalCurrency.trim().toUpperCase(),
@@ -368,7 +417,7 @@ export async function captureFinancialAuxiliaryCheckpoint(params: CaptureCheckpo
       data: {
         tenantId: params.tenantId,
         schemaVersion: params.schemaVersion === 3 ? 3 : undefined,
-        cutoffAt: boundary.cutoffAt,
+        cutoffAt,
         capturedAt: completion.capturedAt,
         functionalCurrencyCode: payload.functionalCurrency,
         payload: payload as unknown as Prisma.InputJsonValue,
@@ -402,25 +451,7 @@ export async function findFinancialAuxiliaryCheckpoint(params: FindCheckpointPar
     },
   });
   if (!checkpoint) return null;
-  const payload = checkpoint.payload as unknown as FinancialAuxiliaryCheckpointPayload;
-  const payloadVersion = payload.version;
-  if (
-    hashImmutableFinancialEvidence(checkpoint.payload) !== checkpoint.hashIntegridad ||
-    (payloadVersion !== 1 && payloadVersion !== 3) ||
-    payload.cutoffAt !== checkpoint.cutoffAt.toISOString() ||
-    payload.capturedAt !== checkpoint.capturedAt.toISOString() ||
-    payload.functionalCurrency !== checkpoint.functionalCurrencyCode ||
-    (payloadVersion === 3 && (
-      payload.tenantId !== params.tenantId ||
-      checkpoint.schemaVersion !== 3 ||
-      !isCompleteV3CheckpointPayload(payload)
-    ))
-  ) {
-    throw new FinancialAuxiliaryCheckpointError(
-      'La integridad del checkpoint contable no es válida',
-      'CHECKPOINT_INTEGRITY_FAILED',
-    );
-  }
+  const payload = assertCheckpointIntegrity(checkpoint, params.tenantId);
   return {
     ...checkpoint,
     payload,
