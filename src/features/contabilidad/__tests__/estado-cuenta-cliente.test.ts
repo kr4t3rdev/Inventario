@@ -377,19 +377,13 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
     );
   });
 
-  it('`desde` filtra CxC (createdAt), facturas (fechaEmision) e historial de pagos', async () => {
+  it('`desde` conserva CxC abiertas y filtra facturas e historial de pagos', async () => {
     await getEstadoDeCuentaClienteAction({
       clienteId: 'cli-1',
       desde: '2026-02-01T00:00:00.000Z',
     });
 
-    expect(prisma.cuentaPorCobrar.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          createdAt: { gte: new Date('2026-02-01T00:00:00.000Z') },
-        }),
-      }),
-    );
+    expect(prisma.cuentaPorCobrar.findMany.mock.calls[0][0].where).not.toHaveProperty('createdAt');
     expect(prisma.factura.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({

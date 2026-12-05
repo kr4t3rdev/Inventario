@@ -42,7 +42,7 @@ export const annulCuentaPorCobrarSchema = z.object({
 
 export const estadoDeCuentaSchema = z.object({
 	clienteId: z.string().min(1, "El ID de cliente es requerido"),
-	/** Fecha ISO opcional: acota CxC, facturas e historial de pagos. */
+	/** Fecha ISO opcional: acota historiales; los saldos abiertos se muestran vigentes. */
 	desde: z
 		.string()
 		.refine((v) => !Number.isNaN(new Date(v).getTime()), {
