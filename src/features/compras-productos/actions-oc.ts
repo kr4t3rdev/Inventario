@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { crearLoteDesdeEntrada, deriveLoteCodigo } from '@/features/inventario/lotes';
+import { resolverReglaPutaway } from '@/features/inventario/services/putaway';
 import { resolverPrecioProveedor } from '@/features/vendors/pricelist';
 import { prisma } from '@/lib/prisma';
 import { ActionError, withAction } from '@/lib/server-actions';
@@ -39,7 +40,7 @@ interface OrdenCompraItemRecepcion {
   cantidadPedida: number;
   cantidadRecibida: number;
   precioUnitario: number;
-  producto: { id: string; almacenId: string };
+  producto: { id: string; almacenId: string; categoriaId: string };
 }
 
 /**
@@ -284,7 +285,7 @@ export const registrarRecepcionAction = withAction(
       const orden = await tx.ordenCompra.findFirst({
         where: { id: parsed.ordenId, tenantId },
         include: {
-          items: { include: { producto: { select: { id: true, almacenId: true } } } },
+          items: { include: { producto: { select: { id: true, almacenId: true, categoriaId: true } } } },
         },
       });
       if (!orden) throw new ActionError('Orden de compra no encontrada', 'NOT_FOUND');
@@ -303,6 +304,7 @@ export const registrarRecepcionAction = withAction(
       const itemsOrdenados = [...parsed.items].sort((a, b) =>
         a.ordenItemId.localeCompare(b.ordenItemId),
       );
+      const ubicacionPorLinea = new Map<string, string | undefined>();
       for (const inputItem of itemsOrdenados) {
         const orderItem = orderItems.get(inputItem.ordenItemId);
         if (!orderItem) throw new ActionError('Línea de orden no encontrada', 'NOT_FOUND');
@@ -313,11 +315,40 @@ export const registrarRecepcionAction = withAction(
             'RECEPCION_EXCEDENTE',
           );
         }
-        if (inputItem.ubicacionHijaId) {
+        const puedeUsarUbicaciones = hasFeature(user, 'ubicaciones-avanzadas');
+        let ubicacionHijaId = inputItem.ubicacionHijaId;
+        if (ubicacionHijaId) {
           requireFeature(user, 'ubicaciones-avanzadas', 'recibir en una ubicación específica');
+        } else if (puedeUsarUbicaciones) {
+          const reglas = (await tx.reglaPutaway.findMany({
+            where: {
+              tenantId,
+              OR: [
+                { productoId: orderItem.productoId },
+                { categoriaId: orderItem.producto.categoriaId },
+              ],
+            },
+            select: {
+              id: true, tenantId: true, productoId: true, categoriaId: true, ubicacionId: true,
+              ubicacion: {
+                select: { id: true, nombre: true, almacenId: true, parentId: true, children: { select: { id: true } } },
+              },
+            },
+          })) ?? [];
+          const candidatas = reglas.filter((regla: { ubicacion: { almacenId: string; children: unknown[] } }) =>
+            regla.ubicacion.almacenId === orderItem.producto.almacenId && regla.ubicacion.children.length === 0,
+          );
+          const sugerencia = resolverReglaPutaway({
+            tenantId,
+            productoId: orderItem.productoId,
+            categoriaId: orderItem.producto.categoriaId,
+          }, candidatas);
+          ubicacionHijaId = candidatas.find((regla: { id: string }) => regla.id === sugerencia?.reglaId)?.ubicacionId;
+        }
+        if (ubicacionHijaId) {
           const hoja = await tx.ubicacion.findFirst({
             where: {
-              id: inputItem.ubicacionHijaId,
+              id: ubicacionHijaId,
               tenantId,
               almacenId: orderItem.producto.almacenId,
               children: { none: {} },
@@ -326,6 +357,7 @@ export const registrarRecepcionAction = withAction(
           });
           if (!hoja) throw new ActionError('Ubicación de destino no válida', 'NOT_FOUND');
         }
+        ubicacionPorLinea.set(inputItem.ordenItemId, ubicacionHijaId);
       }
 
       const recepcion = await tx.recepcion.create({
@@ -359,6 +391,7 @@ export const registrarRecepcionAction = withAction(
         const orderItem = orderItems.get(inputItem.ordenItemId);
         if (!orderItem) throw new ActionError('Línea de orden no encontrada', 'NOT_FOUND');
         const producto = orderItem.producto;
+        const ubicacionHijaId = ubicacionPorLinea.get(inputItem.ordenItemId);
         await tx.ordenCompraItem.update({
           where: { id: orderItem.id },
           data: { cantidadRecibida: { increment: inputItem.cantidad } },
@@ -378,7 +411,7 @@ export const registrarRecepcionAction = withAction(
           productoId: orderItem.productoId,
           tipoUbicacion: 'almacen',
           ubicacionId: producto.almacenId,
-          ubicacionHijaId: inputItem.ubicacionHijaId,
+          ubicacionHijaId,
           modo: 'increment',
           delta: inputItem.cantidad,
         });
@@ -389,7 +422,7 @@ export const registrarRecepcionAction = withAction(
           origenId: recepcion.id,
           tipoUbicacion: 'almacen',
           ubicacionId: producto.almacenId,
-          ubicacionHijaId: inputItem.ubicacionHijaId,
+          ubicacionHijaId,
           cantidad: inputItem.cantidad,
           costoUnitario: orderItem.precioUnitario,
           secuencia: `ITEM-${index}`,

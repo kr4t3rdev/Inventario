@@ -20,6 +20,7 @@ const mockTx = {
   recepcion: { create: vi.fn() },
   recepcionItem: { create: vi.fn() },
   ubicacion: { findFirst: vi.fn() },
+  reglaPutaway: { findMany: vi.fn() },
   lote: { create: vi.fn() },
   producto: { findFirst: vi.fn() },
   stockMoveLine: { upsert: vi.fn() },
@@ -41,6 +42,7 @@ vi.mock('@/lib/prisma', () => ({
     },
     ordenCompraItem: { create: vi.fn(), update: vi.fn() },
     ubicacion: { findFirst: vi.fn() },
+    reglaPutaway: { findMany: vi.fn() },
     recepcion: { create: vi.fn(), findFirst: vi.fn() },
     recepcionItem: { create: vi.fn() },
     compraDocumento: { findMany: vi.fn() },
@@ -69,11 +71,13 @@ const user = {
   tenantId: 'tenant-1',
   tenantRole: 'manager',
   isActive: true,
+  planFeatures: { 'ubicaciones-avanzadas': true },
 } as any;
 
 describe('Órdenes de compra y recepciones', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTx.reglaPutaway.findMany.mockReset().mockResolvedValue([]);
     vi.mocked(getCurrentUser).mockResolvedValue(user);
   });
 
@@ -186,6 +190,42 @@ describe('Órdenes de compra y recepciones', () => {
     }));
     expect(upsertStockUbicacion).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       ubicacionHijaId: 'hoja-1',
+    }));
+  });
+
+  it('usa la ubicación putaway del producto y almacén cuando no se selecciona una', async () => {
+    mockTx.ordenCompra.findFirst.mockResolvedValue({
+      id: 'oc-1', tenantId: 'tenant-1', estado: 'CONFIRMADA',
+      items: [{
+        id: 'item-1', productoId: 'prod-1', cantidadPedida: 5, cantidadRecibida: 0,
+        precioUnitario: 10,
+        producto: { almacenId: 'alm-1', categoriaId: 'cat-1' },
+      }],
+    });
+    mockTx.reglaPutaway.findMany.mockResolvedValue([{
+      id: 'regla-1', tenantId: 'tenant-1', productoId: 'prod-1', categoriaId: null,
+      ubicacionId: 'hoja-1', ubicacion: {
+        id: 'hoja-1', nombre: 'A-01', almacenId: 'alm-1', parentId: 'zona-1', children: [],
+      },
+    }]);
+    mockTx.ubicacion.findFirst.mockResolvedValue({ id: 'hoja-1' });
+    mockTx.recepcion.create.mockResolvedValue({ id: 'rec-1' });
+    mockTx.recepcionItem.create.mockResolvedValue({ id: 'ri-1' });
+    mockTx.ordenCompraItem.update.mockResolvedValue({});
+    mockTx.ordenCompraItem.findFirst.mockResolvedValue({ cantidadPedida: 5, cantidadRecibida: 1 });
+    mockTx.ordenCompraItem.findMany.mockResolvedValue([{ cantidadPedida: 5, cantidadRecibida: 1 }]);
+    mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
+
+    const response = await registrarRecepcionAction({
+      ordenId: 'oc-1', items: [{ ordenItemId: 'item-1', cantidad: 1 }],
+    });
+
+    expect(response.success).toBe(true);
+    expect(upsertStockUbicacion).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      ubicacionHijaId: 'hoja-1',
+    }));
+    expect(mockTx.stockMoveLine.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ ubicacionHijaId: 'hoja-1' }),
     }));
   });
 
