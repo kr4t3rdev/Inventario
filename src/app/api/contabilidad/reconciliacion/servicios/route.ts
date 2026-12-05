@@ -206,6 +206,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const origenBancario = cuentaOrigen?.cuentaId !== cuentaBancaria.cuentaId ? cuentaOrigen : null
+    const efectosBancarios = [
+      { cuentaId: cuentaBancaria.cuentaId, moneda: cuentaBancaria.moneda, delta: String(montoConvertido) },
+      ...(origenBancario ? [{
+        cuentaId: origenBancario.cuentaId,
+        moneda: origenBancario.moneda,
+        delta: String(-montoConvertido)
+      }] : [])
+    ]
+
     // Realizar la reconciliación en una transacción
     const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // Crear la reconciliación
@@ -221,6 +231,7 @@ export async function POST(request: NextRequest) {
           tasaCambio: valoracion.tasaCambio,
           ...(valoracion.fxEvidence ?? {}),
           fechaReconciliacion: fechaOperacion,
+          efectosBancarios,
           observaciones: validatedData.observaciones,
           reconciliadoPor: user.userId
         },
@@ -235,10 +246,10 @@ export async function POST(request: NextRequest) {
       // Actualizar el saldo de las cuentas bancarias
       const saldoIncremento = parseFloat(montoConvertido.toString())
 
-      if (cuentaOrigen && tipoPago.cuentaDefecto !== validatedData.cuentaId) {
+      if (origenBancario) {
         // Transferir: decrementar de cuenta origen e incrementar en cuenta destino
         const cuentaOrigenUpdate = await tx.cuentaBancaria.updateMany({
-          where: { cuentaId: tipoPago.cuentaDefecto!, tenantId },
+          where: { cuentaId: origenBancario.cuentaId, tenantId },
           data: {
             saldo: {
               decrement: saldoIncremento

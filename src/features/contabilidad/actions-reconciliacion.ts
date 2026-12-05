@@ -458,7 +458,7 @@ export const reconciliarVentaAction = withAction(
 				}
 				const cuentaBancaria = await tx.cuentaBancaria.findFirst({
 					where: { cuentaId: input.cuentaId, tenantId },
-					select: { cuentaId: true, isActive: true, tipoCuenta: true },
+					select: { cuentaId: true, isActive: true, tipoCuenta: true, moneda: true },
 				});
 				if (!cuentaBancaria || !cuentaBancaria.isActive) {
 					throw new ActionError(
@@ -489,6 +489,10 @@ export const reconciliarVentaAction = withAction(
 						cuentaId: input.cuentaId,
 						tipoPagoId: input.tipoPagoId,
 						monto: input.monto,
+						efectosBancarios: [{
+						  cuentaId: cuentaBancaria.cuentaId, moneda: cuentaBancaria.moneda,
+						  delta: String(input.monto),
+						}],
 						moneda: input.moneda || "CUP",
 						montoConvertido: conversion.montoConvertido,
 						tasaCambio: conversion.tasaCambio,
@@ -735,23 +739,12 @@ export const reconciliarServicioAction = withAction(
 
 				// Tipo de tesorería por cuenta: lo exige el emisor formal para
 				// distinguir el asiento de cobro del saldo en cuenta corriente.
-				const cuentasTesoreria = await tx.cuentaBancaria.findMany({
-					where: {
-						tenantId,
-						cuentaId: { in: [...new Set(input.distribuciones.map((dist) => dist.cuentaId))] },
-					},
-					select: { cuentaId: true, tipoCuenta: true },
-				});
-				const tipoCuentaPorId = new Map(
-					cuentasTesoreria.map((cuenta) => [cuenta.cuentaId, cuenta.tipoCuenta]),
-				);
-
-				// Crear todas las reconciliaciones e incrementar saldos en una sola transacción
 				for (const dist of input.distribuciones) {
 					// Incrementar saldo de la cuenta bancaria (ingreso por servicio)
-					await tx.cuentaBancaria.update({
+					const cuentaTesoreria = await tx.cuentaBancaria.update({
 						where: { cuentaId: dist.cuentaId, tenantId },
 						data: { saldo: { increment: dist.monto } },
+						select: { cuentaId: true, moneda: true, tipoCuenta: true },
 					});
 
 					const fechaDistribucion = input.fechaReconciliacion
@@ -783,6 +776,11 @@ export const reconciliarServicioAction = withAction(
 							cuentaId: dist.cuentaId,
 							tipoPagoId: dist.tipoPagoId,
 							monto: dist.monto,
+							efectosBancarios: [{
+							  cuentaId: cuentaTesoreria.cuentaId,
+							  moneda: cuentaTesoreria.moneda,
+							  delta: String(dist.monto),
+							}],
 							moneda: dist.moneda || "CUP",
 							montoConvertido: conversion.montoConvertido,
 							tasaCambio: conversion.tasaCambio,
@@ -812,7 +810,7 @@ export const reconciliarServicioAction = withAction(
 								fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
 								fechaReconciliacion: reconciliacion.fechaReconciliacion,
 							},
-							treasuryAccountType: tipoCuentaPorId.get(dist.cuentaId),
+							treasuryAccountType: cuentaTesoreria.tipoCuenta,
 							descripcion: dist.observaciones ?? "Cobro de servicio",
 						},
 					);
