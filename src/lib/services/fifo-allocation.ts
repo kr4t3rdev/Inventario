@@ -9,7 +9,7 @@
  */
 
 import { Prisma } from "@/generated/prisma";
-import { hashInitialInventoryEvidence } from "@/features/contabilidad/services/initial-inventory-evidence";
+import { isInitialInventoryEvidenceValid } from "@/features/contabilidad/services/initial-inventory-evidence";
 import { exchangeRateProvider } from "@/features/contabilidad/services/exchange-rate-provider";
 import { buildAppliedFxEvidence } from "@/features/contabilidad/domain/fx-evidence";
 
@@ -87,6 +87,18 @@ interface ValidatedFifoSnapshot extends FifoSnapshotFields {
 	rateId: string | null;
 }
 
+export interface PersistedFifoAllocationSnapshot {
+	cantidad: number;
+	costoUnitarioSnapshot: number | Prisma.Decimal | null;
+	fifoMonedaOrigen: string | null;
+	fifoFechaFuente: Date | null;
+	fifoMonedaFuncional: string | null;
+	fifoCostoFuncional: Prisma.Decimal | number | null;
+	fifoTasaCambio: Prisma.Decimal | number | null;
+	fifoFechaTasa: Date | null;
+	fifoEvidenciaFx: string | null;
+}
+
 interface ReceiptInvoiceSourceIdentity {
 	id: string;
 	tenantId: string;
@@ -140,28 +152,6 @@ interface InitialInventorySourceIdentity {
 
 const FIFO_EVIDENCE_SOURCE = "fifo-allocation";
 const INITIAL_INVENTORY_EVIDENCE_SOURCE = "initial-inventory";
-
-/**
- * @description Verifica el hash y los campos esenciales de la evidencia de
- * una fuente de inventario inicial antes de reutilizarla en FIFO.
- * @param source - Fuente inicial persistida con su evidencia de costo.
- * @returns Verdadero cuando la evidencia coincide con los datos persistidos.
- */
-function isInitialInventoryEvidenceValid(source: InitialInventorySourceIdentity): boolean {
-	if (!source.evidencia || typeof source.evidencia !== "object" ||
-		Array.isArray(source.evidencia)) return false;
-	const evidence = source.evidencia as Record<string, unknown>;
-	const hash = hashInitialInventoryEvidence(evidence);
-	return hash === source.evidenciaHash &&
-		evidence.version === "1" &&
-		evidence.source === "INICIALIZACION_CONTABLE" &&
-		evidence.fechaCorte === source.fechaCorte.toISOString().slice(0, 10) &&
-		evidence.monedaOriginal === source.moneda.trim().toUpperCase() &&
-		evidence.monedaFuncional === source.monedaFuncional.trim().toUpperCase() &&
-		evidence.cantidad === String(source.cantidad) &&
-		evidence.costoUnitario === new Prisma.Decimal(source.costoUnitario).toString() &&
-		evidence.montoFuncional === new Prisma.Decimal(source.montoFuncional).toFixed(4);
-}
 
 /**
  * @description Construye el snapshot FIFO proporcional a una porción de una
@@ -323,17 +313,11 @@ function buildFifoSnapshot(input: {
  * @param {string} functionalCurrency - Current tenant functional currency.
  * @returns {ValidatedFifoSnapshot | null} Verified snapshot or null for incomplete/tampered data.
  */
-function validateFifoSnapshot(allocation: {
-	cantidad: number;
-	costoUnitarioSnapshot: number | Prisma.Decimal | null;
-	fifoMonedaOrigen: string | null;
-	fifoFechaFuente: Date | null;
-	fifoMonedaFuncional: string | null;
-	fifoCostoFuncional: Prisma.Decimal | number | null;
-	fifoTasaCambio: Prisma.Decimal | number | null;
-	fifoFechaTasa: Date | null;
-	fifoEvidenciaFx: string | null;
-}, functionalCurrency: string, evidenceSource = FIFO_EVIDENCE_SOURCE): ValidatedFifoSnapshot | null {
+function validateFifoSnapshot(
+	allocation: PersistedFifoAllocationSnapshot,
+	functionalCurrency: string,
+	evidenceSource = FIFO_EVIDENCE_SOURCE,
+): ValidatedFifoSnapshot | null {
 	if (allocation.costoUnitarioSnapshot == null || !allocation.fifoMonedaOrigen?.trim() ||
 		!allocation.fifoFechaFuente || !allocation.fifoMonedaFuncional?.trim() ||
 		allocation.fifoCostoFuncional == null || !allocation.fifoEvidenciaFx ||
@@ -391,6 +375,21 @@ function validateFifoSnapshot(allocation: {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * @description Valida la huella cruda y el importe redondeado de un snapshot FIFO.
+ * @param {PersistedFifoAllocationSnapshot} allocation - Valores guardados en la asignación.
+ * @param {string} functionalCurrency - Moneda funcional esperada para el tenant.
+ * @param {string} evidenceSource - Fuente canónica firmada dentro de la evidencia.
+ * @returns {boolean} True si la evidencia completa y su conversión son válidas.
+ */
+export function isPersistedFifoAllocationSnapshotValid(
+	allocation: PersistedFifoAllocationSnapshot,
+	functionalCurrency: string,
+	evidenceSource = FIFO_EVIDENCE_SOURCE,
+): boolean {
+	return validateFifoSnapshot(allocation, functionalCurrency, evidenceSource) !== null;
 }
 
 /**
