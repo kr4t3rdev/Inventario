@@ -4,6 +4,12 @@ import { prisma } from '@/lib/prisma';
 import { hashImmutableFinancialEvidence } from './immutable-financial-evidence';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 
+import { readVerifiedBankBalanceAtCutoffInTransaction } from './verified-bank-balance-at-cutoff';
+
+import { readInventoryLedgerValuationAtCutoff } from './inventory-ledger-valuation-at-cutoff';
+
+import { readVerifiedInventoryQuantitiesAtCutoffInTransaction } from './verified-inventory-quantities-at-cutoff';
+
 type CheckpointErrorCode =
   | 'CUTOFF_EVIDENCE_UNAVAILABLE'
   | 'CHECKPOINT_INTEGRITY_FAILED'
@@ -106,40 +112,64 @@ export async function collectFinancialAuxiliaryEvidence(params: {
 }): Promise<FinancialAuxiliaryCheckpointPayloadV3['auxiliaries']> {
   const db = params.client;
   const functionalCurrency = params.functionalCurrency.trim().toUpperCase();
-  const [bankAccounts, stockLocations, purchaseItems, receivables, payables, injections] =
-    await Promise.all([
-      db.cuentaBancaria.findMany({
-        where: { tenantId: params.tenantId, isActive: true },
-        orderBy: { cuentaId: 'asc' },
-        select: { cuentaId: true, nombreBanco: true, tipoCuenta: true, saldo: true, moneda: true },
-      }),
-      db.stockUbicacion.findMany({
-        where: { tenantId: params.tenantId, cantidad: { gt: 0 } },
-        orderBy: { id: 'asc' },
-        select: {
-          id: true,
-          productoId: true,
-          tipoUbicacion: true,
-          ubicacionId: true,
-          cantidad: true,
-          producto: { select: { precioCosto: true } },
-        },
-      }),
-      db.compraDocumentoItem.findMany({
-        where: {
-          tenantId: params.tenantId,
-          compraDocumento: { deletedAt: null },
-        },
-        orderBy: { compraDocumentoItemId: 'asc' },
-        select: {
-          compraDocumentoItemId: true,
-          compraDocumentoId: true,
-          productoId: true,
-          cantidad: true,
-          precioUnitario: true,
-          totalLinea: true,
-        },
-      }),
+  const bankAccounts = await db.cuentaBancaria.findMany({
+    where: { tenantId: params.tenantId, createdAt: { lt: params.cutoffAt } },
+    orderBy: { cuentaId: 'asc' },
+    select: {
+      cuentaId: true, nombreBanco: true, tipoCuenta: true, moneda: true,
+      cuentaContableInicialId: true,
+    },
+  });
+
+  const bankEvidence = await Promise.all(bankAccounts.map(async (account) => {
+    const verified = await readVerifiedBankBalanceAtCutoffInTransaction(db, {
+      tenantId: params.tenantId,
+      accountId: account.cuentaId,
+      cutoff: params.cutoffAt,
+    });
+    return buildAuxiliaryEvidence({
+      sourceId: account.cuentaId,
+      sourceType: 'BANK_ACCOUNT',
+      status: 'ACTIVE',
+      identity: {
+        bankName: account.nombreBanco,
+        accountType: account.tipoCuenta,
+        openingSequence: verified.openingSequence,
+      },
+      originalAmount: verified.balance,
+      originalCurrency: account.moneda,
+      functionalCurrency,
+    });
+  }));
+  const [inventoryQuantities, inventoryValuation] = await Promise.all([
+    readVerifiedInventoryQuantitiesAtCutoffInTransaction(db, {
+      tenantId: params.tenantId,
+      cutoff: params.cutoffAt,
+    }),
+    readInventoryLedgerValuationAtCutoff(db, {
+      tenantId: params.tenantId,
+      cutoff: params.cutoffAt,
+    }),
+  ]);
+  if (inventoryValuation.currency.trim().toUpperCase() !== functionalCurrency) {
+    throw new FinancialAuxiliaryCheckpointError(
+      'La moneda funcional de la valoración de inventario no coincide con la política del tenant',
+      'CUTOFF_EVIDENCE_UNAVAILABLE',
+    );
+  }
+  const inventoryEvidence = [buildAuxiliaryEvidence({
+    sourceId: inventoryValuation.accountId,
+    sourceType: 'INVENTORY_CONTROL_TOTAL',
+    status: 'VERIFIED_AT_CUTOFF',
+    identity: {
+      quantities: inventoryQuantities,
+      valuationBasis: 'POSTED_GENERAL_LEDGER',
+    },
+    originalAmount: inventoryValuation.amount,
+    originalCurrency: inventoryValuation.currency,
+    functionalCurrency,
+  })];
+  const [receivables, payables, injections] = await Promise.all([
       db.cuentaPorCobrar.findMany({
         where: { tenantId: params.tenantId },
         orderBy: { id: 'asc' },
@@ -179,49 +209,6 @@ export async function collectFinancialAuxiliaryEvidence(params: {
       }),
     ]);
 
-  const bankEvidence = bankAccounts.map((account) => buildAuxiliaryEvidence({
-    sourceId: account.cuentaId,
-    sourceType: 'BANK_ACCOUNT',
-     status: 'ACTIVE',
-    identity: {
-      bankName: account.nombreBanco,
-      accountType: account.tipoCuenta,
-    },
-    originalAmount: toAmountString(account.saldo),
-    originalCurrency: account.moneda,
-    functionalCurrency,
-  }));
-  const inventoryEvidence = [
-    ...stockLocations.map((location) => buildAuxiliaryEvidence({
-      sourceId: location.id,
-      sourceType: 'STOCK_LOCATION',
-      status: 'ACTIVE',
-      identity: {
-        productId: location.productoId,
-        locationType: location.tipoUbicacion,
-        locationId: location.ubicacionId,
-        quantity: location.cantidad,
-        unitCost: toAmountString(location.producto.precioCosto),
-      },
-      originalAmount: String(location.cantidad),
-      originalCurrency: functionalCurrency,
-      functionalCurrency,
-    })),
-    ...purchaseItems.map((item) => buildAuxiliaryEvidence({
-      sourceId: item.compraDocumentoItemId,
-      sourceType: 'PURCHASE_INVENTORY_LAYER',
-      status: 'ACTIVE',
-      identity: {
-        purchaseDocumentId: item.compraDocumentoId,
-        productId: item.productoId,
-        quantity: item.cantidad,
-        unitCost: toAmountString(item.precioUnitario),
-      },
-      originalAmount: toAmountString(item.totalLinea),
-      originalCurrency: functionalCurrency,
-      functionalCurrency,
-    })),
-  ];
   const receivableEvidence = receivables.map((receivable) => buildAuxiliaryEvidence({
     sourceId: receivable.id,
     sourceType: 'RECEIVABLE',
