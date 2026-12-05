@@ -225,6 +225,9 @@ export async function reconciliarVentaDirecta(
       tipoPagoId: tipoPago.tipoId,
       monto: montoTotal,
       moneda: cuenta.moneda,
+      efectosBancarios: [{
+        cuentaId: cuenta.cuentaId, moneda: cuenta.moneda, delta: String(montoTotal),
+      }],
       ...(conversion.tasaCambio != null ? { tasaCambio: conversion.tasaCambio } : {}),
       ...(conversion.montoConvertido != null
         ? { montoConvertido: conversion.montoConvertido }
@@ -318,6 +321,9 @@ export async function applyFacturacionCobroWorkflow(
         tipoPagoId: tipoPago.tipoId,
         monto: montoTotal,
         moneda: monedaCobro,
+        efectosBancarios: [{
+          cuentaId: cuenta.cuentaId, moneda: cuenta.moneda, delta: String(montoTotal),
+        }],
         ...(conversion.tasaCambio != null ? { tasaCambio: conversion.tasaCambio } : {}),
         ...(conversion.montoConvertido != null
           ? { montoConvertido: conversion.montoConvertido }

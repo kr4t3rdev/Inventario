@@ -588,38 +588,35 @@ export const updateTransferenciaAction = withAction(
 					creadoPorId: user.userId,
 				});
 
-				if (costoKardex > 0) {
-					// Secuencia libre: la clave de evento incluye la secuencia, así
-					// que reutilizar SALIDA-1/ENTRADA-1 haría que el `upsert`
-					// descartara la nueva versión del movimiento.
-					const indice = siguienteIndiceKardex(
-						originales.map((m) => m.secuencia),
-					);
-					await registrarMovimiento(tx, {
-						tenantId,
-						productoId,
-						tipoOrigen: "TRANSFERENCIA",
-						origenId: transferenciaId,
-						tipoUbicacion: tipoOrigen,
-						ubicacionId: origenId,
-						cantidad: -cantidad,
-						costoUnitario: costoKardex,
-						secuencia: `SALIDA-${indice}`,
-						creadoPorId: user.userId,
-					});
-					await registrarMovimiento(tx, {
-						tenantId,
-						productoId,
-						tipoOrigen: "TRANSFERENCIA",
-						origenId: transferenciaId,
-						tipoUbicacion: tipoDestino,
-						ubicacionId: destinoId,
-						cantidad,
-						costoUnitario: costoKardex,
-						secuencia: `ENTRADA-${indice}`,
-						creadoPorId: user.userId,
-					});
-				}
+				// Costo cero también es una capa válida: omitir su kardex ocultaría
+				// unidades movidas y volvería imposible reconstruir el corte.
+				const indice = siguienteIndiceKardex(
+					originales.map((m) => m.secuencia),
+				);
+				await registrarMovimiento(tx, {
+					tenantId,
+					productoId,
+					tipoOrigen: "TRANSFERENCIA",
+					origenId: transferenciaId,
+					tipoUbicacion: tipoOrigen,
+					ubicacionId: origenId,
+					cantidad: -cantidad,
+					costoUnitario: costoKardex,
+					secuencia: `SALIDA-${indice}`,
+					creadoPorId: user.userId,
+				});
+				await registrarMovimiento(tx, {
+					tenantId,
+					productoId,
+					tipoOrigen: "TRANSFERENCIA",
+					origenId: transferenciaId,
+					tipoUbicacion: tipoDestino,
+					ubicacionId: destinoId,
+					cantidad,
+					costoUnitario: costoKardex,
+					secuencia: `ENTRADA-${indice}`,
+					creadoPorId: user.userId,
+				});
 			}
 
 			const updated = await tx.transferencia.findUnique({

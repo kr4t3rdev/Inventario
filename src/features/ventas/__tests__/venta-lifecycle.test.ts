@@ -54,6 +54,7 @@ const { mockTx } = vi.hoisted(() => {
 		cuentaPorCobrar: { findMany: vi.fn(), updateMany: vi.fn() },
 		cuentaBancaria: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
 		reconciliacionVenta: { deleteMany: vi.fn() },
+		evidenciaReversoBancario: { createMany: vi.fn() },
 		purchaseAllocation: { deleteMany: vi.fn() },
 		devolucionVenta: { count: vi.fn().mockResolvedValue(0) },
 		oferta: {
@@ -407,6 +408,9 @@ describe('anularVentaPorEstado', () => {
 				{ tipo: 'reconciliacion_venta', id: 'rec-1' },
 			],
 		);
+		expect(mockTx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({
+			data: [expect.objectContaining({ tenantId: 'tenant-1', origenId: 'rec-1', cuentaId: 'cuenta-1' })],
+		});
 	});
 
 	it('anula un PEDIDO sin tocar stock, FIFO ni factura', async () => {

@@ -1,3 +1,4 @@
+import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
 import { Prisma } from '@/generated/prisma';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
@@ -32,50 +33,51 @@ function hasClosedPeriodEffects(venta: {
   );
 }
 
-type ReconciliationForReversal = {
+/**
+ * @description Lee los efectos persistidos del cobro. Conserva la reversión clásica
+ * para cobros anteriores al registro de efectos.
+ */
+function getOriginalBankEffects(row: {
   cuentaId: string;
   moneda: string;
-  monto: unknown;
-};
+  monto: Prisma.Decimal;
+  efectosBancarios?: Prisma.JsonValue | null;
+}) {
+  if (row.efectosBancarios == null) {
+    return [{ cuentaId: row.cuentaId, moneda: row.moneda, delta: row.monto.toString() }];
+  }
+  const effects = parseBankSaleEffects(row.efectosBancarios, row.cuentaId);
+  if (!effects) {
+    throw new ActionError('Efectos bancarios de la venta no verificables', 'VALIDATION_ERROR');
+  }
+  return effects;
+}
 
-/**
- * @description Revierte saldos bancarios usando el monto persistido en la reconciliación.
- * No recalcula tipos de cambio (misma regla que la anulación clásica).
- */
+/** @description Invierte los efectos bancarios bajo el mismo tenant y transacción. */
 async function reverseReconciliations(
   tx: Prisma.TransactionClient,
-  reconciliaciones: readonly ReconciliationForReversal[],
+  evidence: readonly Prisma.EvidenciaReversoBancarioCreateManyInput[],
   tenantId: string,
 ) {
-  const grouped = new Map<string, { cuentaId: string; moneda: string; monto: number }>();
-
-  for (const reconciliacion of reconciliaciones) {
-    const monto = Number(reconciliacion.monto);
-    if (!Number.isFinite(monto) || monto < 0) {
+  const grouped = new Map<string, { cuentaId: string; total: number }>();
+  for (const row of evidence) {
+    const delta = Number(row.montoOriginalFirmado);
+    if (!Number.isFinite(delta)) {
       throw new ActionError('Monto de reconciliación inválido', 'VALIDATION_ERROR');
     }
-    if (monto === 0) continue;
-    const key = `${reconciliacion.cuentaId}:${reconciliacion.moneda}`;
-    const current = grouped.get(key);
-    grouped.set(key, {
-      cuentaId: reconciliacion.cuentaId,
-      moneda: reconciliacion.moneda,
-      monto: (current?.monto ?? 0) + monto,
-    });
+    const key = `${row.cuentaId}:${row.moneda}`;
+    grouped.set(key, { cuentaId: row.cuentaId, total: (grouped.get(key)?.total ?? 0) + delta });
   }
 
-  for (const reversal of grouped.values()) {
+  for (const { cuentaId, total } of grouped.values()) {
+    if (total === 0) continue;
     const updated = await tx.cuentaBancaria.updateMany({
-      where: {
-        cuentaId: reversal.cuentaId,
-        tenantId,
-        saldo: { gte: reversal.monto },
-      },
-      data: { saldo: { decrement: reversal.monto } },
+      where: { cuentaId, tenantId, ...(total > 0 ? { saldo: { gte: total } } : {}) },
+      data: { saldo: total > 0 ? { decrement: total } : { increment: -total } },
     });
     if (updated.count !== 1) {
       throw new ActionError(
-        `Saldo insuficiente para revertir la reconciliación en ${reversal.cuentaId}`,
+        `Saldo insuficiente para revertir la reconciliación en ${cuentaId}`,
         'SALDO_INSUFICIENTE',
       );
     }
@@ -91,7 +93,10 @@ const ANULAR_SELECT = {
   deletedAt: true,
   factura: { select: { idFactura: true, tenantId: true } },
   reconciliaciones: {
-    select: { reconciliacionId: true, cuentaId: true, moneda: true, monto: true },
+    select: {
+      reconciliacionId: true, cuentaId: true, moneda: true, monto: true, fechaReconciliacion: true,
+      efectosBancarios: true,
+    },
   },
   turno: {
     select: { estado: true, arqueos: { select: { id: true }, take: 1 } },
@@ -589,6 +594,7 @@ export const VentaLifecycleService = {
         }
       }
 
+      const fechaAnulacion = new Date();
       const marked = await tx.venta.updateMany({
         where: {
           ventaId: parsed.ventaId,
@@ -597,7 +603,7 @@ export const VentaLifecycleService = {
         },
         data: {
           estado: 'ANULADA',
-          deletedAt: new Date(),
+          deletedAt: fechaAnulacion,
           // Limbo de ofertas: liberar el vínculo (unique) para que la oferta
           // pueda reconvertirse/facturarse; los NULL no colisionan con el unique.
           ofertaId: null,
@@ -704,9 +710,27 @@ export const VentaLifecycleService = {
         })),
       ]);
 
-      await reverseReconciliations(tx, reconciliaciones, tenantId);
+      const evidencia = reconciliaciones.flatMap((row) => {
+        if (row.efectosBancarios == null && (!Number.isFinite(Number(row.monto)) || Number(row.monto) < 0)) {
+          throw new ActionError('Monto de reconciliación inválido', 'VALIDATION_ERROR');
+        }
+        return getOriginalBankEffects(row)
+          .filter((effect) => Number(effect.delta) !== 0)
+          .map((effect) => ({
+            tenantId,
+            origenTipo: 'reconciliacion-venta',
+            origenId: row.reconciliacionId,
+            cuentaId: effect.cuentaId,
+            moneda: effect.moneda,
+            montoOriginalFirmado: effect.delta,
+            fechaOriginal: row.fechaReconciliacion,
+            fechaReverso: fechaAnulacion,
+          }));
+      });
+      await reverseReconciliations(tx, evidencia, tenantId);
 
       if (reconciliaciones.length > 0) {
+        if (evidencia.length) await tx.evidenciaReversoBancario.createMany({ data: evidencia });
         await tx.reconciliacionVenta.deleteMany({
           where: { tenantId, ventaId: parsed.ventaId },
         });
