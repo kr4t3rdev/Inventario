@@ -48,7 +48,6 @@ describe('registrarMovimiento', () => {
           productoId: 'producto-1',
           tipoUbicacion: 'punto_venta',
           ubicacionId: 'pv-1',
-          ubicacionHijaKey: '',
           secuencia: 'ITEM-0',
         },
       },
@@ -66,6 +65,25 @@ describe('registrarMovimiento', () => {
     // Se comprueba que el registro usa upsert idempotente y NO una creacion
     // directa: `create` ni siquiera existe en el cliente simulado.
     expect((store.stockMoveLine as { create?: unknown }).create).toBeUndefined();
+  });
+
+  it('mantiene ubicación fuera de la clave idempotente del movimiento', async () => {
+    const store = createStore();
+    store.stockMoveLine.upsert.mockResolvedValue({ id: 'move-1' });
+    const input = {
+      tenantId: 'tenant-1', productoId: 'producto-1', tipoOrigen: 'COMPRA',
+      origenId: 'recepcion-1', tipoUbicacion: 'almacen' as const, ubicacionId: 'alm-1',
+      cantidad: 2, costoUnitario: 100, secuencia: 'ITEM-0', creadoPorId: 'user-1',
+    };
+
+    await registrarMovimiento(store, { ...input, ubicacionHijaId: 'hoja-1' });
+    await registrarMovimiento(store, { ...input, ubicacionHijaId: 'hoja-2' });
+
+    const primeraClave = store.stockMoveLine.upsert.mock.calls[0]?.[0].where.eventoKey;
+    const segundaClave = store.stockMoveLine.upsert.mock.calls[1]?.[0].where.eventoKey;
+    expect(primeraClave).toEqual(segundaClave);
+    expect(primeraClave).not.toHaveProperty('ubicacionHijaId');
+    expect(store.stockMoveLine.upsert.mock.calls[1]?.[0].create.ubicacionHijaId).toBe('hoja-2');
   });
 
   it('rechaza un movimiento con cantidad cero', async () => {

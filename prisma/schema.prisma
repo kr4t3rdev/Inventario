@@ -915,7 +915,7 @@ model StockMoveLine {
   creadoPor        User?                @relation(fields: [creadoPorId], references: [userId], onDelete: SetNull)
   ubicacionHija    Ubicacion?            @relation("MovimientoUbicacionHija", fields: [tenantId, ubicacionId, ubicacionHijaId], references: [tenantId, almacenId, id], onDelete: Restrict)
 
-  @@unique([tenantId, tipoOrigen, origenId, productoId, tipoUbicacion, ubicacionId, ubicacionHijaKey, secuencia], name: "eventoKey")
+  @@unique([tenantId, tipoOrigen, origenId, productoId, tipoUbicacion, ubicacionId, secuencia], name: "eventoKey")
   @@index([tenantId, productoId, createdAt])
   @@index([tenantId, tipoOrigen, origenId])
   @@index([tenantId, ubicacionId, createdAt, id])
