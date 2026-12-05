@@ -14,7 +14,7 @@
 - [x] 0.1 `openspec/changes/sesion-f-brechas-odoo/{proposal,design}.md` + 9 specs + tasks
 - [x] 0.2 Worktree `TCP-sesion-f-brechas-odoo` + rama `feat/sesion-f-brechas-odoo` desde `main` (b4be12ba)
 - [x] 0.3 `pnpm install` en el worktree
-- [ ] 0.4 Commit del plan (`F-0: plan SDD Sesión F — brechas grandes vs Odoo`)
+- [x] 0.4 Plan y handoff preservados en la rama `codex/sesion-f-cierre-loop`; el commit original no estaba en `origin/main` y se incluye en el commit local F-10.
 
 ## 1. F-1 — UdM con factor (`unidades-conversion`)
 
@@ -38,16 +38,15 @@
   paridad sin unidad.
 - [x] 1.8 [GREEN] Conversión en `src/features/ventas/services/` (crear venta +
   POS pedido si el flujo lo comparte).
-- [ ] 1.9 [PENDIENTE EXPLÍCITO] Producción: el conversor legacy de recetas (símbolos libres masa/volumen, ya en producción) cambia de semántica si se le inyecta el factor de tabla; se difiere para no arriesgar el flujo vivo de producción. El helper acepta `campoCantidad` y es reutilizable cuando se ejecute.
+- [x] 1.9 Producción usa el factor configurado para símbolos de unidad del tenant; símbolos legacy sin conversión configurada conservan el conversor anterior.
   `Unidad.simbolo` del tenant usa `factorAStock`; sin match → fallback legacy
   (`convertToBase` actual); test de los dos caminos.
-- [ ] 1.10 [GREEN] Integración en `src/features/produccion/actions.ts` + routes
+- [x] 1.10 [GREEN] Integración en `src/features/produccion/actions.ts` + routes
   de recetas.
 - [x] 1.11 [RED] Gating: sin payload de unidad el flujo no exige feature; con
   unidad distinta → `requireFeature('unidades-conversion')`.
 - [x] 1.12 [GREEN] Gating en los 3 puntos de entrada.
-- [ ] 1.13 [PENDIENTE EXPLÍCITO] UI: selector de unidad en `compra-producto-form.tsx` y en POS (unidades del
-  tenant, muestra factor); POS queda pendiente explícito.
+- [x] 1.13 UI: selector en compra directa y POS lista unidades permitidas del tenant con su factor a stock.
 - [x] 1.14 Verificación (134/134 + typecheck 0): `pnpm exec vitest run <rutas nuevas y tocadas>` +
   `pnpm run typecheck` + eslint de archivos tocados → commit `F-1:`.
 
@@ -64,12 +63,7 @@
 - [x] 2.5 [RED] Kardex: descontar stock + `registrarMovimiento` tipo
   `DEVOLUCION_COMPRA` con costo del ítem de compra; idempotente.
 - [x] 2.6 [GREEN] Movimiento kardex + enum + `TIPOS_MOVIMIENTO_INVENTARIO`.
-- [ ] 2.7-2.8 [PENDIENTE EXPLÍCITO] Asiento formal: la capa
-  `contabilidad-formal` (event-builders/plan-default/postEvento) vive solo en
-  `feat/contabilidad-capa-formal` sin merge; `DEVOLUCION_COMPRA` se agrega a
-  `TipoEventoContable` al integrarse. El estado operativo (CxP
-  montoPagado/saldoPendiente, PAGADA a 0) y el saldo a favor quedan
-  consistentes desde esta sesión.
+- [x] 2.7-2.8 Asiento formal: `DEVOLUCION_COMPRA` está integrado en el evento, plan predeterminado y servicio de contabilización formal; cubierto por pruebas del servicio y la acción.
 - [x] 2.9 [RED] Anulación de devolución: revierte kardex
   (`revertirMovimientosDeOrigen`), restaura CxP/saldo, deja `ANULADA`; bloqueada
   si la imputación ya se pagó después.
@@ -78,7 +72,7 @@
   test (no revierte stock — lo movió la recepción) + OC vuelve a
   facturable/facturas ANULADA excluidas de la OC.
 - [x] 2.12 [GREEN] Ajuste en `anularCompraProductoAction` + docstring.
-- [ ] 2.13 [PENDIENTE EXPLÍCITO] UI mínima: form/lista de devoluciones en compras (server component
+- [x] 2.13 UI mínima: form/lista de devoluciones en compras (server component
   + actions), permiso de compras.
 - [x] 2.14 Verificación (81/81 compras + typecheck 0) + commit `F-2:`.
 
@@ -100,7 +94,7 @@
   compras, CxP abiertas, anticipos PAGO activos, deudas cash, contratos,
   métricas 12m — todo tenant-scoped.
 - [x] 3.10 [GREEN] Action compuesta.
-- [ ] 3.11 [PENDIENTE EXPLÍCITO] UI: página `/busy/vendor/[id]/detalle` (server component con tabs)
+- [x] 3.11 UI: página `/busy/vendor/[id]/detalle` (server component con tabs)
   + enlace "Ver detalle" en tabla de vendors.
 - [x] 3.12 Verificación (106/106 compras+vendors, typecheck 0) + commit `F-3:`.
 
@@ -122,7 +116,7 @@
   (`ensureConceptoViaticos` idempotente) + `empleadoId` en schema de gasto +
   filtro por empleado en listado.
 - [x] 4.10 [GREEN] (ensureConceptoViaticos + filtro) Semilla + form/filtro.
-- [ ] 4.11 [PENDIENTE EXPLÍCITO] UI: sección "Recurrentes" en gastosDE (lista + crear plantilla +
+- [x] 4.11 UI: sección "Recurrentes" en gastosDE (lista + crear plantilla +
   botón Generar pendientes), upload de comprobante en `GastoDEForm`, selector
   empleado.
 - [x] 4.12 Verificación (52/52 gastosDE + typecheck 0) + commit `F-4:`.
@@ -176,8 +170,8 @@
 - [x] 6.2 [GREEN] Action en `src/features/contabilidad/actions-cuentas.ts`
   (reusa `enriquecerCuentaPorCobrar` + `ACTIVE_RECEIVABLE_STATES`; resultado
   serializable con montos ya resueltos server-side; `desde` filtra CxC
-  createdAt, facturas fechaEmision y pagos fechaReconciliacion; VALIDATION_ERROR
-  en `desde` inválido).
+  No limita el saldo abierto por antigüedad; `desde` filtra el historial de
+  facturas y pagos; devuelve VALIDATION_ERROR en `desde` inválido.
 - [x] 6.3 [RED] UI: test de componente del disparo en
   `analisis-cuenta-cliente/page.test.tsx` — selecciona cliente y pulsa
   "Exportar PDF"; verifica llamada al action con clienteId + invocación de
@@ -195,72 +189,69 @@
 
 ## 7. F-7 — Lotes/FEFO (`lotes-series`)
 
-- [ ] 7.1 [RED] Schema `Lote` + `Producto.manejaLotes` + `loteId` nullable en
+- [x] 7.1 [RED] Schema `Lote` + `Producto.manejaLotes` + `loteId` nullable en
   CompraDocumentoItem, RecepcionItem, PurchaseAllocation, StockMoveLine.
-- [ ] 7.2 [GREEN] Schema aditivo.
-- [ ] 7.3 [RED] Entradas con lote: recepción/compra directa de producto con
+- [x] 7.2 [GREEN] Schema aditivo.
+- [x] 7.3 [RED] Entradas con lote: recepción/compra directa de producto con
   `manejaLotes` exige `lote` y crea/actualiza `Lote.cantidadDisponible`;
   producto sin lotes ignora payload (paridad).
-- [ ] 7.4 [GREEN] Creación de lote en recepción + compra directa.
-- [ ] 7.5 [RED] Paridad FIFO sin lotes: `allocateFifoForVentaItem` byte-a-byte
+- [x] 7.4 [GREEN] Creación de lote en recepción + compra directa.
+- [x] 7.5 [RED] Paridad FIFO sin lotes: `allocateFifoForVentaItem` byte-a-byte
   igual cuando el producto no maneja lotes (test de paridad explícito).
-- [ ] 7.6 [RED] FEFO con lotes: candidatos ordenados por
-  `fechaVencimiento ASC NULLS LAST` dentro del FIFO; allocation con `loteId`;
-  decremento de `Lote.cantidadDisponible` y AGOTADO a 0; anulación de venta
-  restaura.
-- [ ] 7.7 [GREEN] FEFO en `src/lib/services/fifo-allocation.ts` + decremento
-  en la tx de venta.
-- [ ] 7.8 [RED] `getAlertasVencimientoAction`: ≤30 días, saldo > 0,
+- [x] 7.6 [RED] FEFO ordena los lotes por vencimiento (nulos al final) dentro
+  de FIFO, registra `loteId` y al anular elimina las asignaciones.
+- [x] 7.7 [GREEN] La existencia disponible se deriva de cantidad recibida menos
+  asignaciones activas; no duplica ese saldo en `Lote.cantidadDisponible`. El
+  consumo total equivale a AGOTADO y la anulación restaura disponibilidad.
+- [x] 7.8 [RED] `getAlertasVencimientoAction`: ≤30 días, saldo efectivo > 0,
   `diasRestantes`; gating `lotes-series`.
-- [ ] 7.9 [GREEN] Action + sección de alertas en página de inventario.
-- [ ] 7.10 Verificación (incluye suites de ventas y compras tocadas) + commit `F-7:`.
+- [x] 7.9 [GREEN] Action + indicador visible en Kardex, condicionado por `lotes-series`.
+- [x] 7.10 Pruebas de FEFO/alertas y Kardex; ver registro consolidado F-10.
 
 ## 8. F-8 — Ubicaciones nivel 1 (`ubicaciones-avanzadas`)
 
-- [ ] 8.1 [RED] Schema `Ubicacion` (self-rel 1 nivel) + `StockUbicacion.
+- [x] 8.1 [RED] Schema `Ubicacion` (self-rel 1 nivel) + `StockUbicacion.
   ubicacionId?` + `StockMoveLine.ubicacionId?`.
-- [ ] 8.2 [GREEN] Schema aditivo.
-- [ ] 8.3 [RED] CRUD ubicaciones: hijo solo un nivel (`UBICACION_NIVEL_
+- [x] 8.2 [GREEN] Schema aditivo.
+- [x] 8.3 [RED] CRUD ubicaciones: hijo solo un nivel (`UBICACION_NIVEL_
   MAXIMO`), delete bloqueado con hijos o referencias; tenant-scoped.
-- [ ] 8.4 [GREEN] `src/features/inventario/actions-ubicaciones.ts` + gating.
-- [ ] 8.5 [RED] Recepción con `ubicacionId?` fija default del par
-  producto+almacén; sin ubicación usa default existente si hay.
-- [ ] 8.6 [GREEN] Integración en `registrarRecepcionAction`.
-- [ ] 8.7 [RED] `registrarMovimiento` acepta `ubicacionId?` (fuera de la clave
+- [x] 8.4 [GREEN] `src/features/inventario/actions-ubicaciones.ts` + gating.
+- [x] 8.5 [RED] Recepción con ubicación opcional; resuelve regla por producto
+  o categoría y valida que el destino sea hoja del mismo almacén.
+- [x] 8.6 [GREEN] Integración en `registrarRecepcionAction`.
+- [x] 8.7 [RED] `registrarMovimiento` acepta `ubicacionId?` (fuera de la clave
   idempotente) y `getKardex` filtra por ubicación.
-- [ ] 8.8 [GREEN] Movimientos + filtro de kardex + selector en UI de kardex
+- [x] 8.8 [GREEN] Movimientos + filtro de kardex + selector en UI de kardex
   (solo con feature).
-- [ ] 8.9 Verificación + commit `F-8:`.
+- [x] 8.9 Verificación de acciones, migración, movimientos y Kardex; ver F-10.
 
 ## 9. F-9 — Variantes (`variantes`)
 
-- [ ] 9.1 [RED] Schema `ProductoPlantilla` + `Producto.plantillaId/sku/
-  atributosJson` (plantilla NO es Producto).
-- [ ] 9.2 [GREEN] Schema aditivo + índices.
-- [ ] 9.3 [RED] `generarVariantesAction`: cartesiano completo, nombre/sku
+- [x] 9.1 [RED] Schema `ProductoPlantilla` + `Producto.plantillaId/sku/
+  atributoJson` (plantilla NO es Producto).
+- [x] 9.2 [GREEN] Schema aditivo + índices.
+- [x] 9.3 [RED] `generarVariantesAction`: cartesiano completo, nombre/sku
   generados, precios base copiados; re-ejecución idempotente (0 nuevas);
   colisión de SKU reintenta y falla cerrada (`SKU_NO_DISPONIBLE`).
-- [ ] 9.4 [GREEN] `src/features/productos/actions-variantes.ts` + gating.
-- [ ] 9.5 [RED] Guards: `deleteProductoPlantillaAction` bloqueado con
+- [x] 9.4 [GREEN] `src/features/productos/actions-variantes.ts` + gating.
+- [x] 9.5 [RED] Guards: `deleteProductoPlantillaAction` bloqueado con
   variantes; `createProductoAction` rechaza `plantillaId` ajeno al tenant;
   selectores de venta/POS/compras NO listan la plantilla (no es Producto) y
   sí las variantes.
-- [ ] 9.6 [GREEN] Guards + verificación de selectores.
-- [ ] 9.7 [RED] Venta de variante: descuenta SU stock con SU precio (los
+- [x] 9.6 [GREEN] Guards + verificación de selectores.
+- [x] 9.7 [RED] Venta de variante: descuenta SU stock con SU precio (los
   flujos existentes funcionan sin cambio por diseño).
-- [ ] 9.8 UI: página `/busy/inventario/variantes` (plantillas + generar +
+- [x] 9.8 UI: página `/busy/inventario/variantes` (plantillas + generar +
   listar variantes), enlace en sidebar con `SIDEBAR_FEATURE_MAP`.
-- [ ] 9.9 Verificación + commit `F-9:`.
+- [x] 9.9 Pruebas de acciones, migración, POS y control de precios; ver F-10.
 
 ## 10. Cierre (F-10)
 
-- [ ] 10.1 `graphify update .` en el worktree (AST-only).
-- [ ] 10.2 Lint global de archivos tocados + `pnpm run typecheck` + correr
-  las suites de los módulos tocados en bloque + `test-isolation-contract` (0
-  offenders).
-- [ ] 10.3 Marcar tasks [x] con evidencia de comandos reales (sin narrar
+- [x] 10.1 `pnpm exec graphify update .` ejecutado en el worktree; artefactos revisados.
+- [x] 10.2 ESLint focalizado, `pnpm run typecheck`, `prisma validate` y suites
+  de módulos tocados en bloque + `test-isolation-contract` (0 offenders).
+- [x] 10.3 Marcar tasks [x] con evidencia de comandos reales (sin narrar
   estado no verificado).
-- [ ] 10.4 Commit `F-10: cierre`.
-- [ ] 10.5 Reporte final: resumen por fase, commits, comandos verificados,
-  pendientes explícitos (POS unidades, saldo a favor automático) y que la
-  rama queda LISTA para merge a `main` — sin mergear (espera aviso).
+- [x] 10.4 Commit local F-10 con handoff y checklist reconciliados.
+- [x] 10.5 Resumen, límites y pasos pre-despliegue documentados en `handoff.md`;
+  rama lista para revisión/merge, sin publicar ni integrar a `main`.
