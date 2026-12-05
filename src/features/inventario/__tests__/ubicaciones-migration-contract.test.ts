@@ -50,5 +50,6 @@ describe('migración de saldos por ubicación hija', () => {
     expect(migration).toContain('HAVING COUNT(*) > 1');
     expect(migration).toContain('"ubicacionId", "secuencia"');
     expect(migration).not.toContain('"ubicacionHijaKey", "secuencia"');
+    expect(migration).toContain('DROP INDEX IF EXISTS "StockMoveLine_eventoKey_key"');
   });
 });

@@ -13,7 +13,7 @@ BEGIN
   END IF;
 END $$;
 
-DROP INDEX "StockMoveLine_eventoKey_key";
+DROP INDEX IF EXISTS "StockMoveLine_eventoKey_key";
 CREATE UNIQUE INDEX "StockMoveLine_eventoKey_key"
   ON "StockMoveLine"(
     "tenantId", "tipoOrigen", "origenId", "productoId", "tipoUbicacion",
