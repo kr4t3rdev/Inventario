@@ -154,6 +154,7 @@ describe('PagoSalario Server Actions', () => {
           findMany: vi.fn().mockResolvedValue([
             {
               reconciliacionId: 'rec-1',
+              fechaReconciliacion: new Date('2026-01-01T00:00:00Z'),
               cuentaId: 'account-1',
               monto: 200,
               montoConvertido: 240,
@@ -168,13 +169,15 @@ describe('PagoSalario Server Actions', () => {
           findMany: vi.fn().mockResolvedValue([{ cuentaId: 'account-1', moneda: 'CUP' }]),
           updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
+        evidenciaReversoBancario: { createMany: vi.fn() },
         cuentaPorPagar: { findUnique: vi.fn(), update: vi.fn() },
       };
       vi.mocked(prisma.$transaction).mockImplementation(async (callback: any) => callback(tx));
 
       const result = await deletePagoSalarioAction('pg-1');
 
-      expect(result.success).toBe(true);
+      expect(result.success, JSON.stringify(result)).toBe(true);
+      expect(tx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ origenId: 'rec-1', cuentaId: 'account-1' })] });
       expect(tx.cuentaBancaria.updateMany).toHaveBeenCalledWith({
         where: { cuentaId: 'account-1', tenantId: 'tenant-test' },
         data: { saldo: { increment: 240 } },
