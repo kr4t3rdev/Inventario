@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => {
     productoPlantilla: { findMany: vi.fn() },
     producto: {
       count: vi.fn().mockResolvedValue(0),
+      findMany: vi.fn(),
       findFirst: vi.fn(),
       update: vi.fn(),
     },
@@ -105,6 +106,8 @@ const validInput = {
 describe('acciones de variantes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.prisma.productoPlantilla.findMany.mockResolvedValue([]);
+    mocks.prisma.producto.findMany.mockResolvedValue([]);
     mocks.userWithFeature.current = {
       ...mocks.userWithFeature.current,
       planFeatures: { variantes: true, productos: true, 'listas-precios': true },
