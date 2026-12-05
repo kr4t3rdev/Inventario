@@ -106,12 +106,16 @@ describe('/busy/contabilidad/analisis-cuenta-cliente page', () => {
     fireEvent.pointerDown(trigger, { button: 0 });
     fireEvent.click(trigger);
     fireEvent.click(screen.getByText('Cliente Uno'));
+    fireEvent.change(screen.getByLabelText('Historial desde'), { target: { value: '2026-02-01' } });
 
     // El botón ya no es decorativo: dispara action + PDF.
     fireEvent.click(screen.getByRole('button', { name: /exportar pdf/i }));
 
     await waitFor(() => {
-      expect(mockGetEstadoDeCuenta).toHaveBeenCalledWith({ clienteId: 'cli-1' });
+      expect(mockGetEstadoDeCuenta).toHaveBeenCalledWith({
+        clienteId: 'cli-1',
+        desde: '2026-02-01',
+      });
       expect(mockExportEstadoDeCuentaPdf).toHaveBeenCalledWith(
         expect.objectContaining({
           cliente: expect.objectContaining({ clienteId: 'cli-1' }),

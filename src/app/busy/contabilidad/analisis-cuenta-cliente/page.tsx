@@ -51,6 +51,7 @@ export default function AnalisisCuentaClientePage() {
   const router = useRouter()
   const { user } = useAuth()
   const [selectedClientId, setSelectedClientId] = useState<string>("")
+  const [desde, setDesde] = useState("")
   const [open, setOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
   const isBlocked =
@@ -147,11 +148,26 @@ export default function AnalisisCuentaClientePage() {
     )
   }, [clientes, searchTerm])
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('es-DO', {
+  const formatCurrency = (amount: number, currency: string | null = 'CUP') => {
+    if (!currency) {
+      return `${amount.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (moneda no registrada)`
+    }
+    return new Intl.NumberFormat('es', {
       style: 'currency',
-      currency: 'DOP'
+      currency
     }).format(amount)
+  }
+
+  const formatAccountTotals = (onlyOverdue = false) => {
+    const totals = new Map<string, number>()
+    const today = new Date()
+    for (const account of clientAccounts) {
+      if (onlyOverdue && (!account.fechaVencimiento || new Date(account.fechaVencimiento) >= today)) continue
+      const currency = account.moneda ?? account.monedaOriginal ?? 'CUP'
+      const amount = Number(account.saldoFactura ?? account.montoDeuda ?? 0)
+      if (amount > 0.01) totals.set(currency, (totals.get(currency) ?? 0) + amount)
+    }
+    return [...totals.entries()].map(([currency, amount]) => formatCurrency(amount, currency)).join(' · ') || formatCurrency(0)
   }
 
   const getStatusBadge = (estado: string) => {
@@ -182,7 +198,10 @@ export default function AnalisisCuentaClientePage() {
     if (!selectedClientId || isExporting) return;
     setIsExporting(true);
     try {
-      const r = await getEstadoDeCuentaClienteAction({ clienteId: selectedClientId });
+      const r = await getEstadoDeCuentaClienteAction({
+        clienteId: selectedClientId,
+        ...(desde ? { desde } : {}),
+      });
       if (!r.success) {
         toast.error(r.error?.message ?? "No se pudo generar el estado de cuenta");
         return;
@@ -225,7 +244,17 @@ export default function AnalisisCuentaClientePage() {
                 </p>
               </div>
               {selectedClientId && (
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-2 text-sm" htmlFor="estado-cuenta-desde">
+                    Historial desde
+                    <Input
+                      id="estado-cuenta-desde"
+                      type="date"
+                      value={desde}
+                      onChange={(event) => setDesde(event.target.value)}
+                      className="w-auto"
+                    />
+                  </label>
                   <Button
                     variant="outline"
                     onClick={handleExportPDF}
@@ -328,7 +357,7 @@ export default function AnalisisCuentaClientePage() {
                       <DollarSign className="h-4 w-4 text-blue-500" />
                     </CardHeader>
                     <CardContent>
-                      <div className="text-2xl font-bold">{formatCurrency(stats.totalDeuda)}</div>
+                      <div className="text-lg font-bold">{formatAccountTotals()}</div>
                       <p className="text-xs text-muted-foreground">
                         Saldo pendiente actual
                       </p>
@@ -342,7 +371,7 @@ export default function AnalisisCuentaClientePage() {
                       <AlertCircle className="h-4 w-4 text-red-500" />
                     </CardHeader>
                     <CardContent>
-                      <div className="text-2xl font-bold text-red-600">{formatCurrency(stats.totalVencido)}</div>
+                      <div className="text-lg font-bold text-red-600">{formatAccountTotals(true)}</div>
                       <p className="text-xs text-muted-foreground">
                         Pagos atrasados
                       </p>
@@ -439,9 +468,9 @@ export default function AnalisisCuentaClientePage() {
                                       ) : '-'}
                                     </TableCell>
                                     <TableCell>{getStatusBadge(cuenta.estado)}</TableCell>
-                                    <TableCell className="text-right">{formatCurrency(cuenta.totalFactura ?? cuenta.totalVenta ?? cuenta.montoDeuda)}</TableCell>
-                                    <TableCell className="text-right">{formatCurrency(cuenta.montoPagado)}</TableCell>
-                                    <TableCell className="text-right font-bold">{formatCurrency(saldo)}</TableCell>
+                                    <TableCell className="text-right">{formatCurrency(cuenta.totalFactura ?? cuenta.totalVenta ?? cuenta.montoDeuda, cuenta.moneda ?? cuenta.monedaOriginal ?? 'CUP')}</TableCell>
+                                    <TableCell className="text-right">{formatCurrency(cuenta.totalPagadoFactura ?? cuenta.montoPagado, cuenta.moneda ?? cuenta.monedaOriginal ?? 'CUP')}</TableCell>
+                                    <TableCell className="text-right font-bold">{formatCurrency(saldo, cuenta.moneda ?? cuenta.monedaOriginal ?? 'CUP')}</TableCell>
                                   </TableRow>
                                 )
                             })}
@@ -488,9 +517,9 @@ export default function AnalisisCuentaClientePage() {
                                 <TableCell className="font-medium">{factura.numeroFactura}</TableCell>
                                 <TableCell>{format(new Date(factura.fechaEmision), 'dd/MM/yyyy')}</TableCell>
                                 <TableCell>{getStatusBadge(factura.estado)}</TableCell>
-                                <TableCell className="text-right">{formatCurrency(factura.subtotal)}</TableCell>
-                                <TableCell className="text-right">{formatCurrency(factura.impuestos)}</TableCell>
-                                <TableCell className="text-right font-bold">{formatCurrency(factura.total)}</TableCell>
+                                <TableCell className="text-right">{formatCurrency(factura.subtotal, factura.cuentaPorCobrar?.monedaOriginal ?? factura.moneda ?? null)}</TableCell>
+                                <TableCell className="text-right">{formatCurrency(factura.impuestos, factura.cuentaPorCobrar?.monedaOriginal ?? factura.moneda ?? null)}</TableCell>
+                                <TableCell className="text-right font-bold">{formatCurrency(factura.total, factura.cuentaPorCobrar?.monedaOriginal ?? factura.moneda ?? null)}</TableCell>
                               </TableRow>
                             ))}
                             {!isLoadingFacturas && (!facturasData?.facturas || facturasData.facturas.length === 0) && (
