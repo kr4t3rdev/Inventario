@@ -6,6 +6,7 @@ export const FACTURA_INCLUDE = {
   fiscalDocument: {
     select: { fiscalDocumentId: true, estado: true, uuidExterno: true },
   },
+  cuentaPorCobrar: { select: { monedaOriginal: true } },
   cliente: {
     select: { clienteId: true, nombre: true, direccion: true, telefono: true },
   },

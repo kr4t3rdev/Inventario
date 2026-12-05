@@ -136,6 +136,7 @@ export interface EstadoDeCuentaFactura {
 	impuestos: number;
 	descuento: number;
 	total: number;
+	moneda: string | null;
 }
 
 /** Pago histórico del cliente (ReconciliacionVenta). */
@@ -165,6 +166,7 @@ export interface EstadoDeCuentaClienteData {
 		direccion: string | null;
 	};
 	generadoEn: string;
+	historialDesde: string | null;
 	resumen: EstadoDeCuentaResumen;
 	cuentasPorCobrar: CuentaPorCobrarEnriquecida[];
 	anticipos: EstadoDeCuentaAnticipo[];
@@ -318,52 +320,15 @@ const CXP_INCLUDE = {
 // Helpers
 // ═══════════════════════════════════════════════════════════
 
-function normalizarMontoReconciliacion(
-	monto: number,
-	moneda: string,
-	tasaCambio: number | null,
-): number {
-	if (
-		moneda === "USD" &&
-		tasaCambio &&
-		Number.isFinite(Number(tasaCambio)) &&
-		Number(tasaCambio) > 0
-	) {
-		return monto * Number(tasaCambio);
-	}
-	return monto;
-}
-
 function enriquecerCuentaPorCobrar(
 	cuenta: Record<string, unknown>,
 ): CuentaPorCobrarEnriquecida {
 	const facturaRecord = cuenta.factura as Record<string, unknown> | null;
-	const ventaRecord = facturaRecord?.venta as
-		| Record<string, unknown>
-		| undefined;
-	const recs = (ventaRecord?.reconciliaciones ?? []) as Array<{
-		monto: number;
-		moneda: string;
-		tasaCambio: number | null;
-	}>;
-
-	const totalPagadoFactura =
-		recs.length > 0
-			? recs.reduce(
-					(sum, rec) =>
-						sum +
-						normalizarMontoReconciliacion(
-							Number(rec.monto),
-							rec.moneda,
-							rec.tasaCambio,
-						),
-					0,
-				)
-			: Number(cuenta.montoPagado ?? 0);
-
-	const totalFactura = facturaRecord?.total
-		? Number(facturaRecord.total)
-		: Number(cuenta.montoDeuda ?? 0);
+	// La CxC persiste deuda y pago en su moneda original. Las reconciliaciones
+	// pueden estar en otra moneda y sus importes convertidos son funcionales;
+	// sumarlas aquí y etiquetarlas con monedaOriginal mezcla magnitudes.
+	const totalFactura = Number(cuenta.montoDeuda ?? facturaRecord?.total ?? 0);
+	const totalPagadoFactura = Number(cuenta.montoPagado ?? 0);
 	const saldoFactura = Math.max(0, totalFactura - totalPagadoFactura);
 
 	const createdAt = cuenta.createdAt as Date;
@@ -403,7 +368,7 @@ function enriquecerCuentaPorCobrar(
 				}
 			: null,
 		prestamoCash: cuenta.prestamoCash as Record<string, unknown> | null,
-		_reconciliaciones: recs as Record<string, unknown>[],
+		_reconciliaciones: [],
 		diasTranscurridos: aging.diasTranscurridos,
 		rangoAntiguedad: aging.rangoAntiguedad,
 		createdAt,
@@ -755,7 +720,6 @@ export const getEstadoDeCuentaClienteAction = withAction(
 						tenantId,
 						clienteId: f.clienteId,
 						estado: { in: [...ACTIVE_RECEIVABLE_STATES] },
-						...(desde ? { createdAt: { gte: desde } } : {}),
 					},
 					include: CXC_INCLUDE,
 					orderBy: { createdAt: "desc" },
@@ -816,6 +780,7 @@ export const getEstadoDeCuentaClienteAction = withAction(
 						impuestos: true,
 						descuento: true,
 						total: true,
+						cuentaPorCobrar: { select: { monedaOriginal: true } },
 					},
 					orderBy: { fechaEmision: "desc" },
 				}),
@@ -898,6 +863,7 @@ export const getEstadoDeCuentaClienteAction = withAction(
 				direccion: cliente.direccion,
 			},
 			generadoEn: ahora.toISOString(),
+			historialDesde: f.desde ?? null,
 			resumen: {
 				porMoneda: [...resumenPorMoneda.values()].sort((a, b) => a.moneda.localeCompare(b.moneda)),
 			},
@@ -932,6 +898,7 @@ export const getEstadoDeCuentaClienteAction = withAction(
 				impuestos: Number(fa.impuestos),
 				descuento: Number(fa.descuento),
 				total: Number(fa.total),
+				moneda: fa.cuentaPorCobrar?.monedaOriginal ?? null,
 			})),
 			pagos: pagosRaw.map((p) => ({
 				reconciliacionId: p.reconciliacionId,
