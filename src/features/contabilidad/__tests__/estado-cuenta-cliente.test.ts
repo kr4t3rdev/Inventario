@@ -5,7 +5,7 @@
  * - Compone en un solo resultado (todo tenant-scoped): empresa, cliente,
  *   generadoEn, resumen (deudaTotal, deudaVencida, saldoAFavor por origen,
  *   saldoNeto), CxC enriquecidas, anticipos, notas de crédito, facturas y
- *   pagos. `desde` aplica a CxC, facturas e historial de pagos.
+ *   pagos. `desde` aplica a todos los movimientos del estado de cuenta.
  * - Escenario del spec: CxC vencida 1000 + anticipo activo 200 + NC con
  *   saldo a favor 100 → deudaTotal 1000, saldoAFavor 300, saldoNeto 700.
  */
@@ -189,6 +189,35 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
     ]);
   });
 
+  it('calcula el saldo en moneda original y no vuelve a convertir el pago funcional', async () => {
+    vi.mocked(prisma.cuentaPorCobrar.findMany).mockResolvedValue([{
+      ...cxcVencida,
+      montoDeuda: 100,
+      montoPagado: 40,
+      monedaOriginal: 'USD',
+      factura: {
+        total: 100,
+        venta: { reconciliaciones: [{ monto: 40, moneda: 'USD', tasaCambio: 24 }] },
+      },
+    }] as any);
+    vi.mocked(prisma.anticipo.findMany).mockResolvedValue([] as any);
+    vi.mocked(prisma.devolucionVenta.findMany).mockResolvedValue([] as any);
+
+    const result = await getEstadoDeCuentaClienteAction({ clienteId: 'cli-1' });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.cuentasPorCobrar[0]).toEqual(expect.objectContaining({
+      totalFactura: 100,
+      totalPagadoFactura: 40,
+      saldoFactura: 60,
+      moneda: 'USD',
+    }));
+    expect(result.data.resumen.porMoneda).toEqual([
+      expect.objectContaining({ moneda: 'USD', deudaTotal: 60 }),
+    ]);
+  });
+
   it('no duplica el saldo a favor de una NC materializada como anticipo', async () => {
     // La NC dv-1 tiene saldo 100 y su anticipo 'ant-nc' es el vehículo
     // vivo de ese mismo saldo: el resumen debe contar 100 una sola vez.
@@ -272,6 +301,56 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
     ]);
     expect(result.data.resumen.porMoneda.map((r) => r.moneda)).not.toContain('DOP');
     expect(result.data.cuentasPorCobrar[0].moneda).toBe('CUP');
+  });
+
+  it('conserva la moneda de la CxC al incluir una factura en el estado de cuenta', async () => {
+    vi.mocked(prisma.factura.findMany).mockResolvedValue([{
+      idFactura: 'factura-usd',
+      numeroFactura: 'F-USD-1',
+      tipoDocumento: 'FACTURA',
+      estado: 'PAGADA',
+      fechaEmision: new Date('2026-02-01T00:00:00.000Z'),
+      fechaVencimiento: null,
+      subtotal: 10,
+      impuestos: 0,
+      descuento: 0,
+      total: 10,
+      cuentaPorCobrar: { monedaOriginal: 'USD' },
+    }] as any);
+
+    const result = await getEstadoDeCuentaClienteAction({ clienteId: 'cli-1' });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.facturas[0]).toEqual(expect.objectContaining({
+      idFactura: 'factura-usd',
+      moneda: 'USD',
+    }));
+  });
+
+  it('no inventa la moneda de una factura sin CxC', async () => {
+    vi.mocked(prisma.factura.findMany).mockResolvedValue([{
+      idFactura: 'factura-sin-cxc',
+      numeroFactura: 'F-LEGACY-1',
+      tipoDocumento: 'FACTURA',
+      estado: 'PAGADA',
+      fechaEmision: new Date('2026-02-01T00:00:00.000Z'),
+      fechaVencimiento: null,
+      subtotal: 10,
+      impuestos: 0,
+      descuento: 0,
+      total: 10,
+      cuentaPorCobrar: null,
+    }] as any);
+
+    const result = await getEstadoDeCuentaClienteAction({ clienteId: 'cli-1' });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.facturas[0]).toEqual(expect.objectContaining({
+      idFactura: 'factura-sin-cxc',
+      moneda: null,
+    }));
   });
 
   it('rechaza FORBIDDEN el estado de cuenta a un no-admin sin financiero.contabilidad.acceder', async () => {
@@ -377,8 +456,17 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
     );
   });
 
-  it('`desde` conserva CxC abiertas y filtra facturas e historial de pagos', async () => {
-    await getEstadoDeCuentaClienteAction({
+  it('`desde` limita historiales y conserva saldos abiertos anteriores', async () => {
+    vi.mocked(prisma.anticipo.findMany).mockResolvedValue([{
+      ...anticipoActivo,
+      fechaReserva: new Date('2026-01-05T00:00:00.000Z'),
+    }] as any);
+    vi.mocked(prisma.devolucionVenta.findMany).mockResolvedValue([{
+      ...notaCreditoSaldoFavor,
+      createdAt: new Date('2026-01-10T00:00:00.000Z'),
+    }] as any);
+
+    const result = await getEstadoDeCuentaClienteAction({
       clienteId: 'cli-1',
       desde: '2026-02-01T00:00:00.000Z',
     });
@@ -398,6 +486,15 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
         }),
       }),
     );
+    expect(prisma.anticipo.findMany.mock.calls[0][0].where).not.toHaveProperty('fechaReserva');
+    expect(prisma.devolucionVenta.findMany.mock.calls[0][0].where).not.toHaveProperty('createdAt');
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.cuentasPorCobrar).toHaveLength(1);
+      expect(result.data.anticipos).toHaveLength(1);
+      expect(result.data.notasCredito).toHaveLength(1);
+      expect(result.data.historialDesde).toBe('2026-02-01T00:00:00.000Z');
+    }
   });
 
   it('rechaza `desde` inválido con VALIDATION_ERROR', async () => {
