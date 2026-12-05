@@ -1,3 +1,8 @@
+import { readExternalSettlementLedgerAtCutoff } from '../services/external-settlement-ledger-at-cutoff';
+import { readExternalSubledgerAtCutoff } from '../services/external-subledger-at-cutoff';
+import { readVerifiedBankBalanceAtCutoff } from '../services/verified-bank-balance-at-cutoff';
+import { readVerifiedInventoryQuantitiesAtCutoff } from '../services/verified-inventory-quantities-at-cutoff';
+import { Prisma } from '@/generated/prisma';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -14,7 +19,7 @@ const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/services/audit-log-service', () => ({
-  AuditLogService: { log: vi.fn(), logStrict: vi.fn().mockResolvedValue({}) },
+  AuditLogService: { log: vi.fn().mockResolvedValue({}), logStrict: vi.fn().mockResolvedValue({}) },
 }));
 
 const previousFormalMode = process.env.CONTABILIDAD_FORMAL_MODE;
@@ -328,9 +333,142 @@ describe('replay y conciliación de liquidaciones iniciales — PostgreSQL', { t
       };
     }
 
-    expect(reconcileInitialSubledgerSettlements(await entrada())).toEqual({
+    const persisted = await entrada();
+    expect(persisted.liquidaciones).toHaveLength(2);
+    const cutoff = new Date('2026-12-01T00:00:00Z');
+    const asientosMayor = await prisma.$transaction((tx) =>
+      readExternalSettlementLedgerAtCutoff(tx, tenantId, cutoff),
+    );
+    const importesMayor = new Map([...asientosMayor].map(([key, { importe }]) => [key, importe]));
+    expect([...importesMayor.values()]).toEqual(['960', '200']);
+    const payment = persisted.liquidaciones.find(({ tipo }) => tipo === 'CXP')!;
+    await expect(prisma.$transaction(async (tx) => {
+      await tx.pagoCuentaPorPagar.update({
+        where: { pagoCuentaPorPagarId: payment.id },
+        data: { fechaPago: new Date(payment.fecha.getTime() + 1) },
+      });
+      await readExternalSubledgerAtCutoff(tx, tenantId, cutoff);
+    })).rejects.toThrow('Cobertura de liquidaciones externas incompleta al corte');
+    const balances = await prisma.$transaction((tx) =>
+      readExternalSubledgerAtCutoff(tx, tenantId, cutoff),
+    );
+    expect(balances).toEqual([
+      expect.objectContaining({ cuentaId: receivable.id, funcional: '1440.0000' }),
+      expect.objectContaining({
+        cuentaId: payable.cuentaPorPagarId,
+        funcional: payable.montoDeuda.minus(200).toFixed(4),
+      }),
+    ]);
+    await prisma.cuentaPorCobrar.update({
+      where: { id: receivable.id }, data: { montoDeudaFuncional: { increment: 1 } },
+    });
+    await expect(prisma.$transaction((tx) =>
+      readExternalSubledgerAtCutoff(tx, tenantId, cutoff),
+    )).rejects.toThrow('Partida externa no coincide con su línea de inicialización');
+    await prisma.cuentaPorCobrar.update({
+      where: { id: receivable.id }, data: { montoDeudaFuncional: { decrement: 1 } },
+    });
+    await expect(prisma.cuentaPorCobrar.update({
+      where: { id: receivable.id }, data: { inicializacionId: null },
+    })).rejects.toThrow('El origen de la cuenta inicial es inmutable');
+    const firstSettlement = new Date(
+      Math.min(...persisted.liquidaciones.map(({ fecha }) => fecha.getTime())),
+    );
+    const earlierLedger = await prisma.$transaction((tx) =>
+      readExternalSettlementLedgerAtCutoff(tx, tenantId, firstSettlement),
+    );
+    expect(earlierLedger.size).toBe(0);
+    const beforeSettlements = reconcileInitialSubledgerSettlements({
+      ...persisted,
+      corteExclusivo: new Date(Math.min(...persisted.liquidaciones.map(({ fecha }) => fecha.getTime()))),
+    });
+    expect(beforeSettlements).toMatchObject({
+      conciliado: true,
+      saldosAlCorte: persisted.cuentas.map((account) => ({
+        cuentaId: account.id,
+        original: new Prisma.Decimal(account.montoDeuda).toFixed(4),
+        funcional: new Prisma.Decimal(account.montoDeudaFuncional).toFixed(4),
+      })),
+    });
+    expect(reconcileInitialSubledgerSettlements({ ...persisted, importesMayor })).toEqual({
       conciliado: true, discrepancias: [],
     });
+    const mismatched = new Map([...importesMayor].map(([key, value]) =>
+      [key, key.startsWith('CXC:') ? '1000' : value] as const,
+    ));
+    expect(reconcileInitialSubledgerSettlements({ ...persisted, importesMayor: mismatched }))
+      .toMatchObject({
+        conciliado: false,
+        discrepancias: [expect.stringContaining('importe aplicado en el mayor')],
+      });
+
+    await prisma.periodoContable.create({
+      data: {
+        tenantId, tipo: 'DIARIO', estado: 'ABIERTO', fechaInicio: cutoff,
+        fechaFin: new Date('2026-12-01T23:59:59.999Z'),
+      },
+    });
+    expect(await settleReceivable({
+      cuentaPorCobrarId: receivable.id, cuentaId: bancoUsd.cuentaId, tipoPagoId,
+      monto: '10', fechaEfectiva: '2026-12-01', referencia: 'cobro-diciembre',
+    })).toMatchObject({ success: true });
+    expect(await settlePayable({
+      cuentaPorPagarId: payable.cuentaPorPagarId, cuentaId: bancoCup.cuentaId,
+      monto: '50', fechaEfectiva: '2026-12-01', referencia: 'pago-diciembre',
+    })).toMatchObject({ success: true });
+    const readBalances = (date: Date) => prisma.$transaction((tx) =>
+      readExternalSubledgerAtCutoff(tx, tenantId, date),
+    );
+    await expect(readBalances(cutoff)).resolves.toEqual(balances);
+    const inventoryAnchor = await prisma.capturaInicialAuditoriaInventario.findUniqueOrThrow({
+      where: { id: 'stock-ubicacion' },
+    });
+    expect(inventoryAnchor.registradaAt.getTime()).toBeGreaterThan(cutoff.getTime());
+    await expect(readVerifiedBankBalanceAtCutoff({
+      tenantId, accountId: bancoUsd.cuentaId, cutoff,
+    })).rejects.toThrow('falta valoración histórica en moneda funcional');
+    await expect(readVerifiedBankBalanceAtCutoff({
+      tenantId, accountId: bancoCup.cuentaId, cutoff,
+    })).rejects.toThrow('falta un ancla bancaria al corte');
+    await expect(readVerifiedInventoryQuantitiesAtCutoff({
+      tenantId, cutoff,
+    })).rejects.toThrow('Inventario sin captura inicial verificable para la fecha de corte');
+    await expect(readBalances(new Date('2026-12-02T00:00:00Z'))).resolves.toEqual([
+      expect.objectContaining({ cuentaId: receivable.id, funcional: '1200.0000' }),
+      expect.objectContaining({ cuentaId: payable.cuentaPorPagarId, funcional: '250.0000' }),
+    ]);
+
+    const initialEntry = await prisma.asiento.findFirstOrThrow({
+      where: { tenantId, origenTipo: 'inicializacion_contable' },
+      select: { periodoId: true },
+    });
+    const november = await prisma.periodoContable.update({
+      where: { periodoId: initialEntry.periodoId },
+      data: { fechaFin: new Date(cutoff.getTime() - 1) },
+    });
+    expect(november.fechaFin.getTime() + 1).toBe(cutoff.getTime());
+    if (auth.user) auth.user = { ...auth.user, planFeatures: { contabilidad: true } };
+    const { abrirPeriodoAction, cerrarPeriodoAction } = await import(
+      '@/features/contabilidad/actions-periodos'
+    );
+    const closed = await cerrarPeriodoAction({ periodoId: november.periodoId });
+    expect(closed, JSON.stringify(closed)).toMatchObject({
+      success: true, data: { periodo: { estado: 'APROBADO' } },
+    });
+    await expect(readBalances(cutoff)).resolves.toEqual(balances);
+    const december = await abrirPeriodoAction({
+      tipo: 'MENSUAL', fechaInicio: cutoff.toISOString(),
+      fechaFin: '2026-12-31T23:59:59.999Z',
+    });
+    expect(december, JSON.stringify(december)).toMatchObject({
+      success: false, error: {
+        code: 'APERTURA_SALDOS_NO_VERIFICABLES',
+        message: 'Inventario sin captura inicial verificable para la fecha de corte',
+      },
+    });
+    expect(await prisma.periodoContable.count({
+      where: { tenantId, tipo: 'MENSUAL', fechaInicio: cutoff },
+    })).toBe(0);
 
     // Descuadre en el monto pagado de la CxC.
     await prisma.cuentaPorCobrar.update({
@@ -340,7 +478,7 @@ describe('replay y conciliación de liquidaciones iniciales — PostgreSQL', { t
     expect(descuadre.conciliado).toBe(false);
     expect(descuadre.discrepancias.join(' ')).toMatch(/montoPagado/);
     await prisma.cuentaPorCobrar.update({
-      where: { id: receivable.id }, data: { montoPagado: 40 },
+      where: { id: receivable.id }, data: { montoPagado: 50 },
     });
 
     // Descuadre en el saldo pendiente de la CxP.
