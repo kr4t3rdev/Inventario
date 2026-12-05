@@ -80,7 +80,32 @@ export const getAlertasVencimientoAction = withAction(
       orderBy: [{ fechaVencimiento: 'asc' }, { codigo: 'asc' }],
     });
 
-    const alertas = calcularAlertasVencimientoLotes(lotes as LoteParaAlerta[], {
+    const lotesIds = lotes.map((lote) => lote.id);
+    const asignaciones = lotesIds.length > 0
+      ? await prisma.purchaseAllocation.findMany({
+          where: { tenantId, loteId: { in: lotesIds } },
+          select: { loteId: true, cantidad: true },
+        })
+      : [];
+    const cantidadAsignada = new Map<string, number>();
+    for (const asignacion of asignaciones) {
+      if (!asignacion.loteId) continue;
+      cantidadAsignada.set(
+        asignacion.loteId,
+        (cantidadAsignada.get(asignacion.loteId) ?? 0) + asignacion.cantidad,
+      );
+    }
+    const lotesConSaldo = lotes
+      .map((lote) => ({
+        ...lote,
+        cantidadDisponible: Math.max(
+          0,
+          lote.cantidadDisponible - (cantidadAsignada.get(lote.id) ?? 0),
+        ),
+      }))
+      .filter((lote) => lote.cantidadDisponible > 0);
+
+    const alertas = calcularAlertasVencimientoLotes(lotesConSaldo as LoteParaAlerta[], {
       hoy,
       diasAlerta,
     });

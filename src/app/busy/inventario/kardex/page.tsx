@@ -33,6 +33,9 @@ export default async function KardexPage() {
 			ubicacionesAvanzadasHabilitadas={
 				user?.role === 'admin' || user?.planFeatures?.['ubicaciones-avanzadas'] === true
 			}
+			lotesSeriesHabilitado={
+				user?.role === 'admin' || user?.planFeatures?.['lotes-series'] === true
+			}
 		/>
 	);
 }

@@ -18,6 +18,7 @@ import {
 
 import { getKardexAction } from '@/features/inventario';
 import { getUbicacionesHijasAction } from '@/features/inventario/actions-ubicaciones';
+import { AlertasVencimientoBadge } from '@/features/inventario/components/alertas-vencimiento-badge';
 
 interface ProductoOpcion {
 	id: string;
@@ -65,6 +66,7 @@ interface KardexPageClientProps {
 	almacenes: AlmacenOpcion[];
 	puntosVenta: PuntoVentaOpcion[];
 	ubicacionesAvanzadasHabilitadas?: boolean;
+	lotesSeriesHabilitado?: boolean;
 }
 
 const PAGE_SIZE = 50;
@@ -107,6 +109,7 @@ export function KardexPageClient({
 	almacenes,
 	puntosVenta,
 	ubicacionesAvanzadasHabilitadas = false,
+	lotesSeriesHabilitado = false,
 }: KardexPageClientProps) {
 	const reduceMotion = useReducedMotion();
 	const [productoId, setProductoId] = useState('');
@@ -238,6 +241,7 @@ export function KardexPageClient({
 			>
 				<ManagementPageTitle icon={FileText} title="Kardex de inventario" description="Consulta los movimientos del inventario." />
 			</motion.div>
+			{lotesSeriesHabilitado && <AlertasVencimientoBadge />}
 
 			<motion.div
 				initial={{ opacity: 0, y: reduceMotion ? 0 : 20 }}
