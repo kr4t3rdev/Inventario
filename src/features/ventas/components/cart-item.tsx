@@ -16,7 +16,7 @@ interface CartItemProps {
     cantidad: number
     stock: number
     unidadId?: string
-    unidadesDisponibles?: Array<{ unidadId: string; nombre: string; simbolo: string }>
+    unidadesDisponibles?: Array<{ unidadId: string; nombre: string; simbolo: string; factorAStock: string }>
     unidad?: {
       simbolo: string
     }
@@ -81,7 +81,7 @@ export function CartItem({ item, onUpdateQuantity, onUpdatePrice, onUpdateUnit, 
             >
               {item.unidadesDisponibles?.map((unidad) => (
                 <option key={unidad.unidadId} value={unidad.unidadId}>
-                  {unidad.nombre} ({unidad.simbolo})
+                  {unidad.nombre} ({unidad.simbolo}; factor de stock: {unidad.factorAStock})
                 </option>
               ))}
             </select>

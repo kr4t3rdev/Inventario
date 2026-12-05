@@ -104,7 +104,7 @@ interface CompraProductoFormProps {
 export function CompraProductoForm({ onSuccess }: CompraProductoFormProps) {
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
-  const [unitOptionsByProduct, setUnitOptionsByProduct] = useState<Record<string, Array<{ unidadId: string; nombre: string; simbolo: string }>>>({})
+  const [unitOptionsByProduct, setUnitOptionsByProduct] = useState<Record<string, Array<{ unidadId: string; nombre: string; simbolo: string; factorAStock: string }>>>({})
   const [unitOptionsLoading, setUnitOptionsLoading] = useState<Record<string, boolean>>({})
   const [unitOptionsError, setUnitOptionsError] = useState<Record<string, string>>({})
   const [cuentasPago, setCuentasPago] = useState<Array<{
@@ -870,7 +870,9 @@ export function CompraProductoForm({ onSuccess }: CompraProductoFormProps) {
                                 >
                                   <FormControl><SelectTrigger aria-label='Unidad de compra'><SelectValue placeholder='Seleccione una unidad' /></SelectTrigger></FormControl>
                                   <SelectContent>{unitOptionsByProduct[items[index]?.productoId].map((unit) => (
-                                    <SelectItem key={unit.unidadId} value={unit.unidadId}>{unit.nombre} ({unit.simbolo})</SelectItem>
+                                    <SelectItem key={unit.unidadId} value={unit.unidadId}>
+                                      {unit.nombre} ({unit.simbolo}; factor de stock: {unit.factorAStock})
+                                    </SelectItem>
                                   ))}</SelectContent>
                                 </Select>
                               </FormItem>

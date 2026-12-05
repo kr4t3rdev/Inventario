@@ -87,7 +87,13 @@ export const getDirectPurchaseUnitsAction = withAction(async (productId: string,
     include: { unidad: { select: { unidadId: true, nombre: true, simbolo: true } } },
     orderBy: { createdAt: 'asc' },
   });
-  return [product.unidad, ...conversions.map((conversion: any) => conversion.unidad)];
+  return [
+    { ...product.unidad, factorAStock: '1' },
+    ...conversions.map((conversion: any) => ({
+      ...conversion.unidad,
+      factorAStock: conversion.factorAStock.toString(),
+    })),
+  ];
 });
 
 /** @description Crea una conversión validada y vinculada al producto/unidad base actuales. */

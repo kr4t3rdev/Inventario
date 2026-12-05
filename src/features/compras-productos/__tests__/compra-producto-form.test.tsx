@@ -93,8 +93,8 @@ describe('CompraProductoForm', () => {
     vi.mocked(getDirectPurchaseUnitsAction).mockResolvedValue({
       success: true,
       data: [
-        { unidadId: 'unit-each', nombre: 'Unidad', simbolo: 'u' },
-        { unidadId: 'unit-box', nombre: 'Caja', simbolo: 'cj' },
+        { unidadId: 'unit-each', nombre: 'Unidad', simbolo: 'u', factorAStock: '1' },
+        { unidadId: 'unit-box', nombre: 'Caja', simbolo: 'cj', factorAStock: '12' },
       ],
     } as any);
     render(<CompraProductoForm />);
@@ -103,11 +103,14 @@ describe('CompraProductoForm', () => {
     const productField = screen.getByText('Producto', { selector: 'label' }).closest('[data-slot="form-item"]');
     fireEvent.click(productField!.querySelector('button')!);
     fireEvent.click(await screen.findByRole('option', { name: 'Producto 1' }));
+    await waitFor(() => expect(getDirectPurchaseUnitsAction).toHaveBeenCalledWith('prod-1'));
+    const unitTrigger = screen.getByRole('combobox', { name: 'Unidad de compra' });
+    fireEvent.click(unitTrigger);
+    expect(await screen.findByRole('option', { name: /Caja \(cj; factor de stock: 12\)/i })).toBeInTheDocument();
 
     await waitFor(() => expect(getDirectPurchaseUnitsAction).toHaveBeenCalledWith('prod-1'));
-    fireEvent.click(await screen.findByLabelText('Unidad de compra'));
-    fireEvent.click(await screen.findByRole('option', { name: 'Caja (cj)' }));
-    expect(screen.getByLabelText('Unidad de compra')).toHaveTextContent('Caja (cj)');
+    fireEvent.click(unitTrigger);
+    fireEvent.click(await screen.findByRole('option', { name: /Caja \(cj; factor de stock: 12\)/i }));
   });
 
   it('keeps legacy direct purchases working without requesting conversion units when feature is disabled', async () => {
