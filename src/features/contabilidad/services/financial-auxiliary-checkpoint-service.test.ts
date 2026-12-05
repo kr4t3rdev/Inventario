@@ -155,6 +155,44 @@ describe('financial auxiliary checkpoint service', () => {
     expect(prismaMock.financialAuxiliaryCheckpoint.create).not.toHaveBeenCalled();
   });
 
+  it('rejects a corrupted existing checkpoint instead of accepting it as an idempotent retry', async () => {
+    const { captureFinancialAuxiliaryCheckpoint } = await import(
+      './financial-auxiliary-checkpoint-service'
+    );
+    const cutoffAt = new Date('2026-08-23T15:00:00.000Z');
+    const capturedAt = new Date('2026-08-23T15:00:01.000Z');
+    const payload = {
+      version: 1 as const,
+      cutoffAt: cutoffAt.toISOString(),
+      capturedAt: capturedAt.toISOString(),
+      resultThrough: cutoffAt.toISOString(),
+      functionalCurrency: 'CUP',
+      balance,
+      result,
+      sourceFingerprints: {},
+      appliedFxEvidence: [],
+    };
+    prismaMock.financialAuxiliaryCheckpoint.findUnique.mockResolvedValue({
+      checkpointId: 'checkpoint-corrupt',
+      tenantId: 'tenant-a',
+      schemaVersion: null,
+      cutoffAt,
+      capturedAt,
+      functionalCurrencyCode: 'CUP',
+      payload: { ...payload, balance: { assets: { total: 999 } } },
+      hashIntegridad: hashImmutableFinancialEvidence(payload),
+    });
+
+    await expect(captureFinancialAuxiliaryCheckpoint({
+      tenantId: 'tenant-a',
+      capturedBy: 'user-a',
+      requestedCutoffAt: cutoffAt,
+      collectEvidence: vi.fn(),
+    })).rejects.toMatchObject({ code: 'CHECKPOINT_INTEGRITY_FAILED' });
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+    expect(prismaMock.financialAuxiliaryCheckpoint.create).not.toHaveBeenCalled();
+  });
+
   it('resolves a previously captured requested cutoff before evaluating a new boundary', async () => {
     const { captureFinancialAuxiliaryCheckpoint } = await import(
       './financial-auxiliary-checkpoint-service',
