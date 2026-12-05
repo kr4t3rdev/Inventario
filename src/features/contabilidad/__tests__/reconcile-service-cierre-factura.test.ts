@@ -33,7 +33,7 @@ const mockTx = {
   cuentaBancaria: {
     count: vi.fn().mockResolvedValue(1),
     findMany: vi.fn().mockResolvedValue([{ cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE' }]),
-    update: vi.fn().mockResolvedValue({}),
+    update: vi.fn().mockResolvedValue({ cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE', moneda: 'CUP' }),
   },
   tipoPago: { count: vi.fn().mockResolvedValue(1) },
   reconciliacionServicio: {
@@ -76,6 +76,7 @@ describe('cierre de factura y CxC al cobrar servicios (C-6)', () => {
     vi.clearAllMocks();
     emitirEventoLiquidacion.mockResolvedValue({ estado: 'CONTABILIZADO' });
     mockTx.cuentaBancaria.count.mockResolvedValue(1);
+    mockTx.cuentaBancaria.update.mockResolvedValue({ cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE', moneda: 'CUP' });
     mockTx.cuentaBancaria.findMany.mockResolvedValue([
       { cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE' },
     ]);
@@ -195,6 +196,9 @@ describe('cierre de factura y CxC al cobrar servicios (C-6)', () => {
     };
     mockTx.cuentaBancaria.count.mockResolvedValue(2);
     mockTx.tipoPago.count.mockResolvedValue(2);
+    mockTx.cuentaBancaria.update
+      .mockResolvedValueOnce({ cuentaId: 'cta-1', tipoCuenta: 'EFECTIVO', moneda: 'CUP' })
+      .mockResolvedValueOnce({ cuentaId: 'cta-2', tipoCuenta: 'CORRIENTE', moneda: 'CUP' });
     mockTx.cuentaBancaria.findMany.mockResolvedValue([
       { cuentaId: 'cta-1', tipoCuenta: 'EFECTIVO' },
       { cuentaId: 'cta-2', tipoCuenta: 'CORRIENTE' },

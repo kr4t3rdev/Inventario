@@ -8,6 +8,7 @@ const tx = vi.hoisted(() => ({
   compraServicio: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   reconciliacionGasto: { findMany: vi.fn(), findFirst: vi.fn(), deleteMany: vi.fn() },
   cuentaBancaria: { updateMany: vi.fn(), findUnique: vi.fn() },
+  evidenciaReversoBancario: { createMany: vi.fn() },
   cuentaPorPagar: { findUnique: vi.fn(), delete: vi.fn() },
   pagoCuentaPorPagar: { deleteMany: vi.fn() },
   transaccionMoneda: { deleteMany: vi.fn() },
@@ -59,6 +60,7 @@ describe('deleteCompraServicioAction financial reversal', () => {
     const result = await deleteCompraServicioAction('cs-1');
 
     expect(result.success).toBe(true);
+    expect(tx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ origenId: 'rec-1', cuentaId: 'bank-1' })] });
     expect(tx.cuentaBancaria.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { cuentaId: 'bank-1', tenantId: 'tenant-1' }, data: { saldo: { increment: 70 } },
     }));
