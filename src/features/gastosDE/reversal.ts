@@ -16,6 +16,8 @@ type ExpenseReconciliation = {
   moneda: string;
   tasaCambio?: unknown;
   estado: string;
+  fechaReconciliacion: Date;
+  fxProvenanceSource: string | null;
   cuentaPorPagarId: string | null;
 };
 
@@ -80,6 +82,8 @@ export async function reverseExpenseEffects(
       moneda: true,
       tasaCambio: true,
       estado: true,
+      fechaReconciliacion: true,
+      fxProvenanceSource: true,
       cuentaPorPagarId: true,
     },
   })) as ExpenseReconciliation[];
@@ -148,6 +152,8 @@ export async function reverseExpenseEffects(
     origins,
   );
 
+  const fechaReverso = new Date();
+  const evidencia: Prisma.EvidenciaReversoBancarioCreateManyInput[] = [];
   const accountTotals = new Map<string, number>();
   for (const [cuentaId, accountRows] of accountReconciliations) {
     const cuenta = await tx.cuentaBancaria.findUnique({
@@ -157,10 +163,25 @@ export async function reverseExpenseEffects(
     if (!cuenta || cuenta.tenantId !== params.tenantId) {
       throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
     }
-    const amount = accountRows.reduce(
-      (total, row) => total + amountToRestore(row, cuenta.moneda),
-      0,
-    );
+    let amount = 0;
+    for (const row of accountRows) {
+      const restored = amountToRestore(row, cuenta.moneda);
+      if (restored === 0) continue;
+      amount += restored;
+      const originalVerificable = row.fxProvenanceSource === 'pago-gastos-workflow' &&
+        (row.estado === 'PAGADA' || row.estado === 'PARCIAL') &&
+        (row.moneda === cuenta.moneda || Number(row.tasaCambio) > 0);
+      evidencia.push({
+        tenantId: params.tenantId,
+        origenTipo: 'reconciliacion-gasto',
+        origenId: row.reconciliacionId,
+        cuentaId,
+        moneda: cuenta.moneda,
+        montoOriginalFirmado: originalVerificable ? String(-restored) : null,
+        fechaOriginal: row.fechaReconciliacion,
+        fechaReverso,
+      });
+    }
     if (amount === 0) continue;
     accountTotals.set(cuentaId, amount);
 
@@ -207,6 +228,8 @@ export async function reverseExpenseEffects(
     });
     cuentasPorPagar += 1;
   }
+
+  if (evidencia.length) await tx.evidenciaReversoBancario.createMany({ data: evidencia });
 
   await tx.reconciliacionGasto.deleteMany({
     where: {

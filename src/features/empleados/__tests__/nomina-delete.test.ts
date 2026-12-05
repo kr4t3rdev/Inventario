@@ -59,6 +59,10 @@ describe('deleteNominaHandler', () => {
             cuentaId: 'account-1',
             monto: 125,
             montoConvertido: 125,
+            moneda: 'CUP',
+            estado: 'PAGADA',
+            fxProvenanceSource: 'pago-gastos-workflow',
+            fechaReconciliacion: new Date('2026-11-20T00:00:00Z'),
             cuentaPorPagarId: null,
           },
         ]),
@@ -68,6 +72,7 @@ describe('deleteNominaHandler', () => {
         findMany: vi.fn().mockResolvedValue([{ cuentaId: 'account-1', moneda: 'CUP' }]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      evidenciaReversoBancario: { createMany: vi.fn() },
       cuentaPorPagar: {
         findUnique: vi.fn(),
         update: vi.fn(),
@@ -86,6 +91,15 @@ describe('deleteNominaHandler', () => {
       where: { cuentaId: 'account-1', tenantId: 'tenant-a' },
       data: { saldo: { increment: 125 } },
     });
+    expect(tx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({ data: [
+      expect.objectContaining({
+        tenantId: 'tenant-a', origenTipo: 'reconciliacion-gasto', origenId: 'rec-1',
+        cuentaId: 'account-1', moneda: 'CUP', montoOriginalFirmado: '-125',
+        fechaOriginal: new Date('2026-11-20T00:00:00Z'), fechaReverso: expect.any(Date),
+      }),
+    ] });
+    expect(tx.evidenciaReversoBancario.createMany.mock.invocationCallOrder[0])
+      .toBeLessThan(tx.reconciliacionGasto.deleteMany.mock.invocationCallOrder[0]);
     expect(tx.reconciliacionGasto.deleteMany).toHaveBeenCalledWith({
       where: { tenantId: 'tenant-a', pgId: 'pay-1' },
     });
@@ -174,6 +188,7 @@ describe('deleteNominaHandler', () => {
             cuentaId: 'account-1',
             monto: 100,
             montoConvertido: 300,
+            fechaReconciliacion: new Date('2026-11-20T00:00:00Z'),
             cuentaPorPagarId: 'cxp-1',
             moneda: 'USD',
             tasaCambio: 3,
@@ -185,6 +200,7 @@ describe('deleteNominaHandler', () => {
         findMany: vi.fn().mockResolvedValue([{ cuentaId: 'account-1', moneda: 'CUP' }]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      evidenciaReversoBancario: { createMany: vi.fn() },
       cuentaPorPagar: {
         findUnique: vi.fn().mockResolvedValue({
           cuentaPorPagarId: 'cxp-1',
@@ -273,6 +289,7 @@ describe('deleteNominaHandler', () => {
       reconciliacionGasto: {
         findMany: vi.fn().mockResolvedValue([{
           reconciliacionId: 'rec-1', cuentaId: 'account-1', monto: 100,
+            fechaReconciliacion: new Date('2026-11-20T00:00:00Z'),
           montoConvertido: 100, cuentaPorPagarId: 'cxp-1', moneda: 'CUP', estado: 'PAGADA',
         }]),
         deleteMany: vi.fn(),
@@ -281,6 +298,7 @@ describe('deleteNominaHandler', () => {
         findMany: vi.fn().mockResolvedValue([{ cuentaId: 'account-1', moneda: 'CUP' }]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      evidenciaReversoBancario: { createMany: vi.fn() },
       cuentaPorPagar: {
         findUnique: vi.fn().mockResolvedValue({
           cuentaPorPagarId: 'cxp-1', tenantId: 'tenant-a', montoDeuda: 100,

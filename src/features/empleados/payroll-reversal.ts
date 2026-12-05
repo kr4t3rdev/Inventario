@@ -23,6 +23,8 @@ export type PayrollReconciliation = {
   estado?: string | null;
   moneda?: string | null;
   tasaCambio?: unknown;
+  fechaReconciliacion?: Date;
+  fxProvenanceSource?: string | null;
 };
 
 type PayrollPayment = {
@@ -83,6 +85,8 @@ export async function reversePayrollReconciliations(
       })),
     );
   }
+  const fechaReverso = new Date();
+  const evidencia: Prisma.EvidenciaReversoBancarioCreateManyInput[] = [];
   const accountTotals = new Map<string, number>();
   const payableTotals = new Map<string, number>();
 
@@ -143,6 +147,22 @@ export async function reversePayrollReconciliations(
     }
     if (accountAmount === 0 && payrollAmount === 0) continue;
 
+    if (accountAmount !== 0) {
+      if (!reconciliation.fechaReconciliacion) {
+        throw new PayrollDeletionError('Falta la fecha del pago original', 409, 'FECHA_PAGO_INVALIDA');
+      }
+      const verificable = reconciliation.fxProvenanceSource === 'pago-gastos-workflow' &&
+        (reconciliation.estado === 'PARCIAL' || reconciliation.estado === 'PAGADA') &&
+        (reconciliation.moneda === accountCurrency ||
+          (reconciliation.moneda != null && Number.isFinite(rate) && rate > 0));
+      evidencia.push({
+        tenantId, origenTipo: 'reconciliacion-gasto', origenId: reconciliation.reconciliacionId,
+        cuentaId: reconciliation.cuentaId, moneda: accountCurrency,
+        montoOriginalFirmado: verificable ? String(-accountAmount) : null,
+        fechaOriginal: reconciliation.fechaReconciliacion, fechaReverso,
+      });
+    }
+
     accountTotals.set(
       reconciliation.cuentaId,
       (accountTotals.get(reconciliation.cuentaId) ?? 0) + accountAmount,
@@ -168,6 +188,8 @@ export async function reversePayrollReconciliations(
       );
     }
   }
+
+  if (evidencia.length) await tx.evidenciaReversoBancario.createMany({ data: evidencia });
 
   for (const [cuentaPorPagarId, amount] of payableTotals) {
     await tx.$queryRaw`
