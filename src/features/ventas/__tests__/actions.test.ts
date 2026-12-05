@@ -28,6 +28,7 @@ const { mockTx } = vi.hoisted(() => {
 		devolucionVenta: { count: vi.fn().mockResolvedValue(0) },
 		cuentaPorCobrar: { findMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
 		reconciliacionVenta: { deleteMany: vi.fn() },
+		evidenciaReversoBancario: { createMany: vi.fn() },
 		cuentaBancaria: { updateMany: vi.fn(), findFirst: vi.fn() },
 		auditLog: { create: vi.fn() },
 		purchaseAllocation: { deleteMany: vi.fn() },
@@ -550,6 +551,7 @@ describe("Ventas Server Actions", () => {
 			const result = await anularVentaAction({ ventaId: "venta-1" });
 
 			expect(result.success).toBe(true);
+			expect(mockTx.evidenciaReversoBancario.createMany).toHaveBeenCalledWith({ data: expect.arrayContaining([expect.objectContaining({ origenId: "rec-1", cuentaId: "bank-1" }), expect.objectContaining({ origenId: "rec-2", cuentaId: "bank-1" })]) });
 			expect(mockTx.cuentaBancaria.updateMany).toHaveBeenCalledWith({
 				where: { cuentaId: "bank-1", tenantId: "tenant-test", saldo: { gte: 15 } },
 				data: { saldo: { decrement: 15 } },
