@@ -106,6 +106,15 @@ export const createProductoAction = withAction(
 		requirePermission(user, "inventario.productos.crear", "crear productos");
 		await validatePriceListsTenant(tenantId, parsed.precios ?? []);
 		requireFeature(user, "productos", "gestión de productos");
+		if (parsed.plantillaId) {
+			const plantilla = await prisma.productoPlantilla.findFirst({
+				where: { id: parsed.plantillaId, tenantId },
+				select: { id: true },
+			});
+			if (!plantilla) {
+				throw new ActionError("La plantilla indicada no pertenece a la empresa activa", "NOT_FOUND");
+			}
+		}
 		await validateTenantLimit(
 			tenantId,
 			"maxProductos",
@@ -265,6 +274,7 @@ export const createProductoAction = withAction(
 						almacenId: parsed.almacenId,
 						puntoDeVentaId: parsed.puntoDeVentaId ?? null,
 						fotos: parsed.fotos ?? [],
+						plantillaId: parsed.plantillaId ?? null,
 						tenantId,
 						...(parsed.precios?.length
 							? {
@@ -325,6 +335,7 @@ export const createProductoAction = withAction(
 					almacenId: parsed.almacenId,
 					puntoDeVentaId: parsed.puntoDeVentaId ?? null,
 					fotos: parsed.fotos ?? [],
+					plantillaId: parsed.plantillaId ?? null,
 					tenantId,
 					...(parsed.precios?.length
 						? {
