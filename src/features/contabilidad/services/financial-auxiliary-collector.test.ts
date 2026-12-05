@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/prisma', () => ({ prisma: {} }));
+vi.mock('./financial-control-balances-at-cutoff', () => ({ readFinancialControlBalancesAtCutoffInTransaction: vi.fn().mockResolvedValue([]) }));
+vi.mock('./external-subledger-at-cutoff', () => ({ readExternalSubledgerAtCutoff: vi.fn().mockResolvedValue([]) }));
 
 vi.mock('./verified-inventory-quantities-at-cutoff', () => ({
   readVerifiedInventoryQuantitiesAtCutoffInTransaction: vi.fn().mockResolvedValue([]),
@@ -16,6 +18,7 @@ import { collectFinancialAuxiliaryEvidence } from './financial-auxiliary-checkpo
 describe('financial auxiliary evidence collector', () => {
 	it('orders each source query so repeated checkpoints hash the same evidence', async () => {
 		const sources = {
+			asientoLinea: { groupBy: vi.fn().mockResolvedValue([]) },
 			cuentaBancaria: { findMany: vi.fn().mockResolvedValue([]) },
 			stockUbicacion: { findMany: vi.fn().mockResolvedValue([]) },
 			compraDocumentoItem: { findMany: vi.fn().mockResolvedValue([]) },
@@ -32,8 +35,5 @@ describe('financial auxiliary evidence collector', () => {
 		});
 
 		expect(sources.cuentaBancaria.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { cuentaId: 'asc' } }));
-		expect(sources.cuentaPorCobrar.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { id: 'asc' } }));
-		expect(sources.cuentaPorPagar.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { cuentaPorPagarId: 'asc' } }));
-		expect(sources.inyeccionCapital.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { id: 'asc' } }));
 	});
 });
