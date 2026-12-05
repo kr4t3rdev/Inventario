@@ -348,3 +348,178 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
             monedaOriginal: 'CUP', montoOriginal: 5 },
           { cuentaId: payableLedger.cuentaContableId, orden: 2, debe: 20,
             monedaOriginal: 'CUP', montoOriginal: 20 },
+          { cuentaId: receivableLedger.cuentaContableId, orden: 3, haber: 25,
+            monedaOriginal: 'CUP', montoOriginal: 25 },
+        ].map(toPostingLine),
+    });
+  });
+
+  const actor = await prisma.user.create({
+    data: { name: 'QA cierre', email: `cutoff-${suffix}@test.local`, password: 'fixture' },
+  });
+  vi.mocked(getCurrentUser).mockResolvedValue({
+    userId: actor.userId, name: actor.name, email: actor.email, role: 'admin',
+    isActive: true, tenantId: tenant.tenantId, tenantRole: 'manager',
+    planFeatures: { contabilidad: true, "cuentas-cobrar": true, "cuentas-pagar": true },
+  });
+  vi.stubEnv('CONTABILIDAD_FORMAL_MODE', 'enforce');
+  if (clockFile) {
+    vi.stubEnv('CONTABILIDAD_FORMAL_NO_CASH_MODE', 'enforce');
+    await seedPlantillasGlobales(prisma);
+    await prisma.diario.createMany({
+      data: (['VENTAS', 'COMPRAS'] as const).map((tipo) => ({
+        tenantId: tenant.tenantId, tipo, codigo: tipo, nombre: tipo,
+      })),
+    });
+    await prisma.tenantLicense.create({
+      data: {
+        tenantId: tenant.tenantId, activa: true,
+        expiracion: new Date(Date.now() + 86_400_000),
+        features: { 'contabilidad-formal': true },
+      },
+    });
+    const paymentType = await prisma.tipoPago.create({
+      data: { tenantId: tenant.tenantId, nombre: 'Transferencia QA', requiereCuenta: false },
+    });
+    const common = { cuentaId: account.cuentaId, fechaEfectiva: '2026-12-01' };
+    const receipt = await settleInitialReceivableAction({
+      ...common, cuentaPorCobrarId: receivable.id, tipoPagoId: paymentType.tipoId,
+      monto: '25', referencia: 'cobro-diciembre',
+    });
+    expect(receipt, JSON.stringify(receipt)).toMatchObject({
+      success: true, data: { posteoFormal: { estado: 'CONTABILIZADO' } },
+    });
+    const payment = await settleInitialPayableAction({
+      ...common, cuentaPorPagarId: payable.cuentaPorPagarId,
+      monto: '20', referencia: 'pago-diciembre',
+    });
+    expect(payment, JSON.stringify(payment)).toMatchObject({
+      success: true, data: { posteoFormal: { estado: 'CONTABILIZADO' } },
+    });
+    const replay = await recolectarCandidatos(tenant.tenantId);
+    for (const origin of ['cobro_cxc_externo', 'pago_cxp_externo']) {
+      const candidate = replay.find(({ origenTipo }) => origenTipo === origin);
+      expect(candidate?.causaOmision).toBeUndefined();
+      expect(candidate?.evento).toMatchObject({ cuentaBancariaId: account.cuentaId });
+    }
+  }
+  await prisma.cuentaBancaria.update({
+    where: { cuentaId: account.cuentaId }, data: { isActive: false },
+  });
+
+  const evidence = await prisma.$transaction((tx) => collectFinancialAuxiliaryEvidence({
+    client: tx, tenantId: tenant.tenantId, cutoffAt: boundary.cutoff,
+    functionalCurrency: 'CUP',
+  }));
+  expect(evidence.bankAccounts).toHaveLength(2);
+  expect(evidence.bankAccounts[0].originalAmount).toBe('100');
+  expect(evidence.bankAccounts[1]).toMatchObject({
+    sourceId: cashLedger.cuentaContableId,
+    sourceType: 'CAJA_PRINCIPAL_CONTROL_TOTAL',
+    originalAmount: '0',
+  });
+  expect(evidence.receivables[0].originalAmount).toBe('200');
+  expect(evidence.payables[0].originalAmount).toBe('100');
+  expect(evidence.inventory).toHaveLength(1);
+  expect(evidence.inventory[0]).toMatchObject({
+    sourceId: inventoryLedger.cuentaContableId,
+    originalAmount: '250',
+    identity: {
+      quantities: [{ productoId, tipoUbicacion: 'almacen', ubicacionId: almacenId, cantidad: 10 }],
+    },
+  });
+  expect(await prisma.financialAuxiliaryCheckpoint.findUnique({
+    where: { tenantId_cutoffAt: { tenantId: tenant.tenantId, cutoffAt: boundary.cutoff } },
+  })).toBeNull();
+  const result = await cerrarPeriodoAction({ periodoId: period.periodoId });
+  if (!result.success) throw new Error(result.error.message);
+  const closed = await prisma.periodoContable.findUniqueOrThrow({
+    where: { periodoId: period.periodoId },
+  });
+  expect(closed.estado).toBe('APROBADO');
+  const entry = await prisma.asiento.findFirstOrThrow({
+    where: { tenantId: tenant.tenantId, origenTipo: 'cierre_periodo', origenId: period.periodoId },
+    include: { lineas: true },
+  });
+  expect(entry.fecha).toEqual(closed.fechaFin);
+  expect(entry.lineas).toHaveLength(2);
+  const nominalAccount = isLoss ? expenseLedger : incomeLedger;
+  const nominalLine = entry.lineas.find((line) => line.cuentaId === nominalAccount.cuentaContableId);
+  const resultLine = entry.lineas.find((line) =>
+    line.cuentaId === currentResultLedger.cuentaContableId,
+  );
+  expect(nominalLine?.[isLoss ? 'haber' : 'debe'].toString()).toBe('10');
+  expect(resultLine?.[isLoss ? 'debe' : 'haber'].toString()).toBe('10');
+
+  const openingInput = {
+    tipo: 'MENSUAL' as const,
+    fechaInicio: boundary.cutoff.toISOString(),
+    fechaFin: new Date(boundary.cutoff.getTime() + 30 * 86_400_000).toISOString(),
+  };
+  const [opened, actionRetry] = await Promise.all([
+    abrirPeriodoAction(openingInput),
+    abrirPeriodoAction(openingInput),
+  ]);
+  if (!opened.success) throw new Error(opened.error.message);
+  const nextPeriod = opened.data.periodo;
+  expect(closed.fechaFin.getTime() + 1).toBe(new Date(nextPeriod.fechaInicio).getTime());
+  const opening = await prisma.aperturaPeriodo.findUniqueOrThrow({
+    where: { periodoId: nextPeriod.periodoId },
+  });
+  expect(actionRetry).toMatchObject({
+    success: true,
+    data: { periodo: { periodoId: nextPeriod.periodoId } },
+  });
+  const conflict = await abrirPeriodoAction({ ...openingInput, modoContable: 'DEVENGO' });
+  expect(conflict).toMatchObject({
+    success: false,
+    error: { code: 'PERIODO_SOLAPADO' },
+  });
+  expect(await prisma.auditLog.count({
+    where: {
+      entidad: 'CIERRE_CONTABLE', entidadId: nextPeriod.periodoId, accion: 'CREATE',
+      detalles: { path: ['accion'], equals: 'ABRIR' },
+    },
+  })).toBe(1);
+  expect([
+    opening.saldoCajaInicial?.toString(),
+    opening.saldoBancoInicial?.toString(),
+    opening.saldoInventarioInicial?.toString(),
+    opening.saldoCuentasCobrarInicial?.toString(),
+    opening.saldoCuentasPagarInicial?.toString(),
+    opening.saldoCapitalInicial?.toString(),
+    opening.saldoResultadoAcumInicial?.toString(),
+  ]).toEqual(['0', '100', '250', '200', '100', String(capitalAmount), String(25 + resultAmount)]);
+  expect(opening.detalleJson).toMatchObject({
+    origen: 'RECONSTRUCCION_AUDITADA',
+    cutoffAt: boundary.cutoff.toISOString(),
+    totales: { difference: '0' },
+    evidencia: {
+      receivables: expect.arrayContaining([expect.objectContaining({
+        identity: expect.objectContaining({
+          partidasExternas: [expect.objectContaining({ cuentaId: receivable.id, funcional: '200.0000' })],
+        }),
+      })]),
+      payables: expect.arrayContaining([expect.objectContaining({
+        identity: expect.objectContaining({
+          partidasExternas: [expect.objectContaining({
+            cuentaId: payable.cuentaPorPagarId, funcional: '100.0000',
+          })],
+        }),
+      })]),
+    },
+  });
+  const inventoryAnchor = await prisma.capturaInicialAuditoriaInventario.findUniqueOrThrow({
+    where: { id: 'stock-ubicacion' },
+  });
+  const unsupportedStart = new Date(inventoryAnchor.registradaAt.getTime() - 2);
+  const unsupported = await abrirPeriodoAction({
+    tipo: 'DIARIO',
+    fechaInicio: unsupportedStart.toISOString(),
+    fechaFin: new Date(unsupportedStart.getTime() + 1).toISOString(),
+  });
+  expect(unsupported).toMatchObject({
+    success: false,
+    error: { code: 'APERTURA_SALDOS_NO_VERIFICABLES' },
+  });
+  expect(await prisma.periodoContable.count({
