@@ -9,12 +9,17 @@ vi.mock('@/features/inventario/actions-ubicaciones', () => ({
   getUbicacionesHijasAction: vi.fn(),
 }))
 
+vi.mock('@/features/inventario/actions-alertas', () => ({
+  getAlertasVencimientoAction: vi.fn(),
+}))
+
 vi.mock('@/features/inventario/lib/kardex-pdf', () => ({
   exportarKardexPdf: vi.fn(),
 }))
 
 import { getKardexAction } from '@/features/inventario'
 import { getUbicacionesHijasAction } from '@/features/inventario/actions-ubicaciones'
+import { getAlertasVencimientoAction } from '@/features/inventario/actions-alertas'
 import { KardexPageClient } from '@/features/inventario/components/kardex-page-client'
 import { exportarKardexPdf } from '@/features/inventario/lib/kardex-pdf'
 
@@ -26,13 +31,14 @@ const productos = [
 const almacenes = [{ almacenId: 'alm-1', nombre: 'Principal' }] as any[]
 const puntosVenta = [{ pvId: 'pv-1', nombre: 'Tienda' }] as any[]
 
-function renderPage(ubicacionesAvanzadasHabilitadas = false) {
+function renderPage(ubicacionesAvanzadasHabilitadas = false, lotesSeriesHabilitado = false) {
   return render(
     <KardexPageClient
       productos={productos}
       almacenes={almacenes}
       puntosVenta={puntosVenta}
       ubicacionesAvanzadasHabilitadas={ubicacionesAvanzadasHabilitadas}
+      lotesSeriesHabilitado={lotesSeriesHabilitado}
     />,
   )
 }
@@ -40,6 +46,10 @@ function renderPage(ubicacionesAvanzadasHabilitadas = false) {
 describe('KardexPageClient', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(getAlertasVencimientoAction).mockResolvedValue({
+      success: true,
+      data: { alertas: [], total: 1, vencidos: 0, porVencer: 1, diasAlerta: 30 },
+    } as any)
   })
 
   afterEach(() => {
@@ -56,6 +66,13 @@ describe('KardexPageClient', () => {
       screen.getByRole('button', { name: /consultar/i }),
     ).toBeDisabled()
     expect(getKardexAction).not.toHaveBeenCalled()
+  })
+
+  it('muestra alertas de vencimiento solo con la función de lotes habilitada', async () => {
+    renderPage(false, true)
+
+    await waitFor(() => expect(getAlertasVencimientoAction).toHaveBeenCalled())
+    expect(await screen.findByRole('status', { name: /alertas de vencimiento/i })).toBeInTheDocument()
   })
 
   it('consulta el kardex de un producto y muestra saldos acumulados', async () => {

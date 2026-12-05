@@ -14,6 +14,7 @@ vi.mock('@/lib/prisma', () => ({
     lote: {
       findMany: vi.fn(),
     },
+    purchaseAllocation: { findMany: vi.fn() },
     miEmpresa: {
       findFirst: vi.fn(),
     },
@@ -42,6 +43,7 @@ function usuarioConPlan(planFeatures: Record<string, boolean>) {
 describe('getAlertasVencimientoAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.purchaseAllocation.findMany).mockResolvedValue([] as never);
     vi.useFakeTimers();
     vi.setSystemTime(HOY);
   });
@@ -71,6 +73,7 @@ describe('getAlertasVencimientoAction', () => {
         producto: { id: 'prod-2', nombre: 'Frijoles' },
       },
     ] as never);
+    vi.mocked(prisma.purchaseAllocation.findMany).mockResolvedValue([] as never);
 
     const response = await getAlertasVencimientoAction();
 
@@ -96,6 +99,31 @@ describe('getAlertasVencimientoAction', () => {
         }),
       }),
     );
+  });
+
+  it('resta las asignaciones de ventas y omite lotes ya agotados', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue(usuarioConPlan({ 'lotes-series': true }));
+    vi.mocked(prisma.miEmpresa.findFirst).mockResolvedValue({ diasAlertaVencimientoLotes: 15 } as never);
+    vi.mocked(prisma.lote.findMany).mockResolvedValue([
+      {
+        id: 'lote-parcial', codigo: 'LP', fechaVencimiento: new Date('2026-11-10T00:00:00.000Z'),
+        cantidadDisponible: 5, producto: { id: 'prod-1', nombre: 'Arroz' },
+      },
+      {
+        id: 'lote-agotado', codigo: 'LA', fechaVencimiento: new Date('2026-11-05T00:00:00.000Z'),
+        cantidadDisponible: 3, producto: { id: 'prod-1', nombre: 'Arroz' },
+      },
+    ] as never);
+    vi.mocked(prisma.purchaseAllocation.findMany).mockResolvedValue([
+      { loteId: 'lote-parcial', cantidad: 2 },
+      { loteId: 'lote-agotado', cantidad: 3 },
+    ] as never);
+
+    const response = await getAlertasVencimientoAction();
+
+    expect(expectActionSuccess(response).data?.alertas).toEqual([
+      expect.objectContaining({ loteId: 'lote-parcial', cantidadDisponible: 3 }),
+    ]);
   });
 
   it('permite ajustar la ventana por llamada y la acota a 30 días', async () => {
