@@ -7,6 +7,7 @@ const { mockPrisma } = vi.hoisted(() => ({
 		cuentaBancaria: { findMany: vi.fn() },
 		cuentaPorCobrar: { aggregate: vi.fn() },
 		cuentaPorPagar: { aggregate: vi.fn() },
+		tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
 	},
 }));
 

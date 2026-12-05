@@ -568,7 +568,7 @@ describe("abrirPeriodoAction", () => {
 
 		expect(result.success).toBe(false);
 		expect(expectActionFailure(result).error?.code).toBe("APERTURA_SALDOS_NO_VERIFICABLES");
-		expect(expectActionFailure(result).error?.message).toContain("revisión contable");
+		expect(expectActionFailure(result).error?.message).toContain("moneda funcional");
 		expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
 		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
 		expect(revalidatePath).not.toHaveBeenCalled();

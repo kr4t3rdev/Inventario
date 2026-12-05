@@ -11,6 +11,38 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type Prisma as PrismaTypes } from "@/generated/prisma";
 import { PeriodoError, TipoPeriodo } from "./periodo-contable-types";
 import type { AperturaPeriodo } from "@/generated/prisma";
+import { collectFinancialAuxiliaryEvidence } from "@/features/contabilidad/services/financial-auxiliary-checkpoint-service";
+import { BankCutoffEvidenceError } from "@/features/contabilidad/services/verified-bank-balance-at-cutoff";
+import { InventoryCutoffEvidenceError } from "@/features/contabilidad/services/verified-inventory-quantities-at-cutoff";
+import { reconcileFinancialOpeningBalances } from "@/features/contabilidad/services/financial-opening-balance-reconciliation";
+import { hashImmutableFinancialEvidence } from "@/features/contabilidad/services/immutable-financial-evidence";
+
+interface DerivedOpeningBalances {
+	saldoCajaInicial: string;
+	saldoBancoInicial: string;
+	saldoCuentasCobrarInicial: string;
+	saldoCuentasPagarInicial: string;
+	saldoInventarioInicial: string;
+	saldoCapitalInicial: string;
+	saldoResultadoAcumInicial: string;
+	detalleJson: PrismaTypes.InputJsonValue;
+}
+
+function hasValidReconstructedOpening(
+	detailJson: unknown,
+	cutoffAt: Date,
+	tenantId: string,
+	periodoId: string,
+): boolean {
+	if (!detailJson || typeof detailJson !== "object" || Array.isArray(detailJson)) return false;
+	const detail = detailJson as Record<string, unknown>;
+	const { evidenceHash, ...evidence } = detail;
+	return detail.cutoffAt === cutoffAt.toISOString() &&
+		(detail.version !== 2 || (detail.tenantId === tenantId &&
+			detail.periodoId === periodoId && typeof detail.actor === "string" && !!detail.actor)) &&
+		typeof evidenceHash === "string" &&
+		hashImmutableFinancialEvidence(evidence) === evidenceHash;
+}
 
 export interface ManualOpeningLineInput {
 	cuentaContableId: string;
@@ -90,15 +122,68 @@ export class AperturaPeriodoService {
 		tipo: TipoPeriodo,
 		fechaInicio: Date,
 	client?: PrismaTypes.TransactionClient,
-	): Promise<never> {
-		void tenantId;
-		void tipo;
-		void fechaInicio;
-		void client;
-		throw new PeriodoError(
-			"No se puede abrir el período: la evidencia disponible no permite verificar todos los saldos iniciales y su moneda. Solicite una revisión contable antes de reintentar.",
-			"APERTURA_SALDOS_NO_VERIFICABLES",
-		);
+	): Promise<DerivedOpeningBalances> {
+		const db = client ?? prisma;
+		const policy = await db.tenantAccountingPolicy.findUnique({
+			where: { tenantId },
+			select: { functionalCurrencyCode: true },
+		});
+		if (!policy?.functionalCurrencyCode || !Number.isFinite(fechaInicio.getTime())) {
+			throw new PeriodoError(
+				"No se puede abrir el período: falta una moneda funcional o una fecha de corte válida.",
+				"APERTURA_SALDOS_NO_VERIFICABLES",
+			);
+		}
+
+		try {
+			const currency = policy.functionalCurrencyCode.trim().toUpperCase();
+			const cutoffAt = new Date(fechaInicio);
+			const evidence = await collectFinancialAuxiliaryEvidence({
+				client: db as PrismaTypes.TransactionClient,
+				tenantId,
+				cutoffAt,
+				functionalCurrency: currency,
+			});
+			const totals = reconcileFinancialOpeningBalances(evidence, currency);
+			const verifiedAt = new Date().toISOString();
+			const snapshot = {
+				version: 1,
+				origen: "RECONSTRUCCION_AUDITADA",
+				tipoPeriodo: tipo,
+				cutoffAt: cutoffAt.toISOString(),
+				verifiedAt,
+				functionalCurrency: currency,
+				evidencia: evidence,
+				totales: totals,
+			};
+			const sourceFingerprints = Object.fromEntries(
+				Object.entries(evidence).map(([source, entries]) => [
+					source,
+					hashImmutableFinancialEvidence(entries),
+				]),
+			);
+			const immutableEvidence = { ...snapshot, sourceFingerprints };
+			return {
+				saldoCajaInicial: totals.cash,
+				saldoBancoInicial: totals.bankAccounts,
+				saldoCuentasCobrarInicial: totals.receivables,
+				saldoCuentasPagarInicial: totals.payables,
+				saldoInventarioInicial: totals.inventory,
+				saldoCapitalInicial: totals.capital,
+				saldoResultadoAcumInicial: new Prisma.Decimal(totals.retainedEarnings)
+					.add(totals.currentResult).toFixed(),
+				detalleJson: immutableEvidence as unknown as PrismaTypes.InputJsonValue,
+			};
+		} catch (error) {
+			if (error instanceof PeriodoError) throw error;
+			if (error instanceof BankCutoffEvidenceError || error instanceof InventoryCutoffEvidenceError) {
+				throw new PeriodoError(error.message, "APERTURA_SALDOS_NO_VERIFICABLES");
+			}
+			throw new PeriodoError(
+				"No se puede abrir el período: la evidencia al corte está incompleta o no cuadra con el libro mayor.",
+				"APERTURA_SALDOS_NO_VERIFICABLES",
+			);
+		}
 	}
 
 	/**
@@ -134,19 +219,40 @@ export class AperturaPeriodoService {
 		});
 
 		if (aperturaExistente) {
-			throw new PeriodoError(
-				"El período ya tiene un asiento de apertura.",
-				"PERIODO_YA_ABIERTO",
-			);
+			if (aperturaExistente.tenantId !== tenantId) {
+				throw new PeriodoError("Período no encontrado para crear apertura.", "PERIODO_NO_EXISTE");
+			}
+			if (
+				(aperturaExistente.detalleJson as { origen?: unknown } | null)?.origen ===
+					"RECONSTRUCCION_AUDITADA" &&
+				!hasValidReconstructedOpening(
+					aperturaExistente.detalleJson, periodo.fechaInicio, tenantId, periodoId,
+				)
+			) {
+				throw new PeriodoError(
+					"La evidencia persistida de apertura no supera la verificación de integridad.",
+					"APERTURA_SALDOS_NO_VERIFICABLES",
+				);
+			}
+			return aperturaExistente;
 		}
 
-		void actor;
-		return this.deriveOpeningBalances(
+		const balances = await this.deriveOpeningBalances(
 			tenantId,
 			periodo.tipo as TipoPeriodo,
 			periodo.fechaInicio,
 			client,
 		);
+		const evidence = balances.detalleJson as PrismaTypes.InputJsonObject;
+		const boundEvidence = { ...evidence, version: 2, tenantId, periodoId, actor };
+		return db.aperturaPeriodo.create({
+			data: {
+				periodoId, tenantId, ...balances,
+				detalleJson: {
+					...boundEvidence, evidenceHash: hashImmutableFinancialEvidence(boundEvidence),
+				},
+			},
+		});
 	}
 
 	/**
