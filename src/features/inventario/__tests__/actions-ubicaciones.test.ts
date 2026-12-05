@@ -1,17 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     almacen: { findFirst: vi.fn() },
-    ubicacion: { findMany: vi.fn() },
+    ubicacion: {
+      findMany: vi.fn(),
+      findFirst: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
   },
 }));
 
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { prisma } from '@/lib/prisma';
-import { getUbicacionesHijasAction } from '@/features/inventario/actions-ubicaciones';
+import {
+  createUbicacionAction,
+  deleteUbicacionAction,
+  getUbicacionesHijasAction,
+  updateUbicacionAction,
+} from '@/features/inventario/actions-ubicaciones';
 
 const manager = {
   userId: 'user-1',
@@ -72,5 +84,68 @@ describe('getUbicacionesHijasAction', () => {
     expect(response.success).toBe(false);
     expect(expectActionFailure(response).error?.code).toBe('FEATURE_NOT_AVAILABLE');
     expect(prisma.almacen.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('crea una raíz tenant-scoped después de validar el almacén', async () => {
+    vi.mocked(prisma.ubicacion.create).mockResolvedValue({
+      id: 'zona-nueva', tenantId: 'tenant-1', almacenId: 'alm-1', parentId: null,
+    } as never);
+
+    const response = await createUbicacionAction({
+      almacenId: 'alm-1', nombre: 'Zona A', tipo: 'ZONA',
+    });
+
+    expect(response.success).toBe(true);
+    expect(prisma.ubicacion.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant-1', almacenId: 'alm-1', parentId: null,
+        nombre: 'Zona A', tipo: 'ZONA',
+      },
+    });
+  });
+
+  it('rechaza crear un nivel tres de ubicaciones', async () => {
+    vi.mocked(prisma.almacen.findFirst).mockResolvedValueOnce({ almacenId: 'alm-1' } as never);
+    vi.mocked(prisma.ubicacion.findFirst).mockResolvedValueOnce({
+      id: 'hoja', parentId: 'zona',
+    } as never);
+
+    const response = await createUbicacionAction({
+      almacenId: 'alm-1', parentId: 'hoja', nombre: 'Nivel tres', tipo: 'HOJA',
+    });
+
+    expect(response.success).toBe(false);
+    expect(expectActionFailure(response).error?.code).toBe('UBICACION_NIVEL_MAXIMO');
+    expect(prisma.ubicacion.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza editar si el nuevo padre es ya una hoja', async () => {
+    vi.mocked(prisma.ubicacion.findFirst)
+      .mockResolvedValueOnce({ id: 'zona-b', parentId: null } as never)
+      .mockResolvedValueOnce({ id: 'hoja-a', parentId: 'zona-a' } as never);
+
+    const response = await updateUbicacionAction({
+      id: 'hoja-b', nombre: 'Estante B', parentId: 'hoja-a',
+    });
+
+    expect(response.success).toBe(false);
+    expect(expectActionFailure(response).error?.code).toBe('UBICACION_NIVEL_MAXIMO');
+    expect(prisma.ubicacion.update).not.toHaveBeenCalled();
+  });
+
+  it('bloquea eliminar ubicaciones con stock, movimientos o hijos', async () => {
+    vi.mocked(prisma.ubicacion.findFirst).mockResolvedValue({
+      id: 'zona-1',
+      _count: { children: 0, stockDetalles: 1, movimientos: 0, ajustes: 0, conteos: 0, reglasPutaway: 0 },
+    } as never);
+
+    const response = await deleteUbicacionAction('zona-1');
+
+    expect(response.success).toBe(false);
+    expect(expectActionFailure(response).error?.code).toBe('UBICACION_EN_USO');
+    expect(prisma.ubicacion.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'zona-1', tenantId: 'tenant-1' },
+    }));
+    expect(prisma.ubicacion.delete).not.toHaveBeenCalled();
   });
 });
