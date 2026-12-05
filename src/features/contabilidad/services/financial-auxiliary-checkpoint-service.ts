@@ -2,6 +2,7 @@ import type { Prisma } from '@/generated/prisma';
 import { prisma } from '@/lib/prisma';
 
 import { hashImmutableFinancialEvidence } from './immutable-financial-evidence';
+import { readExternalSubledgerAtCutoff } from './external-subledger-at-cutoff';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 
 import { readVerifiedBankBalanceAtCutoffInTransaction } from './verified-bank-balance-at-cutoff';
@@ -9,6 +10,7 @@ import { readVerifiedBankBalanceAtCutoffInTransaction } from './verified-bank-ba
 import { readInventoryLedgerValuationAtCutoff } from './inventory-ledger-valuation-at-cutoff';
 
 import { readVerifiedInventoryQuantitiesAtCutoffInTransaction } from './verified-inventory-quantities-at-cutoff';
+import { readFinancialControlBalancesAtCutoffInTransaction } from './financial-control-balances-at-cutoff';
 
 type CheckpointErrorCode =
   | 'CUTOFF_EVIDENCE_UNAVAILABLE'
@@ -169,97 +171,115 @@ export async function collectFinancialAuxiliaryEvidence(params: {
     originalCurrency: inventoryValuation.currency,
     functionalCurrency,
   })];
-  const [receivables, payables, injections] = await Promise.all([
-      db.cuentaPorCobrar.findMany({
-        where: { tenantId: params.tenantId },
-        orderBy: { id: 'asc' },
-        select: {
-          id: true,
-          montoDeuda: true,
-          montoPagado: true,
-          estado: true,
-          prestamoCash: { select: { moneda: true } },
-        },
-      }),
-      db.cuentaPorPagar.findMany({
-        where: { tenantId: params.tenantId, deletedAt: null },
-        orderBy: { cuentaPorPagarId: 'asc' },
-        select: {
-          cuentaPorPagarId: true,
-          saldoPendiente: true,
-          moneda: true,
-          estado: true,
-        },
-      }),
-      db.inyeccionCapital.findMany({
-        where: {
-          cuentaBancaria: { tenantId: params.tenantId },
-          fechaRegistro: { lte: params.cutoffAt },
-        },
-        orderBy: { id: 'asc' },
-        select: {
-          id: true,
-          tipo: true,
-          montoRecibido: true,
-          saldoPendiente: true,
-          moneda: true,
-          fechaRegistro: true,
-          estado: true,
-        },
-      }),
-    ]);
-
-  const receivableEvidence = receivables.map((receivable) => buildAuxiliaryEvidence({
-    sourceId: receivable.id,
-    sourceType: 'RECEIVABLE',
-    status: String(receivable.estado),
-    identity: {
-      debt: toAmountString(receivable.montoDeuda),
-      paid: toAmountString(receivable.montoPagado),
-    },
-    originalAmount: toAmountString(
-      Number(receivable.montoDeuda) - Number(receivable.montoPagado),
+  const controlBalances = await readFinancialControlBalancesAtCutoffInTransaction(db, {
+    tenantId: params.tenantId,
+    cutoff: params.cutoffAt,
+  });
+  const coveredAccountIds = [
+    ...bankAccounts.flatMap(({ cuentaContableInicialId }) =>
+      cuentaContableInicialId ? [cuentaContableInicialId] : [],
     ),
-    originalCurrency: receivable.prestamoCash?.moneda ?? functionalCurrency,
-    functionalCurrency,
-  }));
-  const payableEvidence = payables.map((payable) => buildAuxiliaryEvidence({
-    sourceId: payable.cuentaPorPagarId,
-    sourceType: 'PAYABLE',
-    status: String(payable.estado),
-    identity: {},
-    originalAmount: toAmountString(payable.saldoPendiente),
-    originalCurrency: payable.moneda,
-    functionalCurrency,
-  }));
-  const debtEvidence = injections
-    .filter((injection) => injection.tipo !== 'CAPITAL_SOCIAL')
-    .map((injection) => buildAuxiliaryEvidence({
-      sourceId: injection.id,
-      sourceType: 'EXTERNAL_DEBT',
-      status: String(injection.estado ?? 'UNKNOWN'),
-      identity: {
-        type: injection.tipo,
-        registeredAt: injection.fechaRegistro.toISOString(),
+    inventoryValuation.accountId,
+    ...controlBalances.map(({ accountId }) => accountId),
+  ];
+  if (new Set(coveredAccountIds).size !== coveredAccountIds.length) {
+    throw new FinancialAuxiliaryCheckpointError(
+      'Una cuenta del mayor está asignada a más de un rubro',
+      'CUTOFF_EVIDENCE_UNAVAILABLE',
+    );
+  }
+  const uncovered = await db.asientoLinea.groupBy({
+    by: ['cuentaId'],
+    where: {
+      tenantId: params.tenantId,
+      cuentaId: { notIn: coveredAccountIds },
+      cuenta: { tenantId: params.tenantId, tipo: { in: ['ACTIVO', 'PASIVO', 'PATRIMONIO'] } },
+      asiento: {
+        tenantId: params.tenantId, fecha: { lt: params.cutoffAt },
+        OR: [{ estado: 'CONTABILIZADO' }, { estado: 'ANULADO', revertidoPorId: { not: null } }],
       },
-      originalAmount: toAmountString(injection.saldoPendiente ?? injection.montoRecibido),
-      originalCurrency: injection.moneda,
+    },
+    _sum: { debe: true, haber: true },
+  });
+  if (uncovered.some(({ _sum }) => String(_sum.debe ?? 0) !== String(_sum.haber ?? 0))) {
+    throw new FinancialAuxiliaryCheckpointError(
+      'Hay cuentas del mayor con saldo al corte sin evidencia auxiliar',
+      'CUTOFF_EVIDENCE_UNAVAILABLE',
+    );
+  }
+  const externalBalances = await readExternalSubledgerAtCutoff(db, params.tenantId, params.cutoffAt);
+  const receivableEvidence = controlBalances
+    .filter(({ role }) => new Set([
+      'CXC_CLIENTES', 'PRESTAMOS_OTORGADOS', 'ANTICIPOS_PROVEEDORES',
+    ]).has(role))
+    .map(({ accountId, role, amount }) => buildAuxiliaryEvidence({
+      sourceId: accountId,
+      sourceType: role === 'CXC_CLIENTES'
+        ? 'RECEIVABLE_CONTROL_TOTAL'
+        : `${role}_CONTROL_TOTAL`,
+      status: 'POSTED_LEDGER_AT_CUTOFF',
+      identity: { role, accountId, ...(role === 'CXC_CLIENTES' ? {
+        partidasExternas: externalBalances.filter(({ tipo }) => tipo === 'CXC'),
+      } : {}) },
+      originalAmount: amount,
+      originalCurrency: functionalCurrency,
       functionalCurrency,
     }));
-  const capitalEvidence = injections
-    .filter((injection) => injection.tipo === 'CAPITAL_SOCIAL')
-    .map((injection) => buildAuxiliaryEvidence({
-      sourceId: injection.id,
-      sourceType: 'CAPITAL',
-      status: String(injection.estado ?? 'UNKNOWN'),
-      identity: { registeredAt: injection.fechaRegistro.toISOString() },
-      originalAmount: toAmountString(injection.montoRecibido),
-      originalCurrency: injection.moneda,
+  const cashEvidence = controlBalances
+    .filter(({ role }) => role === 'CAJA_PRINCIPAL')
+    .map(({ accountId, role, amount }) => buildAuxiliaryEvidence({
+      sourceId: accountId,
+      sourceType: `${role}_CONTROL_TOTAL`,
+      status: 'POSTED_LEDGER_AT_CUTOFF',
+      identity: { role, accountId },
+      originalAmount: amount,
+      originalCurrency: functionalCurrency,
+      functionalCurrency,
+    }));
+  const payableEvidence = controlBalances
+    .filter(({ role }) => new Set(['CXP_PROVEEDORES', 'ANTICIPOS_CLIENTES']).has(role))
+    .map(({ accountId, role, amount }) => buildAuxiliaryEvidence({
+      sourceId: accountId,
+      sourceType: role === 'CXP_PROVEEDORES'
+        ? 'PAYABLE_CONTROL_TOTAL'
+        : `${role}_CONTROL_TOTAL`,
+      status: 'POSTED_LEDGER_AT_CUTOFF',
+      identity: { role, accountId, ...(role === 'CXP_PROVEEDORES' ? {
+        partidasExternas: externalBalances.filter(({ tipo }) => tipo === 'CXP'),
+      } : {}) },
+      originalAmount: amount,
+      originalCurrency: functionalCurrency,
+      functionalCurrency,
+    }));
+  const debtEvidence = controlBalances
+    .filter(({ role }) => role === 'DEUDAS_RECIBIDAS')
+    .map(({ accountId, role, amount }) => buildAuxiliaryEvidence({
+      sourceId: accountId,
+      sourceType: 'DEBT_CONTROL_TOTAL',
+      status: 'POSTED_LEDGER_AT_CUTOFF',
+      identity: { role, accountId },
+      originalAmount: amount,
+      originalCurrency: functionalCurrency,
+      functionalCurrency,
+    }));
+  const capitalEvidence = controlBalances
+    .filter(({ role }) => new Set([
+      'CAPITAL_SOCIAL', 'RESULTADOS_ACUMULADOS', 'RESULTADO_PERIODO',
+    ]).has(role))
+    .map(({ accountId, role, amount }) => buildAuxiliaryEvidence({
+      sourceId: accountId,
+      sourceType: role === 'CAPITAL_SOCIAL'
+        ? 'CAPITAL_CONTROL_TOTAL'
+        : `${role}_CONTROL_TOTAL`,
+      status: 'POSTED_LEDGER_AT_CUTOFF',
+      identity: { role, accountId },
+      originalAmount: amount,
+      originalCurrency: functionalCurrency,
       functionalCurrency,
     }));
 
   return {
-    bankAccounts: bankEvidence,
+    bankAccounts: [...bankEvidence, ...cashEvidence],
     inventory: inventoryEvidence,
     receivables: receivableEvidence,
     payables: payableEvidence,
@@ -544,11 +564,4 @@ function buildAuxiliaryEvidence(params: {
     ...evidence,
     evidenceFingerprint: hashImmutableFinancialEvidence(evidence),
   };
-}
-
-function toAmountString(value: unknown): string {
-  if (value && typeof value === 'object' && 'toString' in value) {
-    return String(value);
-  }
-  return String(value ?? '0');
 }
