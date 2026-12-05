@@ -10,10 +10,13 @@
  */
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import type { EstadoDeCuentaClienteData } from "../actions-cuentas";
 
-const formatMoney = (n: number, currency = "DOP") => {
+const formatMoney = (n: number, currency: string | null) => {
+	if (!currency) {
+		return `${n.toLocaleString("es", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (moneda no registrada)`;
+	}
 	try {
 		return new Intl.NumberFormat("es-DO", {
 			style: "currency",
@@ -26,7 +29,9 @@ const formatMoney = (n: number, currency = "DOP") => {
 
 const formatFecha = (iso: string | null | undefined) => {
 	if (!iso) return "-";
-	const d = new Date(iso);
+	// Date-only filters are calendar days; parsing as UTC shifts them back in
+	// negative time zones when formatted locally.
+	const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? parseISO(iso) : new Date(iso);
 	return Number.isNaN(d.getTime()) ? "-" : format(d, "dd/MM/yyyy");
 };
 
@@ -79,6 +84,15 @@ export function exportEstadoDeCuentaPdf(data: EstadoDeCuentaClienteData): void {
 	}
 	doc.text(
 		`Generado: ${format(new Date(data.generadoEn), "dd/MM/yyyy HH:mm")}`,
+		14,
+		y,
+	);
+	y += 5;
+	doc.setFontSize(8);
+	doc.text(
+		data.historialDesde
+			? `Saldos abiertos vigentes. Historial desde: ${formatFecha(data.historialDesde)}.`
+			: "Saldos abiertos vigentes a la fecha de emisión.",
 		14,
 		y,
 	);
@@ -180,9 +194,9 @@ export function exportEstadoDeCuentaPdf(data: EstadoDeCuentaClienteData): void {
 			formatFecha(f.fechaEmision),
 			formatFecha(f.fechaVencimiento),
 			f.estado,
-			formatMoney(f.subtotal),
-			formatMoney(f.impuestos),
-			formatMoney(f.total),
+					formatMoney(f.subtotal, f.moneda),
+					formatMoney(f.impuestos, f.moneda),
+					formatMoney(f.total, f.moneda),
 		]),
 	);
 
