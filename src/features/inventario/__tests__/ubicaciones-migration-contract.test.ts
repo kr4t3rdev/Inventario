@@ -8,6 +8,10 @@ const migrationPath = resolve(
   'prisma/migrations/20261111000000_inventory_location_stock_details/migration.sql',
 );
 const schemaPath = resolve(root, 'prisma/schema.prisma');
+const idempotencyMigrationPath = resolve(
+  root,
+  'prisma/migrations/20261205000000_stock_move_location_idempotency/migration.sql',
+);
 
 describe('migración de saldos por ubicación hija', () => {
   it('conserva StockUbicacion agregado y crea saldos detalle vinculados a hojas', () => {
@@ -36,5 +40,15 @@ describe('migración de saldos por ubicación hija', () => {
     expect(migration).toContain('UPDATE "ConteoInventario"');
     expect(migration).toContain('StockMoveLine_eventoKey_key');
     expect(migration).toContain('does not reconcile');
+  });
+
+  it('excluye la hoja de la identidad del evento y falla ante duplicados previos', () => {
+    const migration = readFileSync(idempotencyMigrationPath, 'utf8');
+    const schema = readFileSync(schemaPath, 'utf8');
+
+    expect(schema).toContain('@@unique([tenantId, tipoOrigen, origenId, productoId, tipoUbicacion, ubicacionId, secuencia], name: "eventoKey")');
+    expect(migration).toContain('HAVING COUNT(*) > 1');
+    expect(migration).toContain('"ubicacionId", "secuencia"');
+    expect(migration).not.toContain('"ubicacionHijaKey", "secuencia"');
   });
 });

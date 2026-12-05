@@ -190,7 +190,6 @@ export async function registrarMovimiento(
         productoId: input.productoId,
           tipoUbicacion: input.tipoUbicacion,
           ubicacionId: input.ubicacionId,
-          ubicacionHijaKey: ubicacionHijaId ?? '',
           secuencia,
       },
     },
