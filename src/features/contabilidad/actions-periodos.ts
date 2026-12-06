@@ -1070,13 +1070,16 @@ export const abrirPeriodoAction = withAction(
 				const previous = await tx.periodoContable.findFirst({
 					where: { periodoId: parsed.periodoAnteriorId, tenantId },
 				});
-				const failContinuity = () => {
+				const failContinuity = (): never => {
 					throw new ActionError(
 						"El período anterior debe ser mensual, aprobado y contiguo al nuevo período.",
 						"CONTINUIDAD_PERIODO_INVALIDA",
 					);
 				};
-				if (!previous || previous.estado !== EstadoPeriodo.APROBADO ||
+				if (!previous) {
+					throw new ActionError("Período anterior no encontrado.", "CONTINUIDAD_PERIODO_INVALIDA");
+				}
+				if (previous.estado !== EstadoPeriodo.APROBADO ||
 					previous.tipo !== TipoPeriodo.MENSUAL || parsed.tipo !== TipoPeriodo.MENSUAL) {
 					failContinuity();
 				}
