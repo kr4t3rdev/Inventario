@@ -224,6 +224,9 @@
 - [x] 8.8 [GREEN] Movimientos + filtro de kardex + selector en UI de kardex
   (solo con feature).
 - [x] 8.9 Verificación de acciones, migración, movimientos y Kardex; ver F-10.
+- [x] 8.10 QA observó que `fechaHasta` excluía el día seleccionado; se corrigió
+  para incluirlo completo y se añadió prueba de regresión. Verificación visual
+  post-publicación queda como gate del handoff.
 
 ## 9. F-9 — Variantes (`variantes`)
 
