@@ -59,10 +59,10 @@ import { PeriodoTimeline } from "./periodo-timeline";
 import { PeriodosDashboard } from "./periodos-dashboard";
 import { PeriodoBadge } from "./periodo-badge";
 import { AbrirPeriodoDialog } from "./abrir-periodo-dialog";
+import { calcularRangoMensualSiguiente } from "./siguiente-periodo";
 import { CerrarPeriodoDialog } from "./cerrar-periodo-dialog";
 import { ReabrirPeriodoDialog } from "./reabrir-periodo-dialog";
 import type {
-	TipoPeriodo,
 	EstadoPeriodo,
 } from "@/lib/services/periodo-contable-types";
 
@@ -127,6 +127,10 @@ export function PeriodosPageClient({
 	const [showAbrirDialog, setShowAbrirDialog] = useState(false);
 	const [showCerrarDialog, setShowCerrarDialog] = useState(false);
 	const [showReabrirDialog, setShowReabrirDialog] = useState(false);
+	const [showAbrirSiguienteDialog, setShowAbrirSiguienteDialog] = useState(false);
+	const [siguienteRango, setSiguienteRango] = useState<{ fechaInicio: string; fechaFin: string } | null>(null);
+	const [errorSiguienteRango, setErrorSiguienteRango] = useState<string | null>(null);
+	const [abriendoSiguiente, setAbriendoSiguiente] = useState(false);
 	const [showAprobarDialog, setShowAprobarDialog] = useState(false);
 	const [periodoSeleccionado, setPeriodoSeleccionado] = useState<any>(null);
 
@@ -200,6 +204,18 @@ export function PeriodosPageClient({
 		setShowReabrirDialog(true);
 	};
 
+	const handleAbrirSiguiente = (periodo: { tipo: string; fechaFin: string | Date; categoria?: string; modoContable?: string }) => {
+		setPeriodoSeleccionado(periodo);
+		try {
+			setSiguienteRango(calcularRangoMensualSiguiente(periodo.fechaFin));
+			setErrorSiguienteRango(null);
+		} catch (error) {
+			setSiguienteRango(null);
+			setErrorSiguienteRango(error instanceof Error ? error.message : "El rango del período no es válido");
+		}
+		setShowAbrirSiguienteDialog(true);
+	};
+
 	const handleAprobar = async (periodo: any) => {
 		try {
 			const { aprobarPeriodoAction } = await import(
@@ -256,6 +272,11 @@ export function PeriodosPageClient({
 				});
 				break;
 			case "APROBADO":
+				if (periodo.tipo === "MENSUAL") acciones.push({
+					label: "Abrir período siguiente",
+					action: () => handleAbrirSiguiente(periodo),
+					variant: "outline",
+				});
 				acciones.push({
 					label: "Reabrir",
 					action: () => handleReabrir(periodo),
@@ -663,6 +684,50 @@ export function PeriodosPageClient({
 				}}
 				periodo={periodoSeleccionado}
 			/>
+			<Dialog open={showAbrirSiguienteDialog} onOpenChange={setShowAbrirSiguienteDialog}>
+				<DialogContent className="max-w-md">
+					<DialogHeader>
+						<DialogTitle>Abrir período mensual siguiente</DialogTitle>
+						<DialogDescription>
+							Se calculará una apertura con los saldos verificables al inicio del mes. No registres
+							un asiento manual de apertura adicional.
+						</DialogDescription>
+					</DialogHeader>
+					<p className="text-sm">{siguienteRango ? `${formatCivilDate(`${siguienteRango.fechaInicio}T00:00:00.000Z`, "dd/MM/yyyy")} al ${formatCivilDate(`${siguienteRango.fechaFin}T00:00:00.000Z`, "dd/MM/yyyy")}` : "Rango no disponible"}</p>
+					{errorSiguienteRango && <p role="alert" className="text-sm text-destructive">{errorSiguienteRango}</p>}
+					<DialogFooter>
+						<Button variant="outline" disabled={abriendoSiguiente} onClick={() => setShowAbrirSiguienteDialog(false)}>Cancelar</Button>
+						<Button disabled={abriendoSiguiente || !siguienteRango} onClick={async () => {
+							if (abriendoSiguiente) return;
+							if (!periodoSeleccionado || !siguienteRango) return;
+							const inicio = new Date(`${siguienteRango.fechaInicio}T00:00:00.000Z`);
+							const fin = new Date(`${siguienteRango.fechaFin}T00:00:00.000Z`);
+							setAbriendoSiguiente(true);
+							try {
+								const { abrirPeriodoAction } = await import("@/features/contabilidad/actions-periodos");
+								const result = await abrirPeriodoAction({
+									tipo: "MENSUAL",
+									periodoAnteriorId: periodoSeleccionado.periodoId,
+									fechaInicio: inicio.toISOString(),
+									fechaFin: new Date(Date.UTC(fin.getUTCFullYear(), fin.getUTCMonth(), fin.getUTCDate(), 23, 59, 59, 999)).toISOString(),
+									categoria: periodoSeleccionado.categoria ?? "ORDINARIO",
+									modoContable: periodoSeleccionado.modoContable ?? "CAJA",
+								});
+								if (!result.success) { toast.error(result.error?.message ?? "No se pudo abrir el período"); return; }
+								toast.success("Período siguiente abierto con apertura automática");
+								setShowAbrirSiguienteDialog(false);
+								refreshPeriodos();
+							} catch (error) {
+								toast.error(error instanceof Error ? error.message : "No se pudo abrir el período");
+							} finally {
+								setAbriendoSiguiente(false);
+							}
+						}}>
+			{abriendoSiguiente ? "Abriendo…" : "Abrir período"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 
 			{/* Approve confirmation dialog */}
 			<Dialog open={showAprobarDialog} onOpenChange={setShowAprobarDialog}>
