@@ -9,7 +9,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { requireFeature, requirePermission, requireTenant, validateTenantLimit } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { getStockTotalProductosBatch } from '@/lib/services/stock-ubicacion-queries';
-import { buildVariantCombinations } from './services/variantes';
+import { buildVariantCombinations, type CombinacionVariante } from './services/variantes';
 
 const attributeSchema = z.object({
   nombre: z.string().trim().min(1).max(40),
@@ -109,6 +109,44 @@ export const createPlantillaVariantesAction = withAction(
     requireFeature(user, 'productos', 'gestión de productos');
 
     const variants = buildVariantCombinations(parsed.atributos, parsed.skuPrefijo);
+    const plantillaCandidates = await prisma.productoPlantilla.findMany({
+      where: { tenantId, nombre: parsed.nombrePlantilla },
+      include: {
+        productos: {
+          where: { tenantId, esVariante: true },
+          select: { id: true, sku: true, plantillaId: true, atributoJson: true },
+        },
+      },
+    });
+    const sameGeneration = plantillaCandidates.find((candidate) => {
+      if (JSON.stringify(candidate.atributos) !== JSON.stringify(parsed.atributos)) return false;
+      if (candidate.productos.length !== variants.length) return false;
+      return variants.every((variant) => candidate.productos.some((product) =>
+        product.plantillaId === candidate.id &&
+        JSON.stringify(product.atributoJson) === JSON.stringify(variant.atributos),
+      ));
+    });
+    if (sameGeneration) return sameGeneration;
+
+    const existingVariants = await prisma.producto.findMany({
+      where: { tenantId, sku: { in: variants.map((variant) => variant.sku) } },
+      select: { id: true, sku: true, plantillaId: true, atributoJson: true },
+    });
+    const sameTemplateId = existingVariants[0]?.plantillaId;
+    if (
+      sameTemplateId &&
+      existingVariants.length === variants.length &&
+      variants.every((variant) => existingVariants.some((existing) =>
+        existing.sku === variant.sku &&
+        existing.plantillaId === sameTemplateId &&
+        JSON.stringify(existing.atributoJson) === JSON.stringify(variant.atributos),
+      ))
+    ) {
+      const plantillaExistente = await prisma.productoPlantilla.findFirst({
+        where: { id: sameTemplateId, tenantId },
+      });
+      if (plantillaExistente) return { ...plantillaExistente, productos: existingVariants };
+    }
     const [categoria, almacen, subcategoria, unidad, vendor, puntoDeVenta] = await Promise.all([
       prisma.categoria.findFirst({
         where: { tenantId, catId: parsed.categoriaId },
@@ -174,11 +212,22 @@ export const createPlantillaVariantesAction = withAction(
       }
     }
 
-    const existingSkuCount = await prisma.producto.count({
-      where: { tenantId, sku: { in: variants.map((variant) => variant.sku) } },
-    });
-    if (existingSkuCount > 0) {
-      throw new ActionError('Uno o más SKU ya están registrados en la empresa', 'DUPLICATE_SKU');
+    const existingSkuSet = new Set(existingVariants.map((variant) => variant.sku));
+    const variantsWithAvailableSku: CombinacionVariante[] = [];
+    for (const variant of variants) {
+      let sku = variant.sku;
+      let suffix = 2;
+      while (existingSkuSet.has(sku) || await prisma.producto.findFirst({
+        where: { tenantId, sku }, select: { id: true },
+      })) {
+        sku = `${variant.sku}-${suffix}`;
+        suffix += 1;
+        if (suffix > 7) {
+          throw new ActionError(`No hay un SKU disponible para ${variant.sku}`, 'SKU_NO_DISPONIBLE');
+        }
+      }
+      existingSkuSet.add(sku);
+      variantsWithAvailableSku.push({ ...variant, sku });
     }
 
     const existingProductCount = await prisma.producto.count({ where: { tenantId } });
@@ -205,9 +254,19 @@ export const createPlantillaVariantesAction = withAction(
       });
 
       const productos = [];
-      for (const variant of variants) {
+      for (const variant of variantsWithAvailableSku) {
         const label = Object.values(variant.atributos).join(' / ');
-        const producto = await tx.producto.create({
+        let producto;
+        let sku = variant.sku;
+        const nextSuffix = () => {
+          const suffix = sku.startsWith(`${variant.sku}-`)
+            ? Number(sku.slice(variant.sku.length + 1)) + 1
+            : 2;
+          return `${variant.sku}-${Number.isFinite(suffix) ? suffix : 2}`;
+        };
+        for (let intento = 0; intento < 5; intento += 1) {
+          try {
+            producto = await tx.producto.create({
           data: {
             nombre: `${parsed.nombreProducto} (${label})`,
             descripcion: parsed.descripcion ?? null,
@@ -224,7 +283,7 @@ export const createPlantillaVariantesAction = withAction(
             tenantId,
             plantillaId: plantilla.id,
             atributoJson: variant.atributos,
-            sku: variant.sku,
+            sku,
             esVariante: true,
             ...(parsed.precios.length > 0
               ? {
@@ -247,7 +306,23 @@ export const createPlantillaVariantesAction = withAction(
             stock: true,
             almacenId: true,
           },
-        });
+            });
+            break;
+          } catch (error) {
+            const isSkuCollision = typeof error === 'object' && error !== null &&
+              'code' in error && error.code === 'P2002';
+            if (!isSkuCollision || intento === 4) {
+              if (isSkuCollision) {
+                throw new ActionError('No se pudo reservar un SKU disponible para la variante', 'SKU_NO_DISPONIBLE');
+              }
+              throw error;
+            }
+            sku = nextSuffix();
+          }
+        }
+        if (!producto) {
+          throw new ActionError('No se pudo crear la variante', 'SKU_NO_DISPONIBLE');
+        }
 
         if (parsed.stockInicial > 0) {
           await upsertStockUbicacion(tx, {
@@ -315,5 +390,39 @@ export const updateVarianteCatalogoAction = withAction(
     revalidatePath('/busy/inventario/variantes');
     revalidatePath('/busy/products');
     return updated;
+  },
+);
+
+/**
+ * @description Elimina una plantilla únicamente cuando no conserva variantes.
+ * @param {string} id - Identificador de la plantilla.
+ * @param {AuthenticatedUser} user - Usuario autenticado.
+ * @returns {Promise<{ id: string; eliminado: true }>} Confirmación del borrado.
+ */
+export const deleteProductoPlantillaAction = withAction(
+  async (id: string, user: AuthenticatedUser) => {
+    if (!id?.trim()) throw new ActionError('La plantilla es obligatoria', 'VALIDATION_ERROR');
+    const tenantId = requireTenant(user);
+    requirePermission(user, 'inventario.productos.eliminar', 'eliminar plantillas de variantes');
+    requireFeature(user, 'variantes', 'gestión de variantes de producto');
+    const plantilla = await prisma.productoPlantilla.findFirst({
+      where: { id, tenantId },
+      select: { id: true },
+    });
+    if (!plantilla) throw new ActionError('Plantilla no encontrada', 'NOT_FOUND');
+    const variantes = await prisma.producto.count({ where: { tenantId, plantillaId: id } });
+    if (variantes > 0) {
+      throw new ActionError('Elimina las variantes antes de eliminar la plantilla', 'PLANTILLA_CON_VARIANTES');
+    }
+    try {
+      await prisma.productoPlantilla.delete({ where: { tenantId_id: { tenantId, id } } });
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2003') {
+        throw new ActionError('La plantilla tiene variantes y no puede eliminarse', 'PLANTILLA_CON_VARIANTES');
+      }
+      throw error;
+    }
+    revalidatePath('/busy/inventario/variantes');
+    return { id, eliminado: true as const };
   },
 );

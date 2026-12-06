@@ -26,4 +26,5 @@ export {
   getPlantillasVariantesAction,
   createPlantillaVariantesAction,
   updateVarianteCatalogoAction,
+  deleteProductoPlantillaAction,
 } from './actions-variantes'

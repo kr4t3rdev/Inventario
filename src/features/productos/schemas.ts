@@ -37,6 +37,9 @@ export const productoSchema = z.object({
   almacenId: z.string().min(1, 'El almacén es requerido'),
   puntoDeVentaId: z.string().optional().nullable(),
 
+  /** Plantilla de variantes opcional; la pertenencia se valida en el servidor. */
+  plantillaId: z.string().min(1).optional().nullable(),
+
   fotos: z.array(z.string()).optional().default([]),
   photoAssets: z.array(cloudinaryAssetSchema).optional(),
   precios: z
