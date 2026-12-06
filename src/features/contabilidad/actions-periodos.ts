@@ -126,6 +126,7 @@ export const checkPeriodLockAction = withAction(
  */
 const abrirPeriodoSchema = z.object({
 	tipo: z.enum(["DIARIO", "MENSUAL", "TRIMESTRAL", "SEMESTRAL", "ANUAL"]),
+	periodoAnteriorId: z.string().trim().min(1).optional(),
 	fechaInicio: z
 		.string()
 		.datetime({ message: "La fecha de inicio debe ser una fecha válida" }),
@@ -1065,6 +1066,49 @@ export const abrirPeriodoAction = withAction(
 		// Transacción: período + apertura se crean juntos o nada
 		const { periodo } = await prisma.$transaction(async (tx) => {
 			await acquireAccountingTenantLock(tx, tenantId);
+			if (parsed.periodoAnteriorId) {
+				const previous = await tx.periodoContable.findFirst({
+					where: { periodoId: parsed.periodoAnteriorId, tenantId },
+				});
+				const failContinuity = (): never => {
+					throw new ActionError(
+						"El período anterior debe ser mensual, aprobado y contiguo al nuevo período.",
+						"CONTINUIDAD_PERIODO_INVALIDA",
+					);
+				};
+				if (!previous) {
+					throw new ActionError("Período anterior no encontrado.", "CONTINUIDAD_PERIODO_INVALIDA");
+				}
+				if (previous.estado !== EstadoPeriodo.APROBADO ||
+					previous.tipo !== TipoPeriodo.MENSUAL || parsed.tipo !== TipoPeriodo.MENSUAL) {
+					failContinuity();
+				}
+				const expectedPreviousStart = new Date(Date.UTC(
+					previous.fechaInicio.getUTCFullYear(), previous.fechaInicio.getUTCMonth(), 1,
+				));
+				const previousLastDay = new Date(Date.UTC(
+					previous.fechaFin.getUTCFullYear(), previous.fechaFin.getUTCMonth() + 1, 0,
+				));
+				const isSupportedPreviousEnd =
+					previous.fechaFin.getTime() === previousLastDay.getTime() ||
+					previous.fechaFin.getTime() === Date.UTC(
+						previousLastDay.getUTCFullYear(), previousLastDay.getUTCMonth(),
+						previousLastDay.getUTCDate(), 23, 59, 59, 999,
+					);
+				const expectedNextStart = new Date(Date.UTC(
+					previous.fechaFin.getUTCFullYear(), previous.fechaFin.getUTCMonth() + 1, 1,
+				));
+				const expectedNextEnd = new Date(Date.UTC(
+					expectedNextStart.getUTCFullYear(), expectedNextStart.getUTCMonth() + 1, 0,
+					23, 59, 59, 999,
+				));
+				if (previous.fechaInicio.getTime() !== expectedPreviousStart.getTime() ||
+					!isSupportedPreviousEnd ||
+					fechaInicio.getTime() !== expectedNextStart.getTime() ||
+					fechaFin.getTime() !== expectedNextEnd.getTime()) {
+					failContinuity();
+				}
+			}
 			const existing = await tx.periodoContable.findFirst({
 				where: {
 					tenantId, tipo: parsed.tipo, fechaInicio, fechaFin,
