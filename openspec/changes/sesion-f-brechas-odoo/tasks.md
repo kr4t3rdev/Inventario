@@ -1,5 +1,10 @@
 # Tasks: Sesión F — Brechas grandes vs Odoo
 
+> Seguimiento posterior: la cadena #321–#335 está integrada y desplegada. La
+> validación visual del Kardex F-8 mostró cinco movimientos para el rango y
+> ubicación indicados. Los pendientes de PDF con movimientos, alerta de lote,
+> repetición de variantes y reconciliación de specs constan en `handoff.md`.
+
 > TDD estricto (`openspec/config.yaml: strict_tdd: true`). Cada tarea:
 > **RED** (test unitario que falla, prisma mockeado según contrato MM-B) →
 > **GREEN** (implementación mínima) → **refactor** → verificar con rutas
@@ -11,7 +16,7 @@
 
 ## 0. Plan (F-0)
 
-- [x] 0.1 `openspec/changes/sesion-f-brechas-odoo/{proposal,design}.md` + 9 specs + tasks
+- [ ] 0.1 Reconciliar el proposal y las nueve specs históricas de `503aa0356` con la implementación; en main faltan el proposal y ocho specs.
 - [x] 0.2 Worktree `TCP-sesion-f-brechas-odoo` + rama `feat/sesion-f-brechas-odoo` desde `main` (b4be12ba)
 - [x] 0.3 `pnpm install` en el worktree
 - [x] 0.4 Plan y handoff preservados en la rama `codex/sesion-f-cierre-loop`; el commit original no estaba en `origin/main` y se incluye en el commit local F-10.
@@ -256,5 +261,4 @@
 - [x] 10.3 Marcar tasks [x] con evidencia de comandos reales (sin narrar
   estado no verificado).
 - [x] 10.4 Commit local F-10 con handoff y checklist reconciliados.
-- [x] 10.5 Resumen, límites y pasos pre-despliegue documentados en `handoff.md`;
-  rama lista para revisión/merge, sin publicar ni integrar a `main`.
+- [ ] 10.5 Completar las verificaciones funcionales pendientes y reconciliar el handoff con sus resultados.

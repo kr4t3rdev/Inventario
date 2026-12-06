@@ -1,5 +1,31 @@
 # Handoff de cierre — Sesión F
 
+## Seguimiento posterior al despliegue
+
+- La cadena de PR #321–#335 quedó integrada en `main`. CI final 47593315653
+  terminó correctamente para `1c9c177c90405b0fdb151d5841e6329840c98d38`;
+  Railway publicó ese commit con estado SUCCESS y el sitio respondió HTTP 200.
+- La migración de idempotencia falló por un índice ausente; el PR #335 corrigió
+  el SQL, se resolvió el intento fallido y se verificó la migración aplicada y el
+  índice creado. El arranque volvió a tener sincronización automática desactivada.
+- F-8 verificado en Safari con Lolo: producto QA, almacén principal, ubicación
+  General y rango 24–30 de noviembre de 2026 muestran cinco movimientos, incluidos
+  los del 29 y 30. Con todas las ubicaciones se observaron ocho movimientos.
+- F-9: se creó la plantilla `QA Sesion F Variantes`, con dos variantes `QAFVAR-S`
+  y `QAFVAR-M`, stock cero, costo 10 y precio 15. Falta comprobar la repetición de
+  generación sobre la misma plantilla; la pantalla no muestra esa acción.
+- F-6: el único cliente visible, `Cliente QA Enforce`, no mostró deuda ni
+  historial desde el 1 de noviembre; sigue pendiente validar un PDF con movimientos.
+- F-7: los dos lotes existentes no tienen vencimiento. La recepción QA en
+  borrador requiere un flujo que permita introducir lote y vencimiento; la pantalla
+  de órdenes actual no envía esos campos al registrar la recepción.
+- El proposal y nueve specs originales existen en el commit histórico `503aa0356`
+  pero no en la versión actual de este cambio (salvo la spec de nómina). Requieren
+  reconciliación con las decisiones posteriores antes de restaurarlos.
+
+Las secciones siguientes describen el estado anterior a la publicación; los gates
+de push, merge y despliegue allí mencionados ya fueron ejecutados.
+
 Fecha: 2026-12-05
 Rama: `codex/sesion-f-pr-stack` (cadena de PRs)
 Base verificada: `origin/main` = `9017305cc5953a88eb7103616038360d69bf215e`
