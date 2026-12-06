@@ -161,6 +161,40 @@ describe('getKardex', () => {
     expect(result.items.map((item) => item.saldo)).toEqual([50, 47]);
   });
 
+  it('incluye todos los movimientos del día indicado en fechaHasta', async () => {
+    const store = createStore();
+    store.stockMoveLine.aggregate.mockResolvedValue({ _sum: { cantidad: 0 } });
+    store.stockMoveLine.findMany.mockResolvedValue([]);
+    store.stockMoveLine.count.mockResolvedValue(0);
+
+    await getKardex(store, {
+      tenantId: 'tenant-1',
+      productoId: 'producto-1',
+      fechaDesde: new Date('2026-11-24T00:00:00.000Z'),
+      fechaHasta: new Date('2026-11-30T00:00:00.000Z'),
+    });
+
+    const expectedUpperExclusive = new Date('2026-12-01T00:00:00.000Z');
+    expect(store.stockMoveLine.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          createdAt: {
+            gte: new Date('2026-11-24T00:00:00.000Z'),
+            lt: expectedUpperExclusive,
+          },
+        }),
+      }),
+    );
+    expect(store.stockMoveLine.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        createdAt: {
+          gte: new Date('2026-11-24T00:00:00.000Z'),
+          lt: expectedUpperExclusive,
+        },
+      }),
+    });
+  });
+
   it('saldo inicial es cero cuando no hay fechaDesde', async () => {
     const store = createStore();
     store.stockMoveLine.findMany.mockResolvedValue([

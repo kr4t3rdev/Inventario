@@ -241,10 +241,17 @@ export async function getKardex(
   if (filtros.tipoUbicacion) where.tipoUbicacion = filtros.tipoUbicacion;
   if (filtros.ubicacionId) where.ubicacionId = filtros.ubicacionId;
   if (filtros.ubicacionHijaId) where.ubicacionHijaId = filtros.ubicacionHijaId;
+  const fechaHastaExclusiva = filtros.fechaHasta
+    ? new Date(filtros.fechaHasta)
+    : undefined;
+  if (fechaHastaExclusiva) {
+    fechaHastaExclusiva.setUTCHours(0, 0, 0, 0);
+    fechaHastaExclusiva.setUTCDate(fechaHastaExclusiva.getUTCDate() + 1);
+  }
   if (filtros.fechaDesde || filtros.fechaHasta) {
     where.createdAt = {
       ...(filtros.fechaDesde ? { gte: filtros.fechaDesde } : {}),
-      ...(filtros.fechaHasta ? { lt: filtros.fechaHasta } : {}),
+      ...(fechaHastaExclusiva ? { lt: fechaHastaExclusiva } : {}),
     };
   }
 
