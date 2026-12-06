@@ -70,6 +70,7 @@ vi.mock("@/lib/prisma", () => {
 		listaPrecio: {
 			count: vi.fn(),
 		},
+		productoPlantilla: { findFirst: vi.fn() },
 	};
 	return {
 		prisma: {
@@ -80,6 +81,7 @@ vi.mock("@/lib/prisma", () => {
 			categoria: tx.categoria,
 			vendor: tx.vendor,
 			listaPrecio: tx.listaPrecio,
+			productoPlantilla: tx.productoPlantilla,
 			miEmpresa: {
 				findUnique: vi.fn().mockResolvedValue({ usaCodigoEan13: false }),
 			},
@@ -287,6 +289,21 @@ describe("Productos Server Actions", () => {
 					}),
 				}),
 			);
+		});
+
+		it("rechaza una plantilla de variantes que pertenece a otro tenant", async () => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(prisma.productoPlantilla.findFirst).mockResolvedValue(null as never);
+
+			const result = await createProductoAction({ ...validInput, plantillaId: "template-foreign" });
+
+			expect(result.success).toBe(false);
+			expect(expectActionFailure(result).error?.code).toBe("NOT_FOUND");
+			expect(prisma.productoPlantilla.findFirst).toHaveBeenCalledWith({
+				where: { id: "template-foreign", tenantId: "tenant-test" },
+				select: { id: true },
+			});
+			expect(prisma.producto.create).not.toHaveBeenCalled();
 		});
 
 	it("no registra el stock inicial preexistente como una compra por indicar proveedor", async () => {
