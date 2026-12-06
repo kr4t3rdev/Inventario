@@ -552,6 +552,71 @@ describe("obtenerTimelineAction", () => {
 // ── Tests: abrirPeriodoAction ─────────────────────────────────────────────
 
 describe("abrirPeriodoAction", () => {
+	it("rechaza continuidad si el período anterior no pertenece al tenant", async () => {
+		mockPrisma.periodoContable.findFirst.mockResolvedValue(null);
+		const result = await abrirPeriodoAction({
+			tipo: TipoPeriodo.MENSUAL,
+			periodoAnteriorId: "periodo-ajeno",
+			fechaInicio: "2026-04-01T00:00:00.000Z",
+			fechaFin: "2026-04-30T23:59:59.999Z",
+		});
+		expect(result.success).toBe(false);
+		expect(expectActionFailure(result).error?.code).toBe("CONTINUIDAD_PERIODO_INVALIDA");
+		expect(mockPrisma.periodoContable.create).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		"2026-03-31T00:00:00.000Z",
+		"2026-03-31T23:59:59.999Z",
+	])("acepta continuidad mensual aprobada con cierre civil %s", async (previousEnd) => {
+		const previous = makePeriodo({
+			periodoId: "periodo-marzo", estado: EstadoPeriodo.APROBADO,
+			fechaInicio: new Date("2026-03-01T00:00:00.000Z"),
+			fechaFin: new Date(previousEnd),
+		});
+		mockPrisma.periodoContable.findFirst.mockImplementation(async (args) =>
+			(args as { where?: { periodoId?: string } }).where?.periodoId === "periodo-marzo"
+				? previous as never : null,
+		);
+		const { AperturaPeriodoService } = await import("@/lib/services/apertura-periodo-service");
+		const openingSpy = vi.spyOn(AperturaPeriodoService, "createAperturaPeriodo").mockResolvedValue({
+			aperturaId: "ap-abril",
+		} as never);
+		const periodSpy = vi.spyOn(PeriodoContableService, "abrirPeriodo").mockResolvedValue(
+			makePeriodo({ estado: EstadoPeriodo.ABIERTO }) as never,
+		);
+		const result = await abrirPeriodoAction({
+			tipo: TipoPeriodo.MENSUAL,
+			periodoAnteriorId: "periodo-marzo",
+			fechaInicio: "2026-04-01T00:00:00.000Z",
+			fechaFin: "2026-04-30T23:59:59.999Z",
+		});
+		expect(result.success).toBe(true);
+		expect(periodSpy).toHaveBeenCalledOnce();
+		expect(openingSpy).toHaveBeenCalledOnce();
+		periodSpy.mockRestore();
+		openingSpy.mockRestore();
+	});
+
+	it("rechaza un período previo cuyo fin no es el último día civil del mes", async () => {
+		mockPrisma.periodoContable.findFirst.mockImplementation(async (args) =>
+			(args as { where?: { periodoId?: string } }).where?.periodoId === "periodo-marzo"
+				? makePeriodo({
+					periodoId: "periodo-marzo", estado: EstadoPeriodo.APROBADO,
+					fechaInicio: new Date("2026-03-01T00:00:00.000Z"),
+					fechaFin: new Date("2026-03-30T00:00:00.000Z"),
+				}) as never : null,
+		);
+		const result = await abrirPeriodoAction({
+			tipo: TipoPeriodo.MENSUAL,
+			periodoAnteriorId: "periodo-marzo",
+			fechaInicio: "2026-04-01T00:00:00.000Z",
+			fechaFin: "2026-04-30T23:59:59.999Z",
+		});
+		expect(result.success).toBe(false);
+		expect(expectActionFailure(result).error?.code).toBe("CONTINUIDAD_PERIODO_INVALIDA");
+	});
+
 	it("bloquea la apertura no verificable y mantiene la operación atómica", async () => {
 		mockPrisma.periodoContable.count.mockResolvedValue(0);
 		mockPrisma.periodoContable.create.mockResolvedValue(
