@@ -76,6 +76,6 @@ describe('mobile accounting bank transfer validation route', () => {
       cuentaDestinoId: 'cb-2',
       monto: 100,
       motivo: 'Reposición',
-    });
+    }, mockUser);
   });
 });

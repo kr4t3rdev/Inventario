@@ -41,6 +41,10 @@ vi.mock('@/features/contabilidad-formal/services/posting-engine', async () => {
   return { ...real, postEvento };
 });
 
+vi.mock('../period-close-write-guard', () => ({
+  guardAccountingWriteInTransaction: vi.fn(),
+}));
+
 vi.mock('../accounting-tenant-lock-service', () => ({
   acquireAccountingTenantLock,
 }));
@@ -665,4 +669,65 @@ describe('AccountingOperationsMutationService', () => {
       }),
     );
   });
+});
+
+describe('transferencias bancarias aisladas', () => {
+  it('rechaza una cuenta ajena dentro del bloqueo antes de modificar saldos', async () => {
+    const accountLookup = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ cuentaId: 'b' });
+    const accountUpdate = vi.fn();
+    transaction.mockImplementationOnce(async (callback) => callback({
+      cuentaBancaria: { findFirst: accountLookup, update: accountUpdate },
+    }));
+    const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
+    await expect(AccountingOperationsMutationService.createBankTransfer({
+      input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
+      user: {} as never,
+    })).rejects.toThrow('Cuenta origen no encontrada');
+    expect(acquireAccountingTenantLock).toHaveBeenCalledWith(expect.anything(), 'tenant-1');
+    expect(accountLookup).toHaveBeenCalledWith({ where: { cuentaId: 'a', tenantId: 'tenant-1' } });
+    expect(accountUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rechaza saldo insuficiente leído después de adquirir el bloqueo', async () => {
+    const accountLookup = vi.fn().mockResolvedValueOnce({ cuentaId: 'a', isActive: true, saldo: 5 })
+      .mockResolvedValueOnce({ cuentaId: 'b', isActive: true, saldo: 0 });
+    const accountUpdate = vi.fn();
+    transaction.mockImplementationOnce(async (callback) => callback({
+      cuentaBancaria: { findFirst: accountLookup, update: accountUpdate },
+    }));
+    const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
+    await expect(AccountingOperationsMutationService.createBankTransfer({
+      input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
+      user: {} as never,
+    })).rejects.toThrow('Saldo insuficiente');
+    expect(acquireAccountingTenantLock.mock.invocationCallOrder.at(-1))
+      .toBeLessThan(accountLookup.mock.invocationCallOrder[0]);
+    expect(accountUpdate).not.toHaveBeenCalled();
+  });
+});
+
+
+it('valida transferencias únicamente contra cuentas del tenant autenticado', async () => {
+  findFirst.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+  const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
+  await expect(AccountingOperationsMutationService.validateBankTransfer({
+    cuentaOrigenId: 'ajena', cuentaDestinoId: 'propia', monto: 5, motivo: 'Prueba',
+  }, {} as never)).rejects.toThrow('Cuenta origen no encontrada');
+  expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    where: { cuentaId: 'ajena', tenantId: 'tenant-1' },
+  }));
+});
+
+
+it('rechaza transferencia en período cerrado antes de alterar saldos', async () => {
+  const { guardAccountingWriteInTransaction } = await import('../period-close-write-guard');
+  vi.mocked(guardAccountingWriteInTransaction).mockRejectedValueOnce(new Error('Período cerrado'));
+  const write = vi.fn();
+  transaction.mockImplementationOnce(async (callback) => callback({ cuentaBancaria: { update: write } }));
+  const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
+  await expect(AccountingOperationsMutationService.createBankTransfer({
+    input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
+    user: { userId: 'u1' } as never,
+  })).rejects.toThrow('Período cerrado');
+  expect(write).not.toHaveBeenCalled();
 });
