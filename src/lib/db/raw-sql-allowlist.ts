@@ -78,6 +78,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'El lock filtra por productoId y tenantId de requireTenant antes de leer conversiones.',
   },
   {
+    file: 'src/features/contabilidad/actions-cuentas-bancarias.ts',
+    occurrences: 1,
+    reason: 'Comprueba la existencia de un expediente antes de permitir cambios bancarios con evidencia histórica.',
+    tenantGuarantee: 'Query SQL parametrizada por tenantId autenticado y cuentaId previamente validada en ese tenant.',
+  },
+  {
     file: 'src/features/contabilidad/actions-reconciliacion.ts',
     occurrences: 10,
     reason: 'Preflight de evidencia FX paginado, agregados de saldos y locks FOR UPDATE transaccionales.',
