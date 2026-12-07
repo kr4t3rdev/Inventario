@@ -11,6 +11,7 @@ import {
 	emitirInyeccionCapital,
 } from '@/features/contabilidad-formal/services/capital-adjustment-posting-service';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
+import { guardAccountingWriteInTransaction } from './period-close-write-guard';
 
 const validateBankTransferSchema = z.object({
   cuentaOrigenId: z.string().min(1, 'Cuenta origen es requerida'),
@@ -306,16 +307,17 @@ const registerCapitalPaymentSchema = z.object({
  * @description Shared mutation service for accounting operations used by web and mobile adapters.
  */
 export const AccountingOperationsMutationService = {
-  async validateBankTransfer(input: z.infer<typeof validateBankTransferSchema>) {
+  async validateBankTransfer(input: z.infer<typeof validateBankTransferSchema>, user: AuthenticatedUser) {
     const parsed = validateBankTransferSchema.parse(input);
+    const tenantId = requireTenant(user);
 
     if (parsed.cuentaOrigenId === parsed.cuentaDestinoId) {
       throw new ActionError('La cuenta origen y destino deben ser diferentes', 'VALIDATION_ERROR');
     }
 
     const [cuentaOrigen, cuentaDestino] = await Promise.all([
-      prisma.cuentaBancaria.findUnique({
-        where: { cuentaId: parsed.cuentaOrigenId },
+      prisma.cuentaBancaria.findFirst({
+        where: { cuentaId: parsed.cuentaOrigenId, tenantId },
         select: {
           cuentaId: true,
           nombreBanco: true,
@@ -325,8 +327,8 @@ export const AccountingOperationsMutationService = {
           isActive: true,
         },
       }),
-      prisma.cuentaBancaria.findUnique({
-        where: { cuentaId: parsed.cuentaDestinoId },
+      prisma.cuentaBancaria.findFirst({
+        where: { cuentaId: parsed.cuentaDestinoId, tenantId },
         select: {
           cuentaId: true,
           nombreBanco: true,
@@ -390,69 +392,75 @@ export const AccountingOperationsMutationService = {
       throw new ActionError('La cuenta origen y destino deben ser diferentes', 'VALIDATION_ERROR');
     }
 
-    const [cuentaOrigen, cuentaDestino] = await Promise.all([
-      prisma.cuentaBancaria.findUnique({ where: { cuentaId: parsed.cuentaOrigenId } }),
-      prisma.cuentaBancaria.findUnique({ where: { cuentaId: parsed.cuentaDestinoId } }),
-    ]);
-
-    if (!cuentaOrigen) {
-      throw new ActionError('Cuenta origen no encontrada', 'NOT_FOUND');
-    }
-    if (!cuentaDestino) {
-      throw new ActionError('Cuenta destino no encontrada', 'NOT_FOUND');
-    }
-    if (!cuentaOrigen.isActive) {
-      throw new ActionError('La cuenta origen no está activa', 'VALIDATION_ERROR');
-    }
-    if (!cuentaDestino.isActive) {
-      throw new ActionError('La cuenta destino no está activa', 'VALIDATION_ERROR');
-    }
-    if (Number(cuentaOrigen.saldo) < parsed.montoOrigen) {
-      throw new ActionError('Saldo insuficiente en la cuenta origen', 'VALIDATION_ERROR');
-    }
-
-    let montoDestino = parsed.montoDestino || parsed.montoOrigen;
-    let tasaCambioFinal = parsed.tasaCambio;
-
-    if (cuentaOrigen.moneda !== cuentaDestino.moneda || cuentaDestino.moneda !== 'CUP') {
-      if (!parsed.tasaCambio) {
-        throw new ActionError(
-          'Tasa de cambio requerida para transferencias entre diferentes monedas',
-          'VALIDATION_ERROR',
-        );
-      }
-      montoDestino = parsed.montoOrigen * parsed.tasaCambio;
-      tasaCambioFinal = parsed.tasaCambio;
-    }
-
-    const lastTransferencia = await prisma.transferenciaBancaria.findFirst({
-      orderBy: { numeroComprobante: 'desc' },
-      select: { numeroComprobante: true },
-    });
-
-    let nextNumber = 1;
-    if (lastTransferencia?.numeroComprobante) {
-      const lastNumber = Number.parseInt(lastTransferencia.numeroComprobante.replace(/\D/g, ''), 10);
-      nextNumber = lastNumber + 1;
-    }
-    const numeroComprobante = `TRF-${nextNumber.toString().padStart(6, '0')}`;
-
-    const transferencia = await prisma.$transaction(async (tx: any) => {
+    const transferencia = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       await acquireAccountingTenantLock(tx, tenantId);
+      const fechaTransferencia = new Date();
+      await guardAccountingWriteInTransaction({
+        client: tx, tenantId, businessDate: fechaTransferencia, actorId: user.userId,
+      });
+      const [cuentaOrigen, cuentaDestino] = await Promise.all([
+        tx.cuentaBancaria.findFirst({ where: { cuentaId: parsed.cuentaOrigenId, tenantId } }),
+        tx.cuentaBancaria.findFirst({ where: { cuentaId: parsed.cuentaDestinoId, tenantId } }),
+      ]);
+
+      if (!cuentaOrigen) {
+        throw new ActionError('Cuenta origen no encontrada', 'NOT_FOUND');
+      }
+      if (!cuentaDestino) {
+        throw new ActionError('Cuenta destino no encontrada', 'NOT_FOUND');
+      }
+      if (!cuentaOrigen.isActive) {
+        throw new ActionError('La cuenta origen no está activa', 'VALIDATION_ERROR');
+      }
+      if (!cuentaDestino.isActive) {
+        throw new ActionError('La cuenta destino no está activa', 'VALIDATION_ERROR');
+      }
+      if (Number(cuentaOrigen.saldo) < parsed.montoOrigen) {
+        throw new ActionError('Saldo insuficiente en la cuenta origen', 'VALIDATION_ERROR');
+      }
+
+      let montoDestino = parsed.montoDestino || parsed.montoOrigen;
+      let tasaCambioFinal = parsed.tasaCambio;
+
+      if (cuentaOrigen.moneda !== cuentaDestino.moneda || cuentaDestino.moneda !== 'CUP') {
+        if (!parsed.tasaCambio) {
+          throw new ActionError(
+            'Tasa de cambio requerida para transferencias entre diferentes monedas',
+            'VALIDATION_ERROR',
+          );
+        }
+        montoDestino = parsed.montoOrigen * parsed.tasaCambio;
+        tasaCambioFinal = parsed.tasaCambio;
+      }
+
+      const lastTransferencia = await tx.transferenciaBancaria.findFirst({
+        where: { tenantId },
+        orderBy: { numeroComprobante: 'desc' },
+        select: { numeroComprobante: true },
+      });
+
+      let nextNumber = 1;
+      if (lastTransferencia?.numeroComprobante) {
+        const lastNumber = Number.parseInt(lastTransferencia.numeroComprobante.replace(/\D/g, ''), 10);
+        nextNumber = lastNumber + 1;
+      }
+      const numeroComprobante = `TRF-${nextNumber.toString().padStart(6, '0')}`;
+
       await tx.cuentaBancaria.update({
-        where: { cuentaId: parsed.cuentaOrigenId },
+        where: { cuentaId: parsed.cuentaOrigenId, tenantId },
         data: { saldo: { decrement: parsed.montoOrigen } },
       });
       await tx.cuentaBancaria.update({
-        where: { cuentaId: parsed.cuentaDestinoId },
+        where: { cuentaId: parsed.cuentaDestinoId, tenantId },
         data: { saldo: { increment: montoDestino } },
       });
 
       return tx.transferenciaBancaria.create({
         data: {
           numeroComprobante,
-          cuentaOrigen: { connect: { cuentaId: parsed.cuentaOrigenId } },
-          cuentaDestino: { connect: { cuentaId: parsed.cuentaDestinoId } },
+          fechaTransferencia,
+          cuentaOrigen: { connect: { tenantId_cuentaId: { tenantId, cuentaId: parsed.cuentaOrigenId } } },
+          cuentaDestino: { connect: { tenantId_cuentaId: { tenantId, cuentaId: parsed.cuentaDestinoId } } },
           tenant: { connect: { tenantId } },
           montoOrigen: parsed.montoOrigen,
           monedaOrigen: cuentaOrigen.moneda,
@@ -498,7 +506,7 @@ export const AccountingOperationsMutationService = {
         montoDestino: Number(transferencia.montoDestino),
         tasaCambio: transferencia.tasaCambio ? Number(transferencia.tasaCambio) : null,
       },
-      numeroComprobante,
+      numeroComprobante: transferencia.numeroComprobante,
     };
   },
 
