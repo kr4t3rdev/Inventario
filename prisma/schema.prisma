@@ -257,6 +257,7 @@ model Tenant {
   affiliateCommissionEntries     AffiliateCommissionLedger[]      @relation("ReferrerAffiliateCommissionEntries")
   salesAgentReferral             SalesAgentReferral?
   tenantLicensePayments          TenantLicensePayment[]
+  expedientesRecuperacionBancaria ExpedienteRecuperacionBancaria[]
   ajustesBancarios               AjusteBancario[]
   almacenes                      Almacen[]
   anticipos                      Anticipo[]
@@ -2431,9 +2432,58 @@ model CuentaBancaria {
   transferenciasDestino    TransferenciaBancaria[]  @relation("TransferenciasDestino")
   transferenciasOrigen     TransferenciaBancaria[]  @relation("TransferenciasOrigen")
   facturas                 Factura[]                @relation("FacturaCuenta")
+  expedientesRecuperacion  ExpedienteRecuperacionBancaria[]
 
+  @@unique([tenantId, cuentaId])
   @@unique([tenantId, numeroCuenta])
   @@index([tenantId])
+}
+
+/// Revisión humana de evidencia histórica; no representa una captura bancaria automática.
+model ExpedienteRecuperacionBancaria {
+  expedienteId      String   @id @default(cuid())
+  tenantId          String
+  cuentaId          String
+  cuentaContableId  String
+  periodoOrigenId   String
+  moneda            String
+  corteExclusivo    DateTime @db.Timestamptz(3)
+  zonaContable      String
+  saldoPropuesto    Decimal  @db.Decimal(20, 4)
+  evidencia         Json
+  hashFuentes       String
+  versionCalculo    String
+  motivo            String
+  limitaciones      String
+  creadoPor         String
+  estadoInicial     String   @default("PENDIENTE")
+  creadoAt          DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  tenant            Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  cuenta            CuentaBancaria @relation(fields: [tenantId, cuentaId], references: [tenantId, cuentaId], onDelete: Restrict)
+  cuentaContable    CuentaContable @relation(fields: [tenantId, cuentaContableId], references: [tenantId, cuentaContableId], onDelete: Restrict)
+  periodoOrigen     PeriodoContable @relation(fields: [tenantId, periodoOrigenId], references: [tenantId, periodoId], onDelete: Restrict)
+  eventos           EventoRecuperacionBancaria[]
+
+  @@unique([tenantId, expedienteId])
+  @@index([tenantId, cuentaId, moneda, corteExclusivo], map: "exp_rec_alcance_idx")
+  @@map("expedientes_recuperacion_bancaria")
+}
+
+/// Decisiones posteriores append-only; el estado vigente se deriva de estos eventos.
+model EventoRecuperacionBancaria {
+  secuencia      BigInt   @unique @default(autoincrement())
+  eventoId       String   @id @default(cuid())
+  tenantId       String
+  expedienteId   String
+  tipo           String
+  actorId        String
+  motivo         String
+  hashEstado     String?
+  registradoAt   DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  expediente     ExpedienteRecuperacionBancaria @relation(fields: [tenantId, expedienteId], references: [tenantId, expedienteId], onDelete: Restrict)
+
+  @@index([tenantId, expedienteId, registradoAt])
+  @@map("eventos_recuperacion_bancaria")
 }
 
 /// Escrituras físicas observadas desde la activación del trigger bancario.
@@ -3882,6 +3932,7 @@ model PeriodoContable {
   asientos           Asiento[]
   checkpointsFormales CheckpointContableFormal[]
   replayPreflights    ReplayPreflight[]
+  expedientesRecuperacionBancaria ExpedienteRecuperacionBancaria[]
 
   @@unique([tenantId, codigo])
   @@unique([tenantId, periodoId])
@@ -3921,6 +3972,7 @@ model CuentaContable {
   lineas           AsientoLinea[]
   roles            CuentaRolTenant[]
   cuentasBancariasApertura CuentaBancaria[] @relation("CuentaBancariaApertura")
+  expedientesRecuperacion ExpedienteRecuperacionBancaria[]
 
   @@unique([tenantId, codigo])
   @@unique([tenantId, cuentaContableId])
