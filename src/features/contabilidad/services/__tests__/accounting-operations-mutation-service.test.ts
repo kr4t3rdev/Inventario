@@ -731,3 +731,28 @@ it('rechaza transferencia en período cerrado antes de alterar saldos', async ()
   })).rejects.toThrow('Período cerrado');
   expect(write).not.toHaveBeenCalled();
 });
+
+it('devuelve el comprobante persistido al completar la transferencia', async () => {
+  const { guardAccountingWriteInTransaction } = await import('../period-close-write-guard');
+  vi.mocked(guardAccountingWriteInTransaction).mockResolvedValue(undefined);
+  const accountLookup = vi.fn().mockResolvedValue({ isActive: true, saldo: 100, moneda: 'CUP' });
+  const created = {
+    transferenciaId: 'tr1', numeroComprobante: 'TRF-000001', montoOrigen: 10, montoDestino: 10,
+    monedaOrigen: 'CUP', monedaDestino: 'CUP', tasaCambio: null, motivo: 'Prueba',
+    cuentaOrigen: { nombreBanco: 'Origen' }, cuentaDestino: { nombreBanco: 'Destino' },
+  };
+  const createTransfer = vi.fn().mockResolvedValue(created);
+  transaction.mockImplementationOnce(async (callback) => callback({
+    cuentaBancaria: { findFirst: accountLookup, update: vi.fn() },
+    transferenciaBancaria: { findFirst: vi.fn().mockResolvedValue(null), create: createTransfer },
+  }));
+  const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
+  const result = await AccountingOperationsMutationService.createBankTransfer({
+    input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
+    user: { userId: 'u1' } as never,
+  });
+  expect(result.numeroComprobante).toBe(created.numeroComprobante);
+  expect(result.transferencia.transferenciaId).toBe('tr1');
+  const businessDate = vi.mocked(guardAccountingWriteInTransaction).mock.calls.at(-1)?.[0].businessDate;
+  expect(createTransfer.mock.calls[0][0].data.fechaTransferencia).toBe(businessDate);
+});
