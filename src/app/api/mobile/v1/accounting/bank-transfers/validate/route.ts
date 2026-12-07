@@ -27,7 +27,7 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const result = await AccountingOperationsMutationService.validateBankTransfer(body, authResult.user);
+    const result = await AccountingOperationsMutationService.validateBankTransfer(body);
     return successResponse(result);
   } catch (error) {
     if (error instanceof ActionError) {
