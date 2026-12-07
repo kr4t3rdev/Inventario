@@ -132,6 +132,8 @@ no borrar ni modificar asientos o evidencias para ocultar el incidente.
 - No se encontró extracto bancario ni respaldo independiente con fecha de
   corte 2026-11-30. Los PDF disponibles con fecha 2026-12-02 y 2026-12-05 son
   estados de cuenta de cliente y no prueban el saldo bancario al corte.
+- La búsqueda de Drive se repitió el 2026-12-07 con términos específicos de
+  extracto, respaldo y cuenta Lolo; las tres búsquedas devolvieron cero archivos.
 - La cifra visible en la cuenta es evidencia del estado actual de la app; por
   sí sola no certifica el saldo histórico ni completa la conciliación
   independiente. El saldo reconstruido permanece sin certificar.
