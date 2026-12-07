@@ -110,6 +110,7 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   Empleado: SCOPED(),
   EvidenciaReversoBancario: SCOPED('Evidencia inmutable de reversión bancaria con clave tenant-scoped.'),
   EquipoReparacion: SCOPED(),
+  ExpedienteRecuperacionBancaria: SCOPED('Expediente de evidencia bancaria histórica por tenant.'),
   Factura: SCOPED(),
   FiscalDocument: SCOPED('Documento fiscal asociado a una factura del tenant.'),
   FiscalEmisionEvent: CHILD(
@@ -119,6 +120,7 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   ),
   FinancialAuxiliaryCheckpoint: SCOPED('Checkpoint auxiliar contable por tenant.'),
   FxEvidence: SCOPED('Evidencia FX por tenant (clave única incluye tenantId).'),
+  EventoRecuperacionBancaria: SCOPED('Evento append-only de revisión del expediente por tenant.'),
   GastoCompra: SCOPED(),
   GastoRecurrente: SCOPED('Plantilla de gasto recurrente con referencias opcionales dentro del tenant.'),
   GastoConcepto: SCOPED(),
