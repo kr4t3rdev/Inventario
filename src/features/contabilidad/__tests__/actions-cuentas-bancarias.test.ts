@@ -79,6 +79,7 @@ import { emitirInyeccionCapital } from '@/features/contabilidad-formal/services/
 import { runIdempotentInitialization } from '@/features/contabilidad/services/initialization-idempotency';
 import { registrarMovimientoEfectivoAnticipo } from '@/lib/services/anticipos-workflow';
 import { ActionError } from '@/lib/server-actions';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { ensureCutoffPeriod } from '@/features/contabilidad/services/initialization-period';
 import { persistInitialInventory } from '@/features/contabilidad/services/initial-inventory-persistence';
 import { reconcileInitialInventory } from '@/features/contabilidad/services/initial-inventory-reconciliation';
@@ -418,6 +419,25 @@ describe('Cuentas Bancarias Actions', () => {
   });
 
   describe('updateCuentaBancariaAction', () => {
+    beforeEach(() => {
+      vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback({
+        cuentaBancaria: prisma.cuentaBancaria,
+        $queryRaw: vi.fn().mockResolvedValue([]),
+      } as never));
+    });
+
+    it('rechaza cambio de moneda con expediente inmutable dentro del bloqueo', async () => {
+      const query = vi.fn().mockResolvedValue([{ expedienteId: 'exp-1' }]);
+      vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback({
+        cuentaBancaria: prisma.cuentaBancaria, $queryRaw: query,
+      } as never));
+      vi.mocked(prisma.cuentaBancaria.findFirst).mockResolvedValue({ ...mockCuenta, saldo: 0 } as never);
+      const result = await updateCuentaBancariaAction({ cuentaId: 'c1', moneda: 'USD' });
+      expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR');
+      expect(acquireAccountingTenantLock).toHaveBeenCalled();
+      expect(query).toHaveBeenCalled();
+      expect(prisma.cuentaBancaria.update).not.toHaveBeenCalled();
+    });
     it('rechaza un intento manipulado de actualizar el saldo directamente', async () => {
       const result = await updateCuentaBancariaAction({
         cuentaId: 'c1',
@@ -444,7 +464,7 @@ describe('Cuentas Bancarias Actions', () => {
       expect(result.success).toBe(true);
       expect(prisma.cuentaBancaria.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { cuentaId: 'c1' },
+          where: { cuentaId: 'c1', tenantId: 't1' },
           data: { nombreBanco: 'Banco Actualizado' },
         })
       );
@@ -557,6 +577,23 @@ describe('Cuentas Bancarias Actions', () => {
   });
 
   describe('deleteCuentaBancariaAction', () => {
+    beforeEach(() => {
+      vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback({
+        cuentaBancaria: prisma.cuentaBancaria, $queryRaw: vi.fn().mockResolvedValue([]),
+      } as never));
+    });
+
+    it('rechaza eliminar cuenta con expediente inmutable', async () => {
+      vi.mocked(prisma.cuentaBancaria.findFirst).mockResolvedValue(mockCuenta);
+      vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback({
+        cuentaBancaria: prisma.cuentaBancaria,
+        $queryRaw: vi.fn().mockResolvedValue([{ expedienteId: 'exp-1' }]),
+      } as never));
+      const result = await deleteCuentaBancariaAction('c1');
+      expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR');
+      expect(acquireAccountingTenantLock).toHaveBeenCalled();
+      expect(prisma.cuentaBancaria.delete).not.toHaveBeenCalled();
+    });
     it('debe eliminar una cuenta existente', async () => {
       vi.mocked(prisma.cuentaBancaria.findFirst).mockResolvedValue(mockCuenta);
       vi.mocked(prisma.cuentaBancaria.delete).mockResolvedValue(mockCuenta);
@@ -566,7 +603,7 @@ describe('Cuentas Bancarias Actions', () => {
       expect(result.success).toBe(true);
       expect(expectActionSuccess(result).data?.eliminado).toBe(true);
       expect(prisma.cuentaBancaria.delete).toHaveBeenCalledWith({
-        where: { cuentaId: 'c1' },
+        where: { cuentaId: 'c1', tenantId: 't1' },
       });
     });
 

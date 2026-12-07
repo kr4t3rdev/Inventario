@@ -150,6 +150,7 @@ const ACCOUNTING_HISTORY_FILTERS: Prisma.CuentaBancariaWhereInput[] = [
   { transferenciasDestino: { some: {} } },
   { transferenciasOrigen: { some: {} } },
   { facturas: { some: {} } },
+  { pagosCuentaPorPagar: { some: {} } },
 ];
 
 /**
@@ -158,8 +159,8 @@ const ACCOUNTING_HISTORY_FILTERS: Prisma.CuentaBancariaWhereInput[] = [
  * @param cuentaId - Cuenta bancaria consultada.
  * @returns Verdadero cuando existe al menos un movimiento monetario relacionado.
  */
-async function hasAccountingHistory(tenantId: string, cuentaId: string): Promise<boolean> {
-  const evidence = await prisma.cuentaBancaria.findFirst({
+async function hasAccountingHistory(tx: Prisma.TransactionClient, tenantId: string, cuentaId: string): Promise<boolean> {
+  const evidence = await tx.cuentaBancaria.findFirst({
     where: {
       cuentaId,
       tenantId,
@@ -168,6 +169,21 @@ async function hasAccountingHistory(tenantId: string, cuentaId: string): Promise
     select: { cuentaId: true },
   });
   return evidence !== null;
+}
+
+/**
+ * @description Comprueba si existe un expediente histórico inmutable de la cuenta.
+ * @param tx - Transacción con el bloqueo contable del tenant adquirido.
+ * @param tenantId - Tenant propietario.
+ * @param cuentaId - Identificador de la cuenta.
+ * @returns Si existe evidencia vinculada.
+ */
+async function hasHistoricalBankEvidence(tx: Prisma.TransactionClient, tenantId: string, cuentaId: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ expedienteId: string }>>`
+    SELECT "expedienteId" FROM "expedientes_recuperacion_bancaria"
+    WHERE "tenantId" = ${tenantId} AND "cuentaId" = ${cuentaId} LIMIT 1
+  `;
+  return rows.length > 0;
 }
 
 // ─── Server Actions ────────────────────────────────────────
@@ -860,36 +876,40 @@ export const updateCuentaBancariaAction = withAction(async (input: z.infer<typeo
   const { cuentaId, ...data } = parsed;
   const tenantId = requireTenant(user);
 
-  const existing = await prisma.cuentaBancaria.findFirst({
-    where: { cuentaId, tenantId },
-    select: {
-      cuentaId: true,
-      saldo: true,
-      moneda: true,
-    },
-  });
-  if (!existing) throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
-  const changesCurrency = data.moneda !== undefined && data.moneda !== existing.moneda;
-  const hasCurrencyLock = changesCurrency
-    && (Number(existing.saldo) !== 0 || await hasAccountingHistory(tenantId, cuentaId));
-  if (hasCurrencyLock) {
-    throw new ActionError(
-      'No se puede cambiar la moneda de una cuenta con saldo o movimientos contables',
-      'VALIDATION_ERROR',
-    );
-  }
+  const cuenta = await prisma.$transaction(async (tx) => {
+    await acquireAccountingTenantLock(tx, tenantId);
+    const existing = await tx.cuentaBancaria.findFirst({
+      where: { cuentaId, tenantId },
+      select: {
+        cuentaId: true,
+        saldo: true,
+        moneda: true,
+      },
+    });
+    if (!existing) throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
+    const changesCurrency = data.moneda !== undefined && data.moneda !== existing.moneda;
+    const hasCurrencyLock = changesCurrency
+      && (Number(existing.saldo) !== 0 || await hasHistoricalBankEvidence(tx, tenantId, cuentaId) || await hasAccountingHistory(tx, tenantId, cuentaId));
+    if (hasCurrencyLock) {
+      throw new ActionError(
+        'No se puede cambiar la moneda de una cuenta con saldo o movimientos contables',
+        'VALIDATION_ERROR',
+      );
+    }
 
-  const cuenta = await prisma.cuentaBancaria.update({
-    where: { cuentaId },
-    data: {
-      ...(data.nombreCuenta !== undefined && { nombreCuenta: data.nombreCuenta || null }),
-      ...(data.nombreBanco !== undefined && { nombreBanco: data.nombreBanco }),
-      ...(data.numeroCuenta !== undefined && { numeroCuenta: data.numeroCuenta }),
-      ...(data.tipoCuenta !== undefined && { tipoCuenta: data.tipoCuenta }),
-      ...(data.moneda !== undefined && { moneda: data.moneda }),
-      ...(data.isActive !== undefined && { isActive: data.isActive }),
-    },
-    select: CUENTA_SELECT,
+    return tx.cuentaBancaria.update({
+      where: { cuentaId, tenantId },
+      data: {
+        ...(data.nombreCuenta !== undefined && { nombreCuenta: data.nombreCuenta || null }),
+        ...(data.nombreBanco !== undefined && { nombreBanco: data.nombreBanco }),
+        ...(data.numeroCuenta !== undefined && { numeroCuenta: data.numeroCuenta }),
+        ...(data.tipoCuenta !== undefined && { tipoCuenta: data.tipoCuenta }),
+        ...(data.moneda !== undefined && { moneda: data.moneda }),
+        ...(data.isActive !== undefined && { isActive: data.isActive }),
+      },
+      select: CUENTA_SELECT,
+    });
+
   });
 
   AuditLogService.log({
@@ -907,13 +927,18 @@ export const updateCuentaBancariaAction = withAction(async (input: z.infer<typeo
 export const deleteCuentaBancariaAction = withAction(async (cuentaId: string, user: AuthenticatedUser) => {
   requireFeature(user, 'contabilidad', 'eliminar cuentas bancarias');
   const tenantId = requireTenant(user);
-  const existing = await prisma.cuentaBancaria.findFirst({
-    where: { cuentaId, tenantId },
-    select: { cuentaId: true },
+  await prisma.$transaction(async (tx) => {
+    await acquireAccountingTenantLock(tx, tenantId);
+    const existing = await tx.cuentaBancaria.findFirst({
+      where: { cuentaId, tenantId },
+      select: { cuentaId: true },
+    });
+    if (!existing) throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
+    if (await hasHistoricalBankEvidence(tx, tenantId, cuentaId)) {
+      throw new ActionError('No se puede eliminar una cuenta con expediente histórico', 'VALIDATION_ERROR');
+    }
+    await tx.cuentaBancaria.delete({ where: { cuentaId, tenantId } });
   });
-  if (!existing) throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
-
-  await prisma.cuentaBancaria.delete({ where: { cuentaId } });
 
   AuditLogService.log({
     accion: 'DELETE',
