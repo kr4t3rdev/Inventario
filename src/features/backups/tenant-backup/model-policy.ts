@@ -45,6 +45,7 @@ const DIRECT_TENANT_MODELS = [
   'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TransaccionMoneda', 'CuentaBancaria',
   'TipoPago', 'ReconciliacionVenta', 'ReconciliacionServicio', 'ReconciliacionGasto', 'Ubicacion',
   'AjusteBancario', 'TransferenciaBancaria', 'CobroNota', 'Contrato',
+  'ExpedienteRecuperacionBancaria', 'EventoRecuperacionBancaria',
   'Factura', 'SerieFacturacion', 'Oferta', 'CuentaPorCobrar',
   'CuentaPorPagar', 'DeudaCash', 'PrestamoCash', 'PagoCuentaPorPagar',
   'EquipoReparacion', 'PiezaReparacion', 'OrdenReparacion', 'OrdenReparacionEquipo',
@@ -103,6 +104,7 @@ const BUSINESS_MODEL_NAMES = [
   'GastoRecurrente',
   'TenantAccountingPolicy', 'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TransaccionMoneda',
   'CuentaBancaria', 'TipoPago', 'ReconciliacionVenta', 'ReconciliacionServicio',
+  'ExpedienteRecuperacionBancaria', 'EventoRecuperacionBancaria',
   'ReconciliacionGasto', 'AjusteBancario', 'TransferenciaBancaria', 'CobroNota',
   'ConfiguracionContratos', 'Contrato', 'ContratoVersion', 'ContratoFirma', 'ContratoAprobacion',
   'ContratoArchivo', 'ContratoAlerta', 'Factura', 'SerieFacturacion',
@@ -153,6 +155,7 @@ const PROTECTED_EVIDENCE_CANDIDATES = [
   'AuditoriaMovimientoInventario', 'EvidenciaReversoBancario',
   'CheckpointContableFormal',
   'PurchaseAllocation', 'PurchaseReceiptInvoiceAllocation',
+  'ExpedienteRecuperacionBancaria', 'EventoRecuperacionBancaria',
 ] as const;
 const PROTECTED_EVIDENCE_MODEL_SET: ReadonlySet<string> = new Set(PROTECTED_EVIDENCE_CANDIDATES);
 
@@ -202,6 +205,10 @@ const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
   PurchaseReceiptInvoiceAllocation:
     'Tenant-owned invoice-to-receipt allocation with same-tenant CompraDocumentoItem and RecepcionItem references; '
     + 'export and restore remain gated by relation and field review.',
+  ExpedienteRecuperacionBancaria:
+    'Tenant-owned historical bank evidence and review state; export and restore remain gated by field review.',
+  EventoRecuperacionBancaria:
+    'Append-only tenant bank evidence decision; export and restore remain gated by field review.',
   MobileProductSyncChange:
     'Tenant-owned product and stock sync journal; retain with the matching product and stock snapshot to preserve tombstones.',
   MobileProductSyncCursor:
