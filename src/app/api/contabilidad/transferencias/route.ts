@@ -3,8 +3,10 @@ import prisma from '@/lib/prisma'
 import { z } from 'zod'
 import { authenticateUser } from '@/lib/auth-middleware'
 import { AuditLogService } from '@/lib/services/audit-log-service'
-import { validarEscrituraPeriodo, extraerFechaDeBody } from '@/lib/services/validate-period-write'
 import { canAccessAccountingItem } from '@/lib/plan-access'
+import { guardAccountingWriteInTransaction } from '@/features/contabilidad/services/period-close-write-guard'
+import { ActionError } from '@/lib/server-actions'
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service'
 
 // Schema for creating a bank transfer
 const createTransferenciaSchema = z.object({
@@ -27,6 +29,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Prohibido' }, { status: 403 })
     }
 
+    const tenantId = user.tenantId
+    if (!tenantId) return NextResponse.json({ error: 'Tenant requerido' }, { status: 403 })
+
     const { searchParams } = new URL(request.url)
     const page = parseInt(searchParams.get('page') || '1')
     const limit = parseInt(searchParams.get('limit') || '10')
@@ -37,7 +42,7 @@ export async function GET(request: NextRequest) {
     const skip = (page - 1) * limit
 
     // Build where clause
-    const where: any = {}
+    const where: any = { tenantId, cuentaOrigen: { tenantId }, cuentaDestino: { tenantId } }
     
     if (cuentaId) {
       where.OR = [
@@ -140,23 +145,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Prohibido' }, { status: 403 })
     }
 
+    const tenantId = user.tenantId
+    if (!tenantId) return NextResponse.json({ error: 'Tenant requerido' }, { status: 403 })
+
     const body = await request.json()
     const validatedData = createTransferenciaSchema.parse(body)
-
-    // Validar período contable antes de ejecutar la transferencia
-    const fechaOperacion = extraerFechaDeBody(body) ?? new Date()
-    const validacionPeriodo = await validarEscrituraPeriodo({
-      fecha: fechaOperacion,
-      tenantId: user.tenantId ?? '',
-      tipoOperacion: 'transferencia',
-      actor: user.userId,
-    })
-    if (!validacionPeriodo.permitido) {
-      return NextResponse.json(
-        { error: validacionPeriodo.error?.message ?? 'Período contable cerrado', code: validacionPeriodo.error?.code ?? 'PERIODO_CERRADO' },
-        { status: 400 }
-      )
-    }
 
     const {
       cuentaOrigenId,
@@ -175,25 +168,29 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const transferencia = await prisma.$transaction(async (tx) => {
+      await acquireAccountingTenantLock(tx, tenantId)
+      const fechaTransferencia = new Date()
+      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaTransferencia, actorId: user.userId })
     // Get both accounts
     const [cuentaOrigen, cuentaDestino] = await Promise.all([
-      prisma.cuentaBancaria.findUnique({
-        where: { cuentaId: cuentaOrigenId }
+      tx.cuentaBancaria.findFirst({
+        where: { cuentaId: cuentaOrigenId, tenantId }
       }),
-      prisma.cuentaBancaria.findUnique({
-        where: { cuentaId: cuentaDestinoId }
+      tx.cuentaBancaria.findFirst({
+        where: { cuentaId: cuentaDestinoId, tenantId }
       })
     ])
 
     if (!cuentaOrigen) {
-      return NextResponse.json(
+      throw NextResponse.json(
         { error: 'Cuenta origen no encontrada' },
         { status: 404 }
       )
     }
 
     if (!cuentaDestino) {
-      return NextResponse.json(
+      throw NextResponse.json(
         { error: 'Cuenta destino no encontrada' },
         { status: 404 }
       )
@@ -201,14 +198,14 @@ export async function POST(request: NextRequest) {
 
     // Check if both accounts are active
     if (!cuentaOrigen.isActive) {
-      return NextResponse.json(
+      throw NextResponse.json(
         { error: 'La cuenta origen no está activa' },
         { status: 400 }
       )
     }
 
     if (!cuentaDestino.isActive) {
-      return NextResponse.json(
+      throw NextResponse.json(
         { error: 'La cuenta destino no está activa' },
         { status: 400 }
       )
@@ -216,7 +213,7 @@ export async function POST(request: NextRequest) {
 
     // Check sufficient balance
     if (cuentaOrigen.saldo < montoOrigen) {
-      return NextResponse.json(
+      throw NextResponse.json(
         { error: 'Saldo insuficiente en la cuenta origen' },
         { status: 400 }
       )
@@ -229,7 +226,7 @@ export async function POST(request: NextRequest) {
 
     if (cuentaOrigen.moneda !== cuentaDestino.moneda || cuentaDestino.moneda !== 'CUP') {
       if (!tasaCambio) {
-        return NextResponse.json(
+        throw NextResponse.json(
           { error: 'Tasa de cambio requerida para transferencias entre diferentes monedas o cuando la cuenta destino no es la principal' },
           { status: 400 }
         )
@@ -242,7 +239,8 @@ export async function POST(request: NextRequest) {
     }
 
     // Generate consecutive voucher number
-    const lastTransferencia = await prisma.transferenciaBancaria.findFirst({
+    const lastTransferencia = await tx.transferenciaBancaria.findFirst({
+      where: { tenantId },
       orderBy: { numeroComprobante: 'desc' },
       select: { numeroComprobante: true }
     })
@@ -255,8 +253,6 @@ export async function POST(request: NextRequest) {
 
     const numeroComprobante = `TRF-${nextNumber.toString().padStart(6, '0')}`
 
-    // Execute transfer in transaction
-    const transferencia = await prisma.$transaction(async (tx: any) => {
       // Update origin account balance
       await tx.cuentaBancaria.update({
         where: { cuentaId: cuentaOrigenId },
@@ -278,6 +274,8 @@ export async function POST(request: NextRequest) {
       // Create transfer record
       const nuevaTransferencia = await tx.transferenciaBancaria.create({
         data: {
+          tenantId,
+          fechaTransferencia,
           numeroComprobante,
           cuentaOrigenId,
           cuentaDestinoId,
@@ -335,6 +333,8 @@ export async function POST(request: NextRequest) {
     }, { status: 201 })
 
   } catch (error) {
+    if (error instanceof Response) return error
+    if (error instanceof ActionError) return NextResponse.json({ error: error.message, code: error.code }, { status: 400 })
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Datos inválidos', details: error.errors },
