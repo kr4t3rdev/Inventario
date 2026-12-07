@@ -32,6 +32,7 @@ export default async function RecepcionesPage() {
   }
   const canManage = user ? hasFeature(user, 'ordenes-compra') : false;
   const canReceive = user ? hasFeature(user, 'recepciones') : false;
+  const canUseLotTracking = user ? hasFeature(user, 'lotes-series') : false;
   const canUseAdvancedLocations = user
     ? user.role === 'admin' || hasFeature(user, 'ubicaciones-avanzadas')
     : false;
@@ -42,6 +43,7 @@ export default async function RecepcionesPage() {
       orders={(orders.data?.items ?? []) as any[]}
       canManageOrders={canManage}
       canReceive={canReceive}
+      canUseLotTracking={canUseLotTracking}
       canUseAdvancedLocations={canUseAdvancedLocations}
       title="Recepciones de compra"
       showCreateForm={false}

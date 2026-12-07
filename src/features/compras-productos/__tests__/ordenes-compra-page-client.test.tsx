@@ -58,6 +58,30 @@ const props = {
 describe('OrdenesCompraPageClient', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('envía código y vencimiento del lote al registrar una recepción', async () => {
+    vi.mocked(registrarRecepcionAction).mockResolvedValue({ success: true, data: {} } as any);
+    render(<OrdenesCompraPageClient {...props} canUseLotTracking orders={[{
+      id: 'oc-1', estado: 'CONFIRMADA', proveedor: { nombre: 'Proveedor 1' },
+      items: [{ id: 'item-1', productoId: 'prod-1', producto: { id: 'prod-1', nombre: 'Producto 1' }, cantidadPedida: 5, cantidadRecibida: 0, precioUnitario: 20 }],
+      createdAt: new Date().toISOString(), total: 100,
+    }]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /recibir/i }));
+    fireEvent.change(screen.getByLabelText(/cantidad a recibir/i), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText(/código de lote/i), { target: { value: 'QA-LOT-001' } });
+    fireEvent.change(screen.getByLabelText(/fecha de vencimiento/i), { target: { value: '2027-01-31' } });
+    fireEvent.click(screen.getByRole('button', { name: /guardar recepción/i }));
+
+    await waitFor(() => expect(registrarRecepcionAction).toHaveBeenCalledWith(expect.objectContaining({
+      items: [{
+        ordenItemId: 'item-1',
+        cantidad: 2,
+        codigoLote: 'QA-LOT-001',
+        fechaVencimiento: new Date('2027-01-31T00:00:00.000Z'),
+      }],
+    })));
+  });
+
   it('muestra la sugerencia y permite elegir otra hoja para la recepción', async () => {
     vi.mocked(getUbicacionSugeridaPutawayAction).mockResolvedValue({
       success: true,

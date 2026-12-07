@@ -19,6 +19,10 @@
   con vencimiento. La prueba pendiente exige generar una factura/pago y confirmar
   una recepción QA; ambas escrituras afectan datos de producción y debe ejecutarlas
   el usuario desde Safari antes de verificar el desglose y la alerta FEFO.
+- Se corrigió el formulario de recepción para enviar código de lote y fecha de
+  vencimiento cuando el tenant tiene habilitado `lotes-series`. La prueba del
+  contrato pasó en local; falta desplegar y registrar una recepción QA para validar
+  el lote con saldo y la alerta FEFO en producción.
 - La continuidad bancaria sigue sin certificación histórica. Las búsquedas en
   Drive no localizaron extracto ni respaldo independiente con fecha de corte
   30/11/2026; el respaldo disponible es del 5/12 y no basta para una conciliación
