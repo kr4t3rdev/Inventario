@@ -16,7 +16,7 @@
 
 ## 0. Plan (F-0)
 
-- [ ] 0.1 Reconciliar el proposal y las nueve specs históricas de `503aa0356` con la implementación; en main faltan el proposal y ocho specs.
+- [x] 0.1 Reconciliar el proposal y las nueve specs históricas de `503aa0356` con la implementación. Ver `reconciliacion-specs-historicas.md`; ocho specs y el proposal se conservan en Git y sus disposiciones actuales se vinculan a F-1…F-9.
 - [x] 0.2 Worktree `TCP-sesion-f-brechas-odoo` + rama `feat/sesion-f-brechas-odoo` desde `main` (b4be12ba)
 - [x] 0.3 `pnpm install` en el worktree
 - [x] 0.4 Plan y handoff preservados en la rama `codex/sesion-f-cierre-loop`; el commit original no estaba en `origin/main` y se incluye en el commit local F-10.
@@ -261,4 +261,8 @@
 - [x] 10.3 Marcar tasks [x] con evidencia de comandos reales (sin narrar
   estado no verificado).
 - [x] 10.4 Commit local F-10 con handoff y checklist reconciliados.
-- [ ] 10.5 Completar las verificaciones funcionales pendientes y reconciliar el handoff con sus resultados.
+- [ ] 10.5 Completar las verificaciones funcionales pendientes y reconciliar el handoff con sus resultados:
+  - F-6: revisar el PDF de un cliente con CxC/pagos persistidos; desbloquear el período antes de crear movimientos contables.
+  - F-7: usar un lote con vencimiento y saldo disponible para confirmar la alerta en UI.
+  - F-9: generar dos veces desde la misma plantilla y confirmar resultado/idempotencia en UI y persistencia.
+  - Continuidad Lolo: aportar un estado bancario confiable al corte y completar conciliación; no aprobar ni abrir diciembre con el dump posterior como única evidencia.
