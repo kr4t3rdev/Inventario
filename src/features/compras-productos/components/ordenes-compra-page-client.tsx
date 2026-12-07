@@ -50,6 +50,8 @@ interface OrdenesCompraPageClientProps {
   canReceive?: boolean;
   /** Permite sugerir y seleccionar hojas del almacén durante la recepción. */
   canUseAdvancedLocations?: boolean;
+  /** Permite capturar lote y vencimiento al recibir, según el feature `lotes-series`. */
+  canUseLotTracking?: boolean;
   title?: string;
   showCreateForm?: boolean;
 }
@@ -75,6 +77,7 @@ export function OrdenesCompraPageClient({
   canManageOrders = true,
   canReceive = true,
   canUseAdvancedLocations = false,
+  canUseLotTracking = false,
   title = 'Órdenes de compra',
   showCreateForm = true,
 }: OrdenesCompraPageClientProps) {
@@ -85,6 +88,8 @@ export function OrdenesCompraPageClient({
   const [receiveOrderId, setReceiveOrderId] = useState('');
   const [receiveItemId, setReceiveItemId] = useState('');
   const [receiveQuantity, setReceiveQuantity] = useState('');
+  const [receiveLotCode, setReceiveLotCode] = useState('');
+  const [receiveLotExpiration, setReceiveLotExpiration] = useState('');
   const [receiveKey, setReceiveKey] = useState(nuevaClaveIdempotencia);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
@@ -184,6 +189,12 @@ export function OrdenesCompraPageClient({
       items: [{
           ordenItemId: receiveItemId,
           cantidad: Number(receiveQuantity),
+          ...(canUseLotTracking && receiveLotCode.trim()
+            ? { codigoLote: receiveLotCode.trim() }
+            : {}),
+          ...(canUseLotTracking && receiveLotExpiration
+            ? { fechaVencimiento: new Date(receiveLotExpiration) }
+            : {}),
           ...(ubicacionHijaId ? { ubicacionHijaId } : {}),
         }],
     }));
@@ -193,6 +204,8 @@ export function OrdenesCompraPageClient({
       setReceiveOrderId('');
       setReceiveItemId('');
       setReceiveQuantity('');
+      setReceiveLotCode('');
+      setReceiveLotExpiration('');
       setReceiveKey(nuevaClaveIdempotencia());
     }
   }
@@ -274,6 +287,8 @@ export function OrdenesCompraPageClient({
                       const pendiente = order.items.find((item) => item.cantidadRecibida < item.cantidadPedida);
                        setReceiveItemId(pendiente?.id ?? order.items[0]?.id ?? '');
                        setReceiveQuantity('');
+                       setReceiveLotCode('');
+                       setReceiveLotExpiration('');
                        setReceiveKey(nuevaClaveIdempotencia());
                     }}>Recibir</Button>
                   )}
@@ -331,6 +346,16 @@ export function OrdenesCompraPageClient({
           <label className="block space-y-1 text-sm">Cantidad a recibir
             <Input aria-label="Cantidad a recibir" type="number" min="1" value={receiveQuantity} onChange={(e) => setReceiveQuantity(e.target.value)} required />
           </label>
+          {canUseLotTracking && (
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="block space-y-1 text-sm">Código de lote
+                <Input aria-label="Código de lote" value={receiveLotCode} onChange={(e) => setReceiveLotCode(e.target.value)} />
+              </label>
+              <label className="block space-y-1 text-sm">Fecha de vencimiento
+                <Input aria-label="Fecha de vencimiento" type="date" value={receiveLotExpiration} onChange={(e) => setReceiveLotExpiration(e.target.value)} />
+              </label>
+            </div>
+          )}
           <div className="flex gap-2">
             <Button type="submit" disabled={isPending}>Guardar recepción</Button>
             <Button type="button" variant="ghost" onClick={() => {
