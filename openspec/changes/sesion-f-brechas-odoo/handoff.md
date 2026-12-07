@@ -130,12 +130,12 @@ La evidencia y los gates restantes están documentados abajo.
 ## Verificación visual en Safari (producción)
 
 - La sesión abierta corresponde a Lolo; el menú de usuario mostró `lolo`.
-- F-6: `/busy/contabilidad/analisis-cuenta-cliente` cargó. El PDF de estado de
-  cuenta se descargó como
-  `estado_cuenta_cmx2lhhse000nmf012g76mh8x_2026-12-05.pdf` (4 KB). Se confirmó
-  la descarga, pero no se revisó el contenido del archivo. La pantalla mostró
-  el cliente QA seleccionado, sin facturas pendientes y deuda RD$0.00; esto no
-  valida saldos con movimientos reales.
+- F-6: `/busy/contabilidad/analisis-cuenta-cliente` cargó. El cliente
+  `Cliente QA Enforce` no tiene facturas pendientes; deuda y vencidos muestran
+  0 CUP. No hay pagos ni movimientos que permitan verificar el desglose
+  funcional con actividad real. Los PDF locales del 2026-12-02 y 2026-12-05
+  son estados de cuenta de cliente, no extractos bancarios ni respaldos
+  independientes del saldo al 30/11.
 - F-7: `/busy/inventario/lotes` mostró dos lotes del producto QA, con
   disponibilidad 1/1 y 10/10, sin fechas de vencimiento. La trazabilidad del
   primer lote abrió y mostró compra de origen, existencia inicial 1,
@@ -151,10 +151,14 @@ La evidencia y los gates restantes están documentados abajo.
   prueba nueva y las pruebas focalizadas pasan; el fix sigue sin desplegarse,
   así que su comportamiento en producción debe repetirse después de la
   publicación.
-- F-9: `/busy/inventario/variantes` cargó el módulo y el formulario de creación;
-  la pantalla indicó que todavía no hay plantillas. No se creó ninguna
-  variante en producción.
-- No se crearon ni modificaron registros durante esta revisión.
+- F-9: se repitió la generación con la plantilla QA
+  `QA Sesion F Repeticion 20261207`, producto `QA F9 Repeticion 20261207` y
+  prefijo `QAF9R20261207`. Creó variantes S/M/L con precio, costo y stock cero.
+  El segundo envío mostró temporalmente una fila duplicada, pero al recargar
+  solo quedó una plantilla persistida y los mismos tres productos; no se
+  duplicaron variantes.
+- Esta pasada creó una plantilla y tres productos QA sin saldo ni costo. No se
+  hicieron escrituras contables, bancarias ni de períodos.
 
 ## Commits locales
 
@@ -173,7 +177,7 @@ La evidencia y los gates restantes están documentados abajo.
 | F-9 pruebas | `53a216a64` — cubrir colisiones e idempotencia de variantes |
 | F-10 | `0bebaa305` — cerrar el handoff y reconciliar tareas |
 | F-8 fecha final | `a65ad9949` — incluir el día final en kardex |
-| Evidencia UI | Este commit — registrar verificación en Safari y actualizar gates |
+| Evidencia UI | PR #350 — registrar verificación final en Safari y actualizar gates |
 
 ## Verificaciones ejecutadas
 
@@ -208,14 +212,13 @@ La evidencia y los gates restantes están documentados abajo.
    para la nueva clave de evento (tenant, origen, producto, tipo/ubicación y
    secuencia). La migración `20261205000000_stock_move_location_idempotency`
    conserva la comprobación fail-closed al desplegar.
-3. La revisión visual de Lolo quedó documentada arriba. Quedan pendientes para
-   una validación funcional de datos: un lote QA con vencimiento para revisar
-   alertas y una plantilla de variantes para ejecutar la generación; no se
-   añadieron datos de prueba a producción. Tras desplegar la corrección local
-   del Kardex, repetir el rango 2026-11-24 a 2026-11-30 y confirmar los cinco
-   movimientos, incluidos los del 29 y 30.
-4. El cambio queda listo para revisión local. No se hizo push, merge ni despliegue;
-   requieren el gate correspondiente.
+3. Las PR #344–#349 se integraron a `main`; la CI de integración quedó verde y
+   Railway desplegó `d01c7ff4064dd8b28205c008ba0c45e40da35c7e` con estado
+   `SUCCESS`. `/api/health` respondió HTTP 200 y reportó ese SHA.
+4. F-6 sigue sin validar el desglose con movimientos funcionales. F-7 sigue sin
+   un lote con vencimiento. F-8 requiere publicar el arreglo local del límite
+   superior de fecha y repetir el rango 2026-11-24 a 2026-11-30 en producción.
+   La repetición de F-9 sí confirmó persistencia idempotente tras recargar.
 
 ## Archivos de seguimiento
 

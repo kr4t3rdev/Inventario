@@ -124,3 +124,18 @@ corte de diciembre; no implica que otros saldos estén verificados. Si una
 revisión se invalida, registrar su revocación, impedir usos posteriores y
 evaluar la apertura ya creada mediante el procedimiento contable ordinario;
 no borrar ni modificar asientos o evidencias para ocultar el incidente.
+
+## Verificación posterior al despliegue de PR #349
+
+- La cuenta `Cuenta de prueba QA` (`QA-INIT-001`, CUP) muestra un saldo de
+  99.899 CUP en `/busy/contabilidad/cuentas`.
+- No se encontró extracto bancario ni respaldo independiente con fecha de
+  corte 2026-11-30. Los PDF disponibles con fecha 2026-12-02 y 2026-12-05 son
+  estados de cuenta de cliente y no prueban el saldo bancario al corte.
+- La cifra visible en la cuenta es evidencia del estado actual de la app; por
+  sí sola no certifica el saldo histórico ni completa la conciliación
+  independiente. El saldo reconstruido permanece sin certificar.
+- No se creó período, asiento, movimiento bancario ni borrador de apertura
+  durante esta verificación. La aplicación sigue bloqueada hasta preservar una
+  fuente independiente, completar la conciliación bidireccional y disponer del
+  flujo aprobado de revisión, revocación e invalidación descrito arriba.
