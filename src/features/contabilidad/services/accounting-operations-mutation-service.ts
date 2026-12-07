@@ -459,8 +459,8 @@ export const AccountingOperationsMutationService = {
         data: {
           numeroComprobante,
           fechaTransferencia,
-          cuentaOrigen: { connect: { tenantId_cuentaId: { tenantId, cuentaId: parsed.cuentaOrigenId } } },
-          cuentaDestino: { connect: { tenantId_cuentaId: { tenantId, cuentaId: parsed.cuentaDestinoId } } },
+          cuentaOrigenId: parsed.cuentaOrigenId,
+          cuentaDestinoId: parsed.cuentaDestinoId,
           tenant: { connect: { tenantId } },
           montoOrigen: parsed.montoOrigen,
           monedaOrigen: cuentaOrigen.moneda,

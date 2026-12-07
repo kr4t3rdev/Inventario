@@ -99,7 +99,7 @@ export const validarTransferenciaAction = withAction(
     user: AuthenticatedUser,
   ) => {
     requireFeature(user, 'transferencias-bancarias', 'validar transferencias bancarias');
-    return AccountingOperationsMutationService.validateBankTransfer(input);
+    return AccountingOperationsMutationService.validateBankTransfer(input, user);
   },
 );
 
