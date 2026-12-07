@@ -19,10 +19,14 @@
   con vencimiento. La prueba pendiente exige generar una factura/pago y confirmar
   una recepción QA; ambas escrituras afectan datos de producción y debe ejecutarlas
   el usuario desde Safari antes de verificar el desglose y la alerta FEFO.
-- Se corrigió el formulario de recepción para enviar código de lote y fecha de
-  vencimiento cuando el tenant tiene habilitado `lotes-series`. La prueba del
-  contrato pasó en local; falta desplegar y registrar una recepción QA para validar
-  el lote con saldo y la alerta FEFO en producción.
+- PR #353 agregó al formulario de recepción el código de lote y su vencimiento
+  cuando el tenant tiene `lotes-series`. Sus 57 líneas quedaron integradas como
+  `245c3799`; CI de PR y CI de `main` (47854814101) terminaron verdes. Railway
+  desplegó `e2b6fa10` con `SUCCESS` y `/api/health` confirmó el SHA `245c3799`.
+- En Safari, Lolo aún muestra la orden QA como `BORRADOR` y la recepción previa
+  como 0/1. No se confirmó la orden ni se recibió inventario. Falta que el usuario
+  complete la recepción con lote/vencimiento y luego verificar lote, saldo y alerta
+  FEFO en producción.
 - La continuidad bancaria sigue sin certificación histórica. Las búsquedas en
   Drive no localizaron extracto ni respaldo independiente con fecha de corte
   30/11/2026; el respaldo disponible es del 5/12 y no basta para una conciliación
