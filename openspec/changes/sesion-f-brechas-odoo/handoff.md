@@ -1,5 +1,29 @@
 # Handoff de cierre — Sesión F
 
+## Actualización de cierre y despliegues — 2026-12-07
+
+- PR #350 y PR #351 quedaron integradas en `main` (37 y 17 inserciones,
+  respectivamente; cada PR tuvo menos de 200 líneas modificadas). CI de PR y de
+  `main` quedó verde después de cada merge. Railway terminó `SUCCESS` para
+  `011b7bb9` y `82f71c8b`; `/api/health` reportó `82f71c8b` saludable.
+- F-8 se repitió en Safari contra producción con el producto QA y el rango
+  2026-11-24 a 2026-11-30. El Kardex mostró 8 movimientos: compra y devolución
+  del 24/27, compra y transferencia del 29, y venta y dos líneas de transferencia
+  del 30. Queda verificado que el filtro incluye el día final. El total de ocho
+  corresponde a todas las ubicaciones; en la consulta anterior, `General` mostró
+  cinco.
+- F-9 quedó verificado en la segunda plantilla QA: al reenviar y recargar,
+  persistió una plantilla con sus tres variantes S/M/L, sin duplicados. Los tres
+  productos QA tienen precio, costo e inventario en cero.
+- F-6 sigue sin movimientos de factura/pago en el cliente QA y F-7 no tiene lote
+  con vencimiento. La prueba pendiente exige generar una factura/pago y confirmar
+  una recepción QA; ambas escrituras afectan datos de producción y debe ejecutarlas
+  el usuario desde Safari antes de verificar el desglose y la alerta FEFO.
+- La continuidad bancaria sigue sin certificación histórica. Las búsquedas en
+  Drive no localizaron extracto ni respaldo independiente con fecha de corte
+  30/11/2026; el respaldo disponible es del 5/12 y no basta para una conciliación
+  completa al corte. No se hicieron escrituras de banco, contabilidad ni períodos.
+
 ## Actualización de continuidad y despliegues — 2026-12-07
 
 - La cadena de PRs #343–#348 está integrada en `main`; cada PR quedó bajo 200
@@ -22,10 +46,10 @@
   continúa sin certificar integridad al corte. Se conserva 99.899 CUP solo
   como saldo respaldado por las fuentes disponibles, no como saldo histórico
   certificado.
-- F-6, F-7 y F-9 continúan pendientes de pruebas funcionales con datos
-  apropiados: estado de cuenta con cargos/pagos persistidos; lote con
-  vencimiento próximo y existencia; y regeneración repetida de una plantilla
-  existente con verificación persistida de idempotencia.
+- F-6 y F-7 continúan pendientes de pruebas funcionales con datos apropiados:
+  estado de cuenta con cargos/pagos persistidos y lote con vencimiento próximo y
+  existencia. F-9 ya pasó la repetición de generación con verificación persistida
+  de idempotencia, detallada en la actualización de cierre superior.
 
 ## Actualización de cierre — 2026-12-06
 
@@ -75,8 +99,9 @@ funcionalmente en producción ni se afirma integridad del saldo histórico.
   el SQL, se resolvió el intento fallido y se verificó la migración aplicada y el
   índice creado. El arranque volvió a tener sincronización automática desactivada.
 - F-8 verificado en Safari con Lolo: producto QA, almacén principal, ubicación
-  General y rango 24–30 de noviembre de 2026 muestran cinco movimientos, incluidos
-  los del 29 y 30. Con todas las ubicaciones se observaron ocho movimientos.
+  General y rango 24–30 de noviembre de 2026 mostraron cinco movimientos,
+  incluidos los del 29 y 30. En la repetición final, con todas las ubicaciones,
+  se observaron ocho movimientos.
 - F-9: se creó la plantilla `QA Sesion F Variantes`, con dos variantes `QAFVAR-S`
   y `QAFVAR-M`, stock cero, costo 10 y precio 15. Falta comprobar la repetición de
   generación sobre la misma plantilla; la pantalla no muestra esa acción.
@@ -219,13 +244,11 @@ La evidencia y los gates restantes están documentados abajo.
 3. Las PR #344–#349 se integraron a `main`; la CI de integración quedó verde y
    Railway desplegó `d01c7ff4064dd8b28205c008ba0c45e40da35c7e` con estado
    `SUCCESS`. `/api/health` respondió HTTP 200 y reportó ese SHA.
-4. F-6 sigue sin validar el desglose con movimientos funcionales. F-7 sigue sin
-   un lote con vencimiento. Para obtener los datos se requiere completar una
-   factura/pago QA y confirmar una recepción QA; esas operaciones en producción
-   generan registros financieros o de inventario y quedan para ejecución por el
-   usuario desde Safari. F-8 requiere publicar el arreglo local del límite
-   superior de fecha y repetir el rango 2026-11-24 a 2026-11-30 en producción.
-   La repetición de F-9 sí confirmó persistencia idempotente tras recargar.
+4. F-6 sigue sin validar el desglose con movimientos funcionales y F-7 sigue sin
+   un lote con vencimiento. Para obtener esos datos se requiere completar una
+   factura/pago QA y confirmar una recepción QA; el usuario debe ejecutar esas
+   escrituras desde Safari. F-8 ya se repitió en producción y mostró el día final.
+   La repetición de F-9 confirmó persistencia idempotente tras recargar.
 
 ## Archivos de seguimiento
 
