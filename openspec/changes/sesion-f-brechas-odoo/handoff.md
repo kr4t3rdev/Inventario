@@ -132,16 +132,20 @@ La evidencia y los gates restantes están documentados abajo.
 - La sesión abierta corresponde a Lolo; el menú de usuario mostró `lolo`.
 - F-6: `/busy/contabilidad/analisis-cuenta-cliente` cargó. El cliente
   `Cliente QA Enforce` no tiene facturas pendientes; deuda y vencidos muestran
-  0 CUP. No hay pagos ni movimientos que permitan verificar el desglose
-  funcional con actividad real. Los PDF locales del 2026-12-02 y 2026-12-05
-  son estados de cuenta de cliente, no extractos bancarios ni respaldos
-  independientes del saldo al 30/11.
+  0 CUP. La pestaña Historial de Facturas está vacía. No hay pagos ni
+  movimientos que permitan verificar el desglose funcional con actividad
+  real. Los PDF locales del 2026-12-02 y 2026-12-05 son estados de cuenta de
+  cliente, no extractos bancarios ni respaldos independientes del saldo al
+  30/11.
 - F-7: `/busy/inventario/lotes` mostró dos lotes del producto QA, con
   disponibilidad 1/1 y 10/10, sin fechas de vencimiento. La trazabilidad del
   primer lote abrió y mostró compra de origen, existencia inicial 1,
-  disponibilidad 1, asignación 0 y ningún movimiento de venta asociado. Como
-  ambos lotes carecen de vencimiento, las alertas de vencimiento no pudieron
-  comprobarse con los datos disponibles.
+  disponibilidad 1, asignación 0 y ningún movimiento de venta asociado. En
+  Recepciones existe un borrador QA de 1 unidad (0/1, total 10) y otra
+  recepción recibida de 10 unidades (10/10, total 100). Ninguno produjo un
+  lote con vencimiento visible. No se confirmó el borrador: esa acción recibe
+  inventario y requiere el usuario en el control para completar una prueba
+  operativa en producción.
 - F-8: `/busy/inventario/kardex` permitió filtrar por tipo Almacén, almacén,
   ubicación hija `General` y producto QA. Con el rango explícito 2026-11-24 a
   2026-11-30, producción mostró 2 movimientos (24 y 27 de noviembre) y omitió
@@ -216,7 +220,10 @@ La evidencia y los gates restantes están documentados abajo.
    Railway desplegó `d01c7ff4064dd8b28205c008ba0c45e40da35c7e` con estado
    `SUCCESS`. `/api/health` respondió HTTP 200 y reportó ese SHA.
 4. F-6 sigue sin validar el desglose con movimientos funcionales. F-7 sigue sin
-   un lote con vencimiento. F-8 requiere publicar el arreglo local del límite
+   un lote con vencimiento. Para obtener los datos se requiere completar una
+   factura/pago QA y confirmar una recepción QA; esas operaciones en producción
+   generan registros financieros o de inventario y quedan para ejecución por el
+   usuario desde Safari. F-8 requiere publicar el arreglo local del límite
    superior de fecha y repetir el rango 2026-11-24 a 2026-11-30 en producción.
    La repetición de F-9 sí confirmó persistencia idempotente tras recargar.
 
