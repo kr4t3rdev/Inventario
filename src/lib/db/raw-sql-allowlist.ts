@@ -120,6 +120,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Todas las consultas parametrizan tenantId autenticado y se ejecutan en su transacción scoped.',
   },
   {
+    file: 'src/features/contabilidad/services/historical-bank-draft-service.ts',
+    occurrences: 1,
+    reason: 'Registra el borrador inmutable de evidencia bancaria histórica.',
+    tenantGuarantee: 'El INSERT parametriza tenantId autenticado, período, cuenta y cuenta contable validados en la transacción scoped.',
+  },
+  {
     file: 'src/features/contabilidad/services/financial-auxiliary-checkpoint-service.ts',
     occurrences: 2,
     reason: 'Captura timestamps consistentes de inicio/fin de checkpoint.',
