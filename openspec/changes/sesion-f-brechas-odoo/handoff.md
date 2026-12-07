@@ -1,5 +1,71 @@
 # Handoff de cierre — Sesión F
 
+## Actualización de continuidad y despliegues — 2026-12-07
+
+- La cadena de PRs #343–#348 está integrada en `main`; cada PR quedó bajo 200
+  líneas y su CI fue verde. CI de `main` también quedó verde después de cada
+  merge. La última integración es `0bebc254` (PR #348).
+- Railway desplegó con `SUCCESS` las seis integraciones; el último deployment
+  (`fae79f35`) sirve `0bebc254` y `/api/health` respondió HTTP 200.
+- PR #344 agregó el esquema del expediente. El primer arranque se detuvo porque
+  la migración no estaba aplicada; tras prevalidar cero cuentas duplicadas se
+  aplicó por túnel privado `20261206000000_expediente_recuperacion_bancaria`,
+  se confirmó el estado Prisma al día y se redesplegó `main` con éxito. Es una
+  migración de estructura; no reconstruye ni modifica saldos de negocio.
+- PRs #345–#348 publicaron huellas de evidencia, el registro de borrador y sus
+  pruebas. El servicio solo guarda una declaración en `PENDIENTE`; aún no hay
+  action/ruta de usuario para aprobación, revocación o consumo por apertura.
+  No se creó ningún expediente en producción, no se insertaron movimientos ni
+  asientos, y diciembre sigue sin abrir.
+- Se repitió la búsqueda en Drive para un extracto o respaldo independiente
+  fechado al 30/11/2026; no se encontró. El dump disponible es del 5/12 y
+  continúa sin certificar integridad al corte. Se conserva 99.899 CUP solo
+  como saldo respaldado por las fuentes disponibles, no como saldo histórico
+  certificado.
+- F-6, F-7 y F-9 continúan pendientes de pruebas funcionales con datos
+  apropiados: estado de cuenta con cargos/pagos persistidos; lote con
+  vencimiento próximo y existencia; y regeneración repetida de una plantilla
+  existente con verificación persistida de idempotencia.
+
+## Actualización de cierre — 2026-12-06
+
+- Se reconcilió el proposal y las nueve specs de `503aa0356` con F-1…F-9 en
+  [`reconciliacion-specs-historicas.md`](reconciliacion-specs-historicas.md).
+  El proposal y ocho specs no se restauraron como actuales porque preceden a
+  decisiones posteriores; sus requisitos se enlazan a las tareas y evidencia
+  de cada fase.
+- Se inspeccionó el PDF de `Cliente QA Enforce` descargado en
+  `/Users/arturo/Downloads/estado_cuenta_cmx2lhhse000nmf012g76mh8x_2026-12-05.pdf`:
+  tiene encabezado y firma, pero no cargos, pagos ni importes detallados. El
+  formato está comprobado; el caso con movimientos sigue pendiente.
+- Repetición local de suites F-6/F-7/F-9: **9 archivos, 56/56 pruebas verdes**.
+  No demuestra interacciones de producción que dependen de un cliente con
+  deuda, lote con vencimiento o generación real de variantes.
+- Nueva inspección visual de Safari (Lolo, solo lectura): `/busy/inventario/lotes`
+  muestra dos lotes del producto QA, con vencimiento `—` y saldo disponible
+  1/1 y 10/10; no hay dato para validar la alerta. `/busy/inventario/variantes`
+  muestra `QA Sesion F Variantes`, dos variantes `QAFVAR-S`/`QAFVAR-M` y stock
+  0. La UI no presenta una acción para regenerar la plantilla existente.
+- Chequeo del worktree: `tsc --noEmit` terminó con código 0, ESLint focalizado
+  sin errores y `git diff --check` limpio. La revisión independiente no encontró
+  riesgos críticos/altos en las rutas modificadas de transferencias; el
+  prototipo histórico está limitado a una declaración pendiente y sigue sin
+  revisión de ciclo de aprobación/consumo.
+- La investigación bancaria está en
+  [`recuperacion-bancaria-historica.md`](recuperacion-bancaria-historica.md).
+  El respaldo verificado es posterior al corte; se conserva 99.899 CUP como
+  cifra respaldada por los datos disponibles, sin certificar completitud al
+  30/11. Diciembre no se abrió y producción no recibió escrituras.
+- La rama local `codex/sesion-f-continuidad-ui` conserva cambios sin commit de
+  resguardo de transferencias y documentación/prototipos de expediente. La
+  migración y el servicio de borrador ya están publicados, pero no existe el
+  ciclo de aprobación/consumo ni la integración con la apertura. El cierre
+  funcional global permanece pendiente hasta completar evidencia bancaria y
+  las pruebas de F-6/F-7/F-9 en datos apropiados.
+
+El checklist 10.5 continúa abierto. No se marca F-6/F-7/F-9 como verificados
+funcionalmente en producción ni se afirma integridad del saldo histórico.
+
 ## Seguimiento posterior al despliegue
 
 - La cadena de PR #321–#335 quedó integrada en `main`. CI final 47593315653
