@@ -25,6 +25,11 @@ const { scopedMock, platformMock } = vi.hoisted(() => {
 		tenantMembership: {
 			findUnique: vi.fn(),
 		},
+		session: {
+			findUnique: vi.fn(),
+			updateMany: vi.fn(),
+			deleteMany: vi.fn(),
+		},
 	};
 	return { scopedMock, platformMock };
 });
@@ -35,6 +40,7 @@ vi.mock('@/lib/db/platform-prisma', () => ({ prismaPlatform: platformMock }));
 vi.mock('@/lib/auth-middleware', () => ({
 	resolveTenantContext: vi.fn(),
 }));
+vi.mock('@/lib/better-auth', () => ({ auth: { api: { signInEmail: vi.fn() } } }));
 
 vi.mock('@/lib/secrets', () => ({
 	getJwtSecret: vi.fn(() => 'test-secret'),
@@ -52,6 +58,7 @@ vi.mock('bcryptjs', () => ({
 }));
 
 import bcrypt from 'bcryptjs';
+import { auth } from '@/lib/better-auth';
 import { resolveTenantContext } from '@/lib/auth-middleware';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { AuthService } from '../services/auth-service';
@@ -114,6 +121,7 @@ describe('AuthService — copy neutro (PE-01)', () => {
 	it('login sin empresa activa responde "No tienes" (sin voseo)', async () => {
 		scopedMock.user.findUnique.mockResolvedValue(buildStoredUser());
 		vi.mocked(bcrypt.compare).mockResolvedValue(true as never);
+		vi.mocked(auth.api.signInEmail).mockResolvedValue({ token: 'session-token' } as never);
 		scopedMock.user.updateMany.mockResolvedValue({ count: 1 });
 		vi.mocked(resolveTenantContext).mockResolvedValue(null);
 
@@ -131,6 +139,7 @@ describe('AuthService — copy neutro (PE-01)', () => {
 			AuthService.switchTenant({
 				tenantId: 'tenant-b',
 				user: buildAuthUser(),
+				sessionToken: 'current-access-token',
 			}),
 		).rejects.toThrow('No tienes acceso a esta empresa');
 	});
@@ -151,14 +160,27 @@ describe('AuthService.switchTenant — membresía platform (PE-03)', () => {
 			tenantId: 'tenant-b',
 			tenantRole: 'manager',
 		} as never);
+		platformMock.session.findUnique.mockResolvedValue({
+			id: 'session-1',
+			userId: 'user-1',
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+		platformMock.session.updateMany.mockResolvedValue({ count: 1 });
 
 		const result = await AuthService.switchTenant({
 			tenantId: 'tenant-b',
 			user: buildAuthUser({ tenantId: 'tenant-a', tenantRole: 'dependiente' }),
+			sessionToken: 'current-access-token',
 		});
 
 		expect(result.tenantId).toBe('tenant-b');
 		expect(result.tenantRole).toBe('manager');
+		expect(platformMock.session.updateMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({ token: 'current-access-token' }),
+				data: expect.objectContaining({ activeTenantId: 'tenant-b' }),
+			}),
+		);
 		expect(platformMock.tenantMembership.findUnique).toHaveBeenCalledWith({
 			where: { tenantId_userId: { tenantId: 'tenant-b', userId: 'user-1' } },
 		});
@@ -173,6 +195,7 @@ describe('AuthService.switchTenant — membresía platform (PE-03)', () => {
 			AuthService.switchTenant({
 				tenantId: 'tenant-b',
 				user: buildAuthUser({ tenantId: 'tenant-a' }),
+				sessionToken: 'current-access-token',
 			}),
 		).rejects.toMatchObject({ code: 'FORBIDDEN' });
 		expect(platformMock.tenantMembership.findUnique).toHaveBeenCalled();

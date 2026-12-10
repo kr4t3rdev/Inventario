@@ -61,6 +61,7 @@ const nextConfig = {
 
   // Optimizaciones experimentales
   experimental: {
+    agentUpgrade: "security",
     optimizePackageImports: [
       "recharts",
       "lucide-react",

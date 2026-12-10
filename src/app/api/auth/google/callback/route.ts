@@ -1,12 +1,88 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { google } from 'googleapis'
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma'
-import jwt from 'jsonwebtoken'
-import { getJwtSecret, getRefreshJwtSecret } from '@/lib/secrets'
 import { resolveTenantContext } from '@/lib/auth-middleware'
+import { createMobileSessionBridge } from '@/features/auth/services/mobile-session-bridge'
+import {
+  ONBOARDING_TOKEN_COOKIE,
+  ONBOARDING_TOKEN_COOKIE_PATH,
+  ONBOARDING_TOKEN_MAX_AGE_SECONDS,
+  isOnboardingFlowOpen as isMidOAuthOnboarding,
+} from '@/features/auth/services/onboarding-session'
+import { signOnboardingToken } from '@/lib/auth/onboarding'
+import {
+  GOOGLE_OAUTH_CALLBACK_PATH,
+  GOOGLE_OAUTH_CODE_VERIFIER_COOKIE,
+  GOOGLE_OAUTH_STATE_COOKIE,
+  matchesGoogleOAuthState,
+} from '@/features/auth/services/google-oauth-state'
 
 export const dynamic = 'force-dynamic'
 
+/**
+ * @description Redirige a una ruta local y elimina el state OAuth de un solo uso.
+ * @param {NextRequest} request - Request que contiene el host de retorno.
+ * @param {string} path - Ruta local fija de destino.
+ * @param {string} [error] - Código público de error opcional.
+ * @param {Record<string, string>} [query] - Parámetros fijos para el destino local.
+ * @returns {NextResponse} Redirección con la cookie OAuth invalidada.
+ */
+function redirectAfterOAuth(
+  request: NextRequest,
+  path: string,
+  error?: string,
+  query: Record<string, string> = {},
+): NextResponse {
+  const destination = request.nextUrl.clone()
+  destination.pathname = path
+  destination.search = ''
+
+  try {
+    const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL
+    if (configuredAppUrl) {
+      const configuredOrigin = new URL(configuredAppUrl)
+      if (process.env.NODE_ENV === 'production' && configuredOrigin.protocol !== 'https:') {
+        throw new Error('NEXT_PUBLIC_APP_URL must use HTTPS in production')
+      }
+      destination.protocol = configuredOrigin.protocol
+      destination.host = configuredOrigin.host
+    } else if (process.env.NODE_ENV === 'production') {
+      throw new Error('NEXT_PUBLIC_APP_URL is required in production')
+    }
+  } catch (cause) {
+    console.error('[google-oauth] Invalid redirect origin', cause)
+    const response = NextResponse.json({ error: 'OAuth no disponible' }, { status: 500 })
+    clearOAuthStateCookie(response)
+    return response
+  }
+
+  if (error) destination.searchParams.set('error', error)
+  for (const [key, value] of Object.entries(query)) destination.searchParams.set(key, value)
+
+  const response = NextResponse.redirect(destination)
+  clearOAuthStateCookie(response)
+  return response
+}
+
+/**
+ * @description Elimina la cookie temporal que liga el callback a su solicitud OAuth.
+ * @param {NextResponse} response - Respuesta que recibirá el navegador.
+ * @returns {void} No retorna valor.
+ */
+function clearOAuthStateCookie(response: NextResponse): void {
+  const cookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax' as const,
+    path: GOOGLE_OAUTH_CALLBACK_PATH,
+    maxAge: 0,
+  }
+  response.cookies.set(GOOGLE_OAUTH_STATE_COOKIE, '', cookieOptions)
+  response.cookies.set(GOOGLE_OAUTH_CODE_VERIFIER_COOKIE, '', cookieOptions)
+}
+
+const mobileSessionBridge = createMobileSessionBridge(prisma.session)
 /**
  * @description Callback de Google OAuth: inicia sesión o dirige al registro si no existe el usuario.
  * @param {NextRequest} request - Request de Next.js
@@ -17,28 +93,30 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const code = searchParams.get('code')
     const error = searchParams.get('error')
-
-    // Si el usuario rechaza
-    if (error) {
-      return NextResponse.redirect(
-        `${process.env.NEXT_PUBLIC_APP_URL}/login?error=google_auth_failed`
-      )
+    const expectedState = request.cookies.get(GOOGLE_OAUTH_STATE_COOKIE)?.value
+    const codeVerifier = request.cookies.get(GOOGLE_OAUTH_CODE_VERIFIER_COOKIE)?.value
+    if (
+      !matchesGoogleOAuthState(expectedState, searchParams.get('state')) ||
+      !codeVerifier
+    ) {
+      return redirectAfterOAuth(request, '/login', 'oauth_state_invalid')
     }
 
-    if (!code) {
-      return NextResponse.redirect(
-        `${process.env.NEXT_PUBLIC_APP_URL}/login?error=missing_code`
-      )
+    // El callback de error de Google también debe probar el state de la solicitud original.
+    if (error) return redirectAfterOAuth(request, '/login', 'google_auth_failed')
+    if (!code) return redirectAfterOAuth(request, '/login', 'missing_code')
+
+    const clientId = process.env.GOOGLE_CLIENT_ID
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET
+    const redirectUri = process.env.GOOGLE_REDIRECT_URI
+    if (!clientId || !clientSecret || !redirectUri) {
+      return redirectAfterOAuth(request, '/login', 'google_oauth_unavailable')
     }
 
-    const oauth2Client = new google.auth.OAuth2(
-      process.env.GOOGLE_CLIENT_ID,
-      process.env.GOOGLE_CLIENT_SECRET,
-      process.env.GOOGLE_REDIRECT_URI
-    )
+    const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, redirectUri)
 
     // Intercambiamos el code por tokens
-    const { tokens } = await oauth2Client.getToken(code)
+    const { tokens } = await oauth2Client.getToken({ code, codeVerifier })
     oauth2Client.setCredentials(tokens)
 
     // Obtenemos info del usuario
@@ -48,12 +126,11 @@ export async function GET(request: NextRequest) {
     })
 
     const userInfo = await oauth2.userinfo.get()
-    const { email, name } = userInfo.data
+    const { email, name, verified_email: verifiedEmail } = userInfo.data
 
-    if (!email) {
-      return NextResponse.redirect(
-        `${process.env.NEXT_PUBLIC_APP_URL}/login?error=no_email`
-      )
+    if (!email) return redirectAfterOAuth(request, '/login', 'no_email')
+    if (verifiedEmail !== true) {
+      return redirectAfterOAuth(request, '/login', 'google_email_not_verified')
     }
 
     // Buscamos el usuario en BD
@@ -67,21 +144,35 @@ export async function GET(request: NextRequest) {
          isActive: true,
          expiresAt: true,
          onboardingStatus: true,
+         emailVerifiedAt: true,
          role: true,
        },
      })
 
     if (!user) {
-      const registerUrl = new URL(
-        '/register',
-        process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin
-      )
-      registerUrl.searchParams.set('email', email)
-      if (name) registerUrl.searchParams.set('name', name)
-      return NextResponse.redirect(registerUrl)
+      return redirectAfterOAuth(request, '/register', undefined, {
+        email,
+        ...(name ? { name } : {}),
+      })
+    }
+
+    const isMidOnboarding = isMidOAuthOnboarding(user.onboardingStatus)
+    if (!isMidOnboarding && user.isActive === false) {
+      return redirectAfterOAuth(request, '/login', 'user_inactive')
+    }
+    if (
+      !isMidOnboarding &&
+      user.expiresAt &&
+      new Date(user.expiresAt) < new Date() &&
+      user.role !== 'admin'
+    ) {
+      return redirectAfterOAuth(request, '/login', 'license_expired')
     }
 
     // Usuario existente: vinculamos Google si todavía no tiene un googleId.
+    if (user.googleId && user.googleId !== userInfo.data.id) {
+      return redirectAfterOAuth(request, '/login', 'google_account_mismatch')
+    }
     if (!user.googleId) {
       await prisma.user.update({
         where: { userId: user.userId },
@@ -89,83 +180,91 @@ export async function GET(request: NextRequest) {
       })
     }
 
-     // Resolvemos el contexto del tenant (igual que en login normal)
-     let tenantContext = null
-     if (user.role !== 'admin') {
-       console.log('[Google OAuth] Resolviendo contexto de tenant para usuario:', user.userId)
-       tenantContext = await resolveTenantContext(user.userId, null)
-       console.log('[Google OAuth] Contexto de tenant resuelto:', tenantContext)
-     } else if (user.role === 'admin') {
-       console.log('[Google OAuth] Usuario es admin, no requiere tenant')
-     }
+    // Google ya verificó el correo: habilitar continuación de onboarding sin una sesión app.
+    if (isMidOnboarding) {
+      if (user.onboardingStatus === 'pending_email_verification') {
+        await prisma.user.update({
+          where: { userId: user.userId },
+          data: {
+            ...(user.emailVerifiedAt ? {} : { emailVerifiedAt: new Date() }),
+            onboardingStatus: 'selecting_user_type',
+          },
+        })
+      }
 
-     // Generamos tokens JWT (igual que en login normal)
-     const tokenPayload: Record<string, unknown> = {
-       userId: user.userId,
-       email: user.email,
-     }
+      const onboardingToken = signOnboardingToken(
+        { userId: user.userId, email: user.email, purpose: 'onboarding' },
+        '48h',
+      )
+      const response = redirectAfterOAuth(request, '/onboarding')
+      response.cookies.set(ONBOARDING_TOKEN_COOKIE, onboardingToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: ONBOARDING_TOKEN_COOKIE_PATH,
+        maxAge: ONBOARDING_TOKEN_MAX_AGE_SECONDS,
+      })
+      response.cookies.set('auth_token', '', { path: '/', maxAge: 0 })
+      response.cookies.set('refreshToken', '', { path: '/', maxAge: 0 })
+      return response
+    }
 
-     // Si el usuario tiene contexto de tenant, lo incluimos
-     if (tenantContext?.tenantId) {
-       tokenPayload.tenantId = tenantContext.tenantId
-       console.log('[Google OAuth] tenantId agregado al token:', tenantContext.tenantId)
-     } else {
-       console.log('[Google OAuth] ⚠️ Sin tenantContext o tenantId faltante')
-     }
+    // Resolvemos el contexto del tenant (igual que en login normal).
+    let tenantContext: Awaited<ReturnType<typeof resolveTenantContext>> = null
+    if (!isMidOnboarding && user.role !== 'admin' && user.role !== 'salesAgent') {
+      tenantContext = await resolveTenantContext(user.userId, null)
+      if (!tenantContext) return redirectAfterOAuth(request, '/login', 'no_tenant')
+    }
 
-     // Si el usuario está en proceso de onboarding, incluimos el status
-     if (user.onboardingStatus && ['pending_email_verification', 'selecting_user_type', 'selecting_tenant', 'awaiting_manager_approval', 'awaiting_global_approval'].includes(user.onboardingStatus)) {
-       tokenPayload.onboardingStatus = user.onboardingStatus
-     }
-
-    const token = jwt.sign(tokenPayload, getJwtSecret(), { expiresIn: '30d' })
-    const refreshToken = jwt.sign(
-      { ...tokenPayload, refreshId: Date.now() },
-      getRefreshJwtSecret(),
-      { expiresIn: '30d' }
-    )
-
-    // Guardamos la sesión
-    await prisma.userSession.create({
+    const token = randomBytes(32).toString('base64url')
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+    await prisma.session.create({
       data: {
+        id: randomUUID(),
         userId: user.userId,
         token,
-        ipAddress: request.headers.get('x-forwarded-for') || null,
-        userAgent: request.headers.get('user-agent') || null,
-        isActive: true,
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        expiresAt,
+        ipAddress: request.headers.get('x-forwarded-for'),
+        userAgent: request.headers.get('user-agent'),
       },
     })
 
-    // Log de actividad
-    const ipAddress = request.headers.get('x-forwarded-for') || null
-    const userAgent = request.headers.get('user-agent') || null
-    await prisma.userActivityLog.create({
-      data: {
-        userId: user.userId,
-        action: 'google_login',
-        details: JSON.stringify({ 
-          timestamp: new Date().toISOString(),
-          googleId: userInfo.data.id 
-        }),
-        ipAddress,
-        userAgent,
-        performedBy: user.userId,
-      },
-    })
+    let tokenPair
+    try {
+      tokenPair = await mobileSessionBridge.issue(token, tenantContext?.tenantId ?? null)
 
-    // Redirigimos con los tokens en query params (frontend los toma)
-    const redirectUrl = new URL(`${process.env.NEXT_PUBLIC_APP_URL}/auth-callback`)
-    redirectUrl.searchParams.set('token', token)
-    redirectUrl.searchParams.set('refreshToken', refreshToken)
+      const ipAddress = request.headers.get('x-forwarded-for') || null
+      const userAgent = request.headers.get('user-agent') || null
+      await prisma.userActivityLog.create({
+        data: {
+          userId: user.userId,
+          action: 'google_login',
+          details: JSON.stringify({ timestamp: new Date().toISOString(), googleId: userInfo.data.id }),
+          ipAddress,
+          userAgent,
+          performedBy: user.userId,
+        },
+      })
+    } catch (error) {
+      await prisma.session.deleteMany({ where: { token } })
+      throw error
+    }
+    const accessToken = tokenPair.accessToken.token
+    const refreshToken = tokenPair.refreshToken.token
 
-    const response = NextResponse.redirect(redirectUrl)
-    response.cookies.set('auth_token', token, {
+    // La sesión se entrega solo en cookies httpOnly; los tokens no aparecen en la URL.
+    const response = redirectAfterOAuth(
+      request,
+      '/auth-callback',
+      undefined,
+      isMidOnboarding ? { isNewUser: 'true' } : {},
+    )
+    response.cookies.set('auth_token', accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 30 * 24 * 60 * 60,
+      maxAge: tokenPair.accessToken.expiresInSeconds,
     })
 
     response.cookies.set('refreshToken', refreshToken, {
@@ -173,19 +272,15 @@ export async function GET(request: NextRequest) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
+      maxAge: tokenPair.refreshToken.expiresInSeconds,
     })
 
     return response
    } catch (error) {
-     console.error('===== ERROR EN GOOGLE CALLBACK =====')
-     console.error('Error object:', error)
-     if (error instanceof Error) {
-       console.error('Error message:', error.message)
-       console.error('Error stack:', error.stack)
-     }
-     console.error('=====================================')
-     return NextResponse.redirect(
-       `${process.env.NEXT_PUBLIC_APP_URL}/login?error=callback_error`
+     console.error(
+       '[google-oauth] Callback failed',
+       error instanceof Error ? error.name : 'UnknownError',
      )
+     return redirectAfterOAuth(request, '/login', 'callback_error')
    }
 }

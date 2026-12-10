@@ -2,46 +2,38 @@
 
 import { useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { handleAuthCallback } from "@/features/auth/actions";
+import { meAction } from "@/features/auth/actions";
 
 /**
- * @description Procesa el callback de autenticación externa (OAuth, Google).
- * En lugar de guardar tokens en sessionStorage, llama a handleAuthCallback
- * Server Action que setea cookies httpOnly desde el servidor.
- *
- * @returns {JSX.Element} Vista de espera mientras se procesa la sesión.
+ * @description Verifica la sesión Better Auth que llegó en cookies httpOnly.
+ * @returns {JSX.Element} Vista de espera mientras se verifica la sesión.
  */
 export function AuthCallbackClient() {
 	const router = useRouter();
 	const searchParams = useSearchParams();
 
 	useEffect(() => {
-		const token = searchParams.get("token");
-		const refreshToken = searchParams.get("refreshToken");
+		let isMounted = true;
 		const isNewUser = searchParams.get("isNewUser") === "true";
 		const error = searchParams.get("error");
 
 		if (error) {
-			router.push(`/login?error=${encodeURIComponent(error)}`);
-			return;
+			router.replace(`/login?error=${encodeURIComponent(error)}`);
+			return () => { isMounted = false; };
 		}
 
-		if (!token) {
-			router.push("/login?error=no_token");
-			return;
-		}
+		void meAction().then((result) => {
+			if (!isMounted) return;
+			if (result.success) {
+				router.replace(isNewUser ? "/onboarding" : "/busy/dashboard");
+			} else {
+				router.replace("/login?error=callback_failed");
+			}
+		}).catch(() => {
+			if (isMounted) router.replace("/login?error=callback_failed");
+		});
 
-		// Enviar token al servidor para que setee cookies httpOnly
-		handleAuthCallback({ token, refreshToken: refreshToken ?? undefined }).then(
-			(result) => {
-				if (result.success) {
-					const redirectPath = isNewUser ? "/onboarding" : "/busy/dashboard";
-					router.push(redirectPath);
-				} else {
-					router.push("/login?error=callback_failed");
-				}
-			},
-		);
+		return () => { isMounted = false; };
 	}, [searchParams, router]);
 
 	return (

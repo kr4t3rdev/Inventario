@@ -7,6 +7,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ─── Mocks ──────────────────────────────────────────────
 
+const sessionRevocationMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/features/auth/services/session-revocation-service", () => ({
+	revokeBetterAuthSessions: sessionRevocationMock,
+}));
+
 vi.mock("@/lib/prisma", () => ({
 	prisma: {
 		user: {
@@ -62,6 +68,7 @@ vi.mock("@/features/sales-agent/public-url", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
+import { revokeBetterAuthSessions } from "@/features/auth/services/session-revocation-service";
 import bcrypt from "bcryptjs";
 import { sendPasswordResetEmail } from "@/lib/email";
 import { getConfiguredPublicAppUrl } from "@/features/sales-agent/public-url";
@@ -193,6 +200,7 @@ describe("resetPasswordAction", () => {
 				data: { isActive: false },
 			}),
 		);
+		expect(revokeBetterAuthSessions).toHaveBeenCalledWith("user-1");
 	});
 
 	it("devuelve INVALID_TOKEN si el usuario no existe para ese token", async () => {

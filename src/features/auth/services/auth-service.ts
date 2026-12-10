@@ -1,22 +1,26 @@
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import type { SignOptions } from 'jsonwebtoken';
+import { isAPIError } from 'better-auth/api';
 import { z } from 'zod';
+import { auth } from '@/lib/better-auth';
+import {
+  createMobileSessionBridge,
+  hashMobileRefreshToken,
+} from '@/features/auth/services/mobile-session-bridge';
 import { prisma } from '@/lib/prisma';
 import { prismaPlatform } from '@/lib/db/platform-prisma';
-import { getJwtSecret, getRefreshJwtSecret } from '@/lib/secrets';
 import { ActionError } from '@/lib/server-actions';
 import { resolveTenantContext } from '@/lib/auth-middleware';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { signOnboardingToken } from '@/lib/auth/onboarding';
-import type { AuthClientContext, AuthServiceLoginResult, AuthServiceUser, TenantEntry } from '@/features/auth/types';
+import type {
+  AuthClientContext,
+  AuthServiceLoginResult,
+  AuthServiceUser,
+  AuthTokens,
+  TenantEntry,
+} from '@/features/auth/types';
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_TIME_MINUTES = 15;
-const ACCESS_TOKEN_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
-const REFRESH_TOKEN_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
-const REFRESHED_ACCESS_TOKEN_MAX_AGE_SECONDS = 15 * 60;
-
 const ONBOARDING_MID_FLOW = new Set([
   'pending_email_verification',
   'selecting_user_type',
@@ -25,6 +29,11 @@ const ONBOARDING_MID_FLOW = new Set([
   'awaiting_global_approval',
   'awaiting_sales_agent_approval',
 ]);
+
+const mobileSessionBridge = createMobileSessionBridge({
+  findUnique: (args) => prismaPlatform.session.findUnique(args),
+  updateMany: (args) => prismaPlatform.session.updateMany(args),
+});
 
 const loginSchema = z.object({
   email: z.string().email('Email inválido'),
@@ -44,53 +53,17 @@ interface RefreshArgs {
 interface SwitchTenantArgs {
   tenantId: string;
   user: AuthenticatedUser;
-  client?: AuthClientContext;
+  sessionToken: string;
+}
+
+interface LogoutArgs {
+  user: AuthenticatedUser;
+  sessionToken: string;
 }
 
 function isMidOnboarding(onboardingStatus: string | null): boolean {
   if (!onboardingStatus) return false;
   return ONBOARDING_MID_FLOW.has(onboardingStatus);
-}
-
-function createTokenPayload(input: {
-  userId: string;
-  email: string;
-  tenantId?: string;
-  tenantRole?: string;
-  onboardingStatus?: string | null;
-}): Record<string, unknown> {
-  const payload: Record<string, unknown> = {
-    userId: input.userId,
-    email: input.email,
-  };
-
-  if (input.tenantId) payload.tenantId = input.tenantId;
-  if (input.tenantRole) payload.tenantRole = input.tenantRole;
-  if (input.onboardingStatus) payload.onboardingStatus = input.onboardingStatus;
-
-  return payload;
-}
-
-function signAuthTokens(
-  payload: Record<string, unknown>,
-  accessTokenMaxAge = ACCESS_TOKEN_MAX_AGE_SECONDS,
-  accessTokenExpiresIn: SignOptions['expiresIn'] = '30d',
-) {
-  const accessToken = jwt.sign(payload, getJwtSecret(), {
-    expiresIn: accessTokenExpiresIn,
-  });
-  const refreshToken = jwt.sign(
-    { ...payload, refreshId: Date.now() },
-    getRefreshJwtSecret(),
-    { expiresIn: '30d' },
-  );
-
-  return {
-    accessToken,
-    refreshToken,
-    accessTokenMaxAge,
-    refreshTokenMaxAge: REFRESH_TOKEN_MAX_AGE_SECONDS,
-  };
 }
 
 async function updateUserAuthFields(
@@ -184,7 +157,6 @@ export const AuthService = {
         userId: true,
         name: true,
         email: true,
-        password: true,
         role: true,
         isActive: true,
         expiresAt: true,
@@ -246,11 +218,26 @@ export const AuthService = {
       );
     }
 
-    const isValidPassword = await bcrypt.compare(parsed.password, user.password);
-    if (!isValidPassword) {
+    let signInHeaders: Headers | undefined;
+    if (client.ipAddress || client.userAgent) {
+      signInHeaders = new Headers();
+      if (client.ipAddress) signInHeaders.set('x-forwarded-for', client.ipAddress);
+      if (client.userAgent) signInHeaders.set('user-agent', client.userAgent);
+    }
+
+    let authSession;
+    try {
+      authSession = await auth.api.signInEmail({
+        body: { email: parsed.email, password: parsed.password },
+        headers: signInHeaders,
+      });
+    } catch (error) {
+      if (!isAPIError(error) || error.body?.code !== 'INVALID_EMAIL_OR_PASSWORD') {
+        throw error;
+      }
+
       const newAttempts = (user.loginAttempts || 0) + 1;
       const shouldLock = newAttempts >= MAX_LOGIN_ATTEMPTS;
-
       await updateUserAuthFields(user.userId, {
         loginAttempts: newAttempts,
         lastFailedLogin: new Date(),
@@ -258,100 +245,96 @@ export const AuthService = {
           ? new Date(Date.now() + LOCK_TIME_MINUTES * 60 * 1000)
           : null,
       });
-
       await notifyAdminsAboutFailedLogin(user, newAttempts, shouldLock);
 
       const remainingAttempts = MAX_LOGIN_ATTEMPTS - newAttempts;
       const message = remainingAttempts > 0
         ? `Credenciales inválidas. ${remainingAttempts} intentos restantes.`
         : `Cuenta bloqueada por ${LOCK_TIME_MINUTES} minutos debido a múltiples intentos fallidos.`;
-
       throw new ActionError(
         message,
         shouldLock ? 'ACCOUNT_LOCKED' : 'INVALID_CREDENTIALS',
       );
     }
 
-    await updateUserAuthFields(user.userId, {
-      loginAttempts: 0,
-      lockedUntil: null,
-      lastFailedLogin: null,
-    });
+    try {
+      await updateUserAuthFields(user.userId, {
+        loginAttempts: 0,
+        lockedUntil: null,
+        lastFailedLogin: null,
+      });
 
-    let tenantContext: Awaited<ReturnType<typeof resolveTenantContext>> = null;
-    if (!midOnboarding) {
-      if (user.role === 'salesAgent' && client.tenantId) {
-        throw new ActionError(
-          'Los Gestores de Ventas no pueden usar contexto de empresa.',
-          'FORBIDDEN',
-        );
-      }
-      if (user.role !== 'salesAgent') {
-        tenantContext = await resolveTenantContext(user.userId, client.tenantId ?? null);
+      let tenantContext: Awaited<ReturnType<typeof resolveTenantContext>> = null;
+      if (!midOnboarding) {
+        if (user.role === 'salesAgent' && client.tenantId) {
+          throw new ActionError(
+            'Los Gestores de Ventas no pueden usar contexto de empresa.',
+            'FORBIDDEN',
+          );
+        }
+        if (user.role !== 'salesAgent') {
+          tenantContext = await resolveTenantContext(user.userId, client.tenantId ?? null);
+        }
+
+        if (tenantContext) {
+          await updateUserAuthFields(user.userId, {
+            expiresAt: tenantContext.licenseExpiresAt ?? null,
+          });
+        } else if (client.tenantId) {
+          throw new ActionError(
+            'El tenant solicitado no existe, no está activo o no pertenece a tu usuario.',
+            'FORBIDDEN',
+          );
+        } else if (user.role !== 'admin' && user.role !== 'salesAgent') {
+          throw new ActionError('No tienes una empresa activa para iniciar sesión.', 'NO_TENANT');
+        }
       }
 
-      if (tenantContext) {
-        await updateUserAuthFields(user.userId, {
-          expiresAt: tenantContext.licenseExpiresAt ?? null,
-        });
-      } else if (client.tenantId) {
-        throw new ActionError(
-          'El tenant solicitado no existe, no está activo o no pertenece a tu usuario.',
-          'FORBIDDEN',
-        );
-      } else if (user.role !== 'admin' && user.role !== 'salesAgent') {
-        throw new ActionError('No tienes una empresa activa para iniciar sesión.', 'NO_TENANT');
+      const pair = await mobileSessionBridge.issue(
+        authSession.token,
+        tenantContext?.tenantId ?? null,
+      );
+      await prisma.userActivityLog.create({
+        data: {
+          userId: user.userId,
+          action: 'login',
+          details: JSON.stringify({ timestamp: new Date().toISOString() }),
+          performedBy: user.userId,
+          ipAddress: client.ipAddress ?? undefined,
+          userAgent: client.userAgent ?? undefined,
+        },
+      });
+
+      return {
+        user: toPublicUser(user, tenantContext),
+        tokens: {
+          accessToken: pair.accessToken.token,
+          refreshToken: pair.refreshToken.token,
+          accessTokenMaxAge: pair.accessToken.expiresInSeconds,
+          refreshTokenMaxAge: pair.refreshToken.expiresInSeconds,
+        },
+        redirectTo: midOnboarding
+          ? '/onboarding'
+          : user.role === 'admin'
+            ? '/admin'
+            : user.role === 'salesAgent'
+              ? '/sales-agent/referidos'
+              : '/busy/dashboard',
+        onboardingToken: midOnboarding
+          ? signOnboardingToken(
+              { userId: user.userId, email: user.email, purpose: 'onboarding' },
+              '48h',
+            )
+          : undefined,
+      };
+    } catch (error) {
+      try {
+        await prismaPlatform.session.deleteMany({ where: { token: authSession.token } });
+      } catch (cleanupError) {
+        console.error('[Auth] Failed to clean up rejected Better Auth session:', cleanupError);
       }
+      throw error;
     }
-
-    const tokenPayload = createTokenPayload({
-      userId: user.userId,
-      email: user.email,
-      tenantId: tenantContext?.tenantId,
-      tenantRole: tenantContext?.tenantRole,
-      onboardingStatus: midOnboarding ? user.onboardingStatus : null,
-    });
-    const tokens = signAuthTokens(tokenPayload);
-
-    await prisma.userSession.create({
-      data: {
-        userId: user.userId,
-        token: tokens.accessToken,
-        isActive: true,
-        expiresAt: new Date(Date.now() + REFRESH_TOKEN_MAX_AGE_SECONDS * 1000),
-        ipAddress: client.ipAddress ?? undefined,
-        userAgent: client.userAgent ?? undefined,
-      },
-    });
-
-    await prisma.userActivityLog.create({
-      data: {
-        userId: user.userId,
-        action: 'login',
-        details: JSON.stringify({ timestamp: new Date().toISOString() }),
-        performedBy: user.userId,
-        ipAddress: client.ipAddress ?? undefined,
-        userAgent: client.userAgent ?? undefined,
-      },
-    });
-
-    return {
-      user: toPublicUser(user, tenantContext),
-      tokens,
-      redirectTo: midOnboarding
-        ? '/onboarding'
-        : user.role === 'admin'
-          ? '/admin'
-          : user.role === 'salesAgent'
-            ? '/sales-agent/referidos'
-            : '/busy/dashboard',
-      onboardingToken: midOnboarding
-        ? signOnboardingToken(
-            { userId: user.userId, email: user.email, purpose: 'onboarding' },
-            '48h',
-          )
-        : undefined,
-    };
   },
 
   /**
@@ -359,81 +342,74 @@ export const AuthService = {
    * @param {RefreshArgs} args - Refresh token and optional client context.
    * @returns {Promise<AuthTokens>} New token pair.
    */
-  async refresh({ refreshToken, client = {} }: RefreshArgs) {
+  async refresh({ refreshToken, client = {} }: RefreshArgs): Promise<AuthTokens> {
     if (!refreshToken) {
       throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
     }
 
-    let payload: {
-      userId: string;
-      email: string;
-      tenantId?: string;
-      tenantRole?: string;
-    };
-
-    try {
-      payload = jwt.verify(refreshToken, getRefreshJwtSecret()) as typeof payload;
-    } catch {
+    const now = new Date();
+    const session = await prismaPlatform.session.findFirst({
+      where: { mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken) },
+      select: { id: true, userId: true, activeTenantId: true, expiresAt: true },
+    });
+    if (!session || session.expiresAt <= now) {
       throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
     }
 
-    const user = await prisma.user.findUnique({
-      where: { userId: payload.userId },
+    const user = await prismaPlatform.user.findUnique({
+      where: { userId: session.userId },
       select: { userId: true, isActive: true, expiresAt: true },
     });
-
     if (!user || !user.isActive) {
+      await prismaPlatform.session.deleteMany({ where: { id: session.id } });
       throw new ActionError('Usuario inactivo', 'USER_INACTIVE');
     }
 
-    if (user.expiresAt && new Date(user.expiresAt) < new Date()) {
-      await updateUserAuthFields(user.userId, {
-        isActive: false,
-      });
+    if (user.expiresAt && user.expiresAt < now) {
+      await updateUserAuthFields(user.userId, { isActive: false });
+      await prismaPlatform.session.deleteMany({ where: { id: session.id } });
       throw new ActionError('Licencia expirada', 'USER_INACTIVE');
     }
 
-    const activeSession = await prisma.userSession.findFirst({
-      where: { userId: user.userId, isActive: true },
-    });
-    if (!activeSession) {
-      throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
+    const requestedTenantId = client.tenantId ?? session.activeTenantId;
+    const tenantContext = await resolveTenantContext(user.userId, requestedTenantId ?? null);
+    if (requestedTenantId && !tenantContext) {
+      throw new ActionError(
+        'El tenant solicitado no existe, no está activo o no pertenece a tu usuario.',
+        'FORBIDDEN',
+      );
     }
 
-    const tenantContext = await resolveTenantContext(
-      user.userId,
-      client.tenantId ?? payload.tenantId ?? null,
-    );
+    let pair;
+    try {
+      pair = await mobileSessionBridge.refresh(refreshToken, tenantContext?.tenantId ?? null);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'El token de actualización no es válido') {
+        throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
+      }
+      throw error;
+    }
 
-    const tokenPayload = createTokenPayload({
-      userId: user.userId,
-      email: payload.email,
-      tenantId: tenantContext?.tenantId,
-      tenantRole: tenantContext?.tenantRole,
-    });
-    const tokens = signAuthTokens(tokenPayload, REFRESHED_ACCESS_TOKEN_MAX_AGE_SECONDS, '15m');
-
-    await prisma.userSession.deleteMany({ where: { userId: user.userId } });
-    await prisma.userSession.create({
-      data: {
-        userId: user.userId,
-        token: tokens.accessToken,
-        isActive: true,
-        expiresAt: new Date(Date.now() + REFRESH_TOKEN_MAX_AGE_SECONDS * 1000),
-        ipAddress: client.ipAddress ?? undefined,
-        userAgent: client.userAgent ?? undefined,
-      },
-    });
-
-    return tokens;
+    return {
+      accessToken: pair.accessToken.token,
+      refreshToken: pair.refreshToken.token,
+      accessTokenMaxAge: pair.accessToken.expiresInSeconds,
+      refreshTokenMaxAge: pair.refreshToken.expiresInSeconds,
+    };
   },
 
   /**
-   * @description Deactivates active sessions for a user.
-   * @param {AuthenticatedUser} user - Authenticated user context.
+   * @description Revokes the session that authenticated the current request.
+   * Other Better Auth sessions for the same user remain active; administrative
+   * revocation continues to use the global session-revocation service.
+   * @param {LogoutArgs} args - Authenticated user and the presented session token.
    * @returns {Promise<{ success: true }>} Logout result.
    */
-  async logout(user: AuthenticatedUser): Promise<{ success: true }> {
+  async logout({ user, sessionToken }: LogoutArgs): Promise<{ success: true }> {
+    await prismaPlatform.session.deleteMany({
+      where: { token: sessionToken, userId: user.userId },
+    });
+    // Invalidate legacy JWTs before any rollback can re-enable their verifier.
     await prisma.userSession.updateMany({
       where: { userId: user.userId, isActive: true },
       data: { isActive: false },
@@ -512,7 +488,7 @@ export const AuthService = {
    * @param {SwitchTenantArgs} args - Tenant switch input.
    * @returns {Promise<{ tenantId: string; tenantRole: string; tokens: AuthTokens }>} Switch result.
    */
-  async switchTenant({ tenantId, user, client = {} }: SwitchTenantArgs) {
+  async switchTenant({ tenantId, user, sessionToken }: SwitchTenantArgs) {
     const membership = await prismaPlatform.tenantMembership.findUnique({
       where: { tenantId_userId: { tenantId, userId: user.userId } },
     });
@@ -526,25 +502,33 @@ export const AuthService = {
       throw new ActionError('El tenant ya no está activo para tu usuario', 'FORBIDDEN');
     }
 
-    const tokenPayload = createTokenPayload({
-      userId: user.userId,
-      email: user.email,
-      tenantId: tenantContext.tenantId,
-      tenantRole: tenantContext.tenantRole,
+    const currentSession = await prismaPlatform.session.findUnique({
+      where: { token: sessionToken },
+      select: { id: true, userId: true, expiresAt: true },
     });
-    const tokens = signAuthTokens(tokenPayload);
+    if (
+      !currentSession ||
+      currentSession.userId !== user.userId ||
+      currentSession.expiresAt <= new Date()
+    ) {
+      throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
+    }
 
-    await prisma.userSession.deleteMany({ where: { userId: user.userId } });
-    await prisma.userSession.create({
-      data: {
-        userId: user.userId,
-        token: tokens.accessToken,
-        isActive: true,
-        expiresAt: new Date(Date.now() + REFRESH_TOKEN_MAX_AGE_SECONDS * 1000),
-        ipAddress: client.ipAddress ?? undefined,
-        userAgent: client.userAgent ?? undefined,
-      },
-    });
+    let pair;
+    try {
+      pair = await mobileSessionBridge.rotateAccess(sessionToken, tenantContext.tenantId);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'La sesión de autenticación no es válida') {
+        throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
+      }
+      throw error;
+    }
+    const tokens: AuthTokens = {
+      accessToken: pair.accessToken.token,
+      refreshToken: pair.refreshToken.token,
+      accessTokenMaxAge: pair.accessToken.expiresInSeconds,
+      refreshTokenMaxAge: pair.refreshToken.expiresInSeconds,
+    };
 
     return {
       tenantId: tenantContext.tenantId,

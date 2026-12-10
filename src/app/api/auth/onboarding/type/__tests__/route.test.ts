@@ -10,6 +10,7 @@ vi.mock('@/lib/prisma', () => ({
     user: {
       findUnique: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     salesAgentProfile: {
       findUnique: vi.fn(),
@@ -46,11 +47,46 @@ describe('/api/auth/onboarding/type', () => {
       isActive: false,
       onboardingStatus: 'selecting_user_type',
     } as never)
+    vi.mocked(prisma.user.updateMany).mockResolvedValue({ count: 1 } as never)
     vi.mocked(prisma.tenantMembership.count).mockResolvedValue(0 as never)
     vi.mocked(prisma.moneda.findUnique).mockResolvedValue({
       codigo: 'CUP',
       isActive: true,
     } as never)
+  })
+
+  it('rechaza tokens antiguos cuando el usuario ya avanzó del paso de selección', async () => {
+    const { verifyOnboardingToken } = await import('@/lib/auth/onboarding')
+    vi.mocked(verifyOnboardingToken).mockReturnValue({
+      userId: 'user-active',
+      email: 'active@test.com',
+      purpose: 'onboarding',
+    } as never)
+    vi.mocked(prisma.user.updateMany).mockResolvedValueOnce({ count: 0 } as never)
+    const request = new NextRequest('http://localhost/api/auth/onboarding/type', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer stale-onboarding-token',
+        'x-request-id': '550e8400-e29b-41d4-a716-446655440000',
+      },
+      body: JSON.stringify({ userType: 'company', functionalCurrencyCode: 'CUP' }),
+    })
+
+    const response = await POST(request)
+
+    expect(response.status).toBe(409)
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-active',
+        isActive: false,
+        onboardingStatus: 'selecting_user_type',
+      },
+      data: {
+        onboardingType: 'company',
+        onboardingStatus: 'awaiting_global_approval',
+      },
+    })
   })
 
   it('guarda el tipo worker y avanza a selecting_tenant', async () => {
@@ -78,13 +114,67 @@ describe('/api/auth/onboarding/type', () => {
 
     expect(response.status).toBe(200)
     expect(data.onboardingStatus).toBe('selecting_tenant')
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { userId: 'user-1' },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        isActive: false,
+        onboardingStatus: 'selecting_user_type',
+      },
       data: {
         onboardingType: 'worker',
         onboardingStatus: 'selecting_tenant',
       },
     })
+  })
+
+  it('acepta el token de onboarding desde la cookie httpOnly de OAuth', async () => {
+    const { verifyOnboardingToken } = await import('@/lib/auth/onboarding')
+    vi.mocked(verifyOnboardingToken).mockReturnValue({
+      userId: 'user-1',
+      email: 'worker@test.com',
+      purpose: 'onboarding',
+    } as never)
+    vi.mocked(prisma.user.update).mockResolvedValueOnce({} as never)
+
+    const request = new NextRequest('http://localhost/api/auth/onboarding/type', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: 'onboarding_token=onboarding-cookie-token',
+        'x-request-id': '550e8400-e29b-41d4-a716-446655440000',
+      },
+      body: JSON.stringify({ userType: 'worker' }),
+    })
+
+    const response = await POST(request)
+
+    expect(response.status).toBe(200)
+    expect(verifyOnboardingToken).toHaveBeenCalledWith(
+      'onboarding-cookie-token',
+      ['onboarding'],
+    )
+  })
+
+  it('rechaza un token de verificación de email en una mutación de onboarding', async () => {
+    const { verifyOnboardingToken } = await import('@/lib/auth/onboarding')
+    vi.mocked(verifyOnboardingToken).mockImplementation(() => {
+      throw new Error('Token de onboarding inválido')
+    })
+
+    const request = new NextRequest('http://localhost/api/auth/onboarding/type', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer email-verification-token',
+        'x-request-id': '550e8400-e29b-41d4-a716-446655440000',
+      },
+      body: JSON.stringify({ userType: 'worker' }),
+    })
+
+    const response = await POST(request)
+
+    expect(response.status).toBe(401)
+    expect(prisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('guarda el tipo company sin pedir moneda y avanza a awaiting_global_approval', async () => {
@@ -112,8 +202,12 @@ describe('/api/auth/onboarding/type', () => {
 
     expect(response.status).toBe(200)
     expect(data.onboardingStatus).toBe('awaiting_global_approval')
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { userId: 'user-2' },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-2',
+        isActive: false,
+        onboardingStatus: 'selecting_user_type',
+      },
       data: {
         onboardingType: 'company',
         onboardingStatus: 'awaiting_global_approval',
@@ -144,8 +238,12 @@ describe('/api/auth/onboarding/type', () => {
 
     expect(response.status).toBe(200)
     expect(prisma.moneda.findUnique).not.toHaveBeenCalled()
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { userId: 'user-2' },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-2',
+        isActive: false,
+        onboardingStatus: 'selecting_user_type',
+      },
       data: {
         onboardingType: 'company',
         onboardingStatus: 'awaiting_global_approval',

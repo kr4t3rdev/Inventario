@@ -1,0 +1,108 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // pi-lens-ignore: Prisma
+  url      = env("DATABASE_URL")
+}
+
+// Better Auth's canonical Prisma models, adapted to the existing TCP User
+// primary key and legacy columns. `id` maps to the physical `userId` column.
+model User {
+  id               String             @id @default(cuid()) @map("userId")
+  name             String
+  email            String             @unique
+  emailVerified    Boolean            @default(false)
+  image            String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  password         String? // legacy hash; nullable after credential migration
+  emailVerifiedAt  DateTime?
+  role             String             @default("regularUser")
+  onboardingStatus String?            @default("pending_email_verification")
+  isActive         Boolean            @default(true)
+  sessions         Session[]
+  accounts         Account[]
+  memberships      TenantMembership[]
+  activityLogs     UserActivityLog[]
+
+  @@map("User")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent               String?
+  mobileRefreshTokenHash  String?  @unique
+  userId                  String   @map("userId")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String    @map("userId")
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model TenantMembership {
+  membershipId String  @id
+  tenantId     String
+  userId       String  @map("userId")
+  tenantRole   String  @default("dependiente")
+  isActive     Boolean @default(true)
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+  @@map("tenant_memberships")
+}
+
+model UserActivityLog {
+  id          String   @id
+  userId      String   @map("userId")
+  action      String
+  details     String?
+  ipAddress   String?
+  userAgent   String?
+  performedBy String?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("UserActivityLog")
+}

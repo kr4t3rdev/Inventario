@@ -45,9 +45,10 @@ describe('/api/auth/logout', () => {
     expect(data.message).toBe('Logout exitoso');
     expect(setCookie).toContain('auth_token=;');
     expect(setCookie).toContain('refreshToken=;');
-    expect(AuthService.logout).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'user-1' }),
-    );
+    expect(AuthService.logout).toHaveBeenCalledWith({
+      user: expect.objectContaining({ userId: 'user-1' }),
+      sessionToken: 'token',
+    });
   });
 
   it('still clears cookies and returns success when auth is already invalid', async () => {

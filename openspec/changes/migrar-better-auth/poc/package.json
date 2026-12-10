@@ -1,0 +1,25 @@
+{
+  "name": "better-auth-viabilidad-aislada",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@prisma/client": "6.19.1",
+    "bcryptjs": "3.0.3",
+    "better-auth": "1.7.23",
+    "prisma": "6.19.1"
+  },
+  "scripts": {
+    "schema:generate": "auth generate --config auth.config.ts --output prisma/schema.prisma --yes",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push --accept-data-loss",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.7",
+    "auth": "1.7.23",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}

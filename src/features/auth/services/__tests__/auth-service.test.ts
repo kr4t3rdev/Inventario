@@ -6,6 +6,7 @@
  *
  * @module features/auth/services/__tests__/auth-service.test
  */
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/prisma', () => ({
@@ -21,6 +22,12 @@ vi.mock('@/lib/prisma', () => ({
       findFirst: vi.fn(),
       deleteMany: vi.fn(),
       updateMany: vi.fn(),
+    },
+    session: {
+      findUnique: vi.fn(),
+      updateMany: vi.fn(),
+      findFirst: vi.fn(),
+      deleteMany: vi.fn(),
     },
     userActivityLog: {
       create: vi.fn(),
@@ -46,6 +53,10 @@ vi.mock('@/lib/db/platform-prisma', async () => {
   return { prismaPlatform: prisma, default: prisma };
 });
 
+vi.mock('@/lib/better-auth', () => ({
+  auth: { api: { signInEmail: vi.fn() } },
+}));
+
 vi.mock('bcryptjs', () => ({
   default: { compare: vi.fn() },
 }));
@@ -63,6 +74,7 @@ vi.mock('@/lib/secrets', () => ({
 }));
 
 import bcrypt from 'bcryptjs';
+import { auth } from '@/lib/better-auth';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
@@ -84,15 +96,125 @@ function createMockUser(overrides: Record<string, unknown> = {}) {
   };
 }
 
+describe('AuthService.logout', () => {
+  it('revokes only the presented Better Auth session and disables legacy JWT sessions', async () => {
+    vi.mocked(prisma.session.deleteMany).mockResolvedValue({ count: 1 } as never);
+    vi.mocked(prisma.userSession.updateMany).mockResolvedValue({ count: 1 } as never);
+    vi.mocked(prisma.userActivityLog.create).mockResolvedValue({} as never);
+
+    await AuthService.logout({
+      user: {
+        userId: 'user-1',
+        name: 'Test User',
+        email: 'test@example.com',
+        role: 'admin',
+        isActive: true,
+      },
+      sessionToken: 'current-session-token',
+    });
+
+    expect(prisma.session.deleteMany).toHaveBeenCalledWith({
+      where: { token: 'current-session-token', userId: 'user-1' },
+    });
+    expect(prisma.session.deleteMany).not.toHaveBeenCalledWith({ where: { userId: 'user-1' } });
+    expect(prisma.userSession.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', isActive: true },
+      data: { isActive: false },
+    });
+  });
+});
+
+describe('AuthService.refresh', () => {
+  it('rotates a Better Auth session atomically and never touches legacy sessions', async () => {
+    const refreshToken = 'one-time-refresh-token';
+    const now = new Date();
+    vi.mocked(prisma.session.findFirst).mockResolvedValue({
+      id: 'better-auth-session',
+      userId: 'user-1',
+      activeTenantId: null,
+      expiresAt: new Date(now.getTime() + 60_000),
+    } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      userId: 'user-1',
+      isActive: true,
+      expiresAt: null,
+      role: 'admin',
+    } as never);
+    vi.mocked(prisma.session.updateMany).mockResolvedValue({ count: 1 } as never);
+
+    const result = await AuthService.refresh({ refreshToken, client: {} });
+    const refreshHash = createHash('sha256').update(refreshToken).digest('hex');
+
+    expect(prisma.session.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { mobileRefreshTokenHash: refreshHash },
+      }),
+    );
+    expect(result.accessToken).not.toBe(refreshToken);
+    expect(result.refreshToken).not.toBe(refreshToken);
+    expect(prisma.userSession.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.userSession.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('AuthService.login', () => {
+  it('uses a Better Auth session as access token and persists only a refresh hash', async () => {
+    const user = createMockUser({ role: 'admin' });
+    const expiresAt = new Date(Date.now() + 60_000);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(user as never);
+    vi.mocked(bcrypt.compare).mockResolvedValue(true as never);
+    vi.mocked(prisma.user.updateMany).mockResolvedValue({ count: 1 } as never);
+    vi.mocked(prisma.userActivityLog.create).mockResolvedValue({} as never);
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      id: 'better-auth-session',
+      token: 'better-auth-access-token',
+      expiresAt,
+    } as never);
+    vi.mocked(prisma.session.updateMany).mockResolvedValue({ count: 1 } as never);
+    vi.mocked(auth.api.signInEmail).mockResolvedValue({
+      token: 'better-auth-access-token',
+      session: { id: 'better-auth-session' },
+      user: { id: 'user-1' },
+    } as never);
+
+    const result = await AuthService.login({
+      input: { email: 'test@example.com', password: 'secret123' },
+      client: {},
+    });
+
+    expect(auth.api.signInEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { email: 'test@example.com', password: 'secret123' } }),
+    );
+    expect(result.tokens.accessToken).toBe('better-auth-access-token');
+    expect(result.tokens.refreshToken).not.toBe('better-auth-access-token');
+    expect(prisma.session.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'better-auth-session' }),
+        data: expect.objectContaining({
+          mobileRefreshTokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        }),
+      }),
+    );
+    expect(prisma.userSession.create).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     // clearAllMocks no vacía la cola de mockReturnValueOnce; sin el reset,
     // valores sin consumir de tests previos se filtran al siguiente test.
-    vi.mocked(jwt.sign).mockReset();
-    vi.mocked(jwt.sign)
-      .mockReturnValueOnce('access-token' as never)
-      .mockReturnValueOnce('refresh-token' as never);
+    vi.mocked(jwt.sign).mockReset().mockReturnValue('unused-token' as never);
+    vi.mocked(auth.api.signInEmail).mockReset().mockResolvedValue({
+      token: 'access-token',
+      session: { id: 'better-auth-session' },
+      user: { id: 'user-1' },
+    } as never);
+    vi.mocked(prisma.session.findUnique).mockReset().mockResolvedValue({
+      id: 'better-auth-session',
+      token: 'access-token',
+      expiresAt: new Date(Date.now() + 60_000),
+    } as never);
+    vi.mocked(prisma.session.updateMany).mockReset().mockResolvedValue({ count: 1 } as never);
+    vi.mocked(prisma.session.deleteMany).mockReset().mockResolvedValue({ count: 1 } as never);
   });
 
   it('returns token payload for valid credentials without touching cookies', async () => {
@@ -123,7 +245,7 @@ describe('AuthService.login', () => {
     });
 
     expect(result.tokens.accessToken).toBe('access-token');
-    expect(result.tokens.refreshToken).toBe('refresh-token');
+    expect(result.tokens.refreshToken).not.toBe('refresh-token');
     expect(result.user.password).toBeUndefined();
     expect(result.user.tenantId).toBe('tenant-1');
     expect(result.user.tenantRole).toBe('manager');
@@ -131,22 +253,20 @@ describe('AuthService.login', () => {
     // AuthService.login ahora expone los permisos efectivos al cliente (PG-05 hallazgo #5).
     expect(result.user.permissions).toContain('ventas.venta.registrar');
     expect(Array.isArray(result.user.permissions)).toBe(true);
-    expect(prisma.userSession.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        userId: 'user-1',
-        token: 'access-token',
-        isActive: true,
-        ipAddress: '127.0.0.1',
-        userAgent: 'vitest',
-      }),
-    });
+    expect(auth.api.signInEmail).toHaveBeenCalled();
+    expect(prisma.userSession.create).not.toHaveBeenCalled();
   });
 
   it('throws INVALID_CREDENTIALS and increments attempts when password is wrong', async () => {
     const user = createMockUser({ loginAttempts: 1 });
 
     vi.mocked(prisma.user.findUnique).mockResolvedValue(user as never);
-    vi.mocked(bcrypt.compare).mockResolvedValue(false as never);
+    vi.mocked(auth.api.signInEmail).mockRejectedValue(
+      Object.assign(new Error('invalid credentials'), {
+        name: 'APIError',
+        body: { code: 'INVALID_EMAIL_OR_PASSWORD' },
+      }),
+    );
     vi.mocked(prisma.user.updateMany).mockResolvedValue({ count: 1 } as never);
 
     await expect(

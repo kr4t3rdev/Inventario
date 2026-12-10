@@ -3,8 +3,8 @@ import { Suspense } from 'react'
 import { AuthCallbackClient } from './auth-callback-client'
 
 /**
- * @description Página que procesa el callback de Google OAuth
- * Toma los tokens de los query params y los guarda, luego redirige al onboarding o dashboard
+ * @description Página que verifica la sesión de Google OAuth recibida en cookies httpOnly
+ * y redirige al onboarding o al dashboard
  * @returns {JSX.Element} Página con fallback de carga
  */
 

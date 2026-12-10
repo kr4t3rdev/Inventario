@@ -1054,6 +1054,7 @@ model Transferencia {
 }
 
 model User {
+  id                             String                       @unique @default(cuid())
   userId                         String                       @id @default(cuid())
   name                           String
   email                          String                       @unique
@@ -1064,6 +1065,7 @@ model User {
   onboardingType                 String?
   onboardingStatus               String?                      @default("pending_email_verification")
   emailVerifiedAt                DateTime?
+  emailVerified                  Boolean                      @default(false)
   createdAt                      DateTime                     @default(now())
   updatedAt                      DateTime                     @updatedAt
   activatedAt                    DateTime?
@@ -1094,6 +1096,8 @@ model User {
   transferenciasCreadas          Transferencia[]
   activityLogs                   UserActivityLog[]
   sessions                       UserSession[]
+  authAccounts                   Account[]
+  authSessions                   Session[]
   backupLogs                     BackupLog[]
   backupPlans                    BackupPlan[]
   reviewPrompts                  ReviewPrompt[]
@@ -1439,6 +1443,56 @@ model UserSession {
   createdAt  DateTime  @default(now())
   lastActive DateTime  @default(now())
   user       User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("account")
+}
+
+model Session {
+  id                     String   @id
+  expiresAt              DateTime
+  token                  String   @unique
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  ipAddress              String?
+  userAgent              String?
+  userId                 String
+  mobileRefreshTokenHash String?  @unique
+  activeTenantId         String?
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
 }
 
 model Attendance {

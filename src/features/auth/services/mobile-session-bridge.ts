@@ -1,0 +1,178 @@
+import { createHash, randomBytes } from 'node:crypto';
+
+const REFRESH_TOKEN_BYTES = 32;
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+interface SessionRecord {
+  id: string;
+  token: string;
+  expiresAt: Date;
+}
+
+interface SessionStore {
+  findUnique(args: { where: { token: string } }): Promise<SessionRecord | null>;
+  updateMany(args: {
+    where: {
+      id?: string;
+      token?: string;
+      mobileRefreshTokenHash?: string;
+      expiresAt: { gt: Date };
+    };
+    data: {
+      token?: string;
+      mobileRefreshTokenHash: string;
+      activeTenantId?: string | null;
+      expiresAt?: Date;
+      updatedAt: Date;
+    };
+  }): Promise<{ count: number }>;
+}
+
+interface MobileSessionBridgeOptions {
+  now?: () => Date;
+  createToken?: () => string;
+}
+
+interface MobileToken {
+  token: string;
+  expiresInSeconds: number;
+}
+
+export interface MobileTokenPair {
+  accessToken: MobileToken;
+  refreshToken: MobileToken;
+}
+
+/**
+ * @description Vincula refresh tokens móviles con sesiones Better Auth persistidas.
+ * @param {SessionStore} store - Adaptador mínimo de persistencia de sesiones.
+ * @param {MobileSessionBridgeOptions} options - Reloj y generador opcionales para pruebas.
+ * @returns {{ issue: (token: string) => Promise<MobileTokenPair>; refresh: (token: string) => Promise<MobileTokenPair> }} Operaciones del puente móvil.
+ */
+export function createMobileSessionBridge(
+  store: SessionStore,
+  options: MobileSessionBridgeOptions = {},
+) {
+  const now = options.now ?? (() => new Date());
+  const createToken = options.createToken ?? (() => randomBytes(REFRESH_TOKEN_BYTES).toString('base64url'));
+
+  /**
+   * @description Asocia un refresh aleatorio con una sesión Better Auth existente.
+   * @param {string} sessionToken - Token Better Auth recién emitido.
+   * @returns {Promise<MobileTokenPair>} Par de tokens compatible con Mobile v1.
+   */
+  async function issue(
+    sessionToken: string,
+    activeTenantId?: string | null,
+  ): Promise<MobileTokenPair> {
+    const issuedAt = now();
+    const session = await store.findUnique({ where: { token: sessionToken } });
+    if (!session || session.expiresAt <= issuedAt) {
+      throw new Error('La sesión de autenticación no es válida');
+    }
+
+    const refreshToken = createToken();
+    const updated = await store.updateMany({
+      where: { id: session.id, expiresAt: { gt: issuedAt } },
+      data: {
+        mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken),
+        updatedAt: issuedAt,
+        ...(activeTenantId !== undefined && { activeTenantId }),
+      },
+    });
+    if (updated.count !== 1) {
+      throw new Error('La sesión de autenticación no es válida');
+    }
+
+    const expiresInSeconds = Math.floor((session.expiresAt.getTime() - issuedAt.getTime()) / 1000);
+    return {
+      accessToken: { token: sessionToken, expiresInSeconds },
+      refreshToken: { token: refreshToken, expiresInSeconds },
+    };
+  }
+
+  /**
+   * @description Rota atómicamente acceso y refresh para rechazar replay concurrente.
+   * @param {string} refreshToken - Refresh token presentado por el cliente móvil.
+   * @returns {Promise<MobileTokenPair>} Nuevo par de tokens.
+   */
+  async function refresh(
+    refreshToken: string,
+    activeTenantId?: string | null,
+  ): Promise<MobileTokenPair> {
+    const refreshedAt = now();
+    const accessToken = createToken();
+    const nextRefreshToken = createToken();
+    const expiresAt = new Date(refreshedAt.getTime() + SESSION_TTL_SECONDS * 1000);
+    const updated = await store.updateMany({
+      where: {
+        mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken),
+        expiresAt: { gt: refreshedAt },
+      },
+      data: {
+        token: accessToken,
+        mobileRefreshTokenHash: hashMobileRefreshToken(nextRefreshToken),
+        expiresAt,
+        updatedAt: refreshedAt,
+        ...(activeTenantId !== undefined && { activeTenantId }),
+      },
+    });
+    if (updated.count !== 1) {
+      throw new Error('El token de actualización no es válido');
+    }
+
+    return {
+      accessToken: { token: accessToken, expiresInSeconds: SESSION_TTL_SECONDS },
+      refreshToken: { token: nextRefreshToken, expiresInSeconds: SESSION_TTL_SECONDS },
+    };
+  }
+
+  /**
+   * @description Rota acceso y refresh al cambiar el tenant activo de una sesión.
+   * @param {string} sessionToken - Token de acceso actual.
+   * @param {string} activeTenantId - Tenant validado para la sesión.
+   * @returns {Promise<MobileTokenPair>} Par nuevo; el token anterior queda revocado.
+   */
+  async function rotateAccess(
+    sessionToken: string,
+    activeTenantId: string,
+  ): Promise<MobileTokenPair> {
+    const rotatedAt = now();
+    const session = await store.findUnique({ where: { token: sessionToken } });
+    if (!session || session.expiresAt <= rotatedAt) {
+      throw new Error('La sesión de autenticación no es válida');
+    }
+
+    const accessToken = createToken();
+    const refreshToken = createToken();
+    const updated = await store.updateMany({
+      where: { id: session.id, token: sessionToken, expiresAt: { gt: rotatedAt } },
+      data: {
+        token: accessToken,
+        mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken),
+        activeTenantId,
+        updatedAt: rotatedAt,
+      },
+    });
+    if (updated.count !== 1) {
+      throw new Error('La sesión de autenticación no es válida');
+    }
+
+    const expiresInSeconds = Math.floor((session.expiresAt.getTime() - rotatedAt.getTime()) / 1000);
+    return {
+      accessToken: { token: accessToken, expiresInSeconds },
+      refreshToken: { token: refreshToken, expiresInSeconds },
+    };
+  }
+
+  return { issue, refresh, rotateAccess };
+}
+
+/**
+ * @description Calcula el hash SHA-256 de un token para persistir solo su derivado.
+ * @param {string} token - Token aleatorio en claro.
+ * @returns {string} Hash hexadecimal irreversible.
+ */
+export function hashMobileRefreshToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}

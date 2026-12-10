@@ -1,0 +1,323 @@
+import bcrypt from 'bcryptjs';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { GET as getMobileMe } from '@/app/api/mobile/v1/auth/me/route';
+import { POST as postMobileLogin } from '@/app/api/mobile/v1/auth/login/route';
+import { POST as postMobileLogout } from '@/app/api/mobile/v1/auth/logout/route';
+import { POST as postMobileRefresh } from '@/app/api/mobile/v1/auth/refresh/route';
+import { GET as getMobileTenants } from '@/app/api/mobile/v1/auth/tenants/route';
+import { prisma } from '@/lib/prisma';
+import { AuthSessionFromJSON } from '../../../../sdks/mobile-v1/typescript/src/models/AuthSession';
+import { TokenPairFromJSON } from '../../../../sdks/mobile-v1/typescript/src/models/TokenPair';
+import { revokeAdminUserSessions } from '@/features/admin/server/admin-global-queries';
+
+const TEST_DATABASE = 'tcp_test_better_auth_app_1794607235';
+const TEST_USER_ID = 'mobile-v1-integration-user';
+const TEST_EMAIL = 'mobile-v1-integration@example.test';
+const TEST_PASSWORD = 'Synthetic-Mobile-V1-password-45';
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+
+interface MobileAuthSession {
+  accessToken: { token: string; expiresInSeconds: number };
+  refreshToken: { token: string; expiresInSeconds: number };
+  user: {
+    userId: string;
+    email: string;
+    role?: string;
+    name?: string;
+    tenantId?: string;
+    tenantRole?: string;
+  };
+}
+
+interface MobileTokenPair {
+  accessToken: { token: string; expiresInSeconds: number };
+  refreshToken: { token: string; expiresInSeconds: number };
+}
+
+/**
+ * @description Crea una solicitud JSON local para las rutas Mobile v1.
+ * @param {string} path - Ruta relativa del endpoint.
+ * @param {unknown} body - Cuerpo JSON de la solicitud.
+ * @param {string | null} bearerToken - Token Bearer opcional.
+ * @returns {Request} Solicitud HTTP sintética.
+ */
+function jsonRequest(
+  path: string,
+  body: unknown,
+  bearerToken?: string | null,
+): Request {
+  return new Request(`http://localhost:3000${path}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * @description Crea una solicitud GET local con autenticación Bearer opcional.
+ * @param {string} path - Ruta relativa del endpoint.
+ * @param {string | null} bearerToken - Token Bearer opcional.
+ * @returns {Request} Solicitud HTTP sintética.
+ */
+function getRequest(
+  path: string,
+  bearerToken?: string | null,
+  tenantId?: string,
+): Request {
+  return new Request(`http://localhost:3000${path}`, {
+    method: 'GET',
+    headers: {
+      ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
+      ...(tenantId ? { 'x-tenant-id': tenantId } : {}),
+    },
+  });
+}
+
+/**
+ * @description Lee y valida el cuerpo JSON de una respuesta Mobile v1.
+ * @param {Response} response - Respuesta HTTP.
+ * @returns {Promise<Record<string, unknown>>} Cuerpo JSON.
+ */
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+/**
+ * @description Ejecuta el login Mobile v1 y lo decodifica con el SDK generado.
+ * @returns {Promise<MobileAuthSession>} Sesión móvil decodificada.
+ */
+async function loginThroughSdk(): Promise<MobileAuthSession> {
+  const response = await postMobileLogin(jsonRequest('/api/mobile/v1/auth/login', {
+    email: TEST_EMAIL,
+    password: TEST_PASSWORD,
+  }));
+
+  expect(response.status).toBe(200);
+  const body = await readJson(response);
+  const session = AuthSessionFromJSON(body);
+
+  expect(session.user.userId).toBe(TEST_USER_ID);
+  expect(session.user.email).toBe(TEST_EMAIL);
+  expect(session.accessToken.token).toBeTruthy();
+  expect(session.refreshToken.token).toBeTruthy();
+  return session as MobileAuthSession;
+}
+
+/**
+ * @description Verifica el ciclo Mobile v1 completo sobre PostgreSQL desechable.
+ * @returns {Promise<void>} Completa al probar rotación, replay y logout aislado.
+ */
+describe('Mobile v1 Better Auth session lifecycle', () => {
+  beforeAll(async () => {
+    const rows = await prisma.$queryRaw<
+      Array<{ name: string; owner: string; port: number }>
+    >`
+      SELECT current_database() AS name, current_user AS owner, inet_server_port() AS port
+    `;
+    const database = rows[0];
+    if (
+      database?.name !== TEST_DATABASE ||
+      database.owner !== 'postgres' ||
+      database.port !== 5433
+    ) {
+      throw new Error(
+        `Refusing Mobile v1 integration writes to ${database?.name} ` +
+        `(owner=${database?.owner}, port=${database?.port})`,
+      );
+    }
+
+    await prisma.user.deleteMany({ where: { userId: TEST_USER_ID } });
+    const passwordHash = await bcrypt.hash(TEST_PASSWORD, 4);
+    await prisma.user.create({
+      data: {
+        userId: TEST_USER_ID,
+        name: 'Synthetic Mobile v1 Admin',
+        email: TEST_EMAIL,
+        password: passwordHash,
+        role: 'admin',
+        isActive: true,
+        onboardingStatus: null,
+        emailVerifiedAt: new Date(),
+        emailVerified: true,
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { userId: TEST_USER_ID } });
+  });
+
+  it('rejects Mobile v1 access after the active tenant membership is deactivated', async () => {
+    const tenant = await prisma.tenant.create({
+      data: {
+        nombre: 'Synthetic Mobile Tenant Isolation',
+        slug: `mobile-isolation-${Date.now()}`,
+      },
+    });
+
+    try {
+      const membership = await prisma.tenantMembership.create({
+        data: {
+          tenantId: tenant.tenantId,
+          userId: TEST_USER_ID,
+          tenantRole: 'manager',
+          isActive: true,
+        },
+      });
+      const session = await loginThroughSdk();
+      await prisma.session.updateMany({
+        where: { token: session.accessToken.token },
+        data: { activeTenantId: tenant.tenantId },
+      });
+      await prisma.tenantMembership.update({
+        where: { membershipId: membership.membershipId },
+        data: { isActive: false },
+      });
+
+      const response = await getMobileTenants(
+        getRequest(
+          '/api/mobile/v1/auth/tenants',
+          session.accessToken.token,
+          tenant.tenantId,
+        ),
+      );
+
+      expect(response.status).toBe(403);
+      expect(await readJson(response)).toMatchObject({ error: 'Contexto de tenant inválido' });
+    } finally {
+      await prisma.tenant.delete({ where: { tenantId: tenant.tenantId } });
+    }
+  });
+
+  it('admin revocation invalidates Better Auth and legacy sessions and their refresh tokens', async () => {
+    const session = await loginThroughSdk();
+    const legacySession = await prisma.userSession.create({
+      data: {
+        userId: TEST_USER_ID,
+        token: `synthetic-legacy-session-${Date.now()}`,
+        isActive: true,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+
+    const [betterAuthCount, legacyCount] = await Promise.all([
+      prisma.session.count({ where: { userId: TEST_USER_ID } }),
+      prisma.userSession.count({
+        where: { userId: TEST_USER_ID, isActive: true },
+      }),
+    ])
+    const expectedRevokedCount = betterAuthCount + legacyCount
+
+    const result = await revokeAdminUserSessions(
+      { userId: TEST_USER_ID },
+      {
+        userId: TEST_USER_ID,
+        name: 'Synthetic Mobile v1 Admin',
+        email: TEST_EMAIL,
+        role: 'admin',
+        isActive: true,
+      },
+    );
+
+    expect(result).toMatchObject({ revoked: expectedRevokedCount })
+    await expect(
+      prisma.session.findUnique({ where: { token: session.accessToken.token } }),
+    ).resolves.toBeNull();
+    await expect(
+      prisma.userSession.findUnique({ where: { id: legacySession.id } }),
+    ).resolves.toMatchObject({ isActive: false });
+
+    const refresh = await postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
+      refreshToken: session.refreshToken.token,
+    }));
+    expect(refresh.status).toBe(401);
+    expect((await readJson(refresh)).code).toBe('SESSION_EXPIRED');
+  });
+
+  it('rotates tokens atomically, rejects replay, and logs out only the current session', async () => {
+    const firstSession = await loginThroughSdk();
+    const secondSession = await loginThroughSdk();
+
+    const firstMe = await getMobileMe(
+      getRequest('/api/mobile/v1/auth/me', firstSession.accessToken.token),
+    );
+    expect(firstMe.status).toBe(200);
+
+    const concurrentRefreshes = await Promise.all([
+      postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
+        refreshToken: firstSession.refreshToken.token,
+      })),
+      postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
+        refreshToken: firstSession.refreshToken.token,
+      })),
+    ]);
+    const refreshStatuses = concurrentRefreshes
+      .map((response) => response.status)
+      .sort((left, right) => left - right);
+    expect(refreshStatuses).toEqual([200, 401]);
+
+    const successfulRefresh = concurrentRefreshes.find((response) => response.status === 200);
+    const rejectedRefresh = concurrentRefreshes.find((response) => response.status === 401);
+    expect(successfulRefresh).toBeDefined();
+    expect(rejectedRefresh).toBeDefined();
+
+    const rotatedBody = await readJson(successfulRefresh!);
+    const rotatedTokens = TokenPairFromJSON(rotatedBody) as MobileTokenPair;
+    expect(rotatedTokens.accessToken.token).not.toBe(firstSession.accessToken.token);
+    expect(rotatedTokens.refreshToken.token).not.toBe(firstSession.refreshToken.token);
+
+    const replay = await postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
+      refreshToken: firstSession.refreshToken.token,
+    }));
+    expect(replay.status).toBe(401);
+    expect((await readJson(replay)).code).toBe('SESSION_EXPIRED');
+
+    const staleAccess = await getMobileMe(
+      getRequest('/api/mobile/v1/auth/me', firstSession.accessToken.token),
+    );
+    expect(staleAccess.status).toBe(401);
+
+    const rotatedMe = await getMobileMe(
+      getRequest('/api/mobile/v1/auth/me', rotatedTokens.accessToken.token),
+    );
+    expect(rotatedMe.status).toBe(200);
+
+    const logout = await postMobileLogout(
+      jsonRequest(
+        '/api/mobile/v1/auth/logout',
+        {},
+        rotatedTokens.accessToken.token,
+      ),
+    );
+    expect(logout.status).toBe(200);
+    expect(await logout.json()).toEqual({
+      success: true,
+      message: 'Logout exitoso',
+    });
+
+    const revokedMe = await getMobileMe(
+      getRequest('/api/mobile/v1/auth/me', rotatedTokens.accessToken.token),
+    );
+    expect(revokedMe.status).toBe(401);
+
+    const otherSessionMe = await getMobileMe(
+      getRequest('/api/mobile/v1/auth/me', secondSession.accessToken.token),
+    );
+    expect(otherSessionMe.status).toBe(200);
+
+    const storedRefreshToken = await prisma.session.findFirst({
+      where: { userId: TEST_USER_ID, mobileRefreshTokenHash: { not: null } },
+      select: { token: true, mobileRefreshTokenHash: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(storedRefreshToken?.token).not.toContain(secondSession.refreshToken.token);
+    expect(storedRefreshToken?.mobileRefreshTokenHash).not.toBe(
+      secondSession.refreshToken.token,
+    );
+  });
+});

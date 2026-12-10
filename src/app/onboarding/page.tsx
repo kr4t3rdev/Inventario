@@ -309,15 +309,11 @@ export default function OnboardingPage(): React.ReactNode {
 
 	useEffect(() => {
 		const run = async (): Promise<void> => {
-			if (!onboardingToken) {
-				router.replace("/register");
-				return;
-			}
-
 			try {
 				const response = await fetch("/api/auth/onboarding/me", {
+					credentials: "same-origin",
 					headers: {
-						Authorization: `Bearer ${onboardingToken}`,
+						...(onboardingToken ? { Authorization: `Bearer ${onboardingToken}` } : {}),
 						"x-request-id":
 							typeof crypto !== "undefined" &&
 							typeof crypto.randomUUID === "function"
@@ -377,7 +373,6 @@ export default function OnboardingPage(): React.ReactNode {
 
 	const chooseType = useCallback(
 		async (userType: "worker" | "company" | "salesAgent"): Promise<void> => {
-			if (!onboardingToken) return;
 			let submittedPhone = phone;
 			if (userType === "salesAgent") {
 				try {
@@ -397,9 +392,10 @@ export default function OnboardingPage(): React.ReactNode {
 			try {
 				const response = await fetch("/api/auth/onboarding/type", {
 					method: "POST",
+					credentials: "same-origin",
 					headers: {
 						"Content-Type": "application/json",
-						Authorization: `Bearer ${onboardingToken}`,
+						...(onboardingToken ? { Authorization: `Bearer ${onboardingToken}` } : {}),
 						"x-request-id":
 							typeof crypto !== "undefined" &&
 							typeof crypto.randomUUID === "function"
@@ -439,16 +435,16 @@ export default function OnboardingPage(): React.ReactNode {
 
 	const chooseTenant = useCallback(
 		async (tenantId: string): Promise<void> => {
-			if (!onboardingToken) return;
 			setSubmitting(tenantId);
 			setError(null);
 
 			try {
 				const response = await fetch("/api/auth/onboarding/tenant", {
 					method: "POST",
+					credentials: "same-origin",
 					headers: {
 						"Content-Type": "application/json",
-						Authorization: `Bearer ${onboardingToken}`,
+						...(onboardingToken ? { Authorization: `Bearer ${onboardingToken}` } : {}),
 						"x-request-id":
 							typeof crypto !== "undefined" &&
 							typeof crypto.randomUUID === "function"

@@ -42,6 +42,7 @@
   ],
   "exclude": [
     "node_modules",
+    "openspec/changes/migrar-better-auth/poc/**",
     "mobile/**",
     "e2e",
     "playwright.config.ts",

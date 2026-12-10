@@ -46,11 +46,8 @@ export async function POST(request: Request) {
     const result = await AuthService.switchTenant({
       tenantId: body.tenantId,
       user: authResult.user,
-      client: {
-        tenantId: request.headers.get('x-tenant-id'),
-        userAgent: request.headers.get('user-agent'),
-        ipAddress: request.headers.get('x-forwarded-for'),
-      },
+      sessionToken:
+        request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ?? '',
     });
 
     return successResponse({
@@ -70,7 +67,12 @@ export async function POST(request: Request) {
       return errorResponse('Datos inválidos', 400, 'VALIDATION_ERROR', error.flatten().fieldErrors);
     }
     if (error instanceof ActionError) {
-      return errorResponse(error.message, error.code === 'FORBIDDEN' ? 403 : 400, error.code);
+      const status = error.code === 'FORBIDDEN'
+        ? 403
+        : error.code === 'SESSION_EXPIRED'
+          ? 401
+          : 400;
+      return errorResponse(error.message, status, error.code);
     }
     console.error('Error en mobile tenants POST route:', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');

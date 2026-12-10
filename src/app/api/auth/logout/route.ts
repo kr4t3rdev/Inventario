@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AuthService } from '@/features/auth/services/auth-service';
 import { authenticateUser } from '@/lib/auth-middleware';
+import { extractSessionToken } from '@/lib/auth/session-token';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +33,10 @@ export async function POST(request: Request) {
     const authResult = await authenticateUser(request as never);
 
     if (!('status' in authResult)) {
-      await AuthService.logout(authResult.user);
+      const sessionToken = extractSessionToken(request);
+      if (sessionToken) {
+        await AuthService.logout({ user: authResult.user, sessionToken });
+      }
     }
   } catch (error) {
     console.error('Error en logout route:', error);

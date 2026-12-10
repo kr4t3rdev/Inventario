@@ -8,6 +8,7 @@
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
+import { revokeBetterAuthSessions } from '@/features/auth/services/session-revocation-service';
 import { ActionError } from '@/lib/server-actions';
 import { getConfiguredPublicAppUrl } from '@/features/sales-agent/public-url';
 import { signOnboardingToken, verifyOnboardingToken } from '@/lib/auth/onboarding';
@@ -136,6 +137,8 @@ export async function resetPassword({
   }
 
   const hashedPassword = await bcrypt.hash(parsed.password, 12);
+
+  await revokeBetterAuthSessions(user.userId);
 
   await prisma.$transaction([
     prisma.user.update({

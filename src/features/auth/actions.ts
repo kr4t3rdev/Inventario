@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { AuthService } from '@/features/auth/services/auth-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import { getCurrentSessionToken } from '@/lib/server-actions/get-current-user';
 
 const loginSchema = z.object({
   email: z.string().email('Email inválido'),
@@ -104,7 +105,10 @@ export async function loginAction(
  */
 export const logoutAction = withAction(
   async (_void: void, user: AuthenticatedUser) => {
-    await AuthService.logout(user);
+    const sessionToken = await getCurrentSessionToken();
+    if (!sessionToken) throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
+
+    await AuthService.logout({ user, sessionToken });
     await deleteAuthCookies();
     revalidatePath('/login');
     return { success: true };
@@ -164,7 +168,11 @@ export const getMyTenantsAction = withAction(
  */
 export const switchActiveTenantAction = withAction(
   async (tenantId: string, user: AuthenticatedUser) => {
-    const result = await AuthService.switchTenant({ tenantId, user });
+    const cookieStore = await cookies();
+    const sessionToken = cookieStore.get('auth_token')?.value;
+    if (!sessionToken) throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
+
+    const result = await AuthService.switchTenant({ tenantId, user, sessionToken });
     await setAuthCookies(
       result.tokens.accessToken,
       result.tokens.refreshToken,
@@ -176,40 +184,3 @@ export const switchActiveTenantAction = withAction(
     return { tenantId: result.tenantId, tenantRole: result.tenantRole };
   },
 );
-
-/**
- * @description Procesa un callback de autenticación externo (OAuth, etc.).
- * @param {{ token: string; refreshToken?: string }} input - Tokens validados externamente.
- * @returns {Promise<{ success: true } | { success: false; error: string }>} Resultado del callback.
- */
-export async function handleAuthCallback(input: {
-  token: string;
-  refreshToken?: string;
-}) {
-  try {
-    const cookieStore = await cookies();
-
-    cookieStore.set('auth_token', input.token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60,
-    });
-
-    if (input.refreshToken) {
-      cookieStore.set('refreshToken', input.refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 30 * 24 * 60 * 60,
-      });
-    }
-
-    return { success: true };
-  } catch (error) {
-    console.error('[handleAuthCallback] Error:', error);
-    return { success: false, error: 'Error al procesar autenticación' };
-  }
-}

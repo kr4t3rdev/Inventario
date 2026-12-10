@@ -90,6 +90,79 @@ describe('/api/auth/onboarding/me', () => {
     })
   })
 
+  it('acepta el token de onboarding desde la cookie httpOnly de OAuth', async () => {
+    const { verifyOnboardingToken } = await import('@/lib/auth/onboarding')
+    vi.mocked(verifyOnboardingToken).mockReturnValue({
+      userId: 'user-1',
+      email: 'new@test.com',
+      purpose: 'onboarding',
+    } as never)
+
+    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
+      userId: 'user-1',
+      name: 'New User',
+      email: 'new@test.com',
+      role: 'regularUser',
+      isActive: false,
+      onboardingType: null,
+      onboardingStatus: 'selecting_user_type',
+      emailVerifiedAt: new Date(),
+    } as never)
+    vi.mocked(prisma.tenant.findMany).mockResolvedValueOnce([])
+    vi.mocked(prisma.tenantMembership.count).mockResolvedValueOnce(0)
+    vi.mocked(prisma.moneda.findMany).mockResolvedValueOnce([])
+
+    const request = new NextRequest('http://localhost/api/auth/onboarding/me', {
+      method: 'GET',
+      headers: {
+        cookie: 'onboarding_token=onboarding-cookie-token',
+        'x-request-id': '550e8400-e29b-41d4-a716-446655440000',
+      },
+    })
+
+    const response = await GET(request)
+
+    expect(response.status).toBe(200)
+    expect(verifyOnboardingToken).toHaveBeenCalledWith(
+      'onboarding-cookie-token',
+      ['onboarding'],
+    )
+  })
+
+  it('rechaza un token cuando el onboarding ya terminó sin consultar datos de tenant', async () => {
+    const { verifyOnboardingToken } = await import('@/lib/auth/onboarding')
+    vi.mocked(verifyOnboardingToken).mockReturnValue({
+      userId: 'user-1',
+      email: 'new@test.com',
+      purpose: 'onboarding',
+    } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
+      userId: 'user-1',
+      name: 'New User',
+      email: 'new@test.com',
+      role: 'regularUser',
+      isActive: true,
+      onboardingType: 'worker',
+      onboardingStatus: 'completed',
+      emailVerifiedAt: new Date(),
+    } as never)
+
+    const request = new NextRequest('http://localhost/api/auth/onboarding/me', {
+      method: 'GET',
+      headers: {
+        authorization: 'Bearer stale-onboarding-token',
+        'x-request-id': '550e8400-e29b-41d4-a716-446655440000',
+      },
+    })
+
+    const response = await GET(request)
+
+    expect(response.status).toBe(409)
+    expect(prisma.tenant.findMany).not.toHaveBeenCalled()
+    expect(prisma.tenantMembership.count).not.toHaveBeenCalled()
+    expect(prisma.moneda.findMany).not.toHaveBeenCalled()
+  })
+
   it('reporta hasActiveMembership=true cuando el worker ya fue aprobado', async () => {
     const { verifyOnboardingToken } = await import('@/lib/auth/onboarding')
     vi.mocked(verifyOnboardingToken).mockReturnValue({
