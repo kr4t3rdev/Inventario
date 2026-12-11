@@ -6,9 +6,12 @@
  * y la arquitectura nueva resuelve permisos desde `Plan.features` +
  * `TenantLicense.featureOverrides`.
  *
- * Ejecutar: npx tsx scripts/sync-plan-features.ts
+ * Uso: pnpm tsx scripts/sync-plan-features.ts --dry-run (por defecto)
+ * Escritura explícita: añade --apply.
  */
 
+import { applyRequested, runCatalogSync } from '../src/features/planes/catalog-apply';
+import { normalizarPlanFeatures } from '../src/features/planes/catalog-sync';
 import { PrismaClient } from '../src/generated/prisma';
 import {
   PLAN_BASICO_FEATURES,
@@ -16,40 +19,37 @@ import {
   PLAN_PROFESIONAL_FEATURES,
 } from '../prisma/seed/plans-seed';
 
-const prisma = new PrismaClient();
-
 const FEATURES_BY_PLAN_NAME: Record<string, Record<string, boolean>> = {
   'Básico': PLAN_BASICO_FEATURES,
   'Profesional': PLAN_PROFESIONAL_FEATURES,
   'Empresarial': PLAN_EMPRESARIAL_FEATURES,
 };
 
-async function main() {
-  const plans = await prisma.plan.findMany({
-    select: { planId: true, nombre: true, features: true },
-  });
-
-  for (const plan of plans) {
-    const canonicalFeatures = FEATURES_BY_PLAN_NAME[plan.nombre];
-    if (!canonicalFeatures) {
-      console.log(`↪ Plan omitido sin definición canónica: ${plan.nombre}`);
-      continue;
+export async function main(args = process.argv.slice(2)) {
+  const apply = applyRequested(args);
+  const prisma = new PrismaClient();
+  try {
+    const result = await runCatalogSync({
+      list: () => prisma.plan.findMany({ select: { planId: true, nombre: true, features: true } }),
+      replace: async (row, features) => (await prisma.plan.updateMany({
+        where: { planId: row.planId, nombre: row.nombre, features: {
+          equals: normalizarPlanFeatures(row.features),
+        } },
+        data: { features },
+      })).count === 1,
+    }, FEATURES_BY_PLAN_NAME, apply);
+    for (const { nombre, changes } of result.actions) {
+      console.log(`${nombre}: ${changes.length} cambio(s)`);
     }
-
-    await prisma.plan.update({
-      where: { planId: plan.planId },
-      data: { features: canonicalFeatures },
-    });
-
-    console.log(`✓ ${plan.nombre}: Plan.features sincronizado.`);
+    console.log(apply ? `Planes actualizados: ${result.applied}` : 'Dry-run: sin escrituras.');
+  } finally {
+    await prisma.$disconnect();
   }
-
-  console.log('✅ Plan.features sincronizado con la definición canónica.');
 }
 
-main()
-  .catch((error) => {
+if (require.main === module) {
+  main().catch((error) => {
     console.error(error);
-    process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+    process.exitCode = 1;
+  });
+}
