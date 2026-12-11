@@ -527,6 +527,7 @@ model PuntoDeVenta {
   almacenId             String?
   cuentaContableId      String?
   tipoCaja              String?           @default("PRINCIPAL")
+  cuponPolitica         String?           // null conserva la política tolerante anterior
   productos             Producto[]
   almacen               Almacen?          @relation(fields: [almacenId], references: [almacenId], onDelete: Restrict)
   listaPrecio           ListaPrecio?      @relation(fields: [listaPrecioId], references: [id])
