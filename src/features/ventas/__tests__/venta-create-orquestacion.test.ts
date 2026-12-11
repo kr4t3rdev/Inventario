@@ -403,4 +403,35 @@ describe('resolución server-side del cupón POS', () => {
     await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
     expect(mockTx.venta.create).not.toHaveBeenCalled();
   });
+  it('reconcilia el monto del pago y factura con el total autorizado tras el cupón', async () => {
+    await VentaMutationService.create({ input: {
+      ...input, metodoPago: 'MIXTO', montoEfectivo: 400, montoTarjeta: 500, montoRecibidoEfectivo: 450,
+    }, user: adminUser });
+    expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ total: 900, descuento: 100, montoEfectivo: 400, montoTarjeta: 500, cambioDevuelto: 50 }),
+    }));
+    expect(mockTx.factura.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ total: 900, descuento: 100 }),
+    }));
+  });
+
+  it.each([800, 1000])('rechaza cobro por %s distinto del neto antes de escribir', async (montoEfectivo) => {
+    await expect(VentaMutationService.create({ input: {
+      ...input, metodoPago: 'EFECTIVO', montoEfectivo,
+    }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_TOTAL_INCONSISTENTE' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(getOrCreateTurnoActivo).not.toHaveBeenCalled();
+  });
+
+  it('si tolerante omite cupón inválido, no cobra un importe reducido', async () => {
+    vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({
+      pvId: 'pv-1', listaPrecioId: null, cuponPolitica: 'TOLERANTE',
+    } as never);
+    vi.mocked(prisma.cupon.findFirst).mockResolvedValue(null);
+    await expect(VentaMutationService.create({ input: {
+      ...input, metodoPago: 'EFECTIVO', montoEfectivo: 900,
+    }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_TOTAL_INCONSISTENTE' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
 });
