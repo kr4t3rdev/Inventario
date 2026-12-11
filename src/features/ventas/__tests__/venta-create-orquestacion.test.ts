@@ -70,6 +70,7 @@ import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
+import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -327,4 +328,32 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 			if (modoAnterior !== undefined) process.env.CONTABILIDAD_FORMAL_MODE = modoAnterior;
 		}
 	});
+});
+
+describe('política de canje en el POS', () => {
+  const conCupon = { puntoDeVentaId: 'pv-1', items, cuponCodigo: 'NO-EXISTE' };
+
+  it.each([null, 'c-1'])('rechaza cupón explícito inválido con política estricta, cliente %s', async (clienteId) => {
+    vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({
+      pvId: 'pv-1', listaPrecioId: null, cuponPolitica: 'ESTRICTA',
+    } as never);
+    vi.mocked(prisma.cupon.findFirst).mockResolvedValue(null);
+    await expect(VentaMutationService.create({
+      input: { ...conCupon, clienteId }, user: adminUser,
+    })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(getOrCreateTurnoActivo).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(mockTx.venta.create).not.toHaveBeenCalled();
+  });
+
+  it.each([null, 'TOLERANTE'])('permite venta sin beneficio en política %s y sin cliente', async (cuponPolitica) => {
+    vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({
+      pvId: 'pv-1', listaPrecioId: null, cuponPolitica,
+    } as never);
+    await VentaMutationService.create({ input: conCupon, user: adminUser });
+    expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ total: 1000, descuento: 0 }),
+    }));
+    expect(prisma.cupon.findFirst).not.toHaveBeenCalled();
+  });
 });

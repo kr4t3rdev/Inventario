@@ -212,23 +212,12 @@ export const VentaMutationService = {
       requireFeature(user, 'ventas-factura', 'generar factura desde ventas');
     }
 
-    let turnoId: string | null = parsed.turnoId ?? null;
-    if (!turnoId) {
-      const turnoResult = await getOrCreateTurnoActivo({
-        puntoDeVentaId: parsed.puntoDeVentaId,
-        empleadoId: parsed.empleadoId,
-      });
-      if (turnoResult.success) {
-        turnoId = turnoResult.data.turnoId;
-      }
-    }
-
     // ── Resolución server-side de precios (LP-0 + LP-1.2): el precioUnitario
     // del payload nunca se persiste tal cual; se valida contra la cadena
     // cliente > PV > default del tenant > base antes de abrir la transacción.
     const puntoVenta = await prisma.puntoDeVenta.findFirst({
       where: { pvId: parsed.puntoDeVentaId, tenantId },
-      select: { pvId: true, listaPrecioId: true },
+      select: { pvId: true, listaPrecioId: true, cuponPolitica: true },
     });
     if (!puntoVenta) {
       throw new ActionError('Punto de venta no encontrado', 'NOT_FOUND');
@@ -536,13 +525,29 @@ export const VentaMutationService = {
           }
         }
       } catch {
-        // Errores de validación de cupón no fallan la venta
-        console.warn('Cupón no válido, se continúa sin descuento:', parsed.cuponCodigo);
+        // La política del punto de venta determina si la operación puede continuar.
       }
+    }
+    if (parsed.cuponCodigo && !cuponUsado) {
+      if (puntoVenta.cuponPolitica === 'ESTRICTA') {
+        throw new ActionError('Cupón no válido', 'CUPON_INVALIDO');
+      }
+      console.warn('Cupón no válido, se continúa sin descuento.');
     }
 
     // Recalcular total con descuento de cupón
     const totalVentaConCupon = Math.max(totalVenta - cuponDescuento, 0);
+
+    let turnoId: string | null = parsed.turnoId ?? null;
+    if (!turnoId) {
+      const turnoResult = await getOrCreateTurnoActivo({
+        puntoDeVentaId: parsed.puntoDeVentaId,
+        empleadoId: parsed.empleadoId,
+      });
+      if (turnoResult.success) {
+        turnoId = turnoResult.data.turnoId;
+      }
+    }
 
     let ventaId: string | null = null;
     await prisma.$transaction(async (tx) => {
