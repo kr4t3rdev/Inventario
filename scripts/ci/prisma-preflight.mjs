@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const CLIENT_PATH = ['src', 'generated', 'prisma', 'index.js'];
+const CLIENT_ROOT = ['src', 'generated', 'prisma'];
+const REQUIRED_CLIENT_FILES = ['index.js', 'runtime/library.js'];
 const MARKER_PATH = ['src', 'generated', 'prisma', '.preflight-fingerprint.json'];
 const FINGERPRINT_FILES = [
   'prisma/schema.prisma',
@@ -40,7 +41,10 @@ export function ensurePrismaGenerated({
   root = PROJECT_ROOT,
   generate = runPrismaGenerate,
 } = {}) {
-  const clientPath = join(root, ...CLIENT_PATH);
+  const hasCompleteClient = () => REQUIRED_CLIENT_FILES.every(file => {
+    const info = statSync(join(root, ...CLIENT_ROOT, file), { throwIfNoEntry: false });
+    return info?.isFile() && info.size > 0;
+  });
   const markerPath = join(root, ...MARKER_PATH);
 
   const hash = createHash('sha256');
@@ -60,13 +64,13 @@ export function ensurePrismaGenerated({
     storedFingerprint = undefined;
   }
 
-  if (existsSync(clientPath) && storedFingerprint === fingerprint) {
+  if (hasCompleteClient() && storedFingerprint === fingerprint) {
     return { generated: false, fingerprint };
   }
 
   generate(root);
-  if (!existsSync(clientPath)) {
-    throw new Error('Prisma generate no produjo el cliente generado esperado.');
+  if (!hasCompleteClient()) {
+    throw new Error('Prisma generate no produjo un cliente completo.');
   }
   writeFileSync(markerPath, `${JSON.stringify({ fingerprint }, null, 2)}\n`);
   return { generated: true, fingerprint };

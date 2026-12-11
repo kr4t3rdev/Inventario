@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensurePrismaGenerated } from '../prisma-preflight.mjs';
 
 const CLIENT_PATH = ['src', 'generated', 'prisma', 'index.js'];
+const RUNTIME_PATH = ['src', 'generated', 'prisma', 'runtime', 'library.js'];
 const MARKER_PATH = ['src', 'generated', 'prisma', '.preflight-fingerprint.json'];
 const temporaryRoots: string[] = [];
 
@@ -18,7 +19,7 @@ const createWorkspace = () => {
   mkdirSync(join(root, 'prisma'), { recursive: true });
   mkdirSync(join(root, 'node_modules/prisma'), { recursive: true });
   mkdirSync(join(root, 'node_modules/@prisma/client'), { recursive: true });
-  mkdirSync(join(root, 'src/generated/prisma'), { recursive: true });
+  mkdirSync(join(root, 'src/generated/prisma/runtime'), { recursive: true });
   writeFileSync(join(root, 'prisma/schema.prisma'), 'model Example {}\n');
   writeFileSync(join(root, 'node_modules/prisma/package.json'), '{"version":"6.19.1"}');
   writeFileSync(join(root, 'node_modules/@prisma/client/package.json'), '{"version":"6.19.1"}');
@@ -30,6 +31,7 @@ const createWorkspace = () => {
     generate: () => {
       generationCount += 1;
       writeFileSync(join(root, ...CLIENT_PATH), 'generated\n');
+      writeFileSync(join(root, ...RUNTIME_PATH), 'runtime\n');
     },
     generationCount: () => generationCount,
   };
@@ -62,6 +64,37 @@ describe('Prisma preflight', () => {
     ensurePrismaGenerated({ root: workspace.root, generate: workspace.generate });
 
     expect(workspace.generationCount()).toBe(2);
+  });
+
+  it('repairs an incomplete cache even when the index and fingerprint still match', () => {
+    const workspace = createWorkspace();
+    ensurePrismaGenerated(workspace);
+    rmSync(join(workspace.root, ...RUNTIME_PATH));
+
+    expect(ensurePrismaGenerated(workspace).generated).toBe(true);
+    expect(workspace.generationCount()).toBe(2);
+    expect(ensurePrismaGenerated(workspace).generated).toBe(false);
+  });
+
+  it.each(['prisma', '@prisma/client'])('regenerates after changing %s', (dependency) => {
+    const workspace = createWorkspace();
+    ensurePrismaGenerated(workspace);
+    writeFileSync(join(workspace.root, 'node_modules', dependency, 'package.json'), '{"version":"6.19.2"}');
+
+    expect(ensurePrismaGenerated(workspace).generated).toBe(true);
+    expect(workspace.generationCount()).toBe(2);
+  });
+
+  it('keeps the previous fingerprint when generation returns an incomplete client', () => {
+    const workspace = createWorkspace();
+    ensurePrismaGenerated(workspace);
+    const marker = join(workspace.root, ...MARKER_PATH);
+    const previous = readFileSync(marker, 'utf8');
+    writeFileSync(join(workspace.root, 'prisma/schema.prisma'), 'model Changed {}\n');
+    rmSync(join(workspace.root, ...RUNTIME_PATH));
+
+    expect(() => ensurePrismaGenerated({ root: workspace.root, generate: () => {} })).toThrow();
+    expect(readFileSync(marker, 'utf8')).toBe(previous);
   });
 
   it('recovers from a corrupted fingerprint marker', () => {
