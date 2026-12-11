@@ -42,10 +42,12 @@ const { mockTx, mockPrismaExtras } = vi.hoisted(() => {
 		producto: { findUnique: vi.fn() },
 		stockUbicacion: { findUnique: vi.fn() },
 		factura: { create: vi.fn() },
+		cupon: { findFirst: vi.fn(), update: vi.fn() },
+		cuponUso: { create: vi.fn() },
 	};
 	const mockPrismaExtras = {
 		cupon: { findFirst: vi.fn(), update: vi.fn() },
-		cuponUso: { create: vi.fn() },
+		cuponUso: { create: vi.fn(), count: vi.fn() },
 		programaLealtad: { findFirst: vi.fn() },
 		clienteLealtad: { findUnique: vi.fn(), upsert: vi.fn() },
 		historialPuntos: { create: vi.fn() },
@@ -355,5 +357,50 @@ describe('política de canje en el POS', () => {
       data: expect.objectContaining({ total: 1000, descuento: 0 }),
     }));
     expect(prisma.cupon.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolución server-side del cupón POS', () => {
+  const cupon = {
+    cuponId: 'cup-1', codigo: 'VIP', tipo: 'PORCENTAJE', valor: 10,
+    usoMinimo: null, usoMaximo: null, vecesMaximo: null, vecesPorCliente: null,
+    validoDesde: new Date('2020-01-01'), validoHasta: null, activo: true,
+    aplicableA: 'CATEGORIA', filtros: { categoriaIds: ['cat-real'] },
+    canalAplicacion: 'POS', segmentoTarget: 'VIP', vecesUsado: 0,
+  };
+  const input = { puntoDeVentaId: 'pv-1', clienteId: 'c-1', items, cuponCodigo: ' vip ' };
+
+  beforeEach(() => {
+    vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({
+      pvId: 'pv-1', listaPrecioId: null, cuponPolitica: 'ESTRICTA',
+    } as never);
+    vi.mocked(prisma.cliente.findFirst).mockResolvedValue({ listaPrecioId: null, segmento: 'VIP' } as never);
+    vi.mocked(prisma.producto.findMany).mockResolvedValue([
+      { id: 'prod-1', nombre: 'Producto', categoriaId: 'cat-real', precioVenta: 500, precios: [] },
+    ] as never);
+    vi.mocked(prisma.cupon.findFirst).mockResolvedValue(cupon as never);
+    vi.mocked(prisma.cuponUso.count).mockResolvedValue(0);
+    mockTx.cupon.findFirst.mockResolvedValue(cupon);
+  });
+
+  it('valida el segmento y la categoría del tenant, resuelve código y descuenta importe autorizado', async () => {
+    await VentaMutationService.create({ input, user: adminUser });
+    expect(prisma.cliente.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { clienteId: 'c-1', tenantId: 'tenant-1' },
+      select: expect.objectContaining({ segmento: true }),
+    }));
+    expect(prisma.cupon.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'tenant-1', codigo: 'VIP', activo: true },
+    }));
+    expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ total: 900, descuento: 100 }),
+    }));
+    expect(mockTx.cuponUso.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([null, 'NUEVO'])('rechaza segmento real %s antes de escritura', async (segmento) => {
+    vi.mocked(prisma.cliente.findFirst).mockResolvedValue({ listaPrecioId: null, segmento } as never);
+    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(mockTx.venta.create).not.toHaveBeenCalled();
   });
 });
