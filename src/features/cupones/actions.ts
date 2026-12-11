@@ -10,11 +10,10 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { cuponSchema, cuponUpdateSchema, aplicarCuponSchema } from './schemas';
 import type { CuponInput, CuponUpdateInput, AplicarCuponInput } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import { validarCupon } from './services/cupon-validator';
 
 // ─── CRUD de Cupones ───────────────────────────────────────────────────
 
@@ -143,8 +142,8 @@ export const getCuponByCodigoAction = withAction(
 // ─── Aplicación en Checkout ────────────────────────────────────────────
 
 /**
- * @description Valida y aplica un cupón en el checkout.
- * Verifica todas las reglas y registra el uso si es válido.
+ * @description Confirma el uso persistido por el servicio de ventas.
+ * La reserva de cupón no se puede hacer desde esta acción legada.
  * @param {AplicarCuponInput} input - Código, cliente, venta, canal, total.
  * @param {AuthenticatedUser} user - Usuario autenticado.
  * @returns {Promise<object>} Resultado con descuento y estado.
@@ -155,90 +154,34 @@ export const aplicarCuponAction = withAction(
     const parsed = aplicarCuponSchema.parse(input);
     const tenantId = requireTenant(user);
 
-    return await prisma.$transaction(async (tx) => {
-      // Buscar el cupón
-      const cupon = await tx.cupon.findFirst({
-        where: { tenantId, codigo: parsed.codigo.toUpperCase() },
-      });
-      if (!cupon) {
-        return { valido: false, motivoRechazo: 'Cupón no encontrado' };
-      }
-
-      // Contar usos por cliente
-      let usosPorCliente = 0;
-      if (parsed.clienteId) {
-        usosPorCliente = await tx.cuponUso.count({
-          where: { tenantId, cuponId: cupon.cuponId, clienteId: parsed.clienteId },
-        });
-      }
-
-      // Obtener segmento del cliente
-      let segmentoCliente: string | null = null;
-      if (parsed.clienteId) {
-        const cliente = await tx.cliente.findFirst({
-          where: { clienteId: parsed.clienteId },
-          select: { segmento: true },
-        });
-        segmentoCliente = cliente?.segmento ?? null;
-      }
-
-      // Validar con el servicio puro
-      const validacion = validarCupon({
-        cupon: {
-          cuponId: cupon.cuponId,
-          codigo: cupon.codigo,
-          tipo: cupon.tipo as any,
-          valor: cupon.valor,
-          usoMinimo: cupon.usoMinimo,
-          usoMaximo: cupon.usoMaximo,
-          vecesMaximo: cupon.vecesMaximo,
-          vecesPorCliente: cupon.vecesPorCliente,
-          validoDesde: cupon.validoDesde,
-          validoHasta: cupon.validoHasta,
-          activo: cupon.activo,
-          aplicableA: cupon.aplicableA,
-          filtros: cupon.filtros as any,
-          canalAplicacion: cupon.canalAplicacion,
-          segmentoTarget: cupon.segmentoTarget,
-          vecesUsado: cupon.vecesUsado,
-        },
-        totalCompra: parsed.totalCompra,
-        canal: parsed.canal,
-        clienteId: parsed.clienteId,
-        segmentoCliente,
-        productoIds: parsed.productoIds,
-        usosPorCliente,
-      });
-
-      if (!validacion.valido) {
-        return { valido: false, motivoRechazo: validacion.motivoRechazo };
-      }
-
-      // Registrar el uso
-      await tx.cuponUso.create({
-        data: {
-          tenantId,
-          cuponId: cupon.cuponId,
-          clienteId: parsed.clienteId ?? null,
-          ventaId: parsed.ventaId,
-          descuentoAplicado: validacion.descuento ?? 0,
-          canal: parsed.canal,
-        },
-      });
-
-      // Incrementar contador
-      await tx.cupon.update({
-        where: { cuponId: cupon.cuponId },
-        data: { vecesUsado: { increment: 1 } },
-      });
-
-      return {
-        valido: true,
-        descuento: validacion.descuento,
-        cuponId: cupon.cuponId,
-        codigo: cupon.codigo,
-      };
+    requirePermission(user, 'ventas.venta.registrar', 'confirmar uso de cupón');
+    const venta = await prisma.venta.findFirst({
+      where: { tenantId, ventaId: parsed.ventaId, deletedAt: null, estado: { not: 'ANULADA' } },
+      select: { clienteId: true },
     });
+    if (!venta) {
+      return { valido: false, motivoRechazo: 'Venta no encontrada' };
+    }
+    const uso = await prisma.cuponUso.findFirst({
+      where: {
+        tenantId,
+        ventaId: parsed.ventaId,
+        clienteId: venta.clienteId,
+        canal: parsed.canal,
+        cupon: { tenantId, codigo: parsed.codigo.trim().toUpperCase() },
+      },
+      select: { descuentoAplicado: true, cupon: { select: { cuponId: true, codigo: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!uso) {
+      return { valido: false, motivoRechazo: 'El cupón debe canjearse al registrar la venta' };
+    }
+    return {
+      valido: true,
+      descuento: uso.descuentoAplicado,
+      cuponId: uso.cupon.cuponId,
+      codigo: uso.cupon.codigo,
+    };
   },
 );
 
