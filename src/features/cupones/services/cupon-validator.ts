@@ -102,7 +102,8 @@ export interface ValidacionParams {
   canal: string;
   clienteId?: string | null;
   segmentoCliente?: string | null;
-  productoIds?: string[];
+  productoIds?: string[]; // compatibilidad del contrato; no acredita elegibilidad
+  contexto?: Pick<ContextoCupon, 'lineas' | 'costoEnvio'>;
   usosPorCliente?: number;
   ahora?: Date;
 }
@@ -119,7 +120,7 @@ export interface ValidacionResultado {
  * @returns {ValidacionResultado} Si es válido y el descuento calculado.
  */
 export function validarCupon(params: ValidacionParams): ValidacionResultado {
-  const { cupon, totalCompra, canal, segmentoCliente, productoIds, usosPorCliente = 0, ahora = new Date() } = params;
+  const { cupon, totalCompra, canal, segmentoCliente, contexto, usosPorCliente = 0, ahora = new Date() } = params;
 
   // 1. ¿Está activo?
   if (!cupon.activo) {
@@ -140,7 +141,7 @@ export function validarCupon(params: ValidacionParams): ValidacionResultado {
   }
 
   // 4. ¿Se excedió el límite por cliente?
-  if (cupon.vecesPorCliente != null && params.clienteId && usosPorCliente >= cupon.vecesPorCliente) {
+  if (cupon.vecesPorCliente != null && (!params.clienteId || usosPorCliente >= cupon.vecesPorCliente)) {
     return { valido: false, motivoRechazo: 'Ya usaste este cupón el máximo de veces permitido' };
   }
 
@@ -154,39 +155,29 @@ export function validarCupon(params: ValidacionParams): ValidacionResultado {
     return { valido: false, motivoRechazo: 'Este cupón no es válido para este canal' };
   }
 
-  // 7. ¿Es aplicable al segmento del cliente?
-  if (cupon.segmentoTarget && segmentoCliente && cupon.segmentoTarget !== segmentoCliente) {
+  // 7. El segmento requiere identidad y coincidencia confirmadas.
+  if ((cupon.segmentoTarget || cupon.aplicableA === 'SEGMENTO')
+    && (!params.clienteId || !cupon.segmentoTarget || cupon.segmentoTarget !== segmentoCliente)) {
     return { valido: false, motivoRechazo: 'Este cupón no es válido para tu segmento' };
   }
 
-  // 8. ¿Es aplicable a los productos del carrito?
-  if (cupon.aplicableA === 'PRODUCTO' && cupon.filtros && productoIds) {
-    const productoIdsFiltro = (cupon.filtros.productoIds as string[]) || [];
-    const hayCoincidencia = productoIds.some((id) => productoIdsFiltro.includes(id));
-    if (!hayCoincidencia) {
-      return { valido: false, motivoRechazo: 'Este cupón no aplica a los productos en tu carrito' };
-    }
+  // 8. Solo el contexto verificado acredita productos, categorías e importes.
+  const aplicableA = cupon.aplicableA === 'SEGMENTO' ? 'TODOS' : cupon.aplicableA;
+  if (!contexto && aplicableA != null && aplicableA !== 'TODOS') {
+    return { valido: false, motivoRechazo: 'No se pudo verificar el carrito del cupón' };
   }
 
-  if (cupon.aplicableA === 'CATEGORIA' && cupon.filtros && productoIds) {
-    const categoriaIdsFiltro = (cupon.filtros.categoriaIds as string[]) || [];
-    // Los productos del carrito deben pertenecer a las categorías filtradas.
-    // Se espera que `productoIds` sea validado contra las categorías en el servicio
-    // que llama a esta función (por ejemplo, venta-mutation-service), porque aquí
-    // no tenemos acceso a Prisma para consultar las categorías de cada producto.
-    if (categoriaIdsFiltro.length === 0) {
-      return { valido: false, motivoRechazo: 'El cupón tiene un filtro de categoría inválido' };
-    }
-  }
-
-  // 9. Calcular el descuento
   const descuento = calcularDescuento({
     tipo: cupon.tipo,
     valor: cupon.valor,
     totalCompra,
     usoMaximo: cupon.usoMaximo,
+    contexto: contexto ? { ...contexto, aplicableA, filtros: cupon.filtros } : undefined,
   });
 
+  if (descuento <= 0) {
+    return { valido: false, motivoRechazo: 'El cupón no genera un beneficio aplicable' };
+  }
   return { valido: true, descuento };
 }
 
