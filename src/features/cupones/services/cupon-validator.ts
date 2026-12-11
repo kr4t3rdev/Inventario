@@ -35,6 +35,7 @@ export interface LineaCarrito {
 
 export interface ContextoCupon {
   lineas: LineaCarrito[];
+  costoEnvio?: number;
   aplicableA?: string | null;
   filtros?: Record<string, unknown> | null;
 }
@@ -44,7 +45,9 @@ function lineasElegibles(contexto: ContextoCupon, totalCompra: number): LineaCar
   if (lineas.some(({ precioUnitario, cantidad }) =>
     !Number.isSafeInteger(precioUnitario) || precioUnitario < 0
     || !Number.isSafeInteger(cantidad) || cantidad <= 0)) return [];
-  const total = subtotal(lineas);
+  const costoEnvio = contexto.costoEnvio ?? 0;
+  if (!Number.isSafeInteger(costoEnvio) || costoEnvio < 0) return [];
+  const total = subtotal(lineas) + costoEnvio;
   if (!Number.isSafeInteger(total) || total !== totalCompra) return [];
   if (aplicableA == null || aplicableA === 'TODOS') return lineas;
   if (aplicableA !== 'PRODUCTO' && aplicableA !== 'CATEGORIA') return [];
@@ -82,6 +85,15 @@ function descuento2x1(lineas: LineaCarrito[], valor: number, filtros?: Record<st
   if (!Number.isSafeInteger(cantidad)) return 0;
   const gratis = Math.floor(cantidad / grupo);
   return Math.floor(subtotalUnidadesBaratas(lineas, gratis) * porcentaje / 100);
+}
+
+function descuentoProductoGratis(lineas: LineaCarrito[], filtros?: Record<string, unknown> | null): number {
+  const cantidad = filtros?.unidadesGratis ?? 1;
+  if (typeof cantidad !== 'number' || !Number.isSafeInteger(cantidad) || cantidad <= 0) return 0;
+  const ids = filtros?.productoIds;
+  if (ids === undefined) return subtotalUnidadesBaratas(lineas, cantidad);
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return 0;
+  return subtotalUnidadesBaratas(lineas.filter((linea) => ids.includes(linea.productoId)), cantidad);
 }
 
 export interface ValidacionParams {
@@ -184,7 +196,7 @@ export function validarCupon(params: ValidacionParams): ValidacionResultado {
  * @param {object} params - Parámetros de cálculo.
  * @param {string} params.tipo - Tipo de cupón.
  * @param {number} params.valor - Valor del cupón (en centavos para FIJO/ENVIO_GRATIS; en porcentaje para PORCENTAJE).
- * @param {number} params.totalCompra - Total de la compra en centavos.
+ * @param {number} params.totalCompra - Total de la compra en centavos (incluye envío cuando hay contexto).
  * @param {number | null} params.usoMaximo - Descuento máximo (centavos).
  * @returns {number} Descuento en centavos.
  */
@@ -201,7 +213,7 @@ export function calcularDescuento(params: {
     return 0;
   }
   const elegibles = params.contexto ? lineasElegibles(params.contexto, totalCompra) : [];
-  const base = params.contexto && ['PORCENTAJE', 'FIJO', '2X1'].includes(params.tipo)
+  const base = params.contexto && ['PORCENTAJE', 'FIJO', '2X1', 'PRODUCTO_GRATIS'].includes(params.tipo)
     ? subtotal(elegibles)
     : totalCompra;
   let descuento = 0;
@@ -215,8 +227,8 @@ export function calcularDescuento(params: {
       descuento = Math.floor(params.valor);
       break;
     case 'ENVIO_GRATIS':
-      // El descuento es el costo de envío (valor en centavos)
-      descuento = Math.floor(params.valor);
+      // Nunca descontar envío sin un costo real y un carrito elegible.
+      descuento = elegibles.length > 0 ? Math.min(valor, params.contexto?.costoEnvio ?? 0) : 0;
       break;
     case 'CASHBACK_PUNTOS':
       // Cashback en puntos no genera descuento directo
@@ -226,8 +238,7 @@ export function calcularDescuento(params: {
       descuento = descuento2x1(elegibles, valor, params.contexto?.filtros);
       break;
     case 'PRODUCTO_GRATIS':
-      // Estos tipos requieren lógica especial en el carrito
-      descuento = 0;
+      descuento = descuentoProductoGratis(elegibles, params.contexto?.filtros);
       break;
     default:
       descuento = 0;
