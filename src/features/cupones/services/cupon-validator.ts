@@ -136,11 +136,16 @@ export function calcularDescuento(params: {
   totalCompra: number;
   usoMaximo: number | null;
 }): number {
+  const { valor, totalCompra, usoMaximo } = params;
+  const importes = usoMaximo == null ? [valor, totalCompra] : [valor, totalCompra, usoMaximo];
+  if (importes.some((importe) => !Number.isFinite(importe) || importe < 0)) {
+    return 0;
+  }
   let descuento = 0;
 
   switch (params.tipo) {
     case 'PORCENTAJE':
-      descuento = Math.floor((params.totalCompra * params.valor) / 100);
+      descuento = Math.floor((totalCompra * Math.min(valor, 100)) / 100);
       break;
     case 'FIJO':
       // `valor` ya está en centavos (consistente con el resto del sistema)
@@ -173,7 +178,7 @@ export function calcularDescuento(params: {
     descuento = params.totalCompra;
   }
 
-  return descuento;
+  return Math.max(0, Math.floor(descuento));
 }
 
 /**
