@@ -10,9 +10,9 @@
  * Escritura explícita: añade --apply.
  */
 
-import { applyRequested, runCatalogSync } from '../src/features/planes/catalog-apply';
+import { applyRequested, runCatalogSync, type CatalogPort } from '../src/features/planes/catalog-apply';
 import { normalizarPlanFeatures } from '../src/features/planes/catalog-sync';
-import { PrismaClient } from '../src/generated/prisma';
+import { PrismaClient, type Prisma } from '../src/generated/prisma';
 import {
   PLAN_BASICO_FEATURES,
   PLAN_EMPRESARIAL_FEATURES,
@@ -25,19 +25,25 @@ const FEATURES_BY_PLAN_NAME: Record<string, Record<string, boolean>> = {
   'Empresarial': PLAN_EMPRESARIAL_FEATURES,
 };
 
+export function createPrismaCatalogPort(
+  prisma: PrismaClient, where: Prisma.PlanWhereInput = {},
+): CatalogPort {
+  return {
+    list: () => prisma.plan.findMany({ where, select: { planId: true, nombre: true, features: true } }),
+    replace: async (row, features) => (await prisma.plan.updateMany({
+      where: { planId: row.planId, nombre: row.nombre, features: {
+        equals: normalizarPlanFeatures(row.features),
+      } },
+      data: { features },
+    })).count === 1,
+  };
+}
+
 export async function main(args = process.argv.slice(2)) {
   const apply = applyRequested(args);
   const prisma = new PrismaClient();
   try {
-    const result = await runCatalogSync({
-      list: () => prisma.plan.findMany({ select: { planId: true, nombre: true, features: true } }),
-      replace: async (row, features) => (await prisma.plan.updateMany({
-        where: { planId: row.planId, nombre: row.nombre, features: {
-          equals: normalizarPlanFeatures(row.features),
-        } },
-        data: { features },
-      })).count === 1,
-    }, FEATURES_BY_PLAN_NAME, apply);
+    const result = await runCatalogSync(createPrismaCatalogPort(prisma), FEATURES_BY_PLAN_NAME, apply);
     for (const { nombre, changes } of result.actions) {
       console.log(`${nombre}: ${changes.length} cambio(s)`);
     }
