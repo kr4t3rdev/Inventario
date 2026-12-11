@@ -60,6 +60,30 @@ function subtotal(lineas: LineaCarrito[]): number {
   return lineas.reduce((total, linea) => total + linea.precioUnitario * linea.cantidad, 0);
 }
 
+/** Suma las unidades menos costosas sin crear una entrada por unidad. */
+function subtotalUnidadesBaratas(lineas: LineaCarrito[], cantidad: number): number {
+  let resultado = 0;
+  for (const linea of [...lineas].sort((a, b) => a.precioUnitario - b.precioUnitario)) {
+    const unidades = Math.min(cantidad, linea.cantidad);
+    resultado += unidades * linea.precioUnitario;
+    cantidad -= unidades;
+    if (cantidad === 0) break;
+  }
+  return resultado;
+}
+
+function descuento2x1(lineas: LineaCarrito[], valor: number, filtros?: Record<string, unknown> | null): number {
+  const grupo = filtros?.unidadesElegibles ?? 2;
+  const porcentaje = filtros?.porcentajeDescuento ?? (valor > 0 ? valor : 100);
+  if (typeof grupo !== 'number' || !Number.isSafeInteger(grupo) || grupo < 2
+    || typeof porcentaje !== 'number' || !Number.isFinite(porcentaje)
+    || porcentaje < 0 || porcentaje > 100) return 0;
+  const cantidad = lineas.reduce((total, linea) => total + linea.cantidad, 0);
+  if (!Number.isSafeInteger(cantidad)) return 0;
+  const gratis = Math.floor(cantidad / grupo);
+  return Math.floor(subtotalUnidadesBaratas(lineas, gratis) * porcentaje / 100);
+}
+
 export interface ValidacionParams {
   cupon: CuponInfo;
   totalCompra: number;
@@ -176,8 +200,9 @@ export function calcularDescuento(params: {
   if (importes.some((importe) => !Number.isFinite(importe) || importe < 0)) {
     return 0;
   }
-  const base = params.contexto && ['PORCENTAJE', 'FIJO'].includes(params.tipo)
-    ? subtotal(lineasElegibles(params.contexto, totalCompra))
+  const elegibles = params.contexto ? lineasElegibles(params.contexto, totalCompra) : [];
+  const base = params.contexto && ['PORCENTAJE', 'FIJO', '2X1'].includes(params.tipo)
+    ? subtotal(elegibles)
     : totalCompra;
   let descuento = 0;
 
@@ -198,6 +223,8 @@ export function calcularDescuento(params: {
       descuento = 0;
       break;
     case '2X1':
+      descuento = descuento2x1(elegibles, valor, params.contexto?.filtros);
+      break;
     case 'PRODUCTO_GRATIS':
       // Estos tipos requieren lógica especial en el carrito
       descuento = 0;
