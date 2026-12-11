@@ -106,3 +106,22 @@ it('declares compatible Vitest package families', () => {
   expect(deps.vitest).toBe(deps['@vitest/coverage-v8']);
   expect(deps.vitest).toBe('^3.2.4');
 });
+
+it.each([
+  ['.github/workflows/ci.yml', 'test', ['pnpm run test:node', 'pnpm exec vitest run']],
+  ['.github/workflows/ci.yml', 'coverage', ['pnpm exec vitest run --merge-reports']],
+  ['.github/workflows/integration.yml', 'integration', [
+    'pnpm exec prisma migrate deploy',
+    'pnpm run test:integration',
+  ]],
+])('generates Prisma explicitly after install for %s → %s', (path, name, commands) => {
+  const job = workflowJob(read(path), name);
+  const install = job.indexOf('run: pnpm install --frozen-lockfile');
+  const generate = job.indexOf('run: pnpm run prisma:generate');
+
+  expect(install).toBeGreaterThanOrEqual(0);
+  expect(generate).toBeGreaterThan(install);
+  for (const command of commands) {
+    expect(job.indexOf(`run: ${command}`)).toBeGreaterThan(generate);
+  }
+});
