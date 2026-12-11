@@ -418,50 +418,6 @@ export const VentaMutationService = {
     const cargoTransporte = parsed.cargoTransporte ?? 0;
     const totalVenta = subtotalVenta - (parsed.descuento ?? 0) + cargoTransporte;
     const totalCantidad = itemsData.reduce((sum, item) => sum + item.cantidad, 0);
-    // CRM-T2: una venta al crédito exige que el tope del cliente la cubra; con
-    // permiso de override solo deja rastro (el AuditLog real se escribe dentro
-    // de la transacción posterior).
-    let creditoOverrideUsado = false;
-    let montoCreditoRequerido = 0;
-    const montoCreditoSolicitado = parsed.montoCredito ?? 0;
-    const usaCredito = parsed.metodoPago === 'CREDITO' || montoCreditoSolicitado > 0;
-    if (usaCredito && parsed.modoPedido !== true && parsed.clienteId && clienteLimiteCredito != null) {
-      const cuentasVivas = await prisma.cuentaPorCobrar.findMany({
-        where: {
-          tenantId,
-          clienteId: parsed.clienteId,
-          estado: { not: 'ANULADA' },
-        },
-        select: { montoDeuda: true, montoPagado: true, estado: true },
-      });
-      const saldoVivo = saldoVivoCliente(
-        cuentasVivas.map((c) => ({
-          montoDeuda: Number(c.montoDeuda),
-          montoPagado: Number(c.montoPagado),
-          estado: c.estado,
-        })),
-      );
-      const requerido =
-        montoCreditoSolicitado ||
-        (parsed.metodoPago === 'CREDITO' ? Math.max(totalVenta, 0) : 0);
-      montoCreditoRequerido = requerido;
-      if (
-        superaLimiteCredito({
-          saldoVivo,
-          montoRequerido: requerido,
-          limiteCredito: clienteLimiteCredito,
-        })
-      ) {
-        if (!hasPermission(user, 'ventas.venta.credito-override')) {
-          throw new ActionError(
-            `La venta a crédito supera el límite del cliente. Saldo: ${saldoVivo}, requerido: ${requerido}, límite: ${clienteLimiteCredito}. Solicita override al manager.`,
-            'CREDITO_EXCEDIDO',
-          );
-        }
-        creditoOverrideUsado = true;
-      }
-    }
-
     const esPedido = parsed.modoPedido === true;
 
     // VC: defensa de la invariante del recibido (el schema Zod ya la valida) y
@@ -548,6 +504,64 @@ export const VentaMutationService = {
 
     // Recalcular total con descuento de cupón
     const totalVentaConCupon = Math.max(totalVenta - cuponDescuento, 0);
+
+    // El navegador no determina el importe a cobrar tras decidir el cupón.
+    if (parsed.cuponCodigo && !esPedido) {
+      const montos = [parsed.montoEfectivo, parsed.montoTarjeta, parsed.montoTransferencia, parsed.montoCredito];
+      const hayMontos = montos.some((monto) => monto != null);
+      const creditoImplicito = parsed.metodoPago === 'CREDITO' && !hayMontos;
+      if (!creditoImplicito && (parsed.metodoPago || hayMontos)) {
+        const suma = montos.reduce<number>((total, monto) => total + (monto ?? 0), 0);
+        if (suma !== totalVentaConCupon) {
+          throw new ActionError('El importe del cobro no coincide con el total de la venta', 'CUPON_TOTAL_INCONSISTENTE');
+        }
+      }
+    }
+
+    // CRM-T2: una venta al crédito exige que el tope del cliente la cubra; con
+    // permiso de override solo deja rastro (el AuditLog real se escribe dentro
+    // de la transacción posterior).
+    let creditoOverrideUsado = false;
+    let montoCreditoRequerido = 0;
+    const montoCreditoSolicitado = parsed.montoCredito ?? 0;
+    const usaCredito = parsed.metodoPago === 'CREDITO' || montoCreditoSolicitado > 0;
+    if (usaCredito && parsed.modoPedido !== true && parsed.clienteId && clienteLimiteCredito != null) {
+      const cuentasVivas = await prisma.cuentaPorCobrar.findMany({
+        where: {
+          tenantId,
+          clienteId: parsed.clienteId,
+          estado: { not: 'ANULADA' },
+        },
+        select: { montoDeuda: true, montoPagado: true, estado: true },
+      });
+      const saldoVivo = saldoVivoCliente(
+        cuentasVivas.map((c) => ({
+          montoDeuda: Number(c.montoDeuda),
+          montoPagado: Number(c.montoPagado),
+          estado: c.estado,
+        })),
+      );
+      const requerido =
+        montoCreditoSolicitado ||
+        (parsed.metodoPago === 'CREDITO' ? totalVentaConCupon : 0);
+      montoCreditoRequerido = requerido;
+      if (
+        superaLimiteCredito({
+          saldoVivo,
+          montoRequerido: requerido,
+          limiteCredito: clienteLimiteCredito,
+        })
+      ) {
+        if (!hasPermission(user, 'ventas.venta.credito-override')) {
+          throw new ActionError(
+            `La venta a crédito supera el límite del cliente. Saldo: ${saldoVivo}, requerido: ${requerido}, límite: ${clienteLimiteCredito}. Solicita override al manager.`,
+            'CREDITO_EXCEDIDO',
+          );
+        }
+        creditoOverrideUsado = true;
+      }
+    }
+
 
     let turnoId: string | null = parsed.turnoId ?? null;
     if (!turnoId) {
