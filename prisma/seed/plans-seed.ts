@@ -7,8 +7,6 @@
 
 import { PrismaClient } from "../../src/generated/prisma";
 
-const prisma = new PrismaClient();
-
 /* ─── Plan 1: Básico — $30/mes (referido: $25/mes) ─── */
 
 export const PLAN_BASICO_FEATURES: Record<string, boolean> = {
@@ -111,6 +109,7 @@ export const PLAN_BASICO_FEATURES: Record<string, boolean> = {
 	"cupones-ab-testing": false,
 	"cliente-analytics": false,
 	"cliente-churn": false,
+	"cliente-retencion": false,
 	"cliente-basket": false,
 	"automatizacion-triggers": false,
 	"automatizacion-webhooks": false,
@@ -165,6 +164,7 @@ export const PLAN_PROFESIONAL_FEATURES: Record<string, boolean> = {
 	"cupones-ab-testing": false,
 	"cliente-analytics": false,
 	"cliente-churn": false,
+	"cliente-retencion": false,
 	"cliente-basket": false,
 	"automatizacion-triggers": true,
 	"automatizacion-webhooks": false,
@@ -217,6 +217,7 @@ export const PLAN_EMPRESARIAL_FEATURES: Record<string, boolean> = {
 	"cupones-ab-testing": true,
 	"cliente-analytics": true,
 	"cliente-churn": true,
+	"cliente-retencion": true,
 	"cliente-basket": true,
 	"automatizacion-triggers": true,
 	"automatizacion-webhooks": true,
@@ -226,6 +227,15 @@ export const PLAN_EMPRESARIAL_FEATURES: Record<string, boolean> = {
 /* ─── Seed ─── */
 
 export async function seedPlans() {
+  const prisma = new PrismaClient();
+  try {
+    await seedPlansWithClient(prisma);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+async function seedPlansWithClient(prisma: PrismaClient) {
 	const existing = await prisma.plan.count();
 	if (existing > 0) {
 		console.log(`Ya existen ${existing} planes. Se omite seed (los flags de inventario en planes existentes los propaga la migración 20260905130001).`);
@@ -299,6 +309,5 @@ if (require.main === module) {
 		.catch((e) => {
 			console.error(e);
 			process.exit(1);
-		})
-		.finally(() => prisma.$disconnect());
+		});
 }
