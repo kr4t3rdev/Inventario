@@ -50,8 +50,10 @@ function lineasElegibles(contexto: ContextoCupon, totalCompra: number): LineaCar
   if (aplicableA !== 'PRODUCTO' && aplicableA !== 'CATEGORIA') return [];
   const ids = filtros?.[aplicableA === 'PRODUCTO' ? 'productoIds' : 'categoriaIds'];
   if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return [];
-  return lineas.filter((linea) =>
-    ids.includes(aplicableA === 'PRODUCTO' ? linea.productoId : linea.categoriaId));
+  return lineas.filter((linea) => {
+    const id = aplicableA === 'PRODUCTO' ? linea.productoId : linea.categoriaId;
+    return typeof id === 'string' && ids.includes(id);
+  });
 }
 
 function subtotal(lineas: LineaCarrito[]): number {
