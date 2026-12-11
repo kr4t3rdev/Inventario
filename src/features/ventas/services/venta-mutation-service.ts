@@ -1,7 +1,7 @@
 import { Prisma } from '@/generated/prisma';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
-import { hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
+import { hasFeature, hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { validarCupon } from '@/features/cupones/services/cupon-validator';
 import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
@@ -232,16 +232,18 @@ export const VentaMutationService = {
 
     let clienteListaId: string | null = null;
     let clienteLimiteCredito: number | null = null;
+    let segmentoCliente: string | null = null;
     if (parsed.clienteId) {
       const cliente = await prisma.cliente.findFirst({
         where: { clienteId: parsed.clienteId, tenantId },
-        select: { listaPrecioId: true, limiteCredito: true },
+        select: { listaPrecioId: true, limiteCredito: true, segmento: true },
       });
       if (!cliente) {
         throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
       }
       clienteListaId = cliente.listaPrecioId;
       clienteLimiteCredito = cliente.limiteCredito;
+      segmentoCliente = cliente.segmento;
     }
     const productoIds = [...new Set(parsed.items.map((item) => item.productoId))];
     const productosParaPrecio = await prisma.producto.findMany({
@@ -250,6 +252,7 @@ export const VentaMutationService = {
         id: true,
         nombre: true,
         precioVenta: true,
+        categoriaId: true,
         unidadId: true,
         unidad: {
           select: { unidadId: true, tenantId: true, nombre: true, simbolo: true, dimension: true },
@@ -479,10 +482,11 @@ export const VentaMutationService = {
     // CRM-T6: validar cupón antes de la transacción (si hay cuponCodigo)
     let cuponDescuento = 0;
     let cuponUsado = false;
-    if (parsed.cuponCodigo && parsed.clienteId) {
+    const cuponCodigo = parsed.cuponCodigo?.trim().toUpperCase();
+    if (cuponCodigo && parsed.clienteId && !esPedido && hasFeature(user, 'cupones-promociones')) {
       try {
         const cupon = await prisma.cupon.findFirst({
-          where: { tenantId, codigo: parsed.cuponCodigo, activo: true },
+          where: { tenantId, codigo: cuponCodigo, activo: true },
         });
         if (cupon) {
           // Contar usos por cliente
@@ -514,14 +518,21 @@ export const VentaMutationService = {
             totalCompra: subtotalVenta,
             canal: 'POS',
             clienteId: parsed.clienteId,
-            segmentoCliente: null,
-            productoIds: productoIds,
+            segmentoCliente,
+            contexto: {
+              lineas: itemsData.map((item) => ({
+                productoId: item.productoId,
+                categoriaId: productoPrecioMap.get(item.productoId)?.categoriaId,
+                cantidad: item.cantidad,
+                precioUnitario: item.precioUnitario,
+              })),
+            },
             usosPorCliente,
           });
 
           if (validacion.valido && validacion.descuento != null && validacion.descuento > 0) {
-            cuponDescuento = validacion.descuento;
-            cuponUsado = true;
+            cuponDescuento = Math.min(validacion.descuento, Math.max(subtotalVenta - (parsed.descuento ?? 0), 0));
+            cuponUsado = cuponDescuento > 0;
           }
         }
       } catch {
@@ -715,9 +726,9 @@ export const VentaMutationService = {
       }
 
       // CRM-T6: registrar uso de cupón dentro de la transacción
-      if (cuponUsado && parsed.cuponCodigo) {
+      if (cuponUsado && cuponCodigo) {
         const cupon = await tx.cupon.findFirst({
-          where: { tenantId, codigo: parsed.cuponCodigo },
+          where: { tenantId, codigo: cuponCodigo },
         });
         if (cupon) {
           await tx.cuponUso.create({
