@@ -26,6 +26,40 @@ export interface CuponInfo {
   vecesUsado: number;
 }
 
+export interface LineaCarrito {
+  productoId: string;
+  categoriaId?: string | null;
+  precioUnitario: number;
+  cantidad: number;
+}
+
+export interface ContextoCupon {
+  lineas: LineaCarrito[];
+  aplicableA?: string | null;
+  filtros?: Record<string, unknown> | null;
+}
+
+function lineasElegibles(contexto: ContextoCupon, totalCompra: number): LineaCarrito[] {
+  const { lineas, aplicableA, filtros } = contexto;
+  if (lineas.some(({ precioUnitario, cantidad }) =>
+    !Number.isSafeInteger(precioUnitario) || precioUnitario < 0
+    || !Number.isSafeInteger(cantidad) || cantidad <= 0)) return [];
+  const total = subtotal(lineas);
+  if (!Number.isSafeInteger(total) || total !== totalCompra) return [];
+  if (aplicableA == null || aplicableA === 'TODOS') return lineas;
+  if (aplicableA !== 'PRODUCTO' && aplicableA !== 'CATEGORIA') return [];
+  const ids = filtros?.[aplicableA === 'PRODUCTO' ? 'productoIds' : 'categoriaIds'];
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return [];
+  return lineas.filter((linea) => {
+    const id = aplicableA === 'PRODUCTO' ? linea.productoId : linea.categoriaId;
+    return typeof id === 'string' && ids.includes(id);
+  });
+}
+
+function subtotal(lineas: LineaCarrito[]): number {
+  return lineas.reduce((total, linea) => total + linea.precioUnitario * linea.cantidad, 0);
+}
+
 export interface ValidacionParams {
   cupon: CuponInfo;
   totalCompra: number;
@@ -135,17 +169,21 @@ export function calcularDescuento(params: {
   valor: number;
   totalCompra: number;
   usoMaximo: number | null;
+  contexto?: ContextoCupon;
 }): number {
   const { valor, totalCompra, usoMaximo } = params;
   const importes = usoMaximo == null ? [valor, totalCompra] : [valor, totalCompra, usoMaximo];
   if (importes.some((importe) => !Number.isFinite(importe) || importe < 0)) {
     return 0;
   }
+  const base = params.contexto && ['PORCENTAJE', 'FIJO'].includes(params.tipo)
+    ? subtotal(lineasElegibles(params.contexto, totalCompra))
+    : totalCompra;
   let descuento = 0;
 
   switch (params.tipo) {
     case 'PORCENTAJE':
-      descuento = Math.floor((totalCompra * Math.min(valor, 100)) / 100);
+      descuento = Math.floor((base * Math.min(valor, 100)) / 100);
       break;
     case 'FIJO':
       // `valor` ya está en centavos (consistente con el resto del sistema)
@@ -174,8 +212,8 @@ export function calcularDescuento(params: {
   }
 
   // El descuento no puede exceder el total
-  if (descuento > params.totalCompra) {
-    descuento = params.totalCompra;
+  if (descuento > base) {
+    descuento = base;
   }
 
   return Math.max(0, Math.floor(descuento));
