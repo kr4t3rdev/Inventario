@@ -28,6 +28,28 @@ export interface FeatureDef {
 	category: FeatureCategory;
 }
 
+/**
+ * Claves canónicas del ecosistema CRM y Fidelización del módulo
+ * `docs/modules/crm-fidelizacion`. El registro canónico de claves no determina por sí solo
+ * la activación ni los permisos efectivos de un plan.
+ */
+export const CRM_FEATURE_KEYS = [
+	"crm-cdp",
+	"crm-segmentacion",
+	"lealtad-programa",
+	"lealtad-gamificacion",
+	"lealtad-referidos",
+	"cupones-promociones",
+	"cupones-ab-testing",
+	"cliente-analytics",
+	"cliente-churn",
+	"cliente-retencion",
+	"cliente-basket",
+	"automatizacion-triggers",
+	"automatizacion-webhooks",
+	"fidelizacion-dashboard",
+] as const;
+
 export const FEATURE_REGISTRY: FeatureDef[] = [
 	// ════════════════════════════════════════════
 	// Inventario
@@ -621,6 +643,12 @@ export const FEATURE_REGISTRY: FeatureDef[] = [
 		key: "cliente-churn",
 		label: "Predicción de Churn",
 		description: "Detección de clientes en riesgo con re-engagement automático",
+		category: "ventas",
+	},
+	{
+		key: "cliente-retencion",
+		label: "Retención y Re-engagement",
+		description: "Cohortes y análisis de retención de clientes",
 		category: "ventas",
 	},
 	{
