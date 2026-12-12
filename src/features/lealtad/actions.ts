@@ -11,7 +11,7 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { canjePuntosSchema, puntosManualesSchema } from './schemas';
 import type { CanjePuntosInput, PuntosManualesInput } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -220,7 +220,11 @@ export const addPuntosManualesAction = withAction(
  */
 export const acumularPuntosPorCompraAction = withAction(
   async (input: { clienteId: string; ventaId: string; totalCompra: number }, user: AuthenticatedUser) => {
+    requireFeature(user, 'lealtad-programa', 'acumular puntos por compra');
+    requirePermission(user, 'ventas.venta.registrar', 'registrar ventas');
     const tenantId = requireTenant(user);
-    return acumularPuntosPorCompraVenta({ ...input, tenantId });
+    const { clienteId, ventaId } = input;
+    // El total se obtiene de la venta persistida; no se acepta desde el cliente.
+    return acumularPuntosPorCompraVenta({ clienteId, ventaId, totalCompra: 0, tenantId });
   },
 );
