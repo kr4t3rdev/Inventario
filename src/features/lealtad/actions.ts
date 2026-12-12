@@ -17,6 +17,7 @@ import type { CanjePuntosInput, PuntosManualesInput } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { procesarCanje } from './services/canje-service';
 import { crearIdempotenciaKey } from './services/idempotency-service';
+import { lockClienteLedger } from './services/lealtad-ledger-service';
 import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
 
 /**
@@ -87,6 +88,7 @@ export const canjePuntosAction = withAction(
     const tenantId = requireTenant(user);
 
     const resultado = await prisma.$transaction(async (tx) => {
+      await lockClienteLedger(tx, tenantId, parsed.clienteId);
       // Obtener saldo y programa
       const clienteLealtad = await tx.clienteLealtad.findFirst({
         where: { tenantId, clienteId: parsed.clienteId },
@@ -133,7 +135,7 @@ export const canjePuntosAction = withAction(
 
       // Actualizar saldo
       await tx.clienteLealtad.update({
-        where: { clienteId: parsed.clienteId },
+        where: { clienteId: parsed.clienteId, tenantId },
         data: {
           saldoPuntos: canjeResult.nuevoSaldo,
           puntosCanjeados: { increment: parsed.puntos },
@@ -161,6 +163,7 @@ export const addPuntosManualesAction = withAction(
     const tenantId = requireTenant(user);
 
     const resultado = await prisma.$transaction(async (tx) => {
+      await lockClienteLedger(tx, tenantId, parsed.clienteId);
       const clienteLealtad = await tx.clienteLealtad.findFirst({
         where: { tenantId, clienteId: parsed.clienteId },
       });
@@ -193,7 +196,7 @@ export const addPuntosManualesAction = withAction(
       });
 
       await tx.clienteLealtad.update({
-        where: { clienteId: parsed.clienteId },
+        where: { clienteId: parsed.clienteId, tenantId },
         data: {
           saldoPuntos: nuevoSaldo,
           puntosGanados: parsed.puntos > 0 ? { increment: parsed.puntos } : undefined,
