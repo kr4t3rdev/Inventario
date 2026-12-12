@@ -137,7 +137,7 @@ describe('enforcement del límite de crédito (CRM-T2)', () => {
 	it('dentro del límite pasa sin alerta', async () => {
 		prepararEntorno({ limiteCredito: 2000, saldoCxc: 500 });
 		const r = await VentaMutationService.create({ input: baseVentaACredito, user: manager });
-		expect(r.ventaId).toBe('v-1');
+		expect(r?.ventaId).toBe('v-1');
 	});
 
 	it('superar el tope sin permiso → CREDITO_EXCEDIDO, sin crear venta', async () => {
@@ -156,7 +156,7 @@ describe('enforcement del límite de crédito (CRM-T2)', () => {
 			role: 'admin',
 		} as unknown as AuthenticatedUser;
 		const r = await VentaMutationService.create({ input: baseVentaACredito, user: managerConOverride });
-		expect(r.ventaId).toBe('v-1');
+		expect(r?.ventaId).toBe('v-1');
     expect(acumularPuntosPorCompraTx).toHaveBeenCalledWith(mockTx, { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' });
 		expect(AuditLogService.logStrict).toHaveBeenCalledWith(
 			expect.objectContaining({ detalles: expect.objectContaining({ tipo: 'CREDITO_OVERRIDE' }) }),

@@ -18,6 +18,7 @@ import {
   seedPlanContable,
   seedPlantillasGlobales,
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
+import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import {
   assertDisposableDatabase,
@@ -497,6 +498,62 @@ describe(
 
       const after = await readSnapshot();
       expect(after).toEqual(before);
+    });
+    // Misma fixture contable: probar rollback del writer real, no de un mock.
+    const datosCompra = () => ({ puntoDeVentaId: pvId, clienteId, turnoId,
+      metodoPago: 'EFECTIVO', montoEfectivo: 500, tipoVencimiento: 'contra_pago',
+      cuentaBancariaId: bancoId, items: [{ productoId, cantidad: 1, precioUnitario: 500 }],
+    });
+    async function programaConFallo() {
+      return prisma.programaLealtad.create({ data: { tenantId, nombre: `L02-${randomUUID()}`, puntosPorPeso: 1e12 } });
+    }
+    async function limpiarPuntos(programaId: string) {
+      await prisma.historialPuntos.deleteMany({ where: { tenantId, programaId } });
+      await prisma.clienteLealtad.deleteMany({ where: { tenantId, programaId } });
+      await prisma.programaLealtad.delete({ where: { programaId, tenantId } });
+    }
+    const leerPuntos = () => prisma.historialPuntos.findMany({ where: { tenantId, clienteId } });
+
+    it('POS: un fallo del ledger revierte incluso factura, cobro y kardex; reintento confirma todo', async () => {
+      const programa = await programaConFallo();
+      try {
+        const before = await readSnapshot();
+        await expect(crearVenta(datosCompra())).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
+        expect(await readSnapshot()).toEqual(before);
+        expect(await leerPuntos()).toEqual([]);
+        expect(await prisma.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toBeNull();
+        await prisma.programaLealtad.update({ where: { programaId: programa.programaId, tenantId }, data: { puntosPorPeso: 1 } });
+        const v = await crearVenta(datosCompra());
+        expect(await leerPuntos()).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 5, saldoAcumulado: 5 })]);
+        const after = await readSnapshot();
+        expect(after.ventas).toBe(before.ventas + 1);
+        expect(after.facturas).toBe(before.facturas + 1);
+        expect(after.kardex).toBe(before.kardex + 1);
+        expect(Number(after.banco)).toBe(Number(before.banco) + 500);
+      } finally { await limpiarPuntos(programa.programaId); }
+    });
+
+    it('pedido: no otorga al crear, rollback de entrega fallida, reintento y facturación sin duplicación', async () => {
+      const programa = await programaConFallo();
+      try {
+        const v = await crearVenta({ ...datosCompra(), modoPedido: true });
+        expect(await leerPuntos()).toEqual([]);
+        const before = await readSnapshot();
+        const entregar = () => withTestTenant(tenantId, () => VentaLifecycleService.entregarVenta({ ventaId: v.ventaId, user: userFor(userId) }));
+        await expect(entregar()).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
+        expect(await readSnapshot()).toEqual(before);
+        expect(await prisma.venta.findUniqueOrThrow({ where: { ventaId: v.ventaId } })).toMatchObject({ estado: 'PEDIDO', costoVentaFecha: null });
+        expect(await leerPuntos()).toEqual([]);
+        await prisma.programaLealtad.update({ where: { programaId: programa.programaId, tenantId }, data: { puntosPorPeso: 1 } });
+        await expect(entregar()).resolves.toMatchObject({ estado: 'ENTREGADA' });
+        await expect(entregar()).rejects.toMatchObject({ code: 'ESTADO_INVALIDO' });
+        const historial = await leerPuntos();
+        expect(historial).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 5, saldoAcumulado: 5 })]);
+        await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({ ventaId: v.ventaId,
+          user: userFor(userId), input: { metodoPago: 'EFECTIVO', montoEfectivo: 500, tipoVencimiento: 'contra_pago', cuentaBancariaId: bancoId } }));
+        expect(await leerPuntos()).toEqual(historial);
+        expect(await prisma.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toMatchObject({ saldoPuntos: 5, puntosGanados: 5 });
+      } finally { await limpiarPuntos(programa.programaId); }
     });
   },
 );
