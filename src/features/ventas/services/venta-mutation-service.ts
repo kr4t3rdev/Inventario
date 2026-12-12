@@ -1,8 +1,9 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma, type Cupon } from '@/generated/prisma';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { hasFeature, hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
-import { validarCupon } from '@/features/cupones/services/cupon-validator';
+import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-validator';
+import { registrarUsoCupon } from '@/features/cupones/services/cupon-reserva';
 import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
@@ -437,8 +438,33 @@ export const VentaMutationService = {
 
     // CRM-T6: validar cupón antes de la transacción (si hay cuponCodigo)
     let cuponDescuento = 0;
-    let cuponUsado = false;
+    let cuponIdAplicado: string | null = null;
     const cuponCodigo = parsed.cuponCodigo?.trim().toUpperCase();
+    const calcularCupon = (cupon: Cupon, usosPorCliente: number): number => {
+      const validacion = validarCupon({
+        cupon: {
+          ...cupon,
+          tipo: cupon.tipo as CuponInfo['tipo'],
+          filtros: cupon.filtros as Record<string, unknown> | null,
+        },
+        totalCompra: subtotalVenta,
+        canal: 'POS',
+        clienteId: parsed.clienteId,
+        segmentoCliente,
+        contexto: {
+          lineas: itemsData.map((item) => ({
+            productoId: item.productoId,
+            categoriaId: productoPrecioMap.get(item.productoId)?.categoriaId,
+            cantidad: item.cantidad,
+            precioUnitario: item.precioUnitario,
+          })),
+        },
+        usosPorCliente,
+      });
+      return validacion.valido
+        ? Math.min(validacion.descuento ?? 0, Math.max(subtotalVenta - (parsed.descuento ?? 0), 0))
+        : 0;
+    };
     if (cuponCodigo && parsed.clienteId && !esPedido && hasFeature(user, 'cupones-promociones')) {
       try {
         const cupon = await prisma.cupon.findFirst({
@@ -452,50 +478,14 @@ export const VentaMutationService = {
               })
             : 0;
 
-          const validacion = validarCupon({
-            cupon: {
-              cuponId: cupon.cuponId,
-              codigo: cupon.codigo,
-              tipo: cupon.tipo as 'PORCENTAJE' | 'FIJO' | '2X1' | 'ENVIO_GRATIS' | 'PRODUCTO_GRATIS' | 'CASHBACK_PUNTOS',
-              valor: cupon.valor,
-              usoMinimo: cupon.usoMinimo,
-              usoMaximo: cupon.usoMaximo,
-              vecesMaximo: cupon.vecesMaximo,
-              vecesPorCliente: cupon.vecesPorCliente,
-              validoDesde: cupon.validoDesde,
-              validoHasta: cupon.validoHasta,
-              activo: cupon.activo,
-              aplicableA: cupon.aplicableA,
-              filtros: cupon.filtros as Record<string, unknown> | null,
-              canalAplicacion: cupon.canalAplicacion,
-              segmentoTarget: cupon.segmentoTarget,
-              vecesUsado: cupon.vecesUsado,
-            },
-            totalCompra: subtotalVenta,
-            canal: 'POS',
-            clienteId: parsed.clienteId,
-            segmentoCliente,
-            contexto: {
-              lineas: itemsData.map((item) => ({
-                productoId: item.productoId,
-                categoriaId: productoPrecioMap.get(item.productoId)?.categoriaId,
-                cantidad: item.cantidad,
-                precioUnitario: item.precioUnitario,
-              })),
-            },
-            usosPorCliente,
-          });
-
-          if (validacion.valido && validacion.descuento != null && validacion.descuento > 0) {
-            cuponDescuento = Math.min(validacion.descuento, Math.max(subtotalVenta - (parsed.descuento ?? 0), 0));
-            cuponUsado = cuponDescuento > 0;
-          }
+          cuponDescuento = calcularCupon(cupon, usosPorCliente);
+          if (cuponDescuento > 0) cuponIdAplicado = cupon.cuponId;
         }
       } catch {
         // La política del punto de venta determina si la operación puede continuar.
       }
     }
-    if (parsed.cuponCodigo && !cuponUsado) {
+    if (parsed.cuponCodigo && !cuponIdAplicado) {
       if (puntoVenta.cuponPolitica === 'ESTRICTA') {
         throw new ActionError('Cupón no válido', 'CUPON_INVALIDO');
       }
@@ -672,6 +662,19 @@ export const VentaMutationService = {
         },
       });
 
+      // Reservar antes de efectos de stock/factura; cualquier conflicto revierte la venta.
+      if (cuponIdAplicado) {
+        await registrarUsoCupon(tx, {
+          tenantId,
+          ventaId: venta.ventaId,
+          cuponId: cuponIdAplicado,
+          clienteId: parsed.clienteId ?? null,
+          descuentoAplicado: cuponDescuento,
+          canal: 'POS',
+        }, (vigente, usos) => vigente.codigo === cuponCodigo
+          && calcularCupon(vigente, usos) === cuponDescuento);
+      }
+
       // CRM-T2: se persiste evidencia del override dentro de la transacción.
       if (creditoOverrideUsado) {
         await AuditLogService.logStrict(
@@ -739,28 +742,6 @@ export const VentaMutationService = {
         }
       }
 
-      // CRM-T6: registrar uso de cupón dentro de la transacción
-      if (cuponUsado && cuponCodigo) {
-        const cupon = await tx.cupon.findFirst({
-          where: { tenantId, codigo: cuponCodigo },
-        });
-        if (cupon) {
-          await tx.cuponUso.create({
-            data: {
-              tenantId,
-              cuponId: cupon.cuponId,
-              clienteId: parsed.clienteId,
-              ventaId: venta.ventaId,
-              descuentoAplicado: cuponDescuento,
-              canal: 'POS',
-            },
-          });
-          await tx.cupon.update({
-            where: { cuponId: cupon.cuponId },
-            data: { vecesUsado: { increment: 1 } },
-          });
-        }
-      }
 
       if (hasFacturacion && parsed.clienteId && serie) {
         const factura = await tx.factura.create({

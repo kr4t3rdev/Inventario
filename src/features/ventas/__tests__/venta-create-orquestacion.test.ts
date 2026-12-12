@@ -33,6 +33,7 @@ vi.mock('@/features/turnos-pos', () => ({
 
 const { mockTx, mockPrismaExtras } = vi.hoisted(() => {
 	const mockTx = {
+		$queryRaw: vi.fn(),
 		serieFacturacion: {
 			findFirst: vi.fn(),
 			create: vi.fn(),
@@ -43,7 +44,7 @@ const { mockTx, mockPrismaExtras } = vi.hoisted(() => {
 		stockUbicacion: { findUnique: vi.fn() },
 		factura: { create: vi.fn() },
 		cupon: { findFirst: vi.fn(), update: vi.fn() },
-		cuponUso: { create: vi.fn() },
+		cuponUso: { create: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
 	};
 	const mockPrismaExtras = {
 		cupon: { findFirst: vi.fn(), update: vi.fn() },
@@ -381,6 +382,9 @@ describe('resolución server-side del cupón POS', () => {
     vi.mocked(prisma.cupon.findFirst).mockResolvedValue(cupon as never);
     vi.mocked(prisma.cuponUso.count).mockResolvedValue(0);
     mockTx.cupon.findFirst.mockResolvedValue(cupon);
+    mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([{ cuponId: 'cup-1' }]);
+    mockTx.cuponUso.findFirst.mockResolvedValue(null);
+    mockTx.cuponUso.count.mockResolvedValue(0);
   });
 
   it('valida el segmento y la categoría del tenant, resuelve código y descuenta importe autorizado', async () => {
@@ -432,6 +436,22 @@ describe('resolución server-side del cupón POS', () => {
       ...input, metodoPago: 'EFECTIVO', montoEfectivo: 900,
     }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_TOTAL_INCONSISTENTE' });
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('si el descuento cambió entre cotización y transacción, aborta antes de stock o factura', async () => {
+    mockTx.cupon.findFirst.mockResolvedValue({ ...cupon, valor: 5 });
+    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(prisma.$transaction).toHaveBeenCalled();
+    expect(upsertStockUbicacion).not.toHaveBeenCalled();
+    expect(mockTx.factura.create).not.toHaveBeenCalled();
+    expect(mockTx.cuponUso.create).not.toHaveBeenCalled();
+  });
+
+  it('si desaparece el cupón original, no aplica el mismo código a otro ID', async () => {
+    mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([]);
+    mockTx.cupon.findFirst.mockResolvedValue({ ...cupon, cuponId: 'cup-reemplazo' });
+    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(mockTx.cuponUso.create).not.toHaveBeenCalled();
   });
 
 });
