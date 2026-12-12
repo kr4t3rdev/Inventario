@@ -116,7 +116,7 @@ const ventaPedido = {
 	turnoId: 't-0',
 	ofertaId: null as string | null,
 	factura: null as { idFactura: string; tenantId: string } | null,
-	reconciliaciones: [],
+	reconciliaciones: [] as Array<{ reconciliacionId: string; cuentaId: string; moneda: string; monto: number }>,
 	turno: { estado: 'ABIERTO', arqueos: [] as Array<{ id: string }> },
 	items: [
 		{
@@ -330,7 +330,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 	it('blocks new invoice receivable creation when the plan lacks CxC', async () => {
 		const basicUser = {
 			...adminUser,
-			role: 'manager',
+			role: 'regularUser',
 			planFeatures: {
 				'ventas-pedidos': true,
 				facturacion: true,
