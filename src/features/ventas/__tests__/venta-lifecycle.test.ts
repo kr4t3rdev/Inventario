@@ -25,6 +25,9 @@ vi.mock('@/lib/services/audit-log-service', () => ({
 vi.mock('@/features/ventas/services/facturacion-workflow', () => ({
 	applyFacturacionCobroWorkflow: vi.fn(),
 }));
+vi.mock('@/features/ventas/services/lealtad-integration', () => ({
+  acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
+}));
 vi.mock('@/features/turnos-pos', () => ({
 	getOrCreateTurnoActivo: vi.fn().mockResolvedValue({
 		success: true,
@@ -84,6 +87,7 @@ import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/factur
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
+import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -199,6 +203,37 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 		expect(allocateFifoForSale).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'venta-1');
 	});
 
+  it('la entrega confirmada otorga una sola vez en la transacción de stock', async () => {
+    mirarVenta(ventaPedido);
+    await svc.entregarVenta({ ventaId: 'venta-1', user: adminUser });
+    expect(acumularPuntosPorCompraTx).toHaveBeenCalledExactlyOnceWith(mockTx, {
+      tenantId: 'tenant-1', clienteId: 'cliente-1', ventaId: 'venta-1',
+    });
+    expect(mockTx.venta.updateMany.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(acumularPuntosPorCompraTx).mock.invocationCallOrder[0]);
+    expect(mockTx.venta.findUnique).toHaveBeenCalledWith({ where: { ventaId: 'venta-1', tenantId: 'tenant-1' }, select: { clienteId: true } });
+  });
+
+  it('si falla el ledger no confirma entrega ni registra el audit de éxito', async () => {
+    mirarVenta(ventaPedido);
+    vi.mocked(acumularPuntosPorCompraTx).mockRejectedValueOnce(new Error('fallo de puntos'));
+    await expect(svc.entregarVenta({ ventaId: 'venta-1', user: adminUser })).rejects.toThrow('fallo de puntos');
+    expect(AuditLogService.logStrict).not.toHaveBeenCalled();
+  });
+
+  it('no otorga puntos en una entrega sin cliente', async () => {
+    mirarVenta({ ...ventaPedido, clienteId: null });
+    await svc.entregarVenta({ ventaId: 'venta-1', user: adminUser });
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+  });
+
+  it('no otorga puntos con la prestación desactivada', async () => {
+    mirarVenta(ventaPedido);
+    const user = { ...adminUser, role: 'regularUser', planFeatures: { 'ventas-pedidos': true },
+      permissions: new Set(['ventas.pedido.gestionar']) } as AuthenticatedUser;
+    await svc.entregarVenta({ ventaId: 'venta-1', user });
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+  });
+
 	it('rechaza una doble entrega (estado ya avanzó) sin efectos', async () => {
 		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
 		mockTx.venta.findUnique.mockResolvedValue({ ...ventaPedido, estado: 'ENTREGADA' } as never);
@@ -208,6 +243,7 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 		).rejects.toThrow(ActionError);
 		expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
 	});
 
 	it('rechaza la entrega si el stock ya no alcanza, sin efectos', async () => {
@@ -219,6 +255,7 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 		).rejects.toMatchObject({ code: 'STOCK_INSUFICIENTE' });
 		expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
 	});
 
 	it('exige venta del tenant', async () => {
@@ -259,6 +296,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 				data: expect.objectContaining({ estado: 'FACTURADA', metodoPago: 'EFECTIVO' }),
 			}),
 		);
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled(); // ya se otorgó al entregar
 		expect(mockTx.factura.create).toHaveBeenCalledWith(
 			expect.objectContaining({
 				data: expect.objectContaining({
