@@ -3,13 +3,14 @@ import { Prisma } from '@/generated/prisma';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
-import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
+import { hasFeature, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento, revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
 import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
+import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
@@ -262,6 +263,13 @@ export const VentaLifecycleService = {
         }
       }
 
+      // La entrega es la única transición de compra de un pedido; leer cliente bajo el lock del estado.
+      if (hasFeature(user, 'lealtad-programa')) {
+        const confirmada = await tx.venta.findUnique({ where: { ventaId, tenantId }, select: { clienteId: true } });
+        if (!confirmada) throw new ActionError('Venta no encontrada', 'NOT_FOUND');
+        if (confirmada.clienteId) await acumularPuntosPorCompraTx(tx, { tenantId, ventaId, clienteId: confirmada.clienteId });
+      }
+
       await AuditLogService.logStrict(
         {
           accion: 'EXECUTE',
@@ -499,6 +507,7 @@ export const VentaLifecycleService = {
         tx,
       );
 
+      // Facturar una entrega no vuelve a otorgar puntos ni activa compras históricas.
       return { ventaId, estado: 'FACTURADA' as const, facturaId: factura.idFactura };
     });
   },
