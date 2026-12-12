@@ -5,7 +5,9 @@ const { db } = vi.hoisted(() => ({ db: {
   clienteLealtad: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() }, cliente: { update: vi.fn() },
 } }));
 vi.mock('@/lib/prisma', () => ({ prisma: { $transaction: vi.fn((fn) => fn(db)) } }));
-import { acumularPuntosPorCompraVenta } from '../services/lealtad-integration';
+import type { Prisma } from '@/generated/prisma';
+import { prisma } from '@/lib/prisma';
+import { acumularPuntosPorCompraVenta, acumularPuntosPorCompraTx } from '../services/lealtad-integration';
 
 const input = { tenantId: 't1', clienteId: 'c1', ventaId: 'v1', totalCompra: 999999 };
 beforeEach(() => {
@@ -37,5 +39,21 @@ describe('integración de compra usa venta persistida', () => {
     await expect(acumularPuntosPorCompraVenta(input)).rejects.toMatchObject({ code: 'VENTA_INVALIDA' });
     expect(db.cliente.update).not.toHaveBeenCalled();
     expect(db.historialPuntos.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('integración transaccional', () => {
+  const tx = db as unknown as Prisma.TransactionClient;
+  it('usa la transacción del caller sin abrir una segunda', async () => {
+    expect(await acumularPuntosPorCompraTx(tx, input)).toEqual({ puntos: 3, motivo: 'OK' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(db.historialPuntos.create).toHaveBeenCalledOnce();
+    expect(db.cliente.update).toHaveBeenCalledOnce();
+  });
+  it('propaga el fallo de persistencia a la transacción que confirma la venta', async () => {
+    db.historialPuntos.create.mockRejectedValue(new Error('ledger indisponible'));
+    await expect(acumularPuntosPorCompraTx(tx, input)).rejects.toThrow('ledger indisponible');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(db.cliente.update).not.toHaveBeenCalled();
   });
 });
