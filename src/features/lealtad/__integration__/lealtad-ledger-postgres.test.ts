@@ -9,7 +9,7 @@ let verified = false;
 const tenantId = crypto.randomUUID();
 const pvId = crypto.randomUUID();
 const programaId = crypto.randomUUID();
-const clientes = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+const clientes = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
 
 async function venta(clienteId: string, total = 1000) {
   return prisma.venta.create({ data: { tenantId, puntoDeVentaId: pvId, clienteId, cantidad: 1, total } });
@@ -82,6 +82,21 @@ describe('ledger de lealtad en PostgreSQL desechable', () => {
     expect(resultados.map((r) => r.motivo).sort()).toEqual(['OK', 'Ya procesado']);
     await comprobar(clienteId, 10, [10]);
     expect(await prisma.historialPuntos.count({ where: { tenantId, idempotenciaKey: `COMPRA-${v.ventaId}` } })).toBe(1);
+  });
+
+  it('crear ventas concurrentes con FK al mismo cliente y otorgar no interbloquea', async () => {
+    const clienteId = clientes[3];
+    let participantes = 0;
+    let liberar!: () => void;
+    const barrera = new Promise<void>((resolve) => { liberar = resolve; });
+    const resultados = await Promise.allSettled([1, 2].map(() => prisma.$transaction(async (tx) => {
+      const v = await tx.venta.create({ data: { tenantId, puntoDeVentaId: pvId, clienteId, cantidad: 1, total: 1000 } });
+      if (++participantes === 2) liberar();
+      await barrera;
+      return otorgarPuntosPorVenta(tx, { tenantId, clienteId, ventaId: v.ventaId });
+    }, { timeout: 15_000 })));
+    expect(resultados.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    await comprobar(clienteId, 20, [10, 20]);
   });
 
   it('rollback posterior no deja historial ni saldo parcial', async () => {

@@ -170,7 +170,7 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   {
     file: 'src/features/lealtad/services/lealtad-ledger-service.ts',
     occurrences: 2,
-    reason: 'Locks FOR UPDATE de Venta confirmada y Cliente para serializar el ledger de puntos.',
+    reason: 'Lock FOR UPDATE de Venta confirmada y FOR NO KEY UPDATE de Cliente para serializar el ledger sin bloquear sus FK.',
     tenantGuarantee: 'Ambos WHERE parametrizan tenantId e ID; se comprueba propietario de la venta antes del movimiento.',
   },
   {

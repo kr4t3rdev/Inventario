@@ -5,10 +5,10 @@ import { crearIdempotenciaKey } from './idempotency-service';
 export type CompraLedger = { tenantId: string; clienteId: string; ventaId: string };
 export type LedgerResultado = { puntos: number; motivo: string; totalCompra: number };
 
-/** El cliente existe aun antes de crear su perfil: un solo lock serializa todos sus movimientos. */
+/** El cliente existe aun antes de crear su perfil: un lock serializa movimientos sin bloquear las FK de nuevas ventas. */
 export async function lockClienteLedger(tx: Prisma.TransactionClient, tenantId: string, clienteId: string) {
   const clientes = await tx.$queryRaw<Array<{ clienteId: string }>>`
-    SELECT "clienteId" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+    SELECT "clienteId" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
   if (clientes.length !== 1) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
 }
 
