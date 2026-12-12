@@ -168,6 +168,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Locks incluyen tenantId; lecturas posteriores validan tenantId antes de mutar.',
   },
   {
+    file: 'src/features/lealtad/services/lealtad-ledger-service.ts',
+    occurrences: 2,
+    reason: 'Locks FOR UPDATE de Venta confirmada y Cliente para serializar el ledger de puntos.',
+    tenantGuarantee: 'Ambos WHERE parametrizan tenantId e ID; se comprueba propietario de la venta antes del movimiento.',
+  },
+  {
     file: 'src/features/mermas/actions.ts',
     occurrences: 1,
     reason: 'Agregado mensual de mermas.',

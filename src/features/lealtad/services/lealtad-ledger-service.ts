@@ -1,0 +1,52 @@
+import { Prisma } from '@/generated/prisma';
+import { ActionError } from '@/lib/server-actions/types';
+import { crearIdempotenciaKey } from './idempotency-service';
+
+export type CompraLedger = { tenantId: string; clienteId: string; ventaId: string };
+export type LedgerResultado = { puntos: number; motivo: string; totalCompra: number };
+
+/** El cliente existe aun antes de crear su perfil: un solo lock serializa todos sus movimientos. */
+export async function lockClienteLedger(tx: Prisma.TransactionClient, tenantId: string, clienteId: string) {
+  const clientes = await tx.$queryRaw<Array<{ clienteId: string }>>`
+    SELECT "clienteId" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+  if (clientes.length !== 1) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
+}
+
+export async function otorgarPuntosPorVenta(tx: Prisma.TransactionClient, data: CompraLedger): Promise<LedgerResultado> {
+  const { tenantId, clienteId, ventaId } = data;
+  const [venta] = await tx.$queryRaw<Array<{ clienteId: string | null; total: number | null }>>`
+    SELECT "clienteId", "total" FROM "Venta" WHERE "ventaId" = ${ventaId} AND "tenantId" = ${tenantId}
+      AND "deletedAt" IS NULL AND "estado" IN ('ENTREGADA', 'FACTURADA') FOR UPDATE`;
+  if (!venta || venta.clienteId !== clienteId || venta.total == null || venta.total < 0) {
+    throw new ActionError('Venta no válida para puntos', 'VENTA_INVALIDA');
+  }
+  const totalCompra = venta.total;
+  await lockClienteLedger(tx, tenantId, clienteId);
+  const idempotenciaKey = crearIdempotenciaKey('COMPRA', ventaId);
+  const previo = await tx.historialPuntos.findFirst({ where: { tenantId, idempotenciaKey } });
+  if (previo) {
+    if (previo.clienteId !== clienteId || previo.tipo !== 'COMPRA' || previo.referenciaId !== ventaId) {
+      throw new ActionError('Referencia de puntos en conflicto', 'LEDGER_CONFLICTO');
+    }
+    return { puntos: previo.puntos, motivo: 'Ya procesado', totalCompra };
+  }
+  const programa = await tx.programaLealtad.findFirst({ where: { tenantId, activo: true }, orderBy: { programaId: 'asc' } });
+  if (!programa) return { puntos: 0, motivo: 'Sin programa activo', totalCompra };
+  const puntos = new Prisma.Decimal(totalCompra).times(programa.puntosPorPeso).div(100)
+    .toDecimalPlaces(0, Prisma.Decimal.ROUND_FLOOR).toNumber();
+  if (!Number.isSafeInteger(puntos) || puntos < 0 || puntos > 2147483647) {
+    throw new ActionError('Cantidad de puntos no válida', 'LEDGER_CONFLICTO');
+  }
+  if (puntos === 0) return { puntos: 0, motivo: 'Sin puntos a acumular', totalCompra };
+  const perfil = await tx.clienteLealtad.findFirst({ where: { tenantId, clienteId } })
+    ?? await tx.clienteLealtad.create({ data: { tenantId, clienteId, programaId: programa.programaId, saldoPuntos: 0 } });
+  if (perfil.programaId !== programa.programaId) throw new ActionError('Programa de puntos en conflicto', 'LEDGER_CONFLICTO');
+  const saldoAcumulado = perfil.saldoPuntos + puntos;
+  if (saldoAcumulado > 2147483647) throw new ActionError('Saldo de puntos fuera de rango', 'LEDGER_CONFLICTO');
+  await tx.historialPuntos.create({ data: {
+    tenantId, clienteId, programaId: programa.programaId, puntos, tipo: 'COMPRA', referenciaId: ventaId,
+    saldoAcumulado, idempotenciaKey,
+  } });
+  await tx.clienteLealtad.update({ where: { clienteId, tenantId }, data: { saldoPuntos: saldoAcumulado, puntosGanados: { increment: puntos } } });
+  return { puntos, motivo: 'OK', totalCompra };
+}
