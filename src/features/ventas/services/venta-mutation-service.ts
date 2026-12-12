@@ -4,7 +4,7 @@ import { ActionError } from '@/lib/server-actions';
 import { hasFeature, hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-validator';
 import { registrarUsoCupon } from '@/features/cupones/services/cupon-reserva';
-import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
+import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
@@ -781,25 +781,12 @@ export const VentaMutationService = {
         }
       }
 
-      // Capturar ventaId para uso fuera de la transacción
+      // Puntos y venta se confirman juntos; cualquier error revierte toda la operación.
+      if (parsed.clienteId && !esPedido && hasFeature(user, 'lealtad-programa')) {
+        await acumularPuntosPorCompraTx(tx, { clienteId: parsed.clienteId, ventaId: venta.ventaId, tenantId });
+      }
       ventaId = venta.ventaId;
     });
-
-    // CRM-T6: acumular puntos de lealtad después de confirmar la venta
-    // (fuera de la transacción para no bloquear el checkout)
-    if (parsed.clienteId && !esPedido && ventaId && hasFeature(user, 'lealtad-programa')) {
-      try {
-        await acumularPuntosPorCompraVenta({
-          clienteId: parsed.clienteId,
-          ventaId,
-          totalCompra: totalVentaConCupon,
-          tenantId,
-        });
-      } catch (error) {
-        // Errores de lealtad no fallan la venta
-        console.error('Error acumulando puntos de lealtad:', error);
-      }
-    }
 
     // Re-consultar la venta completa para el retorno
     if (ventaId) {

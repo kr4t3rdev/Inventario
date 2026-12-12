@@ -26,6 +26,7 @@ vi.mock('@/features/ventas/services/facturacion-workflow', () => ({
 }));
 vi.mock('@/features/ventas/services/lealtad-integration', () => ({
   acumularPuntosPorCompraVenta: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
+  acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
 }));
 vi.mock('@/features/turnos-pos', () => ({
 	getOrCreateTurnoActivo: vi.fn().mockResolvedValue({
@@ -77,7 +78,7 @@ import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
-import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
+import { acumularPuntosPorCompraVenta, acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -177,10 +178,19 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
       planFeatures: { ...adminUser.planFeatures, 'lealtad-programa': activo } } as AuthenticatedUser;
     await VentaMutationService.create({ input: { puntoDeVentaId: 'pv-1', clienteId: 'c-1', items,
       metodoPago: 'EFECTIVO', montoEfectivo: 1000 }, user });
-    if (activo) expect(acumularPuntosPorCompraVenta).toHaveBeenCalledWith({
-      clienteId: 'c-1', ventaId: 'v-1', totalCompra: 1000, tenantId: 'tenant-1',
+    if (activo) expect(acumularPuntosPorCompraTx).toHaveBeenCalledWith(mockTx, {
+      clienteId: 'c-1', ventaId: 'v-1', tenantId: 'tenant-1',
     });
-    else expect(acumularPuntosPorCompraVenta).not.toHaveBeenCalled();
+    else expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraVenta).not.toHaveBeenCalled();
+  });
+
+  it('si falla el ledger dentro de la venta, falla el checkout y no devuelve venta confirmada', async () => {
+    const error = new Error('fallo ledger inyectado');
+    vi.mocked(acumularPuntosPorCompraTx).mockRejectedValueOnce(error);
+    const input = { puntoDeVentaId: 'pv-1', clienteId: 'c-1', items, metodoPago: 'EFECTIVO' as const, montoEfectivo: 1000 };
+    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toThrow('fallo ledger inyectado');
+    expect(prisma.venta.findUnique).not.toHaveBeenCalled();
   });
 
 	it('flujo clásico con cliente y plan de facturación termina FACTURADA', async () => {
