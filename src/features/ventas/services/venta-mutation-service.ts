@@ -787,7 +787,7 @@ export const VentaMutationService = {
 
     // CRM-T6: acumular puntos de lealtad después de confirmar la venta
     // (fuera de la transacción para no bloquear el checkout)
-    if (parsed.clienteId && !esPedido && ventaId) {
+    if (parsed.clienteId && !esPedido && ventaId && hasFeature(user, 'lealtad-programa')) {
       try {
         await acumularPuntosPorCompraVenta({
           clienteId: parsed.clienteId,
