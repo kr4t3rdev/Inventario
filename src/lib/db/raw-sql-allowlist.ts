@@ -138,6 +138,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'buildPendingSalesCountQuery recibe tenantId obligatorio y parametrizado.',
   },
   {
+    file: 'src/features/cupones/services/cupon-reserva.ts',
+    occurrences: 2,
+    reason: 'Locks FOR UPDATE de Venta y Cupon para serializar reintentos y reservas de cupo.',
+    tenantGuarantee: 'Ambos WHERE parametrizan tenantId e ID; se valida cliente y venta vigente antes del canje, y el writer POS usa requireTenant.',
+  },
+  {
     file: 'src/features/empleados/api/nomina.ts',
     occurrences: 1,
     reason: 'Lock FOR UPDATE al eliminar/revertir nómina.',
