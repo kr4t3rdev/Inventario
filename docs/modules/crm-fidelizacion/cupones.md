@@ -102,7 +102,7 @@ CRUD y A/B testing de cupones legacy no se exponen en esta vista.
 
 ## Integración con POS y reserva
 
-1. Usuario elige cliente (flujo Crear venta y factura), ingresa código en diálogo de cobro y valida. Política de `PuntoDeVenta.cuponPolitica`: ESTRICTA rechaza código sin beneficio con `CUPON_INVALIDO`; TOLERANTE/null mantiene el total sin descuento. El copy final D1 sigue pendiente. Sin cliente el código explícito no genera beneficio.
+1. Usuario elige cliente (flujo Crear venta y factura), ingresa código en diálogo de cobro y valida. Política de `PuntoDeVenta.cuponPolitica`: ESTRICTA rechaza código sin beneficio con `CUPON_INVALIDO`; TOLERANTE/null mantiene el total sin descuento. D1 implementado: «Selecciona un cliente para aplicar el cupón» si no hay cliente; «No se pudo aplicar el cupón. Revisa el código o retíralo para continuar» ante rechazo estricto; «El cupón no se aplicó. El total se mantiene sin descuento» en modo tolerante. Retirar cupón invalida la cotización y restaura el total base. Sin cliente el código explícito no genera beneficio.
 2. Cualquier edición del código invalida la cotización; el importe neto cotizado se usa en el cobro. El cliente envía `cuponCodigo` y desglose real de pago, no un descuento inventado.
 3. El servidor recomputa el precio y valida las condiciones al confirmar. `registrarUsoCupon` bloquea venta y cupón en la misma transacción, verifica uso total (máximo de contador y filas históricas), cupo por cliente, vigencia y beneficio recalculado.
 4. Un uso idéntico de la misma venta no duplica el contador; un conflicto devuelve `CUPON_CONFLICTO`. Si otro comprador agotó cupo después de cotizar, se aborta la venta, no se cambia silenciosamente el cobro.

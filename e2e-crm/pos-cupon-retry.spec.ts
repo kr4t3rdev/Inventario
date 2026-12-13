@@ -11,10 +11,14 @@ test('cupón rechazado no escribe y reintentar la cotización confirma una sola 
   await dialog.locator('#monto-recibido').fill('200');
   await codigo.fill('E2E-NO-EXISTE');
   await validar.click();
-  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('alert')).toHaveText('No se pudo aplicar el cupón. Revisa el código o retíralo para continuar');
   await expect(cobrar).toBeDisabled();
   expect(await snapshot('retry')).toEqual(before);
 
+  await dialog.getByRole('button', { name: 'Retirar cupón' }).click();
+  await expect(codigo).toHaveValue('');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  expect(await snapshot('retry')).toEqual(before);
   await codigo.fill(fixture('retry').codigo);
   for (let attempt = 0; attempt < 2; attempt++) {
     await validar.click();

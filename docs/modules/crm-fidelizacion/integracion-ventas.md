@@ -9,7 +9,7 @@ Estado verificado del checkout POS y entrega de pedido en el tren CRM. No implic
 3. Diálogo de pago muestra total neto. La edición del código invalida la cotización. La solicitud `POST /api/ventas/punto-venta/ventas` lleva código explícito y desglose.
 4. `VentaMutationService.create` vuelve a calcular condiciones, importe cobrado, política POS y revalida el cupo en la transacción.
 
-`PuntoDeVenta.cuponPolitica`: ESTRICTA rechaza código inválido (`CUPON_INVALIDO`); TOLERANTE/null continúa a total completo. Si ya se cotizó beneficio y cambia/excede cupo al confirmar, la transacción aborta: no alterar silenciosamente el total de cobro. D1 pendiente de copy final; D3 cashback no habilitado.
+`PuntoDeVenta.cuponPolitica`: ESTRICTA rechaza código inválido (`CUPON_INVALIDO`); TOLERANTE/null continúa a total completo. Si ya se cotizó beneficio y cambia/excede cupo al confirmar, la transacción aborta: no alterar silenciosamente el total de cobro. D1 implementado: rechazo accionable y retirada del código con recotización; D3 cashback no habilitado.
 
 ## Implementación en el servicio de venta
 
@@ -34,4 +34,4 @@ Outbox opcional local, con licencia y flag explícito; no se programan trabajos/
 - Migraciones en base desechable incluyen corrección de columnas de arqueo existentes en schema; consulta real de turno activo y navegación FACTURA verificadas.
 - Para ejecutar, usar checkout sin archivos de entorno, PostgreSQL local con nombre `tcp_test_*`, URL explícita igual para DATABASE_URL, DATABASE_URL_TEST y DIRECT_URL, ALLOW_DISPOSABLE_TEST_DB=1, E2E_CRM_PORT dedicado y contraseña sintética E2E_TEST_PASSWORD de al menos 16 caracteres. Aplicar migraciones y seed de planes **solo** a esa base; ejecutar el Playwright instalado con `--config playwright.crm.config.ts`. El setup crea dos escenarios CRM; teardown elimina el esquema desechable completo. Nunca reutilizar servidor ni apuntar a datos reales.
 
-Las decisiones D1–D4 continúan pendientes.
+D1 implementado; D2–D4 pendientes de implementación.

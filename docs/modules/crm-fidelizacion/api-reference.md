@@ -90,4 +90,4 @@ La API legacy incluye otros KPIs y lecturas no expuestos por esta vista. No se a
 
 ## Errores y límites
 
-`VALIDATION_ERROR`, `NOT_FOUND`, `PERMISSION_DENIED`, `FEATURE_DISABLED` y `CUPON_INVALIDO` deben tratarse como errores, no como resultados vacíos. Una lectura válida sin registros puede devolver [] o null. Las decisiones D1–D4 permanecen pendientes; no se usan acciones legacy como atajo para activar funciones bloqueadas.
+`VALIDATION_ERROR`, `NOT_FOUND`, `PERMISSION_DENIED`, `FEATURE_DISABLED` y `CUPON_INVALIDO` deben tratarse como errores, no como resultados vacíos. Una lectura válida sin registros puede devolver [] o null. D1 implementado; D2–D4 pendientes de implementación; no se usan acciones legacy como atajo para activar funciones bloqueadas.
