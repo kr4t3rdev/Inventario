@@ -32,7 +32,7 @@ describe('lecturas de RFM y KPI netos', () => {
     }
     expect(db.clienteAnalytics.groupBy).toHaveBeenCalledTimes(2);
     expect(db.clienteAnalytics.groupBy).toHaveBeenCalledWith(expect.objectContaining({
-      by: ['segmentoRfm'], where: { tenantId: 'a', segmentoRfm: { not: null } },
+      by: ['segmentoRfm'], where: { tenantId: 'a', segmentoRfm: { not: null }, cliente: { tenantId: 'a' } },
     }));
     expect(db.$queryRaw).not.toHaveBeenCalled();
   });
