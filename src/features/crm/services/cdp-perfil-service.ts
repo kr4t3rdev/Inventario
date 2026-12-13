@@ -24,3 +24,12 @@ export async function registrarCompraEnPerfil(tx: Prisma.TransactionClient, comp
   if (afectados !== 1) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
   return true;
 }
+
+/** Solo true booleano representa consentimiento; nulos/ausencias y valores legacy inválidos no lo conceden. */
+export function diffConsentimientos(previo: unknown, nuevo: unknown): Array<{ clave: string; antes: boolean; despues: boolean }> {
+  const granted = (value: unknown) => new Set(value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.entries(value).filter(([, v]) => v === true).map(([k]) => k) : []);
+  const antes = granted(previo), despues = granted(nuevo);
+  return [...new Set([...antes, ...despues])].sort().filter(k => antes.has(k) !== despues.has(k))
+    .map(clave => ({ clave, antes: antes.has(clave), despues: despues.has(clave) }));
+}
