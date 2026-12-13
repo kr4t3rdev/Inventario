@@ -126,17 +126,53 @@ describe('política de caja en la cotización', () => {
 		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
 		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TRANSFERENCIA' } });
 		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
-		expect(await screen.findByRole('alert')).toHaveTextContent('Cupón no válido');
+		expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo aplicar el cupón. Revisa el código o retíralo para continuar');
 		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
 		expect(cobrar).toBeDisabled();
 		fireEvent.click(cobrar);
 		expect(onConfirm).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
 		await waitFor(() => expect(cobrar).not.toBeDisabled());
-		expect(screen.getByRole('status')).toHaveTextContent('Cupón no aplicado');
+		expect(screen.getByRole('status')).toHaveTextContent('El cupón no se aplicó. El total se mantiene sin descuento');
 		fireEvent.click(cobrar);
 		expect(onConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
 			cuponCodigo: 'VIP', montoTransferencia: 4800,
 		}));
+	});
+});
+
+describe('D1: recuperación explícita del cupón', () => {
+	it('sin cliente, explica el rechazo estricto y permite retirar el código sin cobrar de más', async () => {
+		const cotizarCupon = vi.fn().mockResolvedValue({
+			success: false, error: { code: 'CUPON_INVALIDO', message: 'detalle interno' },
+		});
+		const onConfirm = vi.fn();
+		render(<PosCobroDialog {...base} clienteIdentificado={false} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TARJETA' } });
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('Selecciona un cliente para aplicar el cupón');
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: /retirar cupón/i }));
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		expect(cobrar).not.toBeDisabled();
+		fireEvent.click(cobrar);
+		expect(onConfirm).toHaveBeenCalledTimes(1);
+		expect(onConfirm.mock.calls[0][0]).not.toHaveProperty('cuponCodigo');
+		expect(onConfirm.mock.calls[0][0]).toMatchObject({ montoTarjeta: 4800 });
+	});
+
+	it('retirar un cupón válido restaura el total y exige completar el pago bruto', async () => {
+		const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 4300, descuentoCupon: 500 } });
+		render(<PosCobroDialog {...base} onConfirm={vi.fn()} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+		fireEvent.change(screen.getByLabelText(/monto recibido/i), { target: { value: '4300' } });
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		fireEvent.click(screen.getByRole('button', { name: /retirar cupón/i }));
+		expect(cobrar).toBeDisabled();
+		expect(screen.getByText(/insuficiente/i)).toBeInTheDocument();
 	});
 });

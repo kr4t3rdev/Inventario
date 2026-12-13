@@ -159,7 +159,7 @@ src/features/
 2. **Confirmación**: `PuntoDeVenta.cuponPolitica` estricta rechaza `CUPON_INVALIDO`; tolerante continúa sin descuento cuando no aplica. El servidor recalcula y reserva el cupo atómicamente; un conflicto aborta la transacción.
 3. **Compra confirmada**: el uso de cupón, los puntos y CDP sobre el neto se confirman junto con la venta. En un pedido, se acredita al entregar, no al crear; reintentos no duplican la acreditación. Un fallo transaccional revierte los cambios.
 
-Reversión por devolución/anulación (D2), cashback (D3), ejecución programada/entrega externa (D4) y copy final de POS (D1) permanecen pendientes. No modificar flags de producción.
+Reversión por devolución/anulación (D2), cashback (D3), ejecución programada/entrega externa (D4) permanecen pendientes. Copy de POS (D1 implementado): permite retirar el código y recalcular el total. No modificar flags de producción.
 
 ## Guías de Uso
 

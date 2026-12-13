@@ -33,6 +33,7 @@ export interface CobroPos {
 type Cotizacion = { total: number; descuentoCupon: number };
 
 interface PosCobroDialogProps {
+	clienteIdentificado?: boolean;
 	cotizarCupon?: (codigo: string) => Promise<ActionResponse<Cotizacion>>;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -53,7 +54,7 @@ function toNum(v: string): number {
  * @param {PosCobroDialogProps} props - Apertura, total y callback de confirmación.
  * @returns {JSX.Element} Diálogo de cobro.
  */
-export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcessing, onConfirm, cotizarCupon }: PosCobroDialogProps) {
+export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcessing, onConfirm, cotizarCupon, clienteIdentificado }: PosCobroDialogProps) {
 	const [metodoPago, setMetodoPago] = useState<MetodoPagoPos>('EFECTIVO');
 	const [montoEfectivoTxt, setMontoEfectivoTxt] = useState('');
 	const [montoTarjetaTxt, setMontoTarjetaTxt] = useState('');
@@ -69,6 +70,12 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 	const codigoNormalizado = codigo.trim().toUpperCase();
 	const total = cotizacion?.total ?? totalBase;
 
+	const cambiarCodigo = (valor: string) => {
+		setCodigo(valor);
+		setCotizacion(null);
+		setErrorCupon('');
+	};
+
 	const validar = async () => {
 		if (!cotizarCupon || !codigoNormalizado || isProcessing || consultando.current || confirmado.current) return;
 		consultando.current = true;
@@ -78,7 +85,11 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 		try {
 			const resultado = await cotizarCupon(codigoNormalizado);
 			if (resultado.success) setCotizacion(resultado.data);
-			else setErrorCupon(resultado.error.message);
+			else if (resultado.error.code === 'CUPON_INVALIDO') {
+				setErrorCupon(clienteIdentificado === false
+					? 'Selecciona un cliente para aplicar el cupón'
+					: 'No se pudo aplicar el cupón. Revisa el código o retíralo para continuar');
+			} else setErrorCupon('No se pudo validar el cupón. Inténtalo de nuevo');
 		} catch {
 			setErrorCupon('No se pudo validar el cupón');
 		} finally {
@@ -142,10 +153,15 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 							<Button variant="outline" disabled={!codigoNormalizado || cotizando || isProcessing} onClick={validar}>
 								{cotizando ? 'Validando…' : 'Validar cupón'}
 							</Button>
+							{codigoNormalizado && (
+								<Button variant="outline" disabled={cotizando || isProcessing} onClick={() => cambiarCodigo('')}>
+									Retirar cupón
+								</Button>
+							)}
 							{errorCupon && <p role="alert" className="text-destructive">{errorCupon}</p>}
 							{cotizacion && <p role="status">{cotizacion.descuentoCupon > 0
 								? `Descuento de cupón: ${formatCurrency(cotizacion.descuentoCupon)}`
-								: 'Cupón no aplicado. Se mantiene el total sin este descuento.'}</p>}
+								: 'El cupón no se aplicó. El total se mantiene sin descuento'}</p>}
 						</div>
 					)}
 

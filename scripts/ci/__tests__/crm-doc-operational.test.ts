@@ -171,3 +171,12 @@ it('todas las menciones de acciones en las guías finales corresponden a exports
   }
   expect(missing).toEqual([]);
 });
+
+it('D1 documenta el copy implementado, no una decisión pendiente', () => {
+  const ui = source('src/features/ventas/components/pos-cobro-dialog.tsx');
+  for (const message of ['Selecciona un cliente para aplicar el cupón', 'No se pudo aplicar el cupón. Revisa el código o retíralo para continuar', 'El cupón no se aplicó. El total se mantiene sin descuento', 'Retirar cupón']) {
+    expect(ui).toContain(message);
+    expect(read('cupones')).toContain(message);
+  }
+  expect(read('README')).toContain('D1 implementado');
+});
