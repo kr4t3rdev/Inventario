@@ -5,6 +5,7 @@ test('cotiza cupón visible y persiste una venta neta con uso, puntos y CDP', as
   const before = await snapshot('valid');
   expect(before).toMatchObject({ ventas: [], usos: [], puntos: [], cupon: { vecesUsado: 0 } });
   const dialog = await openCheckout(page, 'E2E CRM valido');
+  await expect(dialog.getByLabel('Código de cupón')).toBeVisible();
   await dialog.getByLabel('Código de cupón').fill(fixture('valid').codigo);
   await dialog.getByRole('button', { name: 'Validar cupón' }).click();
   await expect(dialog.getByRole('status')).toContainText(/Descuento de cupón:.*15,00/);

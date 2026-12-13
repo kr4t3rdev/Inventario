@@ -356,6 +356,17 @@ describe(
       else process.env.CRM_LOYALTY_OUTBOX_ENABLED = previousOutboxFlag;
     });
 
+    it('lee el turno activo con arqueos después de aplicar todas las migraciones', async () => {
+      const turno = await prisma.turnoPuntoVenta.findFirstOrThrow({
+        where: { tenantId, id: turnoId, estado: 'ABIERTO' }, include: { arqueos: true },
+      });
+      expect(turno).toMatchObject({ id: turnoId, arqueos: [] });
+      const arqueo = await prisma.arqueoCaja.create({ data: { tenantId, turnoId, puntoDeVentaId: pvId } });
+      try {
+        expect(arqueo).toMatchObject({ billetes10Cup: 0, billetes5Cup: 0, billetes1Cup: 0 });
+      } finally { await prisma.arqueoCaja.delete({ where: { id: arqueo.id } }); }
+    });
+
     it('contabiliza la venta a credito con su factura y su cuenta por cobrar', async () => {
       const before = await readSnapshot();
       const venta = await crearVenta({

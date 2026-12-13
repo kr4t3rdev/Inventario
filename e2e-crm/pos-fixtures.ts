@@ -54,6 +54,7 @@ export async function openCheckout(page: Page, name: string) {
   await page.goto('/busy/sales/new');
   await page.getByRole('combobox').filter({ hasText: 'Seleccionar punto de venta' }).click();
   await page.getByRole('option', { name: 'E2E Punto de Venta' }).click();
+  await expect(page.getByText('Turno activo', { exact: true })).toBeVisible();
   await page.getByPlaceholder('Buscar productos...').fill('E2E Aceite');
   await page.getByRole('button', { name: 'Vista de lista', exact: true }).click();
   await page.getByRole('button', { name: 'Agregar E2E Aceite Volumen 1L al carrito' }).click();
