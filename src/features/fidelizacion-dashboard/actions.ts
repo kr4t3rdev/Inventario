@@ -10,6 +10,7 @@
 
 import { withAction } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
+import { leerDistribucionRFM } from '@/features/cliente-analytics/services/rfm-read';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -25,11 +26,11 @@ export const getFidelizacionKPIsAction = withAction(
     const tenantId = requireTenant(user);
 
     // Repeat Purchase Rate
-    const clientesConMultiplesCompras = await prisma.cliente.count({
-      where: { tenantId, cantidadCompras: { gte: 2 } },
+    const clientesConMultiplesCompras = await prisma.clienteAnalytics.count({
+      where: { tenantId, totalCompras: { gte: 2 } },
     });
-    const totalClientes = await prisma.cliente.count({
-      where: { tenantId, cantidadCompras: { gte: 1 } },
+    const totalClientes = await prisma.clienteAnalytics.count({
+      where: { tenantId, totalCompras: { gte: 1 } },
     });
     const repeatPurchaseRate = totalClientes > 0 ? clientesConMultiplesCompras / totalClientes : 0;
 
@@ -93,14 +94,7 @@ export const getRFMDistribucionAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar distribución RFM');
     const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ segmento: string; count: number }>>`
-      SELECT segmento_rfm as segmento, COUNT(*)::int as count
-      FROM cliente_analytics
-      WHERE tenant_id = ${tenantId} AND segmento_rfm IS NOT NULL
-      GROUP BY segmento_rfm
-      ORDER BY count DESC
-    `;
-    return resultados;
+    return leerDistribucionRFM(tenantId);
   },
 );
 

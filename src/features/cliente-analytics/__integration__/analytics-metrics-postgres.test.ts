@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import type { EstadoVenta, EstadoDevolucion } from '@/generated/prisma';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
+import { leerDistribucionRFM } from '../services/rfm-read';
 import { ejecutarJobAnalyticsNocturno } from '../jobs/analytics-nightly-job';
 
 assertDisposableDatabase(process.env);
@@ -105,12 +106,15 @@ describe('métricas reales por tenant en PostgreSQL desechable', () => {
         periodo: '2025-Q4', canalAdquisicion: 'TODOS', totalClientes: 1, ltvPromedio: 280, aovPromedio: 140,
       })]);
     }
+    expect(await withTestTenant(a.tenantId, () => leerDistribucionRFM(a.tenantId))).toEqual([{ segmento: 'Regular', count: 1 }]);
+    expect(await withTestTenant(b.tenantId, () => leerDistribucionRFM(b.tenantId))).toEqual([{ segmento: 'Lost', count: 1 }]);
     await withTestTenant(a.tenantId, async () => await prisma.venta.updateMany({
       where: { tenantId: a.tenantId, ventaId: { in: [primera.ventaId, segunda.ventaId] } }, data: { estado: 'ANULADA' },
     }));
     expect(await ejecutar(a.tenantId)).toMatchObject({ errores: [], clientesActualizados: 1, cohortesActualizadas: 0 });
     expect(await leer(a)).toMatchObject({ totalCompras: 0, totalGastado: 0, segmentoRfm: null, clv: null, probabilidadChurn: null });
     expect(await cohortes(a.tenantId)).toEqual([]);
+    expect(await withTestTenant(a.tenantId, () => leerDistribucionRFM(a.tenantId))).toEqual([]);
     expect(await leer(b)).toEqual(fotoB);
     expect(await cohortes(b.tenantId)).toEqual(cohorteB);
   });
