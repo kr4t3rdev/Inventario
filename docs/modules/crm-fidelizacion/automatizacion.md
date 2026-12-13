@@ -78,104 +78,25 @@ Identidad canónica `crm-v1-` + SHA256 de JSON [version, tenantId, tipo, referen
 ## Triggers
 
 El motor valida condiciones conservadoramente. Las acciones de CRUD de configuración tienen RBAC y feature, pero no son botones operativos de esta vista. Configuración activa no implica enviar email, SMS, push, otorgar cupón o puntos. El dispatcher falla cerrado, sin llamadas externas. Los registros históricos ENVIADO deben rotularse como históricos, no como evidencia de nueva entrega.
-## Webhooks
+## Webhooks: simulación local vs entrega externa
 
-El servicio `webhook-dispatcher.ts` envía eventos a endpoints externos con verificación HMAC.
+`dispatchWebhook` devuelve exitoso=false, intentos=0, error «Entrega externa deshabilitada». No llama fetch ni hace retry real. `createWebhookAction` retorna FEATURE_DISABLED incluso con permiso/feature. No se realiza verificación de destino, registro de credenciales, ni configuración del receptor.
 
-### API
+`simularWebhookLealtad` construye cuerpo canónico y HMAC-SHA256 en pruebas, sin URL o transporte. `simularEventoRetenido` valida tenant, identidad v1 y estado RETENIDO, usa una clave pública de fixture y persiste solo estado SIMULADO, simuladoEn y destinoSimulado=SIMULADOR_LOCAL; no cuerpo ni firma. Repetir el mismo evento devuelve sin cambio y conserva la fecha. `simularEventoRetenidoAction` requiere feature webhooks y permiso, y está apagada salvo `CRM_LOYALTY_SIMULATION_ENABLED` explícito; no existe botón en la UI.
 
-```typescript
-// Envía un webhook a todos los endpoints registrados para un evento
-export async function dispatchWebhook(params: {
-  tenantId: string;
-  evento: string;
-  payload: Record<string, unknown>;
-}): Promise<{ enviados: number; fallidos: number }>
+El transporte, programación, destinos, política de datos externos, retención/replay y reintentos están pendientes D4. No confundir HMAC local con seguridad de un endpoint real ni publicar una firma/clave de fixture como credencial. No activar flags reales.
 
-// Verifica la firma HMAC de un webhook recibido
-export function verificarHMAC(params: {
-  payload: string;
-  signature: string;
-  secreto: string;
-}): boolean
-```
+## Server Actions de consulta
 
-### Ejemplo: Crear webhook
+| Action | Estado |
+|---|---|
+| `getTriggersAction` | Resumen de configuración, sin payload ni condiciones. |
+| `getEjecucionesTriggerAction` | Últimas 20, estado normalizado, fecha de envío solo histórica y error genérico. |
+| `getWebhooksAction` | Origen URL sanitizado, eventos y activo; sin ruta, credenciales, parámetros o secreto. entregaHabilitada=false. |
+| `getEstadoAutomatizacionAction` | Contadores separados retenidos y simulados; entregaHabilitada=false. |
 
-```typescript
-const result = await createWebhookAction({
-  url: 'https://mi-app.com/webhooks/tcp-lealtad',
-  eventos: ['puntos_acumulados', 'tier_cambiado', 'cupon_redimido'],
-  secreto: 'whk_secret_abc123',
-});
-```
+Los estados RETENIDO y SIMULADO describen procesamiento local, no entrega. El flag de captura y el de simulación son distintos y permanecen desactivados por defecto. La consulta no autoriza envío. Los backups excluyen el outbox operacional hasta decidir replay y retención, sin eliminar datos por documentación.
 
-### Formato del webhook
+## Verificación
 
-```json
-{
-  "evento": "puntos_acumulados",
-  "tenantId": "tenant123",
-  "clienteId": "cliente456",
-  "datos": {
-    "puntos": 500,
-    "tipo": "COMPRA",
-    "saldoAcumulado": 2500,
-    "ventaId": "venta789"
-  },
-  "timestamp": "2026-11-14T03:00:00.000Z"
-}
-```
-
-### Verificación HMAC
-
-```typescript
-import { verificarHMAC } from '@/features/automatizacion/services/webhook-dispatcher';
-
-// En el endpoint que recibe el webhook:
-const signature = request.headers['x-tcp-signature'];
-const payload = await request.text();
-const valido = verificarHMAC({
-  payload,
-  signature,
-  secreto: 'whk_secret_abc123',
-});
-
-if (!valido) {
-  return new Response('Firma inválida', { status: 401 });
-}
-```
-
-### Retry
-
-El dispatcher intenta enviar el webhook hasta 3 veces con backoff exponencial:
-
-1. Intento 1: Inmediato
-2. Intento 2: 5 segundos después
-3. Intento 3: 30 segundos después
-
-Si todos fallan, se registra el error en `WebhookLealtad.ultimoEstado`.
-
-## Server Actions
-
-| Action | Descripción |
-|--------|-------------|
-| `getTriggersAction` | Lista triggers activos del tenant |
-| `createTriggerAction` | Crea un nuevo trigger |
-| `updateTriggerAction` | Actualiza un trigger |
-| `deleteTriggerAction` | Elimina un trigger |
-| `toggleTriggerAction` | Activa/desactiva un trigger |
-| `getTriggerEjecucionesAction` | Log de ejecuciones de un trigger |
-| `getWebhooksAction` | Lista webhooks del tenant |
-| `createWebhookAction` | Crea un nuevo webhook |
-| `updateWebhookAction` | Actualiza un webhook |
-| `deleteWebhookAction` | Elimina un webhook |
-| `testWebhookAction` | Envía un webhook de prueba |
-
-## Consideraciones
-
-- **Tenant isolation**: Todos los queries filtran por `tenantId`
-- **Idempotencia**: Los triggers verifican `vecesMaximo` para no spamear al cliente
-- **Delay**: Los triggers con `delayMinutos > 0` requieren un worker para ejecutar en el momento correcto
-- **HMAC**: Siempre verificar la firma HMAC en los endpoints que reciben webhooks
-- **Retry**: El dispatcher reintent automáticamente hasta 3 veces antes de marcar como fallido
+Pruebas unitarias de identidad/HMAC, fail-closed, estados honestos y tenant; PostgreSQL valida persistencia, rollback y estado de simulación. Ninguna prueba usa red externa, receptores ni credenciales reales. No hay programación ni retry operativo.
