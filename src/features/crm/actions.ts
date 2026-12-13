@@ -8,7 +8,11 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
+import { Prisma } from '@/generated/prisma';
+import { AuditLogService } from '@/lib/services/audit-log-service';
+import { clienteCdpSchema, type ClienteCdpInput } from './schemas';
+import { diffConsentimientos } from './services/cdp-perfil-service';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { cumpleSegmento, normalizarClienteParaSegmento } from './services/segmento-engine';
@@ -372,3 +376,30 @@ export const fusionarClientesAction = withAction(
     return { fusionado: true, clientePrincipal: input.clientePrincipal, clienteEliminado: input.clienteSecundario };
   },
 );
+
+/** Guarda solo campos CDP editables y audita el delta bajo el mismo lock y transacción. */
+export const actualizarPerfilCdpAction = withAction(async (input: ClienteCdpInput, user: AuthenticatedUser) => {
+  requireFeature(user, 'crm-cdp', 'editar el perfil CDP del cliente');
+  requirePermission(user, 'operaciones.clientes.gestionar', 'editar el perfil CDP del cliente');
+  const tenantId = requireTenant(user);
+  const { clienteId, fechaNacimiento, preferenciasComunicacion, consentimientos, tags, ...contacto } = clienteCdpSchema.parse(input);
+  await prisma.$transaction(async tx => {
+    const [cliente] = await tx.$queryRaw<Array<{ consentimientos: Prisma.JsonValue }>>`
+      SELECT "consentimientos" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
+    if (!cliente) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
+    await tx.cliente.update({ where: { clienteId, tenantId }, data: {
+      ...contacto,
+      ...(fechaNacimiento !== undefined ? { fechaNacimiento: fechaNacimiento === null ? null : new Date(fechaNacimiento) } : {}),
+      ...(preferenciasComunicacion !== undefined ? { preferenciasComunicacion: preferenciasComunicacion ?? Prisma.DbNull } : {}),
+      ...(consentimientos !== undefined ? { consentimientos: consentimientos ?? Prisma.DbNull } : {}),
+      ...(tags !== undefined ? { tags: tags ?? Prisma.DbNull } : {}),
+    } });
+    if (consentimientos !== undefined) {
+      const cambios = diffConsentimientos(cliente.consentimientos, consentimientos);
+      if (cambios.length) await AuditLogService.logStrict({ accion: 'UPDATE', entidad: 'CLIENTE', entidadId: clienteId,
+        usuarioId: user.userId, detalles: { tipo: 'CDP_CONSENTIMIENTO', tenantId, cambios } }, tx);
+    }
+  });
+  revalidatePath('/busy/crm');
+  return { actualizado: true as const };
+});
