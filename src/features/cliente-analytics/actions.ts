@@ -144,10 +144,13 @@ export const getCohortesAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'cliente-analytics', 'consultar cohortes');
     const tenantId = requireTenant(user);
-    return prisma.cohorteAnalytics.findMany({
+    const cohortes = await prisma.cohorteAnalytics.findMany({
       where: { tenantId },
       orderBy: { periodo: 'desc' },
     });
+    return cohortes.map(cohorte => ({
+      ...cohorte, canalAdquisicion: cohorte.canalAdquisicion === 'TODOS' ? null : cohorte.canalAdquisicion,
+    }));
   },
 );
 

@@ -11,6 +11,7 @@ import { prisma } from '@/lib/prisma';
 import { calcularRFMCompleto, diasDesdeUltimaCompra, cohorteAdquisicion, ticketPromedio, repeatPurchaseRate } from '../services/rfm-calculator';
 import { calcularCLV, frecuenciaAnual } from '../services/clv-calculator';
 import { cargarHistorialCompras, type HistorialCompras } from '../services/historial-compras';
+import { analizarCohortes } from '../services/coorte-analyzer';
 import { predecirChurn } from '../services/churn-predictor';
 import { analizarCesta } from '../services/basket-analyzer';
 import type { BasketItem } from '../services/basket-analyzer';
@@ -24,11 +25,12 @@ import type { BasketItem } from '../services/basket-analyzer';
 export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }): Promise<{
   clientesActualizados: number;
   basketParesActualizados: number;
+  cohortesActualizadas: number;
   errores: string[];
 }> {
   const errores: string[] = [];
   if (typeof options?.tenantId !== 'string' || !options.tenantId.trim()) {
-    return { clientesActualizados: 0, basketParesActualizados: 0, errores: ['Tenant obligatorio'] };
+    return { clientesActualizados: 0, basketParesActualizados: 0, cohortesActualizadas: 0, errores: ['Tenant obligatorio'] };
   }
 
   try {
@@ -40,13 +42,15 @@ export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }
     // 2. Ejecutar basket analysis incremental
     const basketParesActualizados = await actualizarBasketAnalysis(options.tenantId);
 
-    // 3. Detectar churn
+    const cohortesActualizadas = await actualizarCohortes(options.tenantId, historiales, ahora);
+
+    // 4. Detectar churn
     await detectarChurnClientes(options.tenantId);
 
-    return { clientesActualizados, basketParesActualizados, errores };
+    return { clientesActualizados, basketParesActualizados, cohortesActualizadas, errores };
   } catch (error) {
     errores.push(`Error en job nocturno: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    return { clientesActualizados: 0, basketParesActualizados: 0, errores };
+    return { clientesActualizados: 0, basketParesActualizados: 0, cohortesActualizadas: 0, errores };
   }
 }
 
@@ -149,6 +153,27 @@ async function actualizarBasketAnalysis(tenantId: string): Promise<number> {
       data: resultado.pares.map(par => ({ tenantId, ...par })),
     });
     return persisted.count;
+  });
+}
+
+/** Cohorte agregada: el canal de adquisición no se infiere del canal preferido. */
+async function actualizarCohortes(tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<number> {
+  const miembros = historiales.filter(h => h.compras.length > 0).map(({ clienteId, compras }) => ({
+    clienteId, primeraCompra: compras[0].fecha,
+    compras: compras.map(c => c.fecha),
+    totalGastado: compras.reduce((suma, c) => suma + c.neto, 0),
+    canalAdquisicion: 'TODOS',
+  }));
+  const data = analizarCohortes(miembros, ahora).map(c => ({
+    ...c, tenantId, canalAdquisicion: 'TODOS',
+    ltvPromedio: c.ltvPromedio === null ? null : c.ltvPromedio / 100,
+    aovPromedio: c.aovPromedio === null ? null : c.aovPromedio / 100,
+  }));
+  return prisma.$transaction(async tx => {
+    // Elimina también las antiguas filas agregadas NULL (NULL no es único en PostgreSQL).
+    await tx.cohorteAnalytics.deleteMany({ where: { tenantId } });
+    if (data.length === 0) return 0;
+    return (await tx.cohorteAnalytics.createMany({ data })).count;
   });
 }
 
