@@ -115,3 +115,16 @@ it('analytics distingue CLV mayor, compras netas y basket por snapshot', () => {
   expect(doc).toContain('reemplaza foto completa');
   expect(doc).not.toContain('vidaPromedioAnios');
 });
+
+it('analytics no confunde riesgo histórico, cohortes ni programación real', () => {
+  const doc = read('analytics');
+  const cohort = source('src/features/cliente-analytics/services/coorte-analyzer.ts');
+  const cron = source('src/app/api/cron/fidelizacion-analytics/route.ts');
+  expect(cohort).toContain('observables === 0 ? null');
+  expect(cron).toContain('CRON_DESACTIVADO');
+  expect(doc).toContain('null si ningún miembro es observable');
+  expect(doc).toContain('FEATURE_DISABLED');
+  expect(doc).toContain('Scheduling D4 no habilitado');
+  expect(doc).not.toContain('0 2 * * *');
+  expect(doc).not.toContain('getRFMDistributionAction');
+});

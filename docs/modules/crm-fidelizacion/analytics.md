@@ -103,86 +103,23 @@ Los cálculos internos operan en centavos; el snapshot persiste CLV histórico y
 
 `analizarCesta` calcula pares a partir de compras confirmadas de últimos 90 días por fecha de creación, descartando productos de otros tenants. Soporte = coocurrencias / ventas consideradas; confianza = coocurrencias / compras de antecedente; lift = confianza / soporte del consecuente. El job reemplaza foto completa en una transacción; no deja pares obsoletos o una foto parcial si falla. La vista no ofrece sugerencias de cross-sell ni ejecución de promociones. No atribuir a basket las reversiones netas de RFM/cohortes.
 
-## Churn Prediction
+## Riesgo actual de abandono
 
-Detecta señales de abandono basándose en patrones de comportamiento.
+`predecirChurn` suma pesos de señales y acota a 1. Es una estimación heurística; no tasa observada ni modelo validado de riesgo futuro. Los niveles son bajo <.25, medio ≥.25, alto ≥.5 y crítico ≥.8. La UI consulta con feature `cliente-churn` solo estimaciones persistidas, hasta 100 registros ≥25%; no ofrece una serie histórica. `getChurnTrendAction` devuelve FEATURE_DISABLED.
 
-### Señales de Churn
+## Cohortes
 
-| Señal | Severidad | Descripción |
-|-------|-----------|-------------|
-| `disminucion_frecuencia` | Alta | Las compras se han espaciado significativamente |
-| `aov_en_caída` | Media | El ticket promedio está disminuyendo |
-| `sin_compra_90_dias` | Alta | No ha comprado en 90 días |
-| `sin_compra_60_dias` | Media | No ha comprado en 60 días |
-| `puntos_no_canjeados` | Baja | Tiene puntos pero no los usa |
-| `tier_degradado` | Media | Bajó de tier en el último periodo |
+Agrupación por adquisición; el job guarda canal `TODOS` (se lee null como todos los canales), nunca infiere adquisición a partir de preferido. `calcularRetencion` divide clientes con al menos una compra en el mes UTC observado entre miembros cuyo mes objetivo completo ya transcurrió. Resultado 0–100: null si ningún miembro es observable, 0 si observable sin compras. El job rellena LTV/AOV de cohortes en unidades monetarias; UI visible solo total y meses 1–3. Se reemplaza el snapshot dentro de la transacción.
 
-### Servicio
+## Ejecución y scheduling
 
-```typescript
-export function detectarSenalesChurn(params: {
-  cliente: any;
-  ventasRecientes: any[];
-  analytics: ClienteAnalytics;
-  diasActual: number;
-}): {
-  probabilidadChurn: number;  // 0-1
-  senales: { senal: string; severidad: string }[];
-}
-```
+`ejecutarJobAnalyticsNocturno` valida contexto tenant, lock advisory transaccional por empresa y savepoints por etapa. Contadores reportan únicamente efectos confirmados y ocupación/fallos, no estimaciones. El cron `GET /api/cron/fidelizacion-analytics` exige Bearer con `CRON_SECRET`; sin `CRM_ANALYTICS_CRON_ENABLED=true` retorna 503. Selecciona licencias elegibles y tiene presupuesto temporal. Scheduling D4 no habilitado; no ejecutar ni configurar como parte de esta guía.
 
-## Cohort Analysis
+## Server Actions de la vista auditada
 
-Analiza la retención de clientes por cohorte de adquisición.
+- `getSegmentoDistribucionAction`: distribución RFM por conteos.
+- `getTopClientesCLVAction`: CLV histórico de hasta 100 clientes, UI usa 10.
+- `getCohortesAction`: snapshots agregados de cohortes.
+- `getClientesChurnRiskAction`: estimaciones registradas con feature de churn.
 
-### Servicio
-
-```typescript
-export function calcularCohortes(params: {
-  clientes: any[];
-  ventas: any[];
-  periodos: string[]; // ["2026-Q1", "2026-Q2", ...]
-}): CohorteAnalytics[]
-```
-
-## Job Nocturno
-
-El job `analytics-nightly-job.ts` se ejecuta diariamente para:
-
-1. Actualizar RFM de todos los clientes activos
-2. Calcular CLV y proyección
-3. Ejecutar basket analysis incremental
-4. Actualizar cohortes
-5. Detectar señales de churn
-6. Actualizar segmentación automática
-
-### Ejecución
-
-```typescript
-import { analyticsNightlyJob } from '@/features/cliente-analytics/jobs/analytics-nightly-job';
-
-// Ejecutar manualmente
-await analyticsNightlyJob({ tenantId: 'tenant123' });
-
-// O configurar como cron job
-// 0 2 * * *  (2:00 AM diario)
-```
-
-## Server Actions
-
-| Action | Descripción |
-|--------|-------------|
-| `getClienteAnalyticsAction` | Obtiene analytics de un cliente |
-| `getRFMDistributionAction` | Distribución de clientes por segmento RFM |
-| `getTopClientesAction` | Top N clientes por CLV |
-| `getBasketRulesAction` | Reglas de basket analysis |
-| `getChurnRiskAction` | Clientes en riesgo de churn |
-| `getCohortesAction` | Analytics por cohorte |
-
-## Consideraciones
-
-- **Performance**: Los cálculos son pesados; siempre usar el job nocturno, no calcular en tiempo real
-- **Denormalización**: Los resultados se almacenan en `ClienteAnalytics` para consultas rápidas
-- **Tenant isolation**: Todos los queries filtran por `tenantId`
-- **Frecuencia**: El job nocturno es suficiente para la mayoría de casos; no ejecutar más de una vez al día
+Las lecturas se ajustan al tenant y feature correspondiente; la página requiere `cliente-analytics`. Los servicios de cálculo y demás acciones no implican controles de ejecución ni métricas visibles.
