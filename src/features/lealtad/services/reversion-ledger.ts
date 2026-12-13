@@ -15,8 +15,8 @@ export async function revertirPuntosDeCompra(tx: Prisma.TransactionClient, input
   const [venta] = await tx.$queryRaw<Array<{ clienteId: string | null; total: number | null; estado: string; deletedAt: Date | null }>>`
     SELECT "clienteId", "total", "estado", "deletedAt" FROM "Venta"
     WHERE "ventaId" = ${ventaId} AND "tenantId" = ${tenantId} FOR UPDATE`;
-  if (!venta || venta.total === null || venta.total < 0) throw conflicto();
-  let acumulado: number;
+  if (!venta) throw conflicto();
+  let acumulado: number | null;
   if (input.origen === 'ANULACION') {
     if (venta.estado !== 'ANULADA' || !venta.deletedAt) throw conflicto();
     acumulado = venta.total;
@@ -33,6 +33,7 @@ export async function revertirPuntosDeCompra(tx: Prisma.TransactionClient, input
   await lockClienteLedger(tx, tenantId, clienteId);
   const original = await tx.historialPuntos.findFirst({ where: { tenantId, idempotenciaKey: crearIdempotenciaKey('COMPRA', ventaId) } });
   if (!original) return 0;
+  if (venta.total === null || venta.total < 0 || acumulado === null) throw conflicto();
   if (original.clienteId !== clienteId || original.tipo !== 'COMPRA' || original.referenciaId !== ventaId || original.puntos <= 0) throw conflicto();
   const tipo = 'REVERSO_COMPRA';
   const idempotenciaKey = crearIdempotenciaKey(tipo, JSON.stringify([original.historialId, input.origen, input.origen === 'DEVOLUCION' ? input.devolucionId : ventaId]));
