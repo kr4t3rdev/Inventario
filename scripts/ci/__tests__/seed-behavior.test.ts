@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   construct: vi.fn(),
   commitFailure: false,
   deleted: [] as string[],
+  crmPeriod: vi.fn(), crmPurchase: vi.fn(), crmPurchaseItem: vi.fn(), crmTurn: vi.fn(),
   crmClient: vi.fn(), crmCoupon: vi.fn(), crmProgram: vi.fn(), crmPv: vi.fn(),
 }));
 vi.mock('../../../src/generated/prisma', () => ({
@@ -45,6 +46,10 @@ vi.mock('../../../src/generated/prisma', () => ({
       diario: { upsert: vi.fn() },
       cuentaContable: { upsert: vi.fn(async (args: { create: Record<string, unknown> }) => ({ ...args.create, cuentaContableId: `${String(args.create.tenantId)}-${String(args.create.codigo)}`, activa: true })) },
       cuentaRolTenant: { upsert: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
+      periodoContable: { create: state.crmPeriod },
+      compraDocumento: { create: state.crmPurchase },
+      compraDocumentoItem: { create: state.crmPurchaseItem },
+      turnoPuntoVenta: { create: state.crmTurn },
       cupon: { create: state.crmCoupon },
       programaLealtad: { create: state.crmProgram },
       plantillaAsiento: { upsert: vi.fn() },
@@ -150,6 +155,10 @@ it('seeds two isolated CRM customers and limited coupons only on explicit opt-in
   expect(state.crmProgram).toHaveBeenCalledWith({ data: {
     tenantId, programaId: tenantId + '-crm-programa', nombre: 'E2E Lealtad', puntosPorPeso: 1,
   } });
+  expect(state.crmPeriod).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'ABIERTO' }) });
+  expect(state.crmPurchase).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'RECIBIDA' }) });
+  expect(state.crmPurchaseItem).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, cantidad: 50, totalLinea: 6000 }) });
+  expect(state.crmTurn).toHaveBeenCalledWith({ data: { tenantId, puntoDeVentaId: tenantId + '-pv-lista', estado: 'ABIERTO' } });
   expect(state.crmPv).toHaveBeenCalledWith({ where: { tenantId, pvId: tenantId + '-pv-lista' }, data: { cuponPolitica: 'ESTRICTA' } });
   for (const scenario of ['valido', 'reintento']) {
     const clienteId = tenantId + '-crm-' + scenario;
