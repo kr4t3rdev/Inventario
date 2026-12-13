@@ -30,7 +30,7 @@ describe('basket nocturno aislado por tenant', () => {
     db.cohorteAnalytics.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
     db.basketAnalysis.deleteMany.mockResolvedValue({ count: 1 });
     db.basketAnalysis.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
-    db.$transaction.mockImplementation(async (callback) => callback({ basketAnalysis: db.basketAnalysis, cohorteAnalytics: db.cohorteAnalytics }));
+    db.$transaction.mockImplementation(async (callback) => callback(db));
   });
 
   it('dos empresas calculan denominadores independientes, con estados válidos y sin borradas', async () => {
@@ -48,7 +48,7 @@ describe('basket nocturno aislado por tenant', () => {
       }));
     }
     expect(db.basketAnalysis.createMany).toHaveBeenCalledTimes(2);
-    expect(db.$transaction).toHaveBeenCalledTimes(4);
+    expect(db.$transaction).toHaveBeenCalledTimes(8);
     expect(db.basketAnalysis.createMany.mock.calls.flatMap(([args]) => args.data)).toEqual([
       expect.objectContaining({ tenantId: 'empresa-a', productoA: 'x', productoB: 'y', coocurrencias: 1, soporte: 0.5, confianza: 1, levantamiento: 1 }),
       expect.objectContaining({ tenantId: 'empresa-b', productoA: 'v', productoB: 'w', coocurrencias: 2, soporte: 0.6667, confianza: 1, levantamiento: 1 }),
@@ -77,7 +77,7 @@ describe('basket nocturno aislado por tenant', () => {
     db.venta.findMany.mockResolvedValue([]);
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
     expect(r).toMatchObject({ basketParesActualizados: 0, errores: [] });
-    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(db.$transaction).toHaveBeenCalledTimes(4);
     expect(db.basketAnalysis.deleteMany).toHaveBeenCalledWith({ where: { tenantId: 'empresa-a' } });
     expect(db.basketAnalysis.createMany).not.toHaveBeenCalled();
   });
@@ -87,7 +87,7 @@ describe('basket nocturno aislado por tenant', () => {
     db.basketAnalysis.createMany.mockRejectedValue(new Error('fallo snapshot'));
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
     expect(r).toMatchObject({ basketParesActualizados: 0, errores: [expect.stringContaining('fallo snapshot')] });
-    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.$transaction).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -106,7 +106,7 @@ describe('RFM y CLV desde ventas netas reales', () => {
     db.clienteAnalytics.upsert.mockResolvedValue({});
     db.clienteAnalytics.updateMany.mockResolvedValue({ count: 1 });
     db.basketAnalysis.deleteMany.mockResolvedValue({ count: 0 });
-    db.$transaction.mockImplementation(async (callback) => callback({ basketAnalysis: db.basketAnalysis, cohorteAnalytics: db.cohorteAnalytics }));
+    db.$transaction.mockImplementation(async (callback) => callback(db));
   });
   afterEach(() => vi.useRealTimers());
 
@@ -182,5 +182,27 @@ describe('RFM y CLV desde ventas netas reales', () => {
         expect.objectContaining({ senal: 'disminucion_gasto' }),
       ] },
     });
+  });
+
+  it('conserva contadores confirmados y continúa cohortes/churn cuando falla basket', async () => {
+    db.cliente.findMany.mockResolvedValue([{ clienteId: 'a', Venta: [
+      { total: 10000, createdAt: new Date('2026-12-01'), devoluciones: [] },
+    ] }]);
+    db.basketAnalysis.deleteMany.mockRejectedValue(new Error('fallo basket'));
+    const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
+    expect(r).toMatchObject({ estado: 'parcial', clientesActualizados: 1, basketParesActualizados: 0,
+      cohortesActualizadas: 1, churnClientesActualizados: 1,
+      etapas: { historial: 'ok', rfm: 'ok', basket: 'error', cohortes: 'ok', churn: 'ok' },
+      errores: [expect.stringContaining('fallo basket')] });
+  });
+
+  it('si falla el historial, procesa basket sin borrar cohortes ni tocar perfiles', async () => {
+    db.cliente.findMany.mockRejectedValue(new Error('fallo historial'));
+    const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
+    expect(r).toMatchObject({ estado: 'parcial', etapas: {
+      historial: 'error', rfm: 'omitida', basket: 'ok', cohortes: 'omitida', churn: 'omitida',
+    } });
+    expect(db.cohorteAnalytics.deleteMany).not.toHaveBeenCalled();
+    expect(db.clienteAnalytics.upsert).not.toHaveBeenCalled();
   });
 });
