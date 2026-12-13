@@ -8,6 +8,9 @@ it('runs CRM browser verification on the exact train head with only disposable r
   expect(workflow).toContain("startsWith(github.head_ref, 'feat/crm-train/')");
   expect(workflow).toContain('github.event.pull_request.head.repo.full_name == github.repository');
   expect(workflow).toContain('ref: ${{ github.event.pull_request.head.sha }}');
+  expect(workflow).toContain('runs-on: ubuntu-24.04');
+  expect(workflow).not.toContain('runs-on: ubuntu-latest');
+  expect(workflow).toContain('--health-cmd "pg_isready -U test -d tcp_test_crm"');
   expect(workflow).toContain('contents: read');
   expect(workflow).toContain('persist-credentials: false');
   expect(workflow).not.toMatch(/secrets\.|pull_request_target|workflow_dispatch|environment:|continue-on-error|contents: write/);

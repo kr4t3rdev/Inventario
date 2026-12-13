@@ -11,7 +11,7 @@ jobs:
   crm-e2e:
     if: startsWith(github.head_ref, 'feat/crm-train/') && github.event.pull_request.head.repo.full_name == github.repository
     name: CRM E2E (PostgreSQL / Chromium)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       postgres:
@@ -23,7 +23,7 @@ jobs:
         ports:
           - '5432:5432'
         options: >-
-          --health-cmd "pg_isready -U test"
+          --health-cmd "pg_isready -U test -d tcp_test_crm"
           --health-interval 10s --health-timeout 5s --health-retries 5
     env:
       ALLOW_DISPOSABLE_TEST_DB: '1'
