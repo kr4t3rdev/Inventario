@@ -2,7 +2,7 @@
  * @description Tests del diálogo de cobro del POS (VC-T3): método de pago,
  * recibido solo cuando aplica, vuelto en vivo y bloqueo de cobro insuficiente.
  */
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PosCobroDialog } from '@/features/ventas/components/pos-cobro-dialog';
 
@@ -88,5 +88,30 @@ describe('PosCobroDialog (VC-T3)', () => {
 		const btn = screen.getByRole('button', { name: /cobrar/i });
 		expect(btn).toBeDisabled();
 		expect(screen.getByText(/la suma de los montos debe ser igual/i)).toBeInTheDocument();
+	});
+});
+
+describe('cupón cotizado antes del cobro POS', () => {
+	it('exige cotización, confirma el neto una sola vez y no reutiliza una cotización editada', async () => {
+		const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 4300, descuentoCupon: 500 } });
+		const onConfirm = vi.fn();
+		render(<PosCobroDialog {...base} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: ' vip ' } });
+		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TARJETA' } });
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		expect(cotizarCupon).toHaveBeenCalledWith('VIP');
+		expect(screen.getByText(/descuento de cupón/i)).toHaveTextContent('500');
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'OTRO' } });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		fireEvent.click(cobrar);
+		fireEvent.click(cobrar);
+		expect(onConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			cuponCodigo: 'OTRO', montoTarjeta: 4300,
+		}));
 	});
 });
