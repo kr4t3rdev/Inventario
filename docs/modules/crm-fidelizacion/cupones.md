@@ -94,106 +94,22 @@ model CuponABTest {
 
 ## Server Actions
 
-| Action | Descripción |
-|--------|-------------|
-| `getCuponesAction` | Lista cupones activos del tenant |
-| `getCuponAction` | Obtiene un cupón por ID |
-| `createCuponAction` | Crea un nuevo cupón |
-| `updateCuponAction` | Actualiza un cupón existente |
-| `deleteCuponAction` | Elimina un cupón |
-| `aplicarCuponAction` | Valida y aplica un cupón en el checkout |
+- `getCuponesAction`: lista activa con DTO de consulta; UI `/busy/fidelizacion/lealtad` y feature `cupones-promociones`.
+- `cotizarCuponPosAction`: lectura a partir de `CreateVentaInput`, requiere feature y permiso POS; devuelve {total, descuentoCupon} sin escribir.
+- `aplicarCuponAction`: confirma un uso previamente persistido del mismo tenant/venta/canal; **no reserva** cupón nuevo ni valida checkout autónomo.
 
-### Ejemplo: Crear cupón
+CRUD y A/B testing de cupones legacy no se exponen en esta vista.
 
-```typescript
-const result = await createCuponAction({
-  codigo: 'BIENVENIDO10',
-  tipo: 'PORCENTAJE',
-  valor: 10,
-  usoMinimo: 5000,
-  usoMaximo: 2000,
-  vecesMaximo: 500,
-  vecesPorCliente: 1,
-  validoDesde: new Date(),
-  validoHasta: new Date('2026-12-31'),
-  aplicableA: 'TODOS',
-  canalAplicacion: 'TODOS',
-});
-```
+## Integración con POS y reserva
 
-### Ejemplo: Aplicar cupón en checkout
+1. Usuario elige cliente (flujo Crear venta y factura), ingresa código en diálogo de cobro y valida. Política de `PuntoDeVenta.cuponPolitica`: ESTRICTA rechaza código sin beneficio con `CUPON_INVALIDO`; TOLERANTE/null mantiene el total sin descuento. El copy final D1 sigue pendiente. Sin cliente el código explícito no genera beneficio.
+2. Cualquier edición del código invalida la cotización; el importe neto cotizado se usa en el cobro. El cliente envía `cuponCodigo` y desglose real de pago, no un descuento inventado.
+3. El servidor recomputa el precio y valida las condiciones al confirmar. `registrarUsoCupon` bloquea venta y cupón en la misma transacción, verifica uso total (máximo de contador y filas históricas), cupo por cliente, vigencia y beneficio recalculado.
+4. Un uso idéntico de la misma venta no duplica el contador; un conflicto devuelve `CUPON_CONFLICTO`. Si otro comprador agotó cupo después de cotizar, se aborta la venta, no se cambia silenciosamente el cobro.
+5. Uso de cupón y contador, stock, factura/cobro, CDP y puntos sobre neto se confirman juntos o se revierten en caso de error. No se admite cupón nuevo de pedido. No se promete reintento idempotente de una solicitud de venta independiente.
 
-```typescript
-const result = await aplicarCuponAction({
-  codigo: 'BIENVENIDO10',
-  clienteId: 'cliente456',
-  totalCompra: 50000,
-  canal: 'POS',
-  productoIds: ['prod1', 'prod2'],
-});
+## Evidencia de pruebas
 
-if (result.success) {
-  console.log('Descuento aplicado:', result.data.descuento);
-}
-```
+Cobertura PostgreSQL de concurrencia, revalidación, rollback de cupón/CDP/puntos, y E2E Chromium del POS: bruto 150, cupón 10% = 15, neto 135; una venta, un uso, un punto y CDP 135/1. Cupón inválido no escribe; recotizar y doble click no duplican venta. Las pruebas requieren clúster PostgreSQL desechable y datos sintéticos; no ejecutar contra producción. Para configurar el navegador: `playwright.crm.config.ts`, `E2E_CRM_PORT` dedicado, guard desechable y fixtures opt-in, con setup/teardown administrados.
 
-## A/B Testing
-
-El modelo `CuponABTest` permite comparar variantes de cupones:
-
-```typescript
-// Crear un experimento A/B
-const experimento = await createABTestAction({
-  nombre: 'Test: 10% vs envío gratis',
-  varianteA: {
-    tipo: 'PORCENTAJE',
-    valor: 10,
-  },
-  varianteB: {
-    tipo: 'ENVIO_GRATIS',
-    valor: 150, // $1.50 de envío
-  },
-  segmentoTarget: 'NUEVO',
-});
-
-// Los resultados se actualizan automáticamente al redimir cupones
-const resultados = await getABTestResultsAction(experimento.abTestId);
-// { varianteA: { enviadoA: 100, redimidoPor: 15 }, varianteB: { enviadoA: 100, redimidoPor: 22 } }
-```
-
-## Integración con Checkout
-
-El cupón se valida antes de la transacción de venta. Si es válido, el descuento se aplica al total y se registra dentro de la transacción:
-
-```typescript
-// 1. Validar cupón antes de la transacción
-const validacion = validarCupon({ cupon, totalCompra, canal, clienteId, ... });
-if (!validacion.valido) {
-  throw new ActionError(validacion.motivoRechazo, 'CUPON_INVALIDO');
-}
-
-// 2. Dentro de la transacción, registrar el uso
-await tx.cuponUso.create({
-  data: {
-    tenantId,
-    cuponId: cupon.cuponId,
-    clienteId,
-    ventaId: venta.ventaId,
-    descuentoAplicado: validacion.descuento,
-    canal: 'POS',
-  },
-});
-
-// 3. Incrementar contador de usos
-await tx.cupon.update({
-  where: { cuponId: cupon.cuponId },
-  data: { vecesUsado: { increment: 1 } },
-});
-```
-
-## Consideraciones
-
-- **Tenant isolation**: Todos los queries filtran por `tenantId`
-- **Códigos únicos**: El código de cupón es único por tenant (`@@unique([tenantId, codigo])`)
-- **Performance**: La validación es rápida (sin queries adicionales si los datos ya están cargados)
-- **Tipos especiales**: `2X1` y `PRODUCTO_GRATIS` requieren lógica adicional en el carrito que no está implementada en el validador base
+La redención histórica, cashback, devolución, automatización externa y administración no se habilitan por documentar el contrato.
