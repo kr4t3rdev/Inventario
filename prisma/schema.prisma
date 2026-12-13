@@ -370,6 +370,7 @@ model Tenant {
   replayRuns       ReplayRun[]
   checkpointsFormales CheckpointContableFormal[]
   shadowPosteos                  ShadowPosteoOutbox[]
+  eventosLealtad                  EventoLealtadOutbox[]
   mobileProductSyncCursor       MobileProductSyncCursor?
   mobileProductSyncChanges      MobileProductSyncChange[]
   stockUbicacionDetalles         StockUbicacionDetalle[]
@@ -4985,6 +4986,26 @@ model TierLealtad {
 
   @@unique([programaId, nombre])
   @@index([programaId, orden])
+}
+
+/// Outbox interno de CRM; no implica autorización de entrega externa.
+model EventoLealtadOutbox {
+  tenantId     String
+  id           String
+  tipo         String
+  version      Int
+  referenciaId String
+  clienteId    String
+  datos        Json
+  ocurridoEn   DateTime
+  estado       String   @default("RETENIDO")
+  createdAt    DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, tipo, referenciaId, version], map: "crm_evento_lealtad_identidad_key")
+  @@index([tenantId, estado, createdAt], map: "crm_evento_lealtad_estado_idx")
+  @@map("crm_evento_lealtad_outbox")
 }
 
 /// Loyalty: Historial de movimientos de puntos

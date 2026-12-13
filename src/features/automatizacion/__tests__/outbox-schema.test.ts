@@ -1,0 +1,15 @@
+import { describe, expect, it } from 'vitest';
+import { Prisma } from '@/generated/prisma';
+import { getModelScope } from '@/lib/db/model-classification';
+
+describe('almacenamiento interno de eventos CRM', () => {
+  it('clasifica el outbox por tenant y asegura identidad durable por referencia', () => {
+    const modelo = Prisma.dmmf.datamodel.models.find((m) => m.name === 'EventoLealtadOutbox');
+    expect(modelo?.primaryKey?.fields).toEqual(['tenantId', 'id']);
+    expect(modelo?.uniqueFields).toContainEqual(['tenantId', 'tipo', 'referenciaId', 'version']);
+    expect(modelo?.fields.find((f) => f.name === 'tenant')?.relationFromFields).toEqual(['tenantId']);
+    expect(getModelScope('EventoLealtadOutbox')).toBe('scoped');
+    expect(modelo?.fields.find((f) => f.name === 'estado')?.default).toBe('RETENIDO');
+    expect(modelo?.fields.find((f) => f.name === 'datos')?.type).toBe('Json');
+  });
+});
