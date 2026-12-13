@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import {
+  crearEventoLealtad,
+  EVENTO_VERSION,
+  type EventoLealtadInput,
+} from '../services/evento-lealtad';
+
+const compra = {
+  tipo: 'COMPRA_COMPLETADA',
+  tenantId: 'tenant-1',
+  clienteId: 'cliente-1',
+  referenciaId: 'venta-1',
+  datos: { totalCentavos: 45000 },
+  ahora: new Date('2026-12-10T00:00:00.000Z'),
+} as const;
+
+describe('contrato interno de eventos de lealtad', () => {
+  it('mantiene la identidad por tenant, tipo y referencia, no por fecha ni importe', () => {
+    const primero = crearEventoLealtad(compra);
+    expect(primero).toMatchObject({
+      version: EVENTO_VERSION, tenantId: 'tenant-1', clienteId: 'cliente-1',
+      referenciaId: 'venta-1', ocurridoEn: '2026-12-10T00:00:00.000Z',
+    });
+    expect(primero.id).toMatch(/^crm-v1-[a-f0-9]{64}$/);
+    expect(crearEventoLealtad({
+      ...compra, datos: { totalCentavos: 1 }, ahora: new Date(0),
+    }).id).toBe(primero.id);
+    expect(crearEventoLealtad({ ...compra, tenantId: 'tenant-2' }).id).not.toBe(primero.id);
+    expect(crearEventoLealtad({ ...compra, referenciaId: 'venta-2' }).id).not.toBe(primero.id);
+    expect(crearEventoLealtad({
+      ...compra, tipo: 'puntos_acumulados', datos: { puntos: 5 },
+    }).id).not.toBe(primero.id);
+  });
+
+  it('admite solo datos numéricos mínimos por evento y copia el payload', () => {
+    const datos = { descuentoCentavos: 500 };
+    const evento = crearEventoLealtad({ ...compra, tipo: 'cupon_redimido', datos });
+    datos.descuentoCentavos = 0;
+    expect(evento.datos).toEqual({ descuentoCentavos: 500 });
+    expect(Object.keys(evento).sort()).toEqual([
+      'clienteId', 'datos', 'id', 'ocurridoEn', 'referenciaId', 'tenantId', 'tipo', 'version',
+    ]);
+  });
+
+  it.each([
+    { tenantId: '' }, { clienteId: ' ' }, { referenciaId: 'a:b' },
+    { tenantId: 'a'.repeat(129) }, { clienteId: 'persona@example.test' },
+    { tipo: 'puntos_revertidos' }, { tipo: 'tier_cambiado' },
+    { datos: { totalCentavos: -1 } }, { datos: { totalCentavos: 1.5 } },
+    { datos: { totalCentavos: Infinity } }, { datos: { totalCentavos: '1' } },
+    { datos: { totalCentavos: 1, email: 'persona@example.test' } },
+    { datos: { puntos: 1 } }, { datos: null }, { datos: [] },
+    { tipo: 'puntos_acumulados', datos: { puntos: 0 } },
+    { tipo: 'cupon_redimido', datos: { descuentoCentavos: 0 } },
+    { secreto: 'fixture' }, { ahora: new Date(NaN) }, { ahora: '2026-12-10' },
+  ])('rechaza un evento fuera del contrato: %j', (cambio) => {
+    expect(() => crearEventoLealtad({ ...compra, ...cambio } as EventoLealtadInput)).toThrow();
+  });
+});
