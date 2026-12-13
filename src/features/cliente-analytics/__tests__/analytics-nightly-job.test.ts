@@ -3,7 +3,7 @@ import { ejecutarJobAnalyticsNocturno } from '../jobs/analytics-nightly-job';
 
 const db = vi.hoisted(() => ({
   cliente: { findMany: vi.fn() },
-  clienteAnalytics: { findMany: vi.fn() },
+  clienteAnalytics: { findMany: vi.fn(), upsert: vi.fn() },
   venta: { findMany: vi.fn() },
   basketAnalysis: { deleteMany: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(),
@@ -79,5 +79,12 @@ describe('basket nocturno aislado por tenant', () => {
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
     expect(r).toMatchObject({ basketParesActualizados: 0, errores: [expect.stringContaining('fallo snapshot')] });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('propaga error de persistencia RFM, sin fingir éxito', async () => {
+    db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', cantidadCompras: 1, totalComprado: 100, ultimaCompra: new Date() }]);
+    db.clienteAnalytics.upsert.mockRejectedValue(new Error('fallo RFM'));
+    db.venta.findMany.mockResolvedValue([]);
+    expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ errores: [expect.stringContaining('fallo RFM')] });
   });
 });

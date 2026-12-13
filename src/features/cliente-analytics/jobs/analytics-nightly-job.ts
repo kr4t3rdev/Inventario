@@ -71,72 +71,52 @@ async function actualizarRFMClientes(tenantId: string): Promise<number> {
   const ahora = new Date();
 
   for (const cliente of clientes) {
-    try {
-      const recencia = diasDesdeUltimaCompra(cliente.ultimaCompra, ahora);
-      const frecuencia = cliente.cantidadCompras || 0;
-      const monetario = cliente.totalComprado || 0;
+    const recencia = diasDesdeUltimaCompra(cliente.ultimaCompra, ahora);
+    const frecuencia = cliente.cantidadCompras || 0;
+    const monetario = cliente.totalComprado || 0;
 
-      const rfm = calcularRFMCompleto({ recencia, frecuencia, monetario });
-      const tPromedio = ticketPromedio(monetario, frecuencia);
+    const rfm = calcularRFMCompleto({ recencia, frecuencia, monetario });
+    const tPromedio = ticketPromedio(monetario, frecuencia);
 
-      // Calcular CLV
-      const diasDesdePrimera = cliente.ultimaCompra
-        ? Math.max(0, Math.floor((ahora.getTime() - cliente.ultimaCompra.getTime()) / (1000 * 60 * 60 * 24)))
-        : 0;
-      const freqAnual = frecuenciaAnual(frecuencia, Math.max(diasDesdePrimera, 1));
+    // Calcular CLV
+    const diasDesdePrimera = cliente.ultimaCompra
+      ? Math.max(0, Math.floor((ahora.getTime() - cliente.ultimaCompra.getTime()) / (1000 * 60 * 60 * 24)))
+      : 0;
+    const freqAnual = frecuenciaAnual(frecuencia, Math.max(diasDesdePrimera, 1));
 
-      const clvResult = calcularCLV({
-        ticketPromedio: tPromedio || 0,
-        frecuenciaAnual: freqAnual,
-        margenBruto: 0.25, // Default 25%
-        vidaEsperadaAnios: 3,
-        totalGastado: monetario,
-        totalCompras: frecuencia,
-        diasDesdePrimeraCompra: Math.max(diasDesdePrimera, 1),
-      });
+    const clvResult = calcularCLV({
+      ticketPromedio: tPromedio || 0,
+      frecuenciaAnual: freqAnual,
+      margenBruto: 0.25, // Default 25%
+      vidaEsperadaAnios: 3,
+      totalGastado: monetario,
+      totalCompras: frecuencia,
+      diasDesdePrimeraCompra: Math.max(diasDesdePrimera, 1),
+    });
 
-      // Upsert ClienteAnalytics
-      await prisma.clienteAnalytics.upsert({
-        where: { clienteId: cliente.clienteId },
-        create: {
-          tenantId: cliente.tenantId,
-          clienteId: cliente.clienteId,
-          ultimaCompra: cliente.ultimaCompra,
-          diasDesdeUltima: recencia,
-          totalCompras: frecuencia,
-          totalGastado: monetario,
-          ticketPromedio: tPromedio,
-          segmentoRfm: rfm.segmento,
-          scoreLealtad: rfm.scoreLealtad,
-          clv: clvResult.clvHistorico / 100, // Convertir a pesos
-          clvProyectado: clvResult.clvProyectado / 100,
-          repeatPurchaseRate: repeatPurchaseRate(frecuencia),
-        },
-        update: {
-          ultimaCompra: cliente.ultimaCompra,
-          diasDesdeUltima: recencia,
-          totalCompras: frecuencia,
-          totalGastado: monetario,
-          ticketPromedio: tPromedio,
-          segmentoRfm: rfm.segmento,
-          scoreLealtad: rfm.scoreLealtad,
-          clv: clvResult.clvHistorico / 100,
-          clvProyectado: clvResult.clvProyectado / 100,
-          repeatPurchaseRate: repeatPurchaseRate(frecuencia),
-        },
-      });
+    const datos = {
+      ultimaCompra: cliente.ultimaCompra,
+      diasDesdeUltima: recencia,
+      totalCompras: frecuencia,
+      totalGastado: monetario,
+      ticketPromedio: tPromedio,
+      segmentoRfm: rfm.segmento,
+      scoreLealtad: rfm.scoreLealtad,
+      clv: clvResult.clvHistorico / 100,
+      clvProyectado: clvResult.clvProyectado / 100,
+      repeatPurchaseRate: repeatPurchaseRate(frecuencia),
+    };
+    await prisma.clienteAnalytics.upsert({
+      where: { clienteId: cliente.clienteId, tenantId },
+      create: { tenantId, clienteId: cliente.clienteId, ...datos },
+      update: datos,
+    });
 
-      count++;
-    } catch (err) {
-      errores.push(`Error actualizando RFM para cliente ${cliente.clienteId}: ${err instanceof Error ? err.message : 'Unknown'}`);
-    }
+    count++;
   }
 
   return count;
 }
-
-// Shared errores array for nested functions
-const errores: string[] = [];
 
 /**
  * @description Actualiza el basket analysis con datos recientes.
