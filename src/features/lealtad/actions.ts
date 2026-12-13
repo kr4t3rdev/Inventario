@@ -32,7 +32,10 @@ export const getProgramaLealtadAction = withAction(
     const tenantId = requireTenant(user);
     return prisma.programaLealtad.findFirst({
       where: { tenantId, activo: true },
-      include: { tiers: { where: { activo: true }, orderBy: { orden: 'asc' } } },
+      orderBy: { programaId: 'asc' },
+      select: { programaId: true, nombre: true, puntosPorPeso: true, puntosMinimos: true, valorCanje: true,
+        tiers: { where: { activo: true }, orderBy: { orden: 'asc' },
+          select: { tierId: true, nombre: true, orden: true, umbralGasto: true, umbralFrecuencia: true } } },
     });
   },
 );
@@ -48,8 +51,9 @@ export const getClienteLealtadAction = withAction(
     requireFeature(user, 'lealtad-programa', 'consultar lealtad de cliente');
     const tenantId = requireTenant(user);
     const clienteLealtad = await prisma.clienteLealtad.findFirst({
-      where: { tenantId, clienteId },
-      include: { programa: { include: { tiers: { where: { activo: true }, orderBy: { orden: 'asc' } } } } },
+      where: { tenantId, clienteId, cliente: { tenantId }, programa: { tenantId } },
+      select: { clienteId: true, saldoPuntos: true, puntosGanados: true, puntosCanjeados: true,
+        tierActual: true, programa: { select: { nombre: true, activo: true } } },
     });
     if (!clienteLealtad) throw new ActionError('Cliente no tiene lealtad registrada', 'NOT_FOUND');
     return clienteLealtad;
@@ -66,10 +70,13 @@ export const getHistorialPuntosAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'consultar historial de puntos');
     const tenantId = requireTenant(user);
+    const cliente = await prisma.cliente.findFirst({ where: { tenantId, clienteId }, select: { clienteId: true } });
+    if (!cliente) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
     return prisma.historialPuntos.findMany({
-      where: { tenantId, clienteId },
-      orderBy: { createdAt: 'desc' },
+      where: { tenantId, clienteId, programa: { tenantId } },
+      orderBy: [{ createdAt: 'desc' }, { historialId: 'desc' }],
       take: 50,
+      select: { historialId: true, tipo: true, puntos: true, saldoAcumulado: true, createdAt: true },
     });
   },
 );
