@@ -1,0 +1,115 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { prisma } from '@/lib/prisma';
+import { withTestTenant } from '@/lib/db/tenant-context';
+import type { EstadoVenta } from '@/generated/prisma';
+import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
+import { ejecutarJobAnalyticsNocturno } from '../jobs/analytics-nightly-job';
+
+assertDisposableDatabase(process.env);
+const tenants = [crypto.randomUUID(), crypto.randomUUID()];
+const previousMode = process.env.TENANT_ISOLATION_MODE;
+let verified = false;
+const suffix = crypto.randomUUID().replaceAll('-', '');
+const failTrigger = `basket_fail_${suffix}`;
+
+async function fixture(tenantId: string) {
+  return withTestTenant(tenantId, async () => {
+    await prisma.tenant.create({ data: { tenantId, nombre: 'Basket test' } });
+    const pv = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: 'Caja test' } });
+    const categoria = await prisma.categoria.create({ data: { tenantId, nombre: 'Cat test' } });
+    const almacen = await prisma.almacen.create({ data: { tenantId, nombre: 'Alm test' } });
+    const productos = await Promise.all(['A', 'B', 'C'].map(nombre => prisma.producto.create({
+      data: { id: `${tenantId}-${nombre}`, tenantId, nombre, precioCosto: 100, precioVenta: 200, stock: 10,
+        categoriaId: categoria.catId, almacenId: almacen.almacenId },
+    })));
+    return { tenantId, pvId: pv.pvId, productos: productos.map(p => p.id) };
+  });
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+function vender(f: Fixture, productos: string[], estado: EstadoVenta = 'ENTREGADA', extras: { createdAt?: Date; deletedAt?: Date; productoId?: string } = {}) {
+  return withTestTenant(f.tenantId, async () => await prisma.venta.create({
+    data: { tenantId: f.tenantId, puntoDeVentaId: f.pvId, cantidad: productos.length || 1, estado, total: 200,
+      ...extras, items: { create: productos.map(productoId => ({ productoId, cantidad: 1, precioUnitario: 200, total: 200 })) } },
+  }));
+}
+const ejecutar = (tenantId: string) => withTestTenant(tenantId, () => ejecutarJobAnalyticsNocturno({ tenantId }));
+const leer = (tenantId: string) => withTestTenant(tenantId, async () => await prisma.basketAnalysis.findMany({ where: { tenantId }, orderBy: [{ productoA: 'asc' }, { productoB: 'asc' }] }));
+
+describe('basket por empresa en PostgreSQL desechable', () => {
+  beforeAll(async () => {
+    const identity = await prisma.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`
+      SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
+    assertDisposableDatabaseIdentity(identity[0], process.env);
+    verified = true;
+    process.env.TENANT_ISOLATION_MODE = 'enforce';
+  });
+
+  afterAll(async () => {
+    try {
+      if (verified) {
+        await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${failTrigger}" ON "BasketAnalysis"`);
+        await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS "${failTrigger}"()`);
+        // Eliminar primero todas las ventas: el fixture incluye una referencia cruzada antigua.
+        for (const tenantId of tenants) await withTestTenant(tenantId, async () => {
+          await prisma.basketAnalysis.deleteMany({ where: { tenantId } });
+          await prisma.venta.deleteMany({ where: { tenantId } });
+        });
+        for (const tenantId of tenants) await withTestTenant(tenantId, async () => {
+          await prisma.producto.deleteMany({ where: { tenantId } });
+          await prisma.categoria.deleteMany({ where: { tenantId } });
+          await prisma.almacen.deleteMany({ where: { tenantId } });
+          await prisma.puntoDeVenta.deleteMany({ where: { tenantId } });
+          await prisma.tenant.delete({ where: { tenantId } });
+        });
+      }
+    } finally {
+      if (previousMode === undefined) delete process.env.TENANT_ISOLATION_MODE;
+      else process.env.TENANT_ISOLATION_MODE = previousMode;
+      await prisma.$disconnect();
+    }
+  });
+
+  it('filtra ventas, conserva denominadores propios, revierte fallo y retira pares obsoletos', async () => {
+    const [a, b] = await Promise.all(tenants.map(fixture));
+    const [ax, ay, az] = a.productos;
+    const [bx, by] = b.productos;
+    const parA = await vender(a, [ax, ay, bx]); // línea cruzada histórica: nunca se publica
+    await vender(a, [], 'FACTURADA', { productoId: ax }); // venta simple histórica
+    await vender(a, [], 'ENTREGADA', { productoId: bx }); // referencia directa ajena
+    await vender(a, [bx], 'ENTREGADA', { productoId: ax }); // no aplicar fallback a líneas ajenas
+    await vender(a, [ax, az], 'PEDIDO');
+    await vender(a, [ax, az], 'ANULADA');
+    await vender(a, [ax, az], 'ENTREGADA', { deletedAt: new Date() });
+    await vender(a, [ax, az], 'FACTURADA', { createdAt: new Date(Date.now() - 100 * 86_400_000) });
+    await vender(b, [bx, by], 'FACTURADA');
+    await vender(b, [bx, by]);
+    await vender(b, [bx]);
+
+    expect(await ejecutar(a.tenantId)).toMatchObject({ basketParesActualizados: 1, errores: [] });
+    expect(await ejecutar(b.tenantId)).toMatchObject({ basketParesActualizados: 1, errores: [] });
+    expect(await leer(a.tenantId)).toEqual([expect.objectContaining({
+      tenantId: a.tenantId, productoA: ax, productoB: ay, coocurrencias: 1, soporte: 0.5, confianza: 1, levantamiento: 1,
+    })]);
+    expect(await leer(b.tenantId)).toEqual([expect.objectContaining({
+      tenantId: b.tenantId, productoA: bx, productoB: by, coocurrencias: 2, soporte: 0.6667, confianza: 1, levantamiento: 1,
+    })]);
+    const fotoA = await leer(a.tenantId);
+    const fotoB = await leer(b.tenantId);
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION "${failTrigger}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tenantId" = '${a.tenantId}' THEN RAISE EXCEPTION 'forced basket failure'; END IF; RETURN NEW; END $$`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER "${failTrigger}" BEFORE INSERT ON "BasketAnalysis" FOR EACH ROW EXECUTE FUNCTION "${failTrigger}"()`);
+    expect(await ejecutar(a.tenantId)).toMatchObject({ basketParesActualizados: 0, errores: [expect.stringContaining('forced basket failure')] });
+    expect(await leer(a.tenantId)).toEqual(fotoA);
+    expect(await leer(b.tenantId)).toEqual(fotoB);
+    await prisma.$executeRawUnsafe(`DROP TRIGGER "${failTrigger}" ON "BasketAnalysis"`);
+    await prisma.$executeRawUnsafe(`DROP FUNCTION "${failTrigger}"()`);
+    await withTestTenant(a.tenantId, async () => await prisma.venta.update({
+      where: { ventaId: parA.ventaId, tenantId: a.tenantId }, data: { estado: 'ANULADA' },
+    }));
+    expect(await ejecutar(a.tenantId)).toMatchObject({ basketParesActualizados: 0, errores: [] });
+    expect(await leer(a.tenantId)).toEqual([]);
+    expect(await leer(b.tenantId)).toEqual(fotoB);
+    expect(await ejecutar(b.tenantId)).toMatchObject({ basketParesActualizados: 1, errores: [] });
+    expect(await leer(b.tenantId)).toHaveLength(1);
+  });
+});
