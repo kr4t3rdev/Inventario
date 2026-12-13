@@ -128,3 +128,15 @@ it('analytics no confunde riesgo histórico, cohortes ni programación real', ()
   expect(doc).not.toContain('0 2 * * *');
   expect(doc).not.toContain('getRFMDistributionAction');
 });
+
+it('eventos de automatización son internos y se basan en referencias reales', () => {
+  const doc = read('automatizacion');
+  const event = source('src/features/automatizacion/services/evento-lealtad.ts');
+  for (const type of ['COMPRA_COMPLETADA', 'puntos_acumulados', 'cupon_redimido']) {
+    expect(event).toContain(type);
+    expect(doc).toContain(type);
+  }
+  expect(doc).toContain('CRM_LOYALTY_OUTBOX_ENABLED');
+  expect(doc).toContain('No es payload externo aprobado');
+  expect(doc).not.toContain('delayMinutos: 30');
+});

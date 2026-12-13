@@ -1,12 +1,14 @@
 # Automatización y Triggers
 
-Triggers en tiempo real y webhooks para automatizar comunicaciones y acciones basadas en eventos de lealtad.
+Estado auditado de automatización: observabilidad local, outbox y simulación sin entrega externa.
 
 ## Visión General
 
-El módulo de automatización permite definir triggers que se disparan automáticamente ante eventos del sistema (compra completada, cumpleaños, tier alcanzado, churn risk). Cada trigger puede enviar emails, SMS, push notifications, otorgar cupones o puntos bonus.
+La vista `/busy/fidelizacion/automatizacion` requiere tenant, permiso `operaciones.clientes.gestionar` y feature `automatizacion-triggers` o `automatizacion-webhooks`. Consulta configuración y observabilidad; no ofrece crear destino, enviar mensajes, programar workers ni ejecutar trigger. Un registro activo no implica ejecución.
 
 ## Modelo de Datos
+
+Inventario de configuración legacy, no contrato de entrega.
 
 ### Trigger de Automatización
 
@@ -61,77 +63,21 @@ model WebhookLealtad {
 }
 ```
 
-## Eventos del Sistema
+## Eventos internos v1
 
-| Evento | Descripción | Trigger típico |
-|--------|-------------|----------------|
-| `COMPRA_COMPLETADA` | Se completó una venta | Email de confirmación + puntos acumulados |
-| `CUMPLEANOS` | Es el cumpleaños del cliente | Email/SMS con cupón especial + puntos bonus |
-| `TIER_ALCANZADO` | El cliente subió de tier | Notificación de ascenso con beneficios |
-| `CHURN_RISK` | Se detectó riesgo de churn | Email de re-engagement con oferta |
-| `CARRITO_ABANDONADO` | Carrito sin completar (futuro) | Email de recuperación |
-| `MISION_COMPLETADA` | El cliente completó una misión | Notificación de puntos ganados |
+El outbox `EventoLealtadOutbox` se llena transaccionalmente solo con `CRM_LOYALTY_OUTBOX_ENABLED` explícito, entitlement y cliente identificado. La compra tiene que estar confirmada y pertenecer al tenant activo. Se retienen eventos de hechos persistidos, no se simulan puntos o cupones inexistentes:
 
-## Motor de Triggers
+| Tipo | Referencia | Datos |
+|---|---|---|
+| `COMPRA_COMPLETADA` | ventaId | totalCentavos neto |
+| `puntos_acumulados` | ventaId | puntos reales positivos |
+| `cupon_redimido` | usoId | descuentoCentavos positivo |
 
-El servicio `trigger-engine.ts` evalúa y ejecuta triggers:
+Identidad canónica `crm-v1-` + SHA256 de JSON [version, tenantId, tipo, referenciaId]. Fecha del cambio de negocio, no de cada intento; antiduplificación por referencia/version/tenant. El envelope interno v1 contiene id, version, tenantId, clienteId, referenciaId, ocurridoEn, tipo y datos acotados. No es payload externo aprobado (D4). No se retienen eventos sin cliente ni se activan triggers por cumpleaños, tier o misión.
 
-### API
+## Triggers
 
-```typescript
-// Evalúa todos los triggers activos para un evento
-export async function evaluarTriggers(tx: PrismaTransaction, params: {
-  tenantId: string;
-  evento: string;
-  clienteId: string;
-  eventoData: Record<string, unknown>;
-}): Promise<{ ejecutados: string[]; fallidos: string[] }>
-
-// Verifica si un trigger cumple sus condiciones
-export function cumpleCondiciones(params: {
-  condiciones: Record<string, unknown>;
-  eventoData: Record<string, unknown>;
-}): boolean
-```
-
-### Ejemplo: Crear trigger
-
-```typescript
-const result = await createTriggerAction({
-  nombre: 'Post-Compra VIP',
-  evento: 'COMPRA_COMPLETADA',
-  condiciones: {
-    segmento: 'VIP',
-    minimoGasto: 10000,
-  },
-  accion: 'EMAIL',
-  payload: {
-    templateId: 'post-compra-vip',
-    cuponId: 'vip-gracias',
-  },
-  canal: 'EMAIL',
-  delayMinutos: 30, // Enviar 30 minutos después
-  vecesMaximo: 10,
-});
-```
-
-### Ejemplo: Trigger de cumpleaños
-
-```typescript
-const result = await createTriggerAction({
-  nombre: 'Cumpleaños',
-  evento: 'CUMPLEANOS',
-  condiciones: {},
-  accion: 'PUNTOS_BONUS',
-  payload: {
-    puntos: 500,
-    mensaje: '¡Feliz cumpleaños! Aquí tienes 500 puntos de regalo.',
-  },
-  canal: 'PUSH',
-  delayMinutos: 0,
-});
-```
-
+El motor valida condiciones conservadoramente. Las acciones de CRUD de configuración tienen RBAC y feature, pero no son botones operativos de esta vista. Configuración activa no implica enviar email, SMS, push, otorgar cupón o puntos. El dispatcher falla cerrado, sin llamadas externas. Los registros históricos ENVIADO deben rotularse como históricos, no como evidencia de nueva entrega.
 ## Webhooks
 
 El servicio `webhook-dispatcher.ts` envía eventos a endpoints externos con verificación HMAC.
