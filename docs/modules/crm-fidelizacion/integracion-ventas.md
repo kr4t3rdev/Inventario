@@ -1,143 +1,21 @@
 # Integración con Ventas
 
-Cómo el módulo CRM y Fidelización se integra con el flujo de ventas y el checkout del POS.
+Estado verificado del checkout POS y entrega de pedido en el tren CRM. No implica despliegue ni activación de funciones bloqueadas.
 
-## Visión General
+## Flujo POS
 
-La integración con ventas ocurre en tres puntos del flujo de creación de venta:
+1. Cliente y productos seleccionados: el servidor determina precios, identidad, tenant y feature/permiso.
+2. `cotizarCuponPosAction` con `CreateVentaInput` verifica el código y devuelve total/descuento, sin persistir ni reservar.
+3. Diálogo de pago muestra total neto. La edición del código invalida la cotización. La solicitud `POST /api/ventas/punto-venta/ventas` lleva código explícito y desglose.
+4. `VentaMutationService.create` vuelve a calcular condiciones, importe cobrado, política POS y revalida el cupo en la transacción.
 
-1. **Validación de cupones** — Antes de la transacción, se valida el cupón si se proporcionó un código
-2. **Registro de uso de cupón** — Dentro de la transacción, se registra el `CuponUso` y se incrementa `vecesUsado`
-3. **Acumulación de puntos** — Después de confirmar la venta (fuera de la transacción), se acumulan puntos de lealtad y se actualizan los campos RFM del cliente
+`PuntoDeVenta.cuponPolitica`: ESTRICTA rechaza código inválido (`CUPON_INVALIDO`); TOLERANTE/null continúa a total completo. Si ya se cotizó beneficio y cambia/excede cupo al confirmar, la transacción aborta: no alterar silenciosamente el total de cobro. D1 pendiente de copy final; D3 cashback no habilitado.
 
-## Cambios en el Schema de Ventas
+## Implementación en el servicio de venta
 
-### `cuponCodigo` en `createVentaSchema`
+En `src/features/ventas/services/venta-mutation-service.ts`: `prepararVenta` calcula precio, subtotal elegible, descuentos y condiciones. El POS exige cliente al usar explícitamente cupón y no acepta beneficio en pedido.
 
-Archivo: `src/features/ventas/schemas.ts`
-
-```typescript
-const createVentaSchema = z.object({
-  // ... campos existentes ...
-  /** Código de cupón opcional para aplicar descuento promocional (CRM/Fidelización). */
-  cuponCodigo: z.string().optional().nullable(),
-  items: z.array(ventaItemSchema).min(1, 'Debe tener al menos un producto'),
-  // ...
-});
-```
-
-## Flujo Completo de una Venta con CRM/Fidelización
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ 1. Recepción del pedido de venta                                │
-│    - Incluye: clienteId, items, cuponCodigo (opcional)          │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ 2. Validación de cupón (si cuponCodigo está presente)           │
-│    - Buscar cupón en BD                                         │
-│    - Validar con cupon-validator.ts                              │
-│    - Si es inválido → rechazar venta con CUPON_INVALIDO         │
-│    - Si es válido → calcular descuento                          │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ 3. Transacción de venta (Prisma.$transaction)                   │
-│    - Crear Venta                                                │
-│    - Crear VentaItem[]                                          │
-│    - Actualizar stock                                           │
-│    - Registrar CuponUso (si aplica)                              │
-│    - Incrementar Cupon.vecesUsado (si aplica)                    │
-│    - Actualizar Cliente.ultimaCompra, totalComprado,             │
-│      cantidadCompras, canalPreferido                             │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ 4. Post-venta: Lealtad (fuera de la transacción)                │
-│    - Acumular puntos de lealtad                                 │
-│    - Evaluar tier del cliente                                   │
-│    - Evaluar progreso de misiones                               │
-│    - Si hay error → loguear, pero NO fallar la venta            │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-## Implementación en `venta-mutation-service.ts`
-
-### Paso 1: Validación de Cupón
-
-```typescript
-// Antes de la transacción
-import { validarCupon } from '@/features/cupones/services/cupon-validator';
-
-let cuponDescuento = 0;
-let cuponIdAplicado: string | null = null;
-
-if (parsed.cuponCodigo && parsed.cuponCodigo.trim()) {
-  const cupon = await prisma.cupon.findFirst({
-    where: { tenantId, codigo: parsed.cuponCodigo.trim(), activo: true },
-  });
-
-  if (cupon) {
-    // Contar usos por cliente si aplica
-    let usosPorCliente = 0;
-    if (parsed.clienteId) {
-      usosPorCliente = await prisma.cuponUso.count({
-        where: { cuponId: cupon.cuponId, clienteId: parsed.clienteId },
-      });
-    }
-
-    const validacion = validarCupon({
-      cupon: { /* mapear campos del cupón */ },
-      totalCompra: subtotalVenta,
-      canal: 'POS',
-      clienteId: parsed.clienteId || null,
-      productoIds: parsed.items.map((it) => it.productoId),
-      usosPorCliente,
-    });
-
-    if (!validacion.valido) {
-      throw new ActionError(validacion.motivoRechazo, 'CUPON_INVALIDO');
-    }
-
-    if (validacion.descuento && validacion.descuento > 0) {
-      cuponDescuento = validacion.descuento;
-      cuponIdAplicado = cupon.cuponId;
-    }
-  } else {
-    throw new ActionError('El código de cupón no existe o no está activo', 'CUPON_NO_ENCONTRADO');
-  }
-}
-
-// Calcular total con descuento de cupón
-const totalVenta = subtotalVenta - (parsed.descuento ?? 0) - cuponDescuento + cargoTransporte;
-```
-
-### Paso 2: Registro de CuponUso (dentro de la transacción)
-
-```typescript
-// Dentro de prisma.$transaction
-if (cuponIdAplicado) {
-  await tx.cuponUso.create({
-    data: {
-      tenantId,
-      cuponId: cuponIdAplicado,
-      clienteId: parsed.clienteId || null,
-      ventaId: venta.ventaId,
-      descuentoAplicado: cuponDescuento,
-      canal: 'POS',
-    },
-  });
-
-  await tx.cupon.update({
-    where: { cuponId: cuponIdAplicado },
-    data: { vecesUsado: { increment: 1 } },
-  });
-}
-```
+La transacción crea venta, reserva cupón mediante `registrarUsoCupon`, actualiza inventario, documento/factura y cobro/contabilidad según modo. La reserva serializa la venta y el cupón con locks, comprueba límites y recalcula beneficio antes de registrar `CuponUso` e incrementar `vecesUsado`; nunca invocar una creación independiente de uso.
 
 ### Paso 3: Acumulación de Puntos (fuera de la transacción)
 
