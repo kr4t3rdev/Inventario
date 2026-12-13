@@ -1,105 +1,26 @@
 # Dashboard de KPIs de Fidelización
 
-Métricas clave para monitorear la salud del programa de fidelización.
+## Vista auditada de analítica
 
-## Visión General
+Ruta `/busy/fidelizacion/analitica` con tenant activo y `cliente-analytics`. La vista lee resultados ya calculados. Cada consulta informa error y estado vacío; no hay botón de ejecución ni programación de cálculos.
 
-El módulo de dashboard proporciona queries optimizadas para calcular los KPIs principales de fidelización. Estas métricas permiten evaluar el rendimiento del programa de lealtad, detectar problemas tempranos y tomar decisiones basadas en datos.
+| Rótulo visible | Lectura real | Interpretación |
+|---|---|---|
+| **Distribución RFM** | `getSegmentoDistribucionAction` | Conteo por segmento RFM, no porcentaje calculado en la UI. |
+| **Cohortes** | `getCohortesAction` | Periodo, canal (todos si agregado), total de clientes y retención de meses 1–3. La retención ya está en porcentaje 0–100; 0 es dato observado, null es «Sin dato observable». |
+| **CLV histórico** | `getTopClientesCLVAction` | Hasta 10 clientes con estimación calculada en unidades monetarias. No dividir otra vez por 100. |
+| **Riesgo estimado de abandono** | `getClientesChurnRiskAction` | Con `cliente-churn`, hasta 100 clientes con probabilidad registrada ≥25%. Ratio 0–1 se presenta ×100 como porcentaje, no es una tasa de abandono observada. |
 
-## KPIs Monitoreados
+La tendencia histórica de abandono no existe: `getChurnTrendAction` responde `FEATURE_DISABLED`. No usar updatedAt como serie temporal.
 
-| Métrica | Qué mide | Fórmula |
-|---------|----------|---------|
-| **Repeat Purchase Rate** | Frecuencia de recompra | Clientes con ≥2 compras / Total clientes |
-| **Customer Lifetime Value (CLV)** | Valor total a largo plazo | Ticket promedio × Frecuencia × Vida promedio |
-| **Average Order Value (AOV)** | Ticket promedio | Total ventas / Número de ventas |
-| **Redemption Rate** | % de recompensas canjeadas | Puntos canjeados / Puntos emitidos |
-| **Breakage** | Puntos emitidos no canjeados (pasivo) | Puntos emitidos - Puntos canjeados |
-| **Churn Rate** | % de clientes que dejan de comprar | Clientes inactivos > 90 días / Total clientes |
-| **NPS** | Satisfacción del cliente | Promotores - Detractores |
+## Acciones legacy, no expuestas por la vista auditada
 
-## Server Actions
+El feature `fidelizacion-dashboard` controla las acciones históricas del archivo `src/features/fidelizacion-dashboard/actions.ts`. No deben interpretarse como widgets activos, ni como una serie histórica verificada. No se habilita canje por la existencia de estos métodos.
 
-### KPIs Generales
-
-```typescript
-import { getFidelizacionKPIsAction } from '@/features/fidelizacion-dashboard/actions';
-
-const result = await getFidelizacionKPIsAction({
-  periodo: 'ultimo_mes', // 'ultima_semana', 'ultimo_mes', 'ultimo_trimestre', 'ultimo_anio'
-});
-
-// Resultado:
-// {
-//   repeatPurchaseRate: 0.35,      // 35% de clientes repiten compra
-//   clvPromedio: 150000,           // $1,500 CLV promedio
-//   aov: 50000,                    // $500 ticket promedio
-//   redemptionRate: 0.25,          // 25% de puntos canjeados
-//   breakage: 750000,              // $7,500 en puntos no canjeados
-//   churnRate: 0.08,               // 8% de churn
-//   totalClientesActivos: 1200,
-//   totalPuntosEmitidos: 5000000,
-//   totalPuntosCanjeados: 1250000,
-// }
-```
-
-### Distribución RFM
-
-```typescript
-import { getRFMDistributionAction } from '@/features/fidelizacion-dashboard/actions';
-
-const result = await getRFMDistributionAction();
-
-// Resultado:
-// {
-//   Champion: { count: 150, percentage: 12.5 },
-//   Loyal: { count: 200, percentage: 16.7 },
-//   At Risk: { count: 100, percentage: 8.3 },
-//   Lost: { count: 50, percentage: 4.2 },
-//   New: { count: 300, percentage: 25.0 },
-//   Regular: { count: 400, percentage: 33.3 },
-// }
-```
-
-### Distribución de Tiers
-
-```typescript
-import { getTierDistributionAction } from '@/features/fidelizacion-dashboard/actions';
-
-const result = await getTierDistributionAction();
-
-// Resultado:
-// {
-//   tiers: [
-//     { nombre: 'Bronce', count: 500, percentage: 41.7 },
-//     { nombre: 'Plata', count: 300, percentage: 25.0 },
-//     { nombre: 'Oro', count: 200, percentage: 16.7 },
-//     { nombre: 'VIP', count: 100, percentage: 8.3 },
-//   ]
-// }
-```
-
-### Tendencia de Churn
-
-```typescript
-import { getChurnTrendAction } from '@/features/fidelizacion-dashboard/actions';
-
-const result = await getChurnTrendAction({
-  periodos: 6, // Últimos 6 meses
-});
-
-// Resultado:
-// {
-//   trend: [
-//     { mes: '2026-06', churnRate: 0.10, clientesPerdidos: 45 },
-//     { mes: '2026-07', churnRate: 0.09, clientesPerdidos: 40 },
-//     { mes: '2026-08', churnRate: 0.08, clientesPerdidos: 35 },
-//     { mes: '2026-09', churnRate: 0.08, clientesPerdidos: 38 },
-//     { mes: '2026-10', churnRate: 0.07, clientesPerdidos: 30 },
-//     { mes: '2026-11', churnRate: 0.08, clientesPerdidos: 33 },
-//   ]
-// }
-```
+- `getFidelizacionKPIsAction`: sin parámetros de periodo. Devuelve repeatPurchaseRate, churnRate (inactividad), redemptionRate, breakage (puntos), clvPromedio, aovPromedio, totalClientes y clientesConLealtad; no se usa en la vista auditada.
+- `getRFMDistribucionAction`: usa la misma lectura validada RFM.
+- `getTierDistribucionAction`: consulta legacy, no fomenta ejecutar SQL desde la UI.
+- NPS, distribución de tiers y benchmarks de redención no son KPIs visibles del nuevo módulo.
 
 ### Distribución de CLV
 
