@@ -138,8 +138,8 @@ export function diasDesdeUltimaCompra(ultimaCompra: Date | null, ahora: Date = n
  * @returns {string} Cohorte en formato "YYYY-QN" (ej: "2026-Q1").
  */
 export function cohorteAdquisicion(primeraCompra: Date): string {
-  const year = primeraCompra.getFullYear();
-  const quarter = Math.floor(primeraCompra.getMonth() / 3) + 1;
+  const year = primeraCompra.getUTCFullYear();
+  const quarter = Math.floor(primeraCompra.getUTCMonth() / 3) + 1;
   return `${year}-Q${quarter}`;
 }
 

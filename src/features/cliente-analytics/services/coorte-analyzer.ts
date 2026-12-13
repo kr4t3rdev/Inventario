@@ -119,23 +119,18 @@ export function calcularRetencion(
   mes: number,
   fechaReferencia: Date
 ): number | null {
-  if (miembros.length === 0) return null;
-
-  const mesStart = new Date(fechaReferencia);
-  mesStart.setMonth(mesStart.getMonth() - mes);
-
-  const mesEnd = new Date(fechaReferencia);
-  mesEnd.setMonth(mesEnd.getMonth() - (mes - 1));
-
+  let observables = 0;
   let activos = 0;
   for (const miembro of miembros) {
-    const comprasEnMes = miembro.compras.some(
-      (compra) => compra >= mesStart && compra < mesEnd
-    );
-    if (comprasEnMes) activos++;
+    const year = miembro.primeraCompra.getUTCFullYear();
+    const month = miembro.primeraCompra.getUTCMonth();
+    const mesStart = new Date(Date.UTC(year, month + mes, 1));
+    const mesEnd = new Date(Date.UTC(year, month + mes + 1, 1));
+    if (mesEnd > fechaReferencia) continue;
+    observables++;
+    if (miembro.compras.some(compra => compra >= mesStart && compra < mesEnd)) activos++;
   }
-
-  return Math.round((activos / miembros.length) * 10000) / 100;
+  return observables === 0 ? null : Math.round((activos / observables) * 10000) / 100;
 }
 
 /**
@@ -165,12 +160,11 @@ export function calcularDiasHastaSegunda(miembros: ClienteCohorte[]): number | n
 export function calcularChurnRate(miembros: ClienteCohorte[], fechaReferencia: Date): number | null {
   if (miembros.length === 0) return null;
 
-  const dias90 = new Date(fechaReferencia);
-  dias90.setDate(dias90.getDate() - 90);
+  const dias90 = new Date(fechaReferencia.getTime() - 90 * 86_400_000);
 
   let inactivos = 0;
   for (const miembro of miembros) {
-    const ultimaCompra = miembro.compras.sort(
+    const ultimaCompra = [...miembro.compras].sort(
       (a, b) => b.getTime() - a.getTime()
     )[0];
     if (ultimaCompra < dias90) inactivos++;
@@ -185,7 +179,7 @@ export function calcularChurnRate(miembros: ClienteCohorte[], fechaReferencia: D
  * @returns {string} Periodo en formato "YYYY-QN".
  */
 export function cohortePeriodo(fecha: Date): string {
-  const year = fecha.getFullYear();
-  const quarter = Math.floor(fecha.getMonth() / 3) + 1;
+  const year = fecha.getUTCFullYear();
+  const quarter = Math.floor(fecha.getUTCMonth() / 3) + 1;
   return `${year}-Q${quarter}`;
 }
