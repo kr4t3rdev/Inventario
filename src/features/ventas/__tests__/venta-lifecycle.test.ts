@@ -19,6 +19,7 @@ vi.mock('@/lib/services/fifo-allocation', () => ({
 vi.mock('@/features/contabilidad-formal/services/reversal-service', () => ({
 	reverseFormalEntries: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('@/features/lealtad/services/reversion-ledger', () => ({ revertirPuntosDeCompra: vi.fn().mockResolvedValue(10) }));
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
 }));
@@ -87,6 +88,7 @@ import { reverseFormalEntries } from '@/features/contabilidad-formal/services/re
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { ActionError } from '@/lib/server-actions';
+import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
@@ -481,6 +483,7 @@ describe('anularVentaPorEstado', () => {
 		expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		expect(revertirMovimientosDeOrigen).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
+		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
 	});
 
 	it('anula una ENTREGADA revirtiendo stock, kardex y allocations', async () => {
@@ -493,6 +496,21 @@ describe('anularVentaPorEstado', () => {
 		);
 		expect(revertirMovimientosDeOrigen).toHaveBeenCalled();
 		expect(mockTx.purchaseAllocation.deleteMany).toHaveBeenCalled();
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' });
+		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeGreaterThan(mockTx.venta.updateMany.mock.invocationCallOrder[0]);
+		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(AuditLogService.logStrict).mock.invocationCallOrder[0]);
+	});
+
+	it('no ajusta puntos en una anulación sin cliente', async () => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA', clienteId: null });
+		await svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser });
+		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
+	});
+	it('propaga el error de reversión dentro de la misma transacción', async () => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
+		vi.mocked(revertirPuntosDeCompra).mockRejectedValueOnce(new Error('ledger indisponible'));
+		await expect(svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser })).rejects.toThrow('ledger indisponible');
+		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
 	});
 
 	it('anula una FACTURADA anulando también factura y CxC', async () => {

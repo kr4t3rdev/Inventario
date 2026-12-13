@@ -17,6 +17,7 @@ import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/factur
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
 import { lockOferta } from '@/features/ofertas/lib/oferta-lock';
+import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { anularVentaSchema, facturarVentaSchema } from '@/features/ventas/schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -89,6 +90,7 @@ async function reverseReconciliations(
 
 const ANULAR_SELECT = {
   ventaId: true,
+  clienteId: true,
   tenantId: true,
   estado: true,
   puntoDeVentaId: true,
@@ -815,6 +817,10 @@ export const VentaLifecycleService = {
           ventaItemId: { in: currentVenta.items.map((item) => item.id) },
         },
       });
+
+      if (currentVenta.clienteId) {
+        await revertirPuntosDeCompra(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' });
+      }
 
       await AuditLogService.logStrict(
         {
