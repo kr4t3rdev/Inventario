@@ -213,6 +213,10 @@ export const getSegmentosDeClienteAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'consultar segmentos de cliente');
     const tenantId = requireTenant(user);
+    if (typeof clienteId !== 'string' || !clienteId.trim()) {
+      throw new ActionError('Indica un cliente válido', 'VALIDATION_ERROR');
+    }
+    clienteId = clienteId.trim();
 
     return prisma.clienteSegmento.findMany({
       where: { tenantId, clienteId, cliente: { tenantId }, segmento: { tenantId } },

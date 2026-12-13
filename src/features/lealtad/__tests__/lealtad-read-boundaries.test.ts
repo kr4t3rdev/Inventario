@@ -33,6 +33,13 @@ describe('lecturas del programa de lealtad', () => {
       where: { tenantId: 't1', clienteId: 'c1', cliente: { tenantId: 't1' }, programa: { tenantId: 't1' } },
     }));
   });
+  it.each([undefined, '', '  '])('rechaza identificador vacío: %s', async clienteId => {
+    expect(await getClienteLealtadAction(clienteId)).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(await getHistorialPuntosAction(clienteId)).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(s.perfil).not.toHaveBeenCalled();
+    expect(s.cliente).not.toHaveBeenCalled();
+    expect(s.historial).not.toHaveBeenCalled();
+  });
   it('historial no consulta filas si el cliente no pertenece al tenant', async () => {
     s.cliente.mockResolvedValue(null);
     expect(await getHistorialPuntosAction('c1')).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });

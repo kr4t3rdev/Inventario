@@ -50,6 +50,10 @@ export const getClienteLealtadAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'consultar lealtad de cliente');
     const tenantId = requireTenant(user);
+    if (typeof clienteId !== 'string' || !clienteId.trim()) {
+      throw new ActionError('Indica un cliente válido', 'VALIDATION_ERROR');
+    }
+    clienteId = clienteId.trim();
     const clienteLealtad = await prisma.clienteLealtad.findFirst({
       where: { tenantId, clienteId, cliente: { tenantId }, programa: { tenantId } },
       select: { clienteId: true, saldoPuntos: true, puntosGanados: true, puntosCanjeados: true,
@@ -70,6 +74,10 @@ export const getHistorialPuntosAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'consultar historial de puntos');
     const tenantId = requireTenant(user);
+    if (typeof clienteId !== 'string' || !clienteId.trim()) {
+      throw new ActionError('Indica un cliente válido', 'VALIDATION_ERROR');
+    }
+    clienteId = clienteId.trim();
     const cliente = await prisma.cliente.findFirst({ where: { tenantId, clienteId }, select: { clienteId: true } });
     if (!cliente) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
     return prisma.historialPuntos.findMany({

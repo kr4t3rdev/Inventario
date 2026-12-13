@@ -29,6 +29,10 @@ describe('lecturas CRM sin permiso de escritura', () => {
       select: { id: true, segmento: { select: { nombre: true } } },
     });
   });
+  it.each([undefined, '', '  '])('rechaza identificador vacío: %s', async clienteId => {
+    expect(await getSegmentosDeClienteAction(clienteId)).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(state.segmentos).not.toHaveBeenCalled();
+  });
   it('sin feature no consulta', async () => {
     state.user.mockResolvedValue({ ...user, planFeatures: {} });
     expect(await getSegmentosDeClienteAction('c1')).toMatchObject({ success: false, error: { code: 'FEATURE_NOT_AVAILABLE' } });
