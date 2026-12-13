@@ -7,7 +7,7 @@
  * @module features/automatizacion/services/webhook-dispatcher
  */
 
-import { createHmac } from 'crypto';
+import { createHmac, timingSafeEqual } from 'crypto';
 
 export interface WebhookDefinicion {
   webhookId: string;
@@ -43,6 +43,9 @@ export interface WebhookResultado {
  * @returns {string} Signature en base64.
  */
 export function generarHMACSignature(payload: string, secreto: string): string {
+  if (typeof secreto !== 'string' || !secreto.trim()) {
+    throw new Error('Se requiere una clave HMAC no vacía');
+  }
   return createHmac('sha256', secreto).update(payload).digest('base64');
 }
 
@@ -58,8 +61,12 @@ export function verificarHMACSignature(
   signature: string,
   secreto: string
 ): boolean {
-  const expected = generarHMACSignature(payload, secreto);
-  return expected === signature;
+  if (typeof secreto !== 'string' || !secreto.trim() || typeof signature !== 'string') {
+    return false;
+  }
+  const expected = Buffer.from(generarHMACSignature(payload, secreto), 'utf8');
+  const received = Buffer.from(signature, 'utf8');
+  return expected.length === received.length && timingSafeEqual(expected, received);
 }
 
 /**
