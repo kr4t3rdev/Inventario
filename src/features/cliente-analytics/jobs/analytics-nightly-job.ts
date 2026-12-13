@@ -172,37 +172,16 @@ async function actualizarBasketAnalysis(tenantId: string): Promise<number> {
 
   const resultado = analizarCesta(items, 0.01, 0.1);
 
-  // Upsert pares en BasketAnalysis
-  let count = 0;
-  for (const par of resultado.pares) {
-    await prisma.basketAnalysis.upsert({
-      where: {
-        tenantId_productoA_productoB: {
-          tenantId,
-          productoA: par.productoA,
-          productoB: par.productoB,
-        },
-      },
-      create: {
-        tenantId,
-        productoA: par.productoA,
-        productoB: par.productoB,
-        coocurrencias: par.coocurrencias,
-        soporte: par.soporte,
-        confianza: par.confianza,
-        levantamiento: par.levantamiento,
-      },
-      update: {
-        coocurrencias: par.coocurrencias,
-        soporte: par.soporte,
-        confianza: par.confianza,
-        levantamiento: par.levantamiento,
-      },
+  // Reemplazar la foto completa elimina pares que ya no cumplen los umbrales.
+  // La transacción evita dejar una foto vacía o parcial ante un fallo.
+  return prisma.$transaction(async (tx) => {
+    await tx.basketAnalysis.deleteMany({ where: { tenantId } });
+    if (resultado.pares.length === 0) return 0;
+    const persisted = await tx.basketAnalysis.createMany({
+      data: resultado.pares.map(par => ({ tenantId, ...par })),
     });
-    count++;
-  }
-
-  return count;
+    return persisted.count;
+  });
 }
 
 /**
