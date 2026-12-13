@@ -229,4 +229,12 @@ describe('RFM y CLV desde ventas netas reales', () => {
     expect(r).toMatchObject({ estado: 'fallo', clientesActualizados: 0, basketParesActualizados: 0,
       cohortesActualizadas: 0, churnClientesActualizados: 0, errores: [expect.stringContaining('fallo commit')] });
   });
+
+  it('la corrida tiene una única fotografía consistente y timeout explícito', async () => {
+    db.cliente.findMany.mockResolvedValue([]);
+    expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ estado: 'exito' });
+    expect(db.$transaction).toHaveBeenCalledOnce();
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function),
+      { maxWait: 2000, timeout: 30_000, isolationLevel: 'RepeatableRead' });
+  });
 });

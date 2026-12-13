@@ -59,7 +59,7 @@ export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }
         SELECT pg_try_advisory_xact_lock(hashtextextended(${lockKey}, 0)) AS locked`;
       if (!lock[0]?.locked) return { ...vacio, estado: 'ocupado', errores: ['Ejecución ya en curso'] };
       return ejecutarEtapas(tx, tenantId);
-    }, { maxWait: 2000, timeout: 30_000 });
+    }, { maxWait: 2000, timeout: 30_000, isolationLevel: 'RepeatableRead' });
   } catch (error) {
     // Si la transacción expiró o no confirmó, ningún contador se considera persistido.
     vacio.errores.push(`Error en transacción: ${error instanceof Error ? error.message : 'Unknown error'}`);
