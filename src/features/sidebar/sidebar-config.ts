@@ -65,6 +65,15 @@ export const GROUP_TONE_BY_TITLE: Record<string, string> = {
   Administración: "from-violet-500/15 via-sidebar-accent/45 to-transparent",
   Contabilidad: "from-sky-500/15 via-sidebar-accent/45 to-transparent",
   Reportes: "from-rose-500/15 via-sidebar-accent/45 to-transparent",
+  Fidelización: "from-teal-500/15 via-sidebar-accent/45 to-transparent",
+}
+
+/** Acceso de las páginas CRM: features alternativas, y permiso exacto solo para automatización. */
+export const SIDEBAR_FIDELIZACION_ACCESS: Record<string, { features: string[]; permission?: string }> = {
+  "Analítica de fidelización": { features: ["cliente-analytics"] },
+  "Perfil CDP de clientes": { features: ["crm-cdp", "crm-segmentacion"] },
+  "Programa de lealtad": { features: ["lealtad-programa", "cupones-promociones"] },
+  "Automatización de fidelización": { features: ["automatizacion-triggers", "automatizacion-webhooks"], permission: "operaciones.clientes.gestionar" },
 }
 
 export const SIDEBAR_FEATURE_MAP: Record<string, string> = {
@@ -373,6 +382,15 @@ export const SIDEBAR_CONFIG: SidebarConfig = {
         { title: "Cuadre Financiero", url: "/busy/cuadre", icon: Briefcase as LucideIcon },
         { title: "Arqueos de Caja", url: "/busy/caja/arqueos", icon: DollarSign as LucideIcon },
         { title: "Cuadres POS", url: "/busy/sales/cuadres", icon: ClipboardList as LucideIcon },
+      ],
+    },
+    {
+      title: "Fidelización",
+      items: [
+        { title: "Analítica de fidelización", url: "/busy/fidelizacion/analitica", icon: BarChart3 as LucideIcon },
+        { title: "Perfil CDP de clientes", url: "/busy/fidelizacion/crm", icon: Users as LucideIcon },
+        { title: "Programa de lealtad", url: "/busy/fidelizacion/lealtad", icon: Gift as LucideIcon },
+        { title: "Automatización de fidelización", url: "/busy/fidelizacion/automatizacion", icon: Settings as LucideIcon },
       ],
     },
   ],
