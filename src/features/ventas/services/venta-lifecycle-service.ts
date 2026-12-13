@@ -12,6 +12,7 @@ import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-p
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
+import { retenerEventosCompra } from '@/features/automatizacion/services/outbox-compra';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
@@ -266,13 +267,17 @@ export const VentaLifecycleService = {
 
       // La entrega es la única transición de compra de un pedido; leer cliente bajo el lock del estado.
       const lealtad = hasFeature(user, 'lealtad-programa');
-      if (lealtad || hasFeature(user, 'crm-cdp')) {
+      const cdp = lealtad || hasFeature(user, 'crm-cdp');
+      const automatizacion = process.env.CRM_LOYALTY_OUTBOX_ENABLED === 'true'
+        && (hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
+      if (cdp || automatizacion) {
         const confirmada = await tx.venta.findUnique({ where: { ventaId, tenantId }, select: { clienteId: true } });
         if (!confirmada) throw new ActionError('Venta no encontrada', 'NOT_FOUND');
         if (confirmada.clienteId) {
           const compra = { tenantId, ventaId, clienteId: confirmada.clienteId };
-          await registrarCompraEnPerfil(tx, compra);
+          if (cdp) await registrarCompraEnPerfil(tx, compra);
           if (lealtad) await acumularPuntosPorCompraTx(tx, compra);
+          if (automatizacion) await retenerEventosCompra(tx, compra, true);
         }
       }
 

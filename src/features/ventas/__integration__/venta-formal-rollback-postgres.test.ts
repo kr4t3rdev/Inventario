@@ -35,6 +35,7 @@ const bancoId = `formal_venta_bank_${suffix}`;
 const ledgerFailureFunction = `formal_venta_ledger_failure_${suffix}`;
 const ledgerFailureTrigger = `formal_venta_ledger_trigger_${suffix}`;
 const previousFormalMode = process.env.CONTABILIDAD_FORMAL_MODE;
+const previousOutboxFlag = process.env.CRM_LOYALTY_OUTBOX_ENABLED;
 
 let pvId = '';
 let productoId = '';
@@ -184,6 +185,7 @@ describe(
   () => {
     beforeAll(async () => {
       process.env.CONTABILIDAD_FORMAL_MODE = 'enforce';
+      process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'false';
       const identity = await prisma.$queryRaw<Array<{
         databaseName: string;
         roleName: string;
@@ -350,6 +352,8 @@ describe(
       await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public."${ledgerFailureFunction}"()`);
       if (previousFormalMode === undefined) delete process.env.CONTABILIDAD_FORMAL_MODE;
       else process.env.CONTABILIDAD_FORMAL_MODE = previousFormalMode;
+      if (previousOutboxFlag === undefined) delete process.env.CRM_LOYALTY_OUTBOX_ENABLED;
+      else process.env.CRM_LOYALTY_OUTBOX_ENABLED = previousOutboxFlag;
     });
 
     it('contabiliza la venta a credito con su factura y su cuenta por cobrar', async () => {
@@ -513,6 +517,7 @@ describe(
       await prisma.programaLealtad.delete({ where: { programaId, tenantId } });
     }
     const leerPuntos = () => prisma.historialPuntos.findMany({ where: { tenantId, clienteId } });
+    const leerEventos = () => prisma.eventoLealtadOutbox.findMany({ where: { tenantId }, orderBy: { tipo: 'asc' } });
     const leerCdp = () => prisma.cliente.findUniqueOrThrow({ where: { tenantId, clienteId }, select: {
       totalComprado: true, cantidadCompras: true, ultimaCompra: true,
     } });
@@ -535,6 +540,7 @@ describe(
         expect(v).not.toBeNull();
         await comprobarCompra(v!.ventaId, antes);
         expect(await leerPuntos()).toEqual([]);
+        expect(await leerEventos()).toEqual([]);
       } finally { if (programa) await limpiarPuntos(programa.programaId); }
     });
 
@@ -571,6 +577,7 @@ describe(
       const leerCupon = () => prisma.cupon.findUniqueOrThrow({ where: { tenantId, cuponId: cupon.cuponId } });
       const usos = () => prisma.cuponUso.findMany({ where: { tenantId, cuponId: cupon.cuponId } });
       try {
+        process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true';
         const antes = await readSnapshot(), antesCdp = await leerCdp();
         await expect(crearVenta(input)).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
         expect(await readSnapshot()).toEqual(antes);
@@ -578,7 +585,23 @@ describe(
         expect(await leerPuntos()).toEqual([]);
         expect(await leerCupon()).toMatchObject({ vecesUsado: 0 });
         expect(await usos()).toEqual([]);
+        expect(await leerEventos()).toEqual([]);
         await prisma.programaLealtad.update({ where: { tenantId, programaId: programa.programaId }, data: { puntosPorPeso: 1 } });
+        const funcion = `outbox_fail_${suffix}`, trigger = `outbox_fail_tr_${suffix}`;
+        await prisma.$executeRawUnsafe(`CREATE FUNCTION "${funcion}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tenantId" = '${tenantId}' AND NEW."tipo" = 'cupon_redimido' THEN RAISE EXCEPTION 'forced outbox failure'; END IF; RETURN NEW; END $$`);
+        try {
+          await prisma.$executeRawUnsafe(`CREATE TRIGGER "${trigger}" BEFORE INSERT ON "crm_evento_lealtad_outbox" FOR EACH ROW EXECUTE FUNCTION "${funcion}"()`);
+          await expect(crearVenta(input)).rejects.toThrow('forced outbox failure');
+          expect(await readSnapshot()).toEqual(antes);
+          expect(await leerCdp()).toEqual(antesCdp);
+          expect(await leerPuntos()).toEqual([]);
+          expect(await usos()).toEqual([]);
+          expect(await leerCupon()).toMatchObject({ vecesUsado: 0 });
+          expect(await leerEventos()).toEqual([]);
+        } finally {
+          await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${trigger}" ON "crm_evento_lealtad_outbox"`);
+          await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS "${funcion}"()`);
+        }
         const v = await crearVenta(input);
         expect(await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: v.ventaId } })).toMatchObject({
           total: 450, descuento: 50, montoEfectivo: 450, estado: 'FACTURADA', cdpCompraProcesada: true,
@@ -589,6 +612,13 @@ describe(
         expect(await leerCupon()).toMatchObject({ vecesUsado: 1 });
         await comprobarCompra(v.ventaId, antesCdp);
         expect(await leerPuntos()).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 4, saldoAcumulado: 4 })]);
+        const [uso] = await usos();
+        const eventos = await leerEventos();
+        expect(eventos).toEqual([
+          expect.objectContaining({ tipo: 'COMPRA_COMPLETADA', referenciaId: v.ventaId, datos: { totalCentavos: 450 }, estado: 'RETENIDO' }),
+          expect.objectContaining({ tipo: 'cupon_redimido', referenciaId: uso.usoId, datos: { descuentoCentavos: 50 }, estado: 'RETENIDO' }),
+          expect.objectContaining({ tipo: 'puntos_acumulados', referenciaId: v.ventaId, datos: { puntos: 4 }, estado: 'RETENIDO' }),
+        ]);
         const after = await readSnapshot(), cdp = await leerCdp(), puntos = await leerPuntos();
         expect(after.ventas).toBe(antes.ventas + 1);
         expect(after.facturas).toBe(antes.facturas + 1);
@@ -598,9 +628,12 @@ describe(
         expect(await readSnapshot()).toEqual(after);
         expect(await leerCdp()).toEqual(cdp);
         expect(await leerPuntos()).toEqual(puntos);
+        expect(await leerEventos()).toEqual(eventos);
         expect(await usos()).toHaveLength(1);
         expect(await leerCupon()).toMatchObject({ vecesUsado: 1 });
       } finally {
+        process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'false';
+        await prisma.eventoLealtadOutbox.deleteMany({ where: { tenantId } });
         await prisma.cuponUso.deleteMany({ where: { tenantId, cuponId: cupon.cuponId } });
         await prisma.cupon.delete({ where: { tenantId, cuponId: cupon.cuponId } });
         await prisma.puntoDeVenta.update({ where: { tenantId, pvId }, data: { cuponPolitica: pv.cuponPolitica } });
@@ -611,12 +644,14 @@ describe(
     it('pedido: no otorga al crear, rollback de entrega fallida, reintento y facturación sin duplicación', async () => {
       const programa = await programaConFallo();
       try {
+        process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true';
         const antesCdp = await leerCdp();
         const v = await crearVenta({ ...datosCompra(), modoPedido: true });
         expect(await leerCdp()).toEqual(antesCdp);
         // Pedido anterior al despliegue del marcador, todavía elegible al entregar.
         await prisma.venta.update({ where: { tenantId, ventaId: v.ventaId }, data: { cdpCompraProcesada: null } });
         expect(await leerPuntos()).toEqual([]);
+        expect(await leerEventos()).toEqual([]);
         const before = await readSnapshot();
         const entregar = () => withTestTenant(tenantId, () => VentaLifecycleService.entregarVenta({ ventaId: v.ventaId, user: userFor(userId) }));
         await expect(entregar()).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
@@ -624,19 +659,30 @@ describe(
         expect(await prisma.venta.findUniqueOrThrow({ where: { ventaId: v.ventaId } })).toMatchObject({ estado: 'PEDIDO', costoVentaFecha: null, cdpCompraProcesada: null });
         expect(await leerCdp()).toEqual(antesCdp);
         expect(await leerPuntos()).toEqual([]);
+        expect(await leerEventos()).toEqual([]);
         await prisma.programaLealtad.update({ where: { programaId: programa.programaId, tenantId }, data: { puntosPorPeso: 1 } });
         await expect(entregar()).resolves.toMatchObject({ estado: 'ENTREGADA' });
         await comprobarCompra(v.ventaId, antesCdp);
         const cdpEntregado = await leerCdp();
         await expect(entregar()).rejects.toMatchObject({ code: 'ESTADO_INVALIDO' });
+        const eventos = await leerEventos();
+        expect(eventos).toEqual([
+          expect.objectContaining({ tipo: 'COMPRA_COMPLETADA', referenciaId: v.ventaId, datos: { totalCentavos: 500 }, estado: 'RETENIDO' }),
+          expect.objectContaining({ tipo: 'puntos_acumulados', referenciaId: v.ventaId, datos: { puntos: 5 }, estado: 'RETENIDO' }),
+        ]);
         const historial = await leerPuntos();
         expect(historial).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 5, saldoAcumulado: 5 })]);
         await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({ ventaId: v.ventaId,
           user: userFor(userId), input: { metodoPago: 'EFECTIVO', montoEfectivo: 500, tipoVencimiento: 'contra_pago', cuentaBancariaId: bancoId } }));
         expect(await leerPuntos()).toEqual(historial);
+        expect(await leerEventos()).toEqual(eventos);
         expect(await leerCdp()).toEqual(cdpEntregado);
         expect(await prisma.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toMatchObject({ saldoPuntos: 5, puntosGanados: 5 });
-      } finally { await limpiarPuntos(programa.programaId); }
+      } finally {
+        process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'false';
+        await prisma.eventoLealtadOutbox.deleteMany({ where: { tenantId } });
+        await limpiarPuntos(programa.programaId);
+      }
     });
   },
 );
