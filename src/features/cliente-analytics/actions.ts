@@ -25,8 +25,11 @@ export const getClienteAnalyticsAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'cliente-analytics', 'consultar analytics de cliente');
     const tenantId = requireTenant(user);
+    if (typeof clienteId !== 'string' || !clienteId.trim()) {
+      throw new ActionError('Indica un cliente válido', 'VALIDATION_ERROR');
+    }
     return prisma.clienteAnalytics.findFirst({
-      where: { tenantId, clienteId },
+      where: { tenantId, clienteId: clienteId.trim(), cliente: { tenantId } },
     });
   },
 );
@@ -56,20 +59,15 @@ export const getTopClientesCLVAction = withAction(
   async (input: { topN?: number } = {}, user: AuthenticatedUser) => {
     requireFeature(user, 'cliente-analytics', 'consultar top clientes CLV');
     const tenantId = requireTenant(user);
-    const topN = input.topN ?? 10;
+    const topN = input?.topN ?? 10;
+    if (!Number.isInteger(topN) || topN < 1 || topN > 100) {
+      throw new ActionError('Cantidad de clientes inválida', 'VALIDATION_ERROR');
+    }
     return prisma.clienteAnalytics.findMany({
-      where: { tenantId, clv: { not: null } },
-      orderBy: { clv: 'desc' },
+      where: { tenantId, cliente: { tenantId }, clv: { not: null } },
+      orderBy: [{ clv: 'desc' }, { clienteId: 'asc' }],
       take: topN,
-      include: {
-        cliente: {
-          select: {
-            nombre: true,
-            email: true,
-            telefono: true,
-          },
-        },
-      },
+      select: { clienteId: true, clv: true, cliente: { select: { nombre: true } } },
     });
   },
 );
@@ -85,26 +83,18 @@ export const getClientesChurnRiskAction = withAction(
   async (input: { riesgo?: string } = {}, user: AuthenticatedUser) => {
     requireFeature(user, 'cliente-churn', 'consultar clientes en riesgo de churn');
     const tenantId = requireTenant(user);
-    const analytics = await prisma.clienteAnalytics.findMany({
-      where: {
-        tenantId,
-        probabilidadChurn: {
-          gte: input.riesgo === 'critico' ? 0.8 : input.riesgo === 'alto' ? 0.5 : 0.25,
-        },
+    const riesgo = input?.riesgo ?? 'medio';
+    if (!['medio', 'alto', 'critico'].includes(riesgo)) {
+      throw new ActionError('Nivel de riesgo inválido', 'VALIDATION_ERROR');
+    }
+    return prisma.clienteAnalytics.findMany({
+      where: { tenantId, cliente: { tenantId },
+        probabilidadChurn: { gte: riesgo === 'critico' ? 0.8 : riesgo === 'alto' ? 0.5 : 0.25, lte: 1 },
       },
-      orderBy: { probabilidadChurn: 'desc' },
+      orderBy: [{ probabilidadChurn: 'desc' }, { clienteId: 'asc' }],
       take: 100,
-      include: {
-        cliente: {
-          select: {
-            nombre: true,
-            email: true,
-            telefono: true,
-          },
-        },
-      },
+      select: { clienteId: true, probabilidadChurn: true, cliente: { select: { nombre: true } } },
     });
-    return analytics;
   },
 );
 
