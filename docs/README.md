@@ -62,6 +62,7 @@ de combinar cobertura. Las migraciones del job de integración siguen apuntando 
 
 - [Indice general de documentacion](./index.md)
 - [Mapa de modulos del sistema](../content/docs/modules/INDEX.md)
+- [CRM y Fidelización auditados](./modules/crm-fidelizacion/README.md)
 
 El indice de modulos agrupa la documentacion funcional por dominio de negocio y sirve como puerta de entrada rapida para `content/docs/modules/`.
 
