@@ -1,21 +1,19 @@
 # Motor de Cupones y Promociones
 
-Sistema de cupones con validación completa, distribución segmentada y A/B testing.
-
-## Visión General
-
-El motor de cupones permite crear códigos promocionales con múltiples tipos de descuento, reglas de validación avanzadas y distribución segmentada. Incluye soporte para A/B testing para optimizar las tasas de redención.
+Estado del tren auditado: consulta de cupones activos y cotización/confirmación POS con cliente y código. No se habilita administración, distribución A/B ni cashback en esta UI.
 
 ## Tipos de Cupones
 
-| Tipo | Descripción | Ejemplo |
-|------|-------------|---------|
-| `PORCENTAJE` | Descuento porcentual sobre el total | 10% de descuento |
-| `FIJO` | Descuento fijo en moneda | $50 de descuento |
-| `2X1` | Dos por uno en productos seleccionados | 2x1 en bebidas |
-| `ENVIO_GRATIS` | Envío gratis | Envío sin costo |
-| `PRODUCTO_GRATIS` | Producto gratis al cumplir condiciones | Regala un snack |
-| `CASHBACK_PUNTOS` | Cashback en puntos de lealtad | 5% en puntos |
+| Tipo | Cálculo del validador | Estado |
+|---|---|---|
+| `PORCENTAJE` | floor(base elegible × porcentaje/100), porcentaje hasta 100 | POS |
+| `FIJO` | valor en centavos, sin multiplicarlo por 100 | POS |
+| `2X1` | Unidades elegibles menos costosas por grupo; reglas de cantidad y porcentaje verificadas | POS con contexto válido |
+| `PRODUCTO_GRATIS` | Unidades gratuitas entre líneas elegibles del carrito, no añade producto | POS con contexto válido |
+| `ENVIO_GRATIS` | Hasta el costo real de envío, solo con carrito elegible | Validador probado; POS actual no suministra costoEnvio y no se promete beneficio de envío |
+| `CASHBACK_PUNTOS` | D3 pendiente; no produce beneficio válido | Deshabilitado |
+
+El descuento nunca supera la base elegible, el total ni `usoMaximo`. Todos los importes monetarios se representan en centavos. Si el beneficio calculado es cero el cupón se rechaza.
 
 ## Modelo de Datos
 
@@ -27,7 +25,7 @@ model Cupon {
   tenantId          String
   codigo            String   // "VERANO2026", "BIENVENIDO10"
   tipo              String   // Tipo de descuento
-  valor             Float    // 10.5 = 10.5% o $10.50
+  valor             Float    // porcentaje o centavos para FIJO/ENVIO_GRATIS
   descripcion       String?
   usoMinimo         Int?     // Monto mínimo de compra (centavos)
   usoMaximo         Int?     // Monto máximo de descuento
@@ -68,7 +66,7 @@ model CuponUso {
 }
 ```
 
-### A/B Testing
+### A/B Testing (modelo legacy, no habilitado en la vista)
 
 ```prisma
 model CuponABTest {
@@ -87,118 +85,12 @@ model CuponABTest {
 
 ## Validación de Cupones
 
-El servicio `cupon-validator.ts` valida un cupón contra todas las reglas de negocio:
+`validarCupon` verifica activo, fechas, límites total y por cliente, compra mínima, canal, segmento y contexto de líneas. Se necesita identidad para segmentación y límites por cliente. Un ID de producto aislado no acredita elegibilidad: el contexto contiene precios, cantidades, producto y categoría verificados en servidor, y debe cuadrar con la base.
 
-### Reglas de Validación (en orden)
-
-1. **¿Está activo?** — El cupón debe tener `activo: true`
-2. **¿Está en rango de fechas?** — `ahora >= validoDesde` y `ahora <= validoHasta`
-3. **¿Se excedió el límite total de usos?** — `vecesUsado < vecesMaximo`
-4. **¿Se excedió el límite por cliente?** — `usosPorCliente < vecesPorCliente`
-5. **¿Cumple el monto mínimo de compra?** — `totalCompra >= usoMinimo`
-6. **¿Es aplicable al canal?** — `canalAplicacion` coincide con el canal de la venta
-7. **¿Es aplicable al segmento del cliente?** — `segmentoTarget` coincide con el segmento
-8. **¿Es aplicable a los productos del carrito?** — Si `aplicableA` es "PRODUCTO" o "CATEGORIA"
-
-### API del Validador
-
-```typescript
-export interface CuponInfo {
-  cuponId: string;
-  codigo: string;
-  tipo: 'PORCENTAJE' | 'FIJO' | '2X1' | 'ENVIO_GRATIS' | 'PRODUCTO_GRATIS' | 'CASHBACK_PUNTOS';
-  valor: number;
-  usoMinimo: number | null;
-  usoMaximo: number | null;
-  vecesMaximo: number | null;
-  vecesPorCliente: number | null;
-  validoDesde: Date;
-  validoHasta: Date | null;
-  activo: boolean;
-  aplicableA: string | null;
-  filtros: Record<string, unknown> | null;
-  canalAplicacion: string | null;
-  segmentoTarget: string | null;
-  vecesUsado: number;
-}
-
-export interface ValidacionParams {
-  cupon: CuponInfo;
-  totalCompra: number;
-  canal: string;
-  clienteId?: string | null;
-  segmentoCliente?: string | null;
-  productoIds?: string[];
-  usosPorCliente?: number;
-  ahora?: Date;
-}
-
-export interface ValidacionResultado {
-  valido: boolean;
-  motivoRechazo?: string;
-  descuento?: number;
-}
-
-export function validarCupon(params: ValidacionParams): ValidacionResultado
-```
-
-### Cálculo de Descuento
-
-```typescript
-export function calcularDescuento(params: {
-  tipo: string;
-  valor: number;
-  totalCompra: number;
-  usoMaximo: number | null;
-}): number
-```
-
-| Tipo | Fórmula |
-|------|---------|
-| `PORCENTAJE` | `floor(totalCompra * valor / 100)` |
-| `FIJO` | `floor(valor * 100)` (valor en pesos → centavos) |
-| `ENVIO_GRATIS` | `floor(valor)` (costo de envío en centavos) |
-| `CASHBACK_PUNTOS` | `0` (no genera descuento directo) |
-| `2X1` / `PRODUCTO_GRATIS` | `0` (requiere lógica especial en el carrito) |
-
-El descuento nunca excede el total de la compra ni el `usoMaximo` si está definido.
-
-### Ejemplo de Uso
-
-```typescript
-import { validarCupon } from '@/features/cupones/services/cupon-validator';
-
-const resultado = validarCupon({
-  cupon: {
-    cuponId: 'cupon123',
-    codigo: 'VERANO2026',
-    tipo: 'PORCENTAJE',
-    valor: 15,
-    usoMinimo: 10000,
-    usoMaximo: 5000,
-    vecesMaximo: 100,
-    vecesPorCliente: 1,
-    validoDesde: new Date('2026-06-01'),
-    validoHasta: new Date('2026-08-31'),
-    activo: true,
-    aplicableA: 'TODOS',
-    filtros: null,
-    canalAplicacion: 'TODOS',
-    segmentoTarget: null,
-    vecesUsado: 45,
-  },
-  totalCompra: 50000,  // $500.00
-  canal: 'POS',
-  clienteId: 'cliente456',
-  usosPorCliente: 0,
-});
-
-if (resultado.valido) {
-  console.log('Descuento:', resultado.descuento); // 5000 (limitado por usoMaximo)
-} else {
-  console.log('Rechazado:', resultado.motivoRechazo);
-}
-```
+- El POS recalcula subtotal con la lista de precios efectiva (cliente > PV > default > base). El descuento de cupón no supera el subtotal restante después del descuento previo.
+- `2X1` usa `unidadesElegibles` (mínimo dos) y `porcentajeDescuento`; `PRODUCTO_GRATIS` usa `unidadesGratis` y productos elegibles. Las cantidades del contexto deben ser enteras positivas y los importes enteros seguros no negativos.
+- `ENVIO_GRATIS` solo descuenta un costo real enviado en el contexto; la cotización POS actual no lo incorpora.
+- `CASHBACK_PUNTOS` queda en rechazo hasta decidir base, redondeo y acreditación (D3).
 
 ## Server Actions
 
