@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectCommitted, fixture, openCheckout, snapshot } from './pos-fixtures';
+import { expectCommitted, expectInvoice, fixture, openCheckout, snapshot } from './pos-fixtures';
 
 test('cotiza cupón visible y persiste una venta neta con uso, puntos y CDP', async ({ page }) => {
   const before = await snapshot('valid');
@@ -13,6 +13,6 @@ test('cotiza cupón visible y persiste una venta neta con uso, puntos y CDP', as
   expect(await snapshot('valid')).toEqual(before);
   await dialog.locator('#monto-recibido').fill('200');
   await dialog.getByRole('button', { name: 'Cobrar', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'FACTURA' })).toBeVisible({ timeout: 30_000 });
+  await expectInvoice(page);
   await expectCommitted('valid');
 });
