@@ -11,7 +11,7 @@ import { prisma } from '@/lib/prisma';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { Prisma } from '@/generated/prisma';
-import { triggerAutomatizacionSchema, triggerAutomatizacionUpdateSchema, webhookLealtadSchema } from './schemas';
+import { triggerAutomatizacionSchema, triggerAutomatizacionUpdateSchema } from './schemas';
 import type { TriggerAutomatizacionInput, TriggerAutomatizacionUpdateInput, WebhookLealtadInput } from './schemas';
 
 /**
@@ -97,47 +97,40 @@ export const getTriggersAction = withAction(
   },
 );
 
-/**
- * @description Crea un nuevo webhook de lealtad.
- * @param {WebhookLealtadInput} input - Datos del webhook.
- * @param {AuthenticatedUser} user - Usuario autenticado.
- * @returns {Promise<object>} Webhook creado.
- */
+/** @description La creación de destinos reales queda bloqueada hasta D4. */
 export const createWebhookAction = withAction(
-  async (input: WebhookLealtadInput, user: AuthenticatedUser) => {
+  async (_input: WebhookLealtadInput, user: AuthenticatedUser) => {
     requireFeature(user, 'automatizacion-webhooks', 'crear webhook');
-    const parsed = webhookLealtadSchema.parse(input);
-    const tenantId = requireTenant(user);
-
-    const webhook = await prisma.webhookLealtad.create({
-      data: {
-        tenantId,
-        url: parsed.url,
-        eventos: parsed.eventos,
-        secreto: parsed.secreto,
-        activo: parsed.activo,
-      },
-    });
-
-    revalidatePath('/busy/automatizacion');
-    return webhook;
+    requirePermission(user, 'operaciones.clientes.gestionar', 'crear webhook');
+    requireTenant(user);
+    throw new ActionError('Configuración de destinos reales deshabilitada', 'FEATURE_DISABLED');
   },
 );
 
-/**
- * @description Obtiene todos los webhooks de un tenant.
- * @param {void} _input - Sin parámetros.
- * @param {AuthenticatedUser} user - Usuario autenticado.
- * @returns {Promise<object[]>} Lista de webhooks.
- */
+/** @description Muestra únicamente el origen, sin credenciales, ruta ni parámetros. */
+function origenVisible(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return ['https:', 'http:'].includes(parsed.protocol) ? parsed.origin : null;
+  } catch { return null; }
+}
+
+/** @description Consulta metadatos del tenant, nunca el secreto ni errores crudos. */
 export const getWebhooksAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'automatizacion-webhooks', 'consultar webhooks');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'consultar webhooks');
     const tenantId = requireTenant(user);
-    return prisma.webhookLealtad.findMany({
+    const filas = await prisma.webhookLealtad.findMany({
       where: { tenantId },
       orderBy: { createdAt: 'desc' },
+      select: { webhookId: true, tenantId: true, url: true, eventos: true,
+        activo: true, createdAt: true, updatedAt: true },
     });
+    return filas.map(({ webhookId, tenantId, url, eventos, activo, createdAt, updatedAt }) => ({
+      webhookId, tenantId, url: origenVisible(url), eventos, activo, createdAt, updatedAt,
+      entregaHabilitada: false as const,
+    }));
   },
 );
 
