@@ -579,6 +579,17 @@ describe(
       try {
         process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true';
         const antes = await readSnapshot(), antesCdp = await leerCdp();
+        const cotizar = () => withTestTenant(tenantId, () => VentaMutationService.cotizarCupon({
+          input: { ...input, metodoPago: undefined, montoEfectivo: undefined, tipoVencimiento: "contra_pago" }, user: userFor(userId),
+        }));
+        expect(await cotizar()).toEqual({ total: 450, descuentoCupon: 50 });
+        expect(await readSnapshot()).toEqual(antes);
+        expect(await leerCdp()).toEqual(antesCdp);
+        expect(await leerPuntos()).toEqual([]);
+        expect(await leerCupon()).toMatchObject({ vecesUsado: 0 });
+        expect(await usos()).toEqual([]);
+        expect(await leerEventos()).toEqual([]);
+
         await expect(crearVenta(input)).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
         expect(await readSnapshot()).toEqual(antes);
         expect(await leerCdp()).toEqual(antesCdp);
@@ -624,6 +635,7 @@ describe(
         expect(after.facturas).toBe(antes.facturas + 1);
         expect(after.kardex).toBe(antes.kardex + 1);
         expect(Number(after.banco)).toBe(Number(antes.banco) + 450);
+        await expect(cotizar()).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
         await expect(crearVenta(input)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
         expect(await readSnapshot()).toEqual(after);
         expect(await leerCdp()).toEqual(cdp);

@@ -70,7 +70,7 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 	const total = cotizacion?.total ?? totalBase;
 
 	const validar = async () => {
-		if (!cotizarCupon || !codigoNormalizado || consultando.current || confirmado.current) return;
+		if (!cotizarCupon || !codigoNormalizado || isProcessing || consultando.current || confirmado.current) return;
 		consultando.current = true;
 		setCotizando(true);
 		setCotizacion(null);
@@ -143,7 +143,9 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 								{cotizando ? 'Validando…' : 'Validar cupón'}
 							</Button>
 							{errorCupon && <p role="alert" className="text-destructive">{errorCupon}</p>}
-							{cotizacion && <p role="status">Descuento de cupón: {formatCurrency(cotizacion.descuentoCupon)}</p>}
+							{cotizacion && <p role="status">{cotizacion.descuentoCupon > 0
+								? `Descuento de cupón: ${formatCurrency(cotizacion.descuentoCupon)}`
+								: 'Cupón no aplicado. Se mantiene el total sin este descuento.'}</p>}
 						</div>
 					)}
 

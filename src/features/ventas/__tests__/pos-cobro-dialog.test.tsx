@@ -115,3 +115,28 @@ describe('cupón cotizado antes del cobro POS', () => {
 		}));
 	});
 });
+
+describe('política de caja en la cotización', () => {
+	it('rechazo estricto bloquea el cobro y la cotización tolerante informa que no aplica descuento', async () => {
+		const cotizarCupon = vi.fn()
+			.mockResolvedValueOnce({ success: false, error: { code: 'CUPON_INVALIDO', message: 'Cupón no válido' } })
+			.mockResolvedValueOnce({ success: true, data: { total: 4800, descuentoCupon: 0 } });
+		const onConfirm = vi.fn();
+		render(<PosCobroDialog {...base} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TRANSFERENCIA' } });
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('Cupón no válido');
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(cobrar);
+		expect(onConfirm).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		expect(screen.getByRole('status')).toHaveTextContent('Cupón no aplicado');
+		fireEvent.click(cobrar);
+		expect(onConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			cuponCodigo: 'VIP', montoTransferencia: 4800,
+		}));
+	});
+});
