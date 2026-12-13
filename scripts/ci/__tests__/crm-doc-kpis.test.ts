@@ -21,3 +21,12 @@ it('documenta las métricas realmente expuestas y no inventa series', () => {
   expect(doc).toContain('unidades monetarias');
   expect(doc).toContain('FEATURE_DISABLED');
 });
+
+
+it('retira ejemplos y nombres de APIs inexistentes del dashboard legacy', () => {
+  const doc = readFileSync('docs/modules/crm-fidelizacion/dashboard-kpis.md', 'utf8');
+  expect(doc).not.toContain('getRFMDistributionAction');
+  expect(doc).not.toContain('getTierDistributionAction');
+  expect(doc).not.toContain('getCLVDistributionAction');
+  expect(doc).toContain('no divide en buckets');
+});
