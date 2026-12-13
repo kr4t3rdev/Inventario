@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 
 const source = (path: string) => readFileSync(path, 'utf8');
@@ -139,4 +139,35 @@ it('eventos de automatización son internos y se basan en referencias reales', (
   expect(doc).toContain('CRM_LOYALTY_OUTBOX_ENABLED');
   expect(doc).toContain('No es payload externo aprobado');
   expect(doc).not.toContain('delayMinutos: 30');
+});
+
+it('simulación local no equivale a envío, retry ni autorización', () => {
+  const doc = read('automatizacion');
+  const dispatch = source('src/features/automatizacion/services/webhook-dispatcher.ts');
+  expect(dispatch).toContain('intentos: 0');
+  expect(doc).toContain('intentos=0');
+  expect(doc).toContain('SIMULADOR_LOCAL');
+  expect(doc).toContain('CRM_LOYALTY_SIMULATION_ENABLED');
+  expect(doc).toContain('D4');
+  expect(doc).not.toContain('testWebhookAction');
+  expect(doc).not.toContain('whk_secret_abc123');
+});
+
+it('todas las menciones de acciones en las guías finales corresponden a exports existentes', () => {
+  const folders = ['crm', 'lealtad', 'cupones', 'cliente-analytics', 'automatizacion', 'fidelizacion-dashboard', 'ventas'];
+  const exports = new Set<string>();
+  for (const folder of folders) {
+    for (const filename of ['actions.ts', 'actions-admin.ts', 'actions-observabilidad.ts']) {
+      const file = 'src/features/' + folder + '/' + filename;
+      if (!existsSync(file)) continue;
+      for (const match of source(file).matchAll(/export const (\w+Action)\b/g)) exports.add(match[1]);
+    }
+  }
+  const missing: string[] = [];
+  for (const page of ['README', 'dashboard-kpis', 'api-reference', 'cdp', 'cupones', 'integracion-ventas', 'lealtad', 'analytics', 'automatizacion']) {
+    for (const match of read(page).matchAll(/\b([a-zA-Z]\w*Action)\b/g)) {
+      if (match[1] !== 'withAction' && !exports.has(match[1])) missing.push(page + ': ' + match[1]);
+    }
+  }
+  expect(missing).toEqual([]);
 });
