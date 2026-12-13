@@ -5,6 +5,7 @@ import { buildScopedClient } from '@/lib/db/scoped-prisma';
 import { runWithTenantContext } from '@/lib/db/tenant-context';
 import { retenerEventoLealtad } from '../services/outbox-lealtad';
 import { crearEventoLealtad } from '../services/evento-lealtad';
+import { simularEventoRetenido } from '../services/outbox-simulacion';
 
 assertDisposableDatabase(process.env);
 const tenantId = crypto.randomUUID();
@@ -83,4 +84,54 @@ describe('outbox CRM PostgreSQL desechable', () => {
     expect(await runWithTenantContext(ajeno, async () => await scoped.eventoLealtadOutbox.count())).toBe(1);
     expect(await db.eventoLealtadOutbox.count({ where: { tenantId } })).toBe(1);
   });
+
+  it('simula sin red, rollback y dos llamadas concurrentes conservan un único resultado', async () => {
+    const evento = { ...input, referenciaId: 'simulacion-test' };
+    const id = crearEventoLealtad(evento).id;
+    await runWithTenantContext(tenantId, () => scoped.$transaction((tx) =>
+      retenerEventoLealtad(tx, evento)));
+    const primeraFecha = new Date('2026-12-02T00:00:00Z');
+    const segundaFecha = new Date('2026-12-03T00:00:00Z');
+    const leer = () => db.eventoLealtadOutbox.findFirstOrThrow({ where: { tenantId, id } });
+    await expect(runWithTenantContext(tenantId, () => scoped.$transaction(async (tx) => {
+      expect(await simularEventoRetenido(tx, { tenantId, id, ahora: primeraFecha })).toBe(true);
+      expect(await leer()).toMatchObject({ estado: 'RETENIDO', simuladoEn: null });
+      throw new Error('rollback simulado');
+    }, { timeout: 15_000 }))).rejects.toThrow('rollback simulado');
+    expect(await leer()).toMatchObject({ estado: 'RETENIDO', simuladoEn: null });
+
+    const red = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No permitido'));
+    try {
+      const simular = (ahora: Date) => runWithTenantContext(tenantId, () => scoped.$transaction(
+        (tx) => simularEventoRetenido(tx, { tenantId, id, ahora }), { timeout: 15_000 },
+      ));
+      expect((await Promise.all([simular(primeraFecha), simular(segundaFecha)])).sort())
+        .toEqual([false, true]);
+      const fila = await leer();
+      expect(fila).toMatchObject({ estado: 'SIMULADO', destinoSimulado: 'SIMULADOR_LOCAL' });
+      expect([primeraFecha.getTime(), segundaFecha.getTime()]).toContain(fila.simuladoEn?.getTime());
+      expect(await simular(new Date())).toBe(false);
+      expect(await leer()).toEqual(fila);
+      await expect(runWithTenantContext(ajeno, () => scoped.$transaction(
+        (tx) => simularEventoRetenido(tx, { tenantId: ajeno, id, ahora: primeraFecha }),
+      ))).rejects.toThrow();
+      expect(red).not.toHaveBeenCalled();
+    } finally { red.mockRestore(); }
+  });
+
+  it('la base rechaza entrega real, destino externo y estado simulado incompleto', async () => {
+    const evento = { ...input, referenciaId: 'simulacion-check' };
+    const id = crearEventoLealtad(evento).id;
+    await runWithTenantContext(tenantId, () => scoped.$transaction((tx) =>
+      retenerEventoLealtad(tx, evento)));
+    const where = { tenantId_id: { tenantId, id } };
+    for (const data of [{ estado: 'ENVIADO' }, { estado: 'SIMULADO' },
+      { estado: 'SIMULADO', simuladoEn: new Date(), destinoSimulado: 'https://example.invalid' }]) {
+      await expect(db.eventoLealtadOutbox.update({ where, data })).rejects.toThrow();
+    }
+    expect(await db.eventoLealtadOutbox.findUnique({ where })).toMatchObject({
+      estado: 'RETENIDO', simuladoEn: null, destinoSimulado: null,
+    });
+  });
+
 });
