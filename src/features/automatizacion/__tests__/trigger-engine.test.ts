@@ -96,6 +96,19 @@ describe('evaluarCondiciones', () => {
     expect(evaluarCondiciones(condiciones, { segmento: 'Regular' })).toBe(false);
   });
 
+  it.each([
+    [{ monto: { min: 100 } }, {}],
+    [{ monto: { max: 100 } }, { monto: null }],
+    [{ monto: { min: 1 } }, { monto: '100' }],
+    [{ monto: { min: '100' } }, { monto: 500 }],
+    [{ monto: { desconocido: 1 } }, { monto: 500 }],
+    [{ monto: {} }, { monto: 500 }],
+    [{ monto: { eq: 5 } }, { monto: '5' }],
+    [{ monto: undefined }, { monto: 500 }],
+  ])('falla cerrado ante dato ausente o condición inválida: %j', (condiciones, datos) => {
+    expect(evaluarCondiciones(condiciones, datos)).toBe(false);
+  });
+
   it('retorna true para condiciones vacías', () => {
     expect(evaluarCondiciones({}, { cualquier: 'dato' })).toBe(true);
   });
@@ -139,7 +152,7 @@ describe('evaluarTriggers', () => {
       canal: 'POS',
     });
 
-    const resultados = evaluarTriggers(triggers, evento);
+    const resultados = evaluarTriggers([triggers[0], triggers[1], triggers[0]], evento);
     expect(resultados).toHaveLength(2);
     expect(resultados.every((r) => r.ejecutado)).toBe(true);
   });
