@@ -60,6 +60,8 @@ export async function openCheckout(page: Page, name: string) {
   await page.getByRole('button', { name: 'Crear venta y factura' }).click();
   await page.getByRole('combobox').filter({ hasText: 'Elige un cliente' }).click();
   await page.getByRole('option', { name, exact: true }).click();
+  // The client selection triggers the real price fetch; await the resolved cart price.
+  await expect(page.getByText('$150.00', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Confirmar y facturar' }).click();
   const dialog = page.getByRole('dialog', { name: 'Cobrar venta' });
   await expect(dialog).toContainText(/Total a cobrar:\s*150,00\s*CUP/);
