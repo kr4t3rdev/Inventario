@@ -4999,6 +4999,8 @@ model EventoLealtadOutbox {
   datos        Json
   ocurridoEn   DateTime
   estado       String   @default("RETENIDO")
+  simuladoEn   DateTime?
+  destinoSimulado String?
   createdAt    DateTime @default(now())
   tenant       Tenant   @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
 
