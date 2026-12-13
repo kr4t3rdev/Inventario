@@ -11,5 +11,11 @@ describe('almacenamiento interno de eventos CRM', () => {
     expect(getModelScope('EventoLealtadOutbox')).toBe('scoped');
     expect(modelo?.fields.find((f) => f.name === 'estado')?.default).toBe('RETENIDO');
     expect(modelo?.fields.find((f) => f.name === 'datos')?.type).toBe('Json');
+    expect(modelo?.fields.find((f) => f.name === 'simuladoEn')).toMatchObject({
+      type: 'DateTime', isRequired: false,
+    });
+    expect(modelo?.fields.find((f) => f.name === 'destinoSimulado')).toMatchObject({
+      type: 'String', isRequired: false,
+    });
   });
 });
