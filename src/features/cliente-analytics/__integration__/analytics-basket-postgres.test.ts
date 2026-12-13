@@ -98,7 +98,9 @@ describe('basket por empresa en PostgreSQL desechable', () => {
     const fotoB = await leer(b.tenantId);
     await prisma.$executeRawUnsafe(`CREATE FUNCTION "${failTrigger}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tenantId" = '${a.tenantId}' THEN RAISE EXCEPTION 'forced basket failure'; END IF; RETURN NEW; END $$`);
     await prisma.$executeRawUnsafe(`CREATE TRIGGER "${failTrigger}" BEFORE INSERT ON "BasketAnalysis" FOR EACH ROW EXECUTE FUNCTION "${failTrigger}"()`);
-    expect(await ejecutar(a.tenantId)).toMatchObject({ basketParesActualizados: 0, errores: [expect.stringContaining('forced basket failure')] });
+    expect(await ejecutar(a.tenantId)).toMatchObject({ estado: 'parcial', basketParesActualizados: 0,
+      etapas: { historial: 'ok', rfm: 'ok', basket: 'error', cohortes: 'ok', churn: 'ok' },
+      errores: [expect.stringContaining('forced basket failure')] });
     expect(await leer(a.tenantId)).toEqual(fotoA);
     expect(await leer(b.tenantId)).toEqual(fotoB);
     await prisma.$executeRawUnsafe(`DROP TRIGGER "${failTrigger}" ON "BasketAnalysis"`);
