@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   clienteAnalytics: { findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
   venta: { findMany: vi.fn() },
   basketAnalysis: { deleteMany: vi.fn(), createMany: vi.fn() },
+  cohorteAnalytics: { deleteMany: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(),
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
@@ -19,9 +20,11 @@ describe('basket nocturno aislado por tenant', () => {
     vi.resetAllMocks();
     db.cliente.findMany.mockResolvedValue([]);
     db.clienteAnalytics.findMany.mockResolvedValue([]);
+    db.cohorteAnalytics.deleteMany.mockResolvedValue({ count: 0 });
+    db.cohorteAnalytics.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
     db.basketAnalysis.deleteMany.mockResolvedValue({ count: 1 });
     db.basketAnalysis.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
-    db.$transaction.mockImplementation(async (callback) => callback({ basketAnalysis: db.basketAnalysis }));
+    db.$transaction.mockImplementation(async (callback) => callback({ basketAnalysis: db.basketAnalysis, cohorteAnalytics: db.cohorteAnalytics }));
   });
 
   it('dos empresas calculan denominadores independientes, con estados válidos y sin borradas', async () => {
@@ -39,7 +42,7 @@ describe('basket nocturno aislado por tenant', () => {
       }));
     }
     expect(db.basketAnalysis.createMany).toHaveBeenCalledTimes(2);
-    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(db.$transaction).toHaveBeenCalledTimes(4);
     expect(db.basketAnalysis.createMany.mock.calls.flatMap(([args]) => args.data)).toEqual([
       expect.objectContaining({ tenantId: 'empresa-a', productoA: 'x', productoB: 'y', coocurrencias: 1, soporte: 0.5, confianza: 1, levantamiento: 1 }),
       expect.objectContaining({ tenantId: 'empresa-b', productoA: 'v', productoB: 'w', coocurrencias: 2, soporte: 0.6667, confianza: 1, levantamiento: 1 }),
@@ -68,7 +71,7 @@ describe('basket nocturno aislado por tenant', () => {
     db.venta.findMany.mockResolvedValue([]);
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
     expect(r).toMatchObject({ basketParesActualizados: 0, errores: [] });
-    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
     expect(db.basketAnalysis.deleteMany).toHaveBeenCalledWith({ where: { tenantId: 'empresa-a' } });
     expect(db.basketAnalysis.createMany).not.toHaveBeenCalled();
   });
@@ -89,10 +92,12 @@ describe('RFM y CLV desde ventas netas reales', () => {
     vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
     db.venta.findMany.mockResolvedValue([]);
     db.clienteAnalytics.findMany.mockResolvedValue([]);
+    db.cohorteAnalytics.deleteMany.mockResolvedValue({ count: 0 });
+    db.cohorteAnalytics.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
     db.clienteAnalytics.upsert.mockResolvedValue({});
     db.clienteAnalytics.updateMany.mockResolvedValue({ count: 1 });
     db.basketAnalysis.deleteMany.mockResolvedValue({ count: 0 });
-    db.$transaction.mockImplementation(async (callback) => callback({ basketAnalysis: db.basketAnalysis }));
+    db.$transaction.mockImplementation(async (callback) => callback({ basketAnalysis: db.basketAnalysis, cohorteAnalytics: db.cohorteAnalytics }));
   });
   afterEach(() => vi.useRealTimers());
 
@@ -134,5 +139,19 @@ describe('RFM y CLV desde ventas netas reales', () => {
     db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', Venta: [{ total: 100, costoVentaFecha: null, createdAt: new Date('2026-12-01'), devoluciones: [] }] }]);
     db.clienteAnalytics.upsert.mockRejectedValue(new Error('fallo RFM'));
     expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ errores: [expect.stringContaining('fallo RFM')] });
+  });
+
+  it('persiste una cohorte agregada con clave no nula y montos en unidades mayores', async () => {
+    db.cliente.findMany.mockResolvedValue([
+      { clienteId: 'a', Venta: [{ total: 12500, createdAt: new Date('2026-01-10'), devoluciones: [] }] },
+      { clienteId: 'b', Venta: [{ total: 7500, createdAt: new Date('2026-02-10'), devoluciones: [] }] },
+    ]);
+    db.cohorteAnalytics.createMany.mockResolvedValue({ count: 1 });
+    const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
+    expect(r).toMatchObject({ cohortesActualizadas: 1, errores: [] });
+    expect(db.cohorteAnalytics.deleteMany).toHaveBeenCalledWith({ where: { tenantId: 'empresa-a' } });
+    expect(db.cohorteAnalytics.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({
+      tenantId: 'empresa-a', periodo: '2026-Q1', canalAdquisicion: 'TODOS', totalClientes: 2, ltvPromedio: 100, aovPromedio: 100,
+    })] });
   });
 });
