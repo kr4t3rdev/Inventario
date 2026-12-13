@@ -24,6 +24,7 @@ vi.mock('@/lib/services/audit-log-service', () => ({
 vi.mock('@/features/ventas/services/facturacion-workflow', () => ({
 	applyFacturacionCobroWorkflow: vi.fn(),
 }));
+// Fronteras explícitas: no simular parcialmente Prisma del ledger y esconder fallos.
 vi.mock('@/features/crm/services/cdp-perfil-service', () => ({ registrarCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
 vi.mock('@/features/ventas/services/lealtad-integration', () => ({
   acumularPuntosPorCompraVenta: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
@@ -54,9 +55,6 @@ const { mockTx, mockPrismaExtras } = vi.hoisted(() => {
 	const mockPrismaExtras = {
 		cupon: { findFirst: vi.fn(), update: vi.fn() },
 		cuponUso: { create: vi.fn(), count: vi.fn() },
-		programaLealtad: { findFirst: vi.fn() },
-		clienteLealtad: { findUnique: vi.fn(), upsert: vi.fn() },
-		historialPuntos: { create: vi.fn() },
 	};
 	return { mockTx, mockPrismaExtras };
 });
@@ -206,6 +204,16 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
     expect(prisma.venta.findUnique).not.toHaveBeenCalled();
   });
 
+  it('si falla CDP, propaga error; no otorga puntos ni devuelve una venta exitosa', async () => {
+    vi.mocked(registrarCompraEnPerfil).mockRejectedValueOnce(new Error('CDP indisponible'));
+    const input = { puntoDeVentaId: 'pv-1', clienteId: 'c-1', items, metodoPago: 'EFECTIVO' as const, montoEfectivo: 1000 };
+    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toThrow('CDP indisponible');
+    expect(registrarCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' });
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraVenta).not.toHaveBeenCalled();
+    expect(prisma.venta.findUnique).not.toHaveBeenCalled();
+  });
+
 	it('flujo clásico con cliente y plan de facturación termina FACTURADA', async () => {
 		const result = await VentaMutationService.create({
 			input: {
@@ -226,6 +234,11 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 		expect(upsertStockUbicacion).toHaveBeenCalled();
 		expect(allocateFifoForSale).toHaveBeenCalled();
 		expect(mockTx.factura.create).toHaveBeenCalled();
+    const compra = { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' };
+    expect(registrarCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, compra);
+    expect(acumularPuntosPorCompraTx).toHaveBeenCalledExactlyOnceWith(mockTx, compra);
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(acumularPuntosPorCompraVenta).not.toHaveBeenCalled();
 	});
 
 	it('flujo clásico sin cliente termina ENTREGADA con efectos de stock', async () => {
@@ -241,6 +254,8 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 		expect(upsertStockUbicacion).toHaveBeenCalled();
 		expect(allocateFifoForSale).toHaveBeenCalled();
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
+    expect(registrarCompraEnPerfil).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
 	});
 
 	it('modo pedido crea en PEDIDO sin stock, FIFO, factura ni pago persistido', async () => {
@@ -264,6 +279,8 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 		expect(registrarMovimiento).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
+    expect(registrarCompraEnPerfil).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
 	});
 
 	it('persiste recibido y vuelto derivado en ventas de efectivo (VC-T2)', async () => {
