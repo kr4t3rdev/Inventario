@@ -813,7 +813,9 @@ export const VentaMutationService = {
   }) {
     requireFeature(user, 'ventas-pos', 'editar ventas');
     requirePermission(user, 'ventas.venta.editar', 'editar ventas');
-    const { ventaId, ...data } = input;
+    // No permitir que una propiedad extra del payload reabra el marcador CDP o el estado.
+    const { ventaId, observaciones, descuento } = input;
+    const data = { ...(observaciones !== undefined ? { observaciones } : {}), ...(descuento !== undefined ? { descuento } : {}) };
     const tenantId = requireTenant(user);
     const existing = await prisma.venta.findFirst({
       where: { ventaId, tenantId, deletedAt: null },
@@ -825,7 +827,7 @@ export const VentaMutationService = {
     }
 
     return prisma.venta.update({
-      where: { ventaId },
+      where: { ventaId, tenantId, deletedAt: null },
       data,
       select: VENTA_SELECT,
     });

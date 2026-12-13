@@ -67,7 +67,7 @@ vi.mock('@/lib/prisma', () => ({
 		cliente: { findFirst: vi.fn() },
 		listaPrecio: { findFirst: vi.fn() },
 		producto: { findMany: vi.fn() },
-		venta: { findUnique: vi.fn() },
+		venta: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
 		...mockPrismaExtras,
 		$transaction: vi.fn((cb: (tx: unknown) => unknown) => cb(mockTx)),
 	},
@@ -492,4 +492,17 @@ describe('resolución server-side del cupón POS', () => {
     expect(mockTx.cuponUso.create).not.toHaveBeenCalled();
   });
 
+});
+
+
+describe('edición de venta protege marcador CDP', () => {
+  it('solo actualiza campos mutables y acota el write al tenant', async () => {
+    vi.mocked(prisma.venta.findFirst).mockResolvedValue({ ventaId: 'v-1' } as never);
+    vi.mocked(prisma.venta.update).mockResolvedValue({ ventaId: 'v-1' } as never);
+    await VentaMutationService.update({ user: adminUser, input: { ventaId: 'v-1', observaciones: 'nota',
+      cdpCompraProcesada: false, tenantId: 'ajeno', estado: 'PEDIDO' } as never });
+    expect(prisma.venta.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ventaId: 'v-1', tenantId: 'tenant-1', deletedAt: null }, data: { observaciones: 'nota' },
+    }));
+  });
 });
