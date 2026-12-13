@@ -12,14 +12,14 @@ export const triggerAutomatizacionSchema = z.object({
   accion: z.enum(['EMAIL', 'SMS', 'PUSH', 'CUPON', 'PUNTOS_BONUS']),
   payload: z.record(z.unknown()).default({}),
   canal: z.string().min(1),
-  delayMinutos: z.number().min(0).default(0),
+  delayMinutos: z.number().int().min(0).max(2147483647).default(0),
   activo: z.boolean().default(true),
-  vecesMaximo: z.number().int().positive().nullable().optional(),
+  vecesMaximo: z.number().int().positive().max(2147483647).nullable().optional(),
 });
 
 export const triggerAutomatizacionUpdateSchema = triggerAutomatizacionSchema.extend({
   triggerId: z.string(),
-}).partial().extend({ triggerId: z.string() });
+}).partial().extend({ triggerId: z.string().min(1) });
 
 export const webhookLealtadSchema = z.object({
   url: z.string().url(),
