@@ -29,7 +29,9 @@ export const getCuponesAction = withAction(
     const tenantId = requireTenant(user);
     return prisma.cupon.findMany({
       where: { tenantId, activo: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { cuponId: 'asc' }],
+      select: { cuponId: true, codigo: true, tipo: true, vecesUsado: true, vecesMaximo: true,
+        validoDesde: true, validoHasta: true, valor: true },
     });
   },
 );
