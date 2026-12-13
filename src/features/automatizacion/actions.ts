@@ -8,10 +8,11 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import { triggerAutomatizacionSchema, webhookLealtadSchema } from './schemas';
-import type { TriggerAutomatizacionInput, WebhookLealtadInput } from './schemas';
+import type { Prisma } from '@/generated/prisma';
+import { triggerAutomatizacionSchema, triggerAutomatizacionUpdateSchema, webhookLealtadSchema } from './schemas';
+import type { TriggerAutomatizacionInput, TriggerAutomatizacionUpdateInput, WebhookLealtadInput } from './schemas';
 
 /**
  * @description Crea un nuevo trigger de automatización.
@@ -22,7 +23,8 @@ import type { TriggerAutomatizacionInput, WebhookLealtadInput } from './schemas'
 export const createTriggerAction = withAction(
   async (input: TriggerAutomatizacionInput, user: AuthenticatedUser) => {
     requireFeature(user, 'automatizacion-triggers', 'crear trigger');
-    const parsed = triggerAutomatizacionSchema.parse(input);
+    requirePermission(user, 'operaciones.clientes.gestionar', 'crear trigger');
+    const parsed = triggerAutomatizacionSchema.strict().parse(input);
     const tenantId = requireTenant(user);
 
     const trigger = await prisma.triggerAutomatizacion.create({
@@ -30,9 +32,9 @@ export const createTriggerAction = withAction(
         tenantId,
         nombre: parsed.nombre,
         evento: parsed.evento,
-        condiciones: parsed.condiciones as any,
+        condiciones: parsed.condiciones as Prisma.InputJsonObject,
         accion: parsed.accion,
-        payload: parsed.payload as any,
+        payload: parsed.payload as Prisma.InputJsonObject,
         canal: parsed.canal,
         delayMinutos: parsed.delayMinutos,
         activo: parsed.activo,
@@ -52,19 +54,24 @@ export const createTriggerAction = withAction(
  * @returns {Promise<object>} Trigger actualizado.
  */
 export const updateTriggerAction = withAction(
-  async (input: { triggerId: string; [key: string]: unknown }, user: AuthenticatedUser) => {
+  async (input: TriggerAutomatizacionUpdateInput, user: AuthenticatedUser) => {
     requireFeature(user, 'automatizacion-triggers', 'editar trigger');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'editar trigger');
     const tenantId = requireTenant(user);
 
+    const { triggerId, condiciones, payload, ...data } = triggerAutomatizacionUpdateSchema.strict().parse(input);
     const existente = await prisma.triggerAutomatizacion.findFirst({
-      where: { triggerId: input.triggerId, tenantId },
+      where: { triggerId, tenantId },
     });
     if (!existente) throw new ActionError('Trigger no encontrado', 'NOT_FOUND');
 
-    const { triggerId, ...data } = input;
     const trigger = await prisma.triggerAutomatizacion.update({
-      where: { triggerId },
-      data,
+      where: { triggerId, tenantId },
+      data: {
+        ...data,
+        ...(condiciones === undefined ? {} : { condiciones: condiciones as Prisma.InputJsonObject }),
+        ...(payload === undefined ? {} : { payload: payload as Prisma.InputJsonObject }),
+      },
     });
 
     revalidatePath('/busy/automatizacion');
@@ -81,6 +88,7 @@ export const updateTriggerAction = withAction(
 export const getTriggersAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'automatizacion-triggers', 'consultar triggers');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'consultar triggers');
     const tenantId = requireTenant(user);
     return prisma.triggerAutomatizacion.findMany({
       where: { tenantId },
@@ -142,6 +150,7 @@ export const getWebhooksAction = withAction(
 export const disableTriggerAction = withAction(
   async (triggerId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'automatizacion-triggers', 'desactivar trigger');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'desactivar trigger');
     const tenantId = requireTenant(user);
 
     const existente = await prisma.triggerAutomatizacion.findFirst({
@@ -150,7 +159,7 @@ export const disableTriggerAction = withAction(
     if (!existente) throw new ActionError('Trigger no encontrado', 'NOT_FOUND');
 
     const trigger = await prisma.triggerAutomatizacion.update({
-      where: { triggerId },
+      where: { triggerId, tenantId },
       data: { activo: false },
     });
 
