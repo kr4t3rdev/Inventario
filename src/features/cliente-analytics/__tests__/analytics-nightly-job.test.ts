@@ -11,7 +11,7 @@ const db = vi.hoisted(() => ({
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
 
 const venta = (ventaId: string, productos: string[]) => ({
-  ventaId, items: productos.map(productoId => ({ productoId })),
+  ventaId, items: productos.map(productoId => ({ productoId })), _count: { items: productos.length }, producto: null,
 });
 
 describe('basket nocturno aislado por tenant', () => {

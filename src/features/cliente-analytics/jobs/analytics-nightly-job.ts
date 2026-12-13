@@ -155,13 +155,21 @@ async function actualizarBasketAnalysis(tenantId: string): Promise<number> {
       estado: { in: ['ENTREGADA', 'FACTURADA'] },
       deletedAt: null,
     },
-    include: {
-      items: true,
+    select: {
+      ventaId: true,
+      items: { where: { producto: { tenantId } }, select: { productoId: true } },
+      producto: { select: { id: true, tenantId: true } },
+      _count: { select: { items: true } },
     },
   });
 
   const items: BasketItem[] = [];
   for (const venta of ventas) {
+    // Las ventas simples antiguas almacenan el producto directamente.
+    // Nunca sustituir líneas cruzadas descartadas por un producto de otro tenant.
+    if (venta._count.items === 0 && venta.producto?.tenantId === tenantId) {
+      items.push({ ventaId: venta.ventaId, productoId: venta.producto.id });
+    }
     for (const item of venta.items) {
       items.push({
         ventaId: venta.ventaId,
