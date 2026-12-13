@@ -47,106 +47,47 @@ REST: `POST /api/ventas/punto-venta/ventas` es el registro POS real con `CreateV
 
 Archivo: `src/features/cliente-analytics/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getClienteAnalyticsAction` | `{ clienteId }` | `{ analytics: ClienteAnalytics }` | Obtiene analytics de un cliente |
-| `getRFMDistributionAction` | `?` | `{ distribution: Record<string, { count, percentage }> }` | Distribución por segmento RFM |
-| `getTopClientesAction` | `{ limit?: number }` | `{ clientes: Array<{ clienteId, nombre, clv }> }` | Top N clientes por CLV |
-| `getBasketRulesAction` | `{ minLevantamiento?: number }` | `{ reglas: BasketRule[] }` | Reglas de basket analysis |
-| `getChurnRiskAction` | `{ probabilidadMin?: number }` | `{ clientes: Array<{ clienteId, probabilidadChurn, senales }> }` | Clientes en riesgo de churn |
-| `getCohortesAction` | `{ periodos?: string[] }` | `{ cohortes: CohorteAnalytics[] }` | Analytics por cohorte |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getSegmentoDistribucionAction` | void | `cliente-analytics` | Lista segmento/conteo RFM. |
+| `getCohortesAction` | void | `cliente-analytics` | Cohortes por periodo/canal; TODOS se normaliza a null. Retención 0–100, null no observable. |
+| `getTopClientesCLVAction` | {topN?: número, 1–100} | `cliente-analytics` | IDs/nombres y CLV en unidades monetarias. |
+| `getClientesChurnRiskAction` | {riesgo?: medio/alto/critico} | `cliente-churn`; página requiere además `cliente-analytics` | Hasta 100 IDs/nombres y probabilidad en [0,1], umbrales .25/.5/.8. |
 
----
+Sin controles de ejecución o programación en la vista. El endpoint `GET /api/cron/fidelizacion-analytics` exige `CRON_SECRET` en Bearer y responde 503 con `CRM_ANALYTICS_CRON_ENABLED` desactivado; scheduling D4 pendiente.
 
 ## Módulo Automatización
 
 Archivo: `src/features/automatizacion/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getTriggersAction` | `{ activo?: boolean }` | `{ triggers: TriggerAutomatizacion[] }` | Lista triggers del tenant |
-| `createTriggerAction` | `{ nombre, evento, condiciones, accion, payload, canal, delayMinutos?, vecesMaximo? }` | `{ trigger: TriggerAutomatizacion }` | Crea un nuevo trigger |
-| `updateTriggerAction` | `{ triggerId, ...datos }` | `{ trigger: TriggerAutomatizacion }` | Actualiza un trigger |
-| `deleteTriggerAction` | `{ triggerId }` | `{ eliminado: true }` | Elimina un trigger |
-| `toggleTriggerAction` | `{ triggerId, activo }` | `{ trigger: TriggerAutomatizacion }` | Activa/desactiva un trigger |
-| `getTriggerEjecucionesAction` | `{ triggerId, limite?: number }` | `{ ejecuciones: TriggerEjecucion[] }` | Log de ejecuciones de un trigger |
-| `getWebhooksAction` | `?` | `{ webhooks: WebhookLealtad[] }` | Lista webhooks del tenant |
-| `createWebhookAction` | `{ url, eventos, secreto }` | `{ webhook: WebhookLealtad }` | Crea un nuevo webhook |
-| `updateWebhookAction` | `{ webhookId, ...datos }` | `{ webhook: WebhookLealtad }` | Actualiza un webhook |
-| `deleteWebhookAction` | `{ webhookId }` | `{ eliminado: true }` | Elimina un webhook |
-| `testWebhookAction` | `{ webhookId }` | `{ exito: boolean; respuesta?: string }` | Envía un webhook de prueba |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getTriggersAction` | void | `automatizacion-triggers` + `operaciones.clientes.gestionar` | Configuración resumida, sin payload. |
+| `getWebhooksAction` | void | `automatizacion-webhooks` + `operaciones.clientes.gestionar` | Metadatos; solo origen de URL y entregaHabilitada false, sin secreto. |
+| `createWebhookAction` | `WebhookLealtadInput` | `automatizacion-webhooks` + `operaciones.clientes.gestionar` | Bloqueada: FEATURE_DISABLED (D4). |
 
----
+Archivo: `src/features/automatizacion/actions-observabilidad.ts`
+
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getEjecucionesTriggerAction` | void | `automatizacion-triggers` + `operaciones.clientes.gestionar` | Hasta 20 ejecuciones; estado normalizado y error genérico, sin payload. |
+| `getEstadoAutomatizacionAction` | void | `automatizacion-webhooks` o `automatizacion-triggers` + `operaciones.clientes.gestionar` | {retenidos, simulados, entregaHabilitada: false}. |
+| `simularEventoRetenidoAction` | id local | `automatizacion-webhooks` + `operaciones.clientes.gestionar` | Deshabilitada por defecto (`CRM_LOYALTY_SIMULATION_ENABLED`); simulación local, nunca entrega externa. |
+
+CRUD de triggers no expuesto por la vista; configuración, simulación y envío real no equivalen. No existe operación de envío de prueba externa habilitada.
 
 ## Módulo Dashboard KPIs
 
 Archivo: `src/features/fidelizacion-dashboard/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getFidelizacionKPIsAction` | `{ periodo? }` | `{ repeatPurchaseRate, clvPromedio, aov, redemptionRate, breakage, churnRate, ... }` | KPIs generales de fidelización |
-| `getRFMDistributionAction` | `?` | `{ distribution: Record<string, { count, percentage }> }` | Distribución por segmento RFM |
-| `getTierDistributionAction` | `?` | `{ tiers: Array<{ nombre, count, percentage }> }` | Distribución de tiers |
-| `getChurnTrendAction` | `{ periodos?: number }` | `{ trend: Array<{ mes, churnRate, clientesPerdidos }> }` | Tendencia de churn |
-| `getCLVDistributionAction` | `?` | `{ buckets: Array<{ rango, count, label }> }` | Distribución de CLV |
-| `getRedemptionTrendAction` | `{ periodos?: number }` | `{ trend: Array<{ mes, puntosEmitidos, puntosCanjeados, rate }> }` | Tendencia de redención |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getRFMDistribucionAction` | void | `fidelizacion-dashboard` | Distribución RFM; la nueva vista usa analytics. |
+| `getChurnTrendAction` | void | `fidelizacion-dashboard` | FEATURE_DISABLED: no hay snapshots históricos. |
+| `getCLVDistribucionAction` | void | `fidelizacion-dashboard` | Promedio, mínimo, máximo y totalClientes; no buckets. |
 
----
+La API legacy incluye otros KPIs y lecturas no expuestos por esta vista. No se afirma ejecución ni redención histórica validada.
 
-## Errores Comunes
+## Errores y límites
 
-| Código de Error | Descripción | Solución |
-|----------------|-------------|----------|
-| `CUPON_INVALIDO` | El cupón no cumple las reglas de validación | Verificar fechas, límites y condiciones del cupón |
-| `CUPON_NO_ENCONTRADO` | El código de cupón no existe o no está activo | Verificar que el código sea correcto y el cupón esté activo |
-| `SALDO_INSUFICIENTE` | El cliente no tiene suficientes puntos para el canje | Verificar el saldo de puntos del cliente |
-| `PROGRAMA_NO_ACTIVO` | No hay programa de lealtad activo | Crear o activar un programa de lealtad |
-| `DUPLICATE` | Ya existe un registro con ese identificador | Verificar unicidad del código o nombre |
-| `NOT_FOUND` | El recurso no existe | Verificar el ID del recurso |
-| `PERMISSION_DENIED` | El usuario no tiene permiso para la operación | Verificar los permisos del usuario |
-
----
-
-## Ejemplo de Uso en Componente React
-
-```typescript
-'use client';
-
-import { useState } from 'react';
-import { createCuponAction } from '@/features/cupones/actions';
-
-export function CrearCuponForm() {
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleSubmit = async (data: any) => {
-    setIsSubmitting(true);
-    setError(null);
-
-    try {
-      const result = await createCuponAction(data);
-
-      if (!result.success) {
-        throw new Error(result.error?.message || 'Error al crear el cupón');
-      }
-
-      // Éxito: recargar datos o mostrar notificación
-      console.log('Cupón creado:', result.data.cupon.codigo);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handleSubmit}>
-      {/* Campos del formulario */}
-      {error && <p className="text-red-500">{error}</p>}
-      <button type="submit" disabled={isSubmitting}>
-        {isSubmitting ? 'Creando...' : 'Crear Cupón'}
-      </button>
-    </form>
-  );
-}
-```
+`VALIDATION_ERROR`, `NOT_FOUND`, `PERMISSION_DENIED`, `FEATURE_DISABLED` y `CUPON_INVALIDO` deben tratarse como errores, no como resultados vacíos. Una lectura válida sin registros puede devolver [] o null. Las decisiones D1–D4 permanecen pendientes; no se usan acciones legacy como atajo para activar funciones bloqueadas.
