@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ejecutarJobAnalyticsNocturno } from '../jobs/analytics-nightly-job';
 
 const db = vi.hoisted(() => ({
   cliente: { findMany: vi.fn() },
-  clienteAnalytics: { findMany: vi.fn(), upsert: vi.fn() },
+  clienteAnalytics: { findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
   venta: { findMany: vi.fn() },
   basketAnalysis: { deleteMany: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(),
@@ -80,11 +80,59 @@ describe('basket nocturno aislado por tenant', () => {
     expect(r).toMatchObject({ basketParesActualizados: 0, errores: [expect.stringContaining('fallo snapshot')] });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
   });
+});
 
-  it('propaga error de persistencia RFM, sin fingir éxito', async () => {
-    db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', cantidadCompras: 1, totalComprado: 100, ultimaCompra: new Date() }]);
-    db.clienteAnalytics.upsert.mockRejectedValue(new Error('fallo RFM'));
+describe('RFM y CLV desde ventas netas reales', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
     db.venta.findMany.mockResolvedValue([]);
+    db.clienteAnalytics.findMany.mockResolvedValue([]);
+    db.clienteAnalytics.upsert.mockResolvedValue({});
+    db.clienteAnalytics.updateMany.mockResolvedValue({ count: 1 });
+    db.basketAnalysis.deleteMany.mockResolvedValue({ count: 0 });
+    db.$transaction.mockImplementation(async (callback) => callback({ basketAnalysis: db.basketAnalysis }));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('ignora contadores CDP obsoletos, usa primera venta y resta devoluciones registradas', async () => {
+    const fecha = new Date('2026-12-07T12:00:00Z');
+    db.cliente.findMany.mockResolvedValue([{
+      clienteId: 'cliente-a', tenantId: 'empresa-a', cantidadCompras: 99, totalComprado: 999999, ultimaCompra: fecha,
+      Venta: [
+        { total: 10000, costoVentaFecha: new Date('2025-12-12T12:00:00Z'), createdAt: new Date('2025-12-01'), devoluciones: [{ total: 2000 }] },
+        { total: 20000, costoVentaFecha: null, createdAt: fecha, devoluciones: [] },
+        { total: 5000, costoVentaFecha: fecha, createdAt: fecha, devoluciones: [{ total: 5000 }] },
+      ],
+    }]);
+    expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ clientesActualizados: 1, errores: [] });
+    expect(db.cliente.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ tenantId: 'empresa-a' }),
+      select: expect.objectContaining({ Venta: expect.objectContaining({
+        where: expect.objectContaining({ tenantId: 'empresa-a', estado: { in: ['ENTREGADA', 'FACTURADA'] }, deletedAt: null }),
+        select: expect.objectContaining({ devoluciones: expect.objectContaining({
+          where: expect.objectContaining({ tenantId: 'empresa-a', estado: 'REGISTRADA' }),
+        }) }),
+      }) }),
+    }));
+    const data = expect.objectContaining({ ultimaCompra: fecha, diasDesdeUltima: 5, totalCompras: 2, totalGastado: 28000,
+      ticketPromedio: 14000, clv: 70, clvProyectado: 70, cohorteAdquisicion: '2025-Q4', repeatPurchaseRate: 0.5 });
+    expect(db.clienteAnalytics.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: data, update: data }));
+  });
+
+  it('limpia las métricas derivadas si ya no quedan compras efectivas', async () => {
+    db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', Venta: [] }]);
+    expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ clientesActualizados: 1, errores: [] });
+    expect(db.clienteAnalytics.updateMany).toHaveBeenCalledWith({
+      where: { tenantId: 'empresa-a', clienteId: 'cliente-a' },
+      data: expect.objectContaining({ totalCompras: 0, totalGastado: 0, clv: null, ticketPromedio: null, segmentoRfm: null, probabilidadChurn: null }),
+    });
+  });
+
+  it('propaga error de persistencia, sin fingir éxito', async () => {
+    db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', Venta: [{ total: 100, costoVentaFecha: null, createdAt: new Date('2026-12-01'), devoluciones: [] }] }]);
+    db.clienteAnalytics.upsert.mockRejectedValue(new Error('fallo RFM'));
     expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ errores: [expect.stringContaining('fallo RFM')] });
   });
 });
