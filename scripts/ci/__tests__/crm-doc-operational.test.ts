@@ -90,3 +90,16 @@ it('lealtad usa neto en centavos, ratio y compra confirmada', () => {
   expect(doc).toContain('No recalcula');
   expect(doc).not.toContain('Resultado: 50000 puntos');
 });
+
+it('lealtad enumera acciones reales sin habilitar canje ni reversión', () => {
+  const doc = read('lealtad');
+  const ui = source('src/features/lealtad/components/lealtad-fidelizacion.tsx');
+  for (const action of ['getProgramaLealtadAction', 'getClienteLealtadAction', 'getHistorialPuntosAction']) {
+    expect(ui).toContain(action);
+    expect(doc).toContain(action);
+  }
+  expect(doc).toContain('COMPRA-{ventaId}');
+  expect(doc).toContain('D2');
+  expect(doc).not.toContain('getProgramaAction');
+  expect(doc).not.toContain('fuera de la transacción');
+});
