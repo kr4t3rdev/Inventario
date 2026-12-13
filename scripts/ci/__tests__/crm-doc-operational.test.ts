@@ -21,3 +21,15 @@ it('CDP expone solo datos de contacto explícitos y consultas acotadas', () => {
   expect(doc).toContain('operaciones.clientes.gestionar');
   expect(doc).not.toContain('updateSegmentoAction');
 });
+
+it('CDP actualiza neto confirmado una vez y no habilita fusión', () => {
+  const doc = read('cdp');
+  const service = source('src/features/crm/services/cdp-perfil-service.ts');
+  expect(service).toContain('cdpCompraProcesada: false');
+  expect(service).toContain("['ENTREGADA', 'FACTURADA']");
+  expect(doc).toContain('cdpCompraProcesada');
+  expect(doc).toContain('D2');
+  expect(doc).toContain('no se promete corrección automática');
+  expect(doc).not.toContain('encontrarDuplicadosAction');
+  expect(doc).not.toContain('canalPreferido: venta.canal');
+});
