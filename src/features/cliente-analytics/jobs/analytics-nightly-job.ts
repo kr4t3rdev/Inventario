@@ -8,6 +8,7 @@
  */
 
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma';
 import { calcularRFMCompleto, diasDesdeUltimaCompra, cohorteAdquisicion, ticketPromedio, repeatPurchaseRate } from '../services/rfm-calculator';
 import { calcularCLV, frecuenciaAnual } from '../services/clv-calculator';
 import { cargarHistorialCompras, type HistorialCompras } from '../services/historial-compras';
@@ -16,51 +17,66 @@ import { predecirChurn } from '../services/churn-predictor';
 import { analizarCesta } from '../services/basket-analyzer';
 import type { BasketItem } from '../services/basket-analyzer';
 
-/**
- * @description Ejecuta el job nocturno completo de analytics.
- * @param {object} options - Opciones del job.
- * @param {string} options.tenantId - Tenant que se actualiza.
- * @returns {Promise<object>} Resumen de lo procesado.
- */
-export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }): Promise<{
+type Etapa = 'historial' | 'rfm' | 'basket' | 'cohortes' | 'churn';
+type EstadoEtapa = 'ok' | 'error' | 'omitida';
+export interface ResumenJobAnalytics {
+  estado: 'exito' | 'parcial' | 'fallo';
   clientesActualizados: number;
   basketParesActualizados: number;
   cohortesActualizadas: number;
+  churnClientesActualizados: number;
+  etapas: Record<Etapa, EstadoEtapa>;
   errores: string[];
-}> {
-  const errores: string[] = [];
+}
+
+/** Ejecuta las etapas independientes y devuelve solo contadores confirmados. */
+export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }): Promise<ResumenJobAnalytics> {
+  const resumen: ResumenJobAnalytics = {
+    estado: 'fallo', clientesActualizados: 0, basketParesActualizados: 0,
+    cohortesActualizadas: 0, churnClientesActualizados: 0,
+    etapas: { historial: 'omitida', rfm: 'omitida', basket: 'omitida', cohortes: 'omitida', churn: 'omitida' },
+    errores: [],
+  };
   if (typeof options?.tenantId !== 'string' || !options.tenantId.trim()) {
-    return { clientesActualizados: 0, basketParesActualizados: 0, cohortesActualizadas: 0, errores: ['Tenant obligatorio'] };
+    resumen.errores.push('Tenant obligatorio');
+    return resumen;
   }
-
-  try {
-    // 1. Actualizar RFM y CLV de todos los clientes activos
-    const ahora = new Date();
-    const historiales = await cargarHistorialCompras(options.tenantId, ahora);
-    const clientesActualizados = await actualizarRFMClientes(options.tenantId, historiales, ahora);
-
-    // 2. Ejecutar basket analysis incremental
-    const basketParesActualizados = await actualizarBasketAnalysis(options.tenantId);
-
-    const cohortesActualizadas = await actualizarCohortes(options.tenantId, historiales, ahora);
-
-    // 4. Detectar churn
-    await detectarChurnClientes(options.tenantId, historiales, ahora);
-
-    return { clientesActualizados, basketParesActualizados, cohortesActualizadas, errores };
-  } catch (error) {
-    errores.push(`Error en job nocturno: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    return { clientesActualizados: 0, basketParesActualizados: 0, cohortesActualizadas: 0, errores };
+  const { tenantId } = options;
+  const ahora = new Date();
+  async function etapa<T>(nombre: Etapa, fn: () => Promise<T>): Promise<T | undefined> {
+    try {
+      const resultado = await fn();
+      resumen.etapas[nombre] = 'ok';
+      return resultado;
+    } catch (error) {
+      resumen.etapas[nombre] = 'error';
+      resumen.errores.push(`Error en ${nombre}: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      return undefined;
+    }
   }
+  const historiales = await etapa('historial', () => cargarHistorialCompras(tenantId, ahora));
+  if (historiales) {
+    resumen.clientesActualizados = await etapa('rfm', () => prisma.$transaction(tx => actualizarRFMClientes(tx, tenantId, historiales, ahora))) ?? 0;
+  }
+  resumen.basketParesActualizados = await etapa('basket', () => actualizarBasketAnalysis(tenantId)) ?? 0;
+  if (historiales) {
+    resumen.cohortesActualizadas = await etapa('cohortes', () => actualizarCohortes(tenantId, historiales, ahora)) ?? 0;
+    if (resumen.etapas.rfm === 'ok') {
+      resumen.churnClientesActualizados = await etapa('churn', () => prisma.$transaction(tx => detectarChurnClientes(tx, tenantId, historiales, ahora))) ?? 0;
+    }
+  }
+  const exitos = [resumen.etapas.rfm, resumen.etapas.basket, resumen.etapas.cohortes, resumen.etapas.churn].filter(s => s === 'ok').length;
+  resumen.estado = resumen.errores.length === 0 ? 'exito' : exitos > 0 ? 'parcial' : 'fallo';
+  return resumen;
 }
 
 /** Persiste RFM y CLV derivados de compras efectivas, no de contadores CDP. */
-async function actualizarRFMClientes(tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<number> {
+async function actualizarRFMClientes(tx: Prisma.TransactionClient, tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<number> {
   let count = 0;
   for (const { clienteId, compras } of historiales) {
     const frecuencia = compras.length;
     if (frecuencia === 0) {
-      const reset = await prisma.clienteAnalytics.updateMany({
+      const reset = await tx.clienteAnalytics.updateMany({
         where: { tenantId, clienteId },
         data: { ultimaCompra: null, diasDesdeUltima: null, totalCompras: 0, totalGastado: 0,
           ticketPromedio: null, segmentoRfm: null, scoreLealtad: null, clv: null, clvProyectado: null,
@@ -92,7 +108,7 @@ async function actualizarRFMClientes(tenantId: string, historiales: HistorialCom
       diasHastaSegunda: frecuencia > 1 ? diasDesdeUltimaCompra(primera, compras[1].fecha) : null,
       repeatPurchaseRate: repeatPurchaseRate(frecuencia),
     };
-    await prisma.clienteAnalytics.upsert({
+    await tx.clienteAnalytics.upsert({
       where: { clienteId, tenantId },
       create: { tenantId, clienteId, ...datos },
       update: datos,
@@ -178,13 +194,13 @@ async function actualizarCohortes(tenantId: string, historiales: HistorialCompra
 }
 
 /** Detecta churn con historial neto y señales de engagement persistidas. */
-async function detectarChurnClientes(tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<void> {
+async function detectarChurnClientes(tx: Prisma.TransactionClient, tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<number> {
   const activos = historiales.filter(h => h.compras.length > 0);
-  if (activos.length === 0) return;
+  if (activos.length === 0) return 0;
   const [perfiles, cupones, misiones] = await Promise.all([
-    prisma.clienteLealtad.findMany({ where: { tenantId }, select: { clienteId: true, puntosGanados: true, tierActual: true } }),
-    prisma.cuponUso.groupBy({ by: ['clienteId'], where: { tenantId, clienteId: { not: null } }, _count: { _all: true } }),
-    prisma.progresoMision.groupBy({ by: ['clienteId'], where: { tenantId, completado: true }, _count: { _all: true } }),
+    tx.clienteLealtad.findMany({ where: { tenantId }, select: { clienteId: true, puntosGanados: true, tierActual: true } }),
+    tx.cuponUso.groupBy({ by: ['clienteId'], where: { tenantId, clienteId: { not: null } }, _count: { _all: true } }),
+    tx.progresoMision.groupBy({ by: ['clienteId'], where: { tenantId, completado: true }, _count: { _all: true } }),
   ]);
   const perfilPorCliente = new Map(perfiles.map(p => [p.clienteId, p]));
   const cuponesPorCliente = new Map(cupones.map(c => [c.clienteId, c._count._all]));
@@ -207,9 +223,10 @@ async function detectarChurnClientes(tenantId: string, historiales: HistorialCom
       cuponesRedimidos: cuponesPorCliente.get(clienteId) ?? 0,
       misionesCompletadas: misionesPorCliente.get(clienteId) ?? 0,
     });
-    await prisma.clienteAnalytics.update({
+    await tx.clienteAnalytics.update({
       where: { clienteId, tenantId },
       data: { probabilidadChurn: churnResult.probabilidadChurn, senalesChurn: churnResult.senales.map(senal => ({ ...senal })) },
     });
   }
+  return activos.length;
 }
