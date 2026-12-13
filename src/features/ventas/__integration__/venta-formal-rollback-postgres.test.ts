@@ -580,7 +580,7 @@ describe(
         process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true';
         const antes = await readSnapshot(), antesCdp = await leerCdp();
         const cotizar = () => withTestTenant(tenantId, () => VentaMutationService.cotizarCupon({
-          input: { ...input, metodoPago: undefined, montoEfectivo: undefined }, user: userFor(userId),
+          input: { ...input, metodoPago: undefined, montoEfectivo: undefined, tipoVencimiento: "contra_pago" }, user: userFor(userId),
         }));
         expect(await cotizar()).toEqual({ total: 450, descuentoCupon: 50 });
         expect(await readSnapshot()).toEqual(antes);
