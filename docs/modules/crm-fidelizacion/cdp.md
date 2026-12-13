@@ -42,80 +42,12 @@ Ruta `/busy/fidelizacion/crm`, tenant activo. Con `crm-segmentacion` se consulta
 
 No se expone creación, edición, asignación, fusión o segmentación automática en esta vista. Las acciones y modelos legacy existen, pero no son parte del contrato operativo de la interfaz auditada.
 
-## Deduplicación de Clientes
+## Segmentos y deduplicación
 
-### Modelo de Datos
+Los modelos `SegmentoCliente` y `ClienteSegmento` mantienen reglas y asociaciones. El servicio de detección emplea email, teléfono, nombre e identificador fiscal para identificar coincidencias potenciales; la detección no fusiona ni borra clientes. El backend comprueba las relaciones de cliente y segmento dentro del tenant.
 
-```prisma
-model ClienteDuplicado {
-  id               String   @id @default(cuid())
-  tenantId         String
-  clientePrincipal String   // El cliente "ganador" después de la fusión
-  clientesFusionados String[] // Array de clienteIds fusionados
-  criteriosMatch   Json     // { email: true, telefono: true, nombre: true }
-  resueltoEn       DateTime @default(now())
-  resueltoPor      String?  // userId o "AUTO"
-}
-```
+## Actualización automática de compra confirmada
 
-### Servicio de Deduplicación
+`registrarCompraEnPerfil` se ejecuta dentro de la transacción de la venta POS confirmada o la entrega del pedido, para tenants con CRM o lealtad. Usa el total neto persistido (centavos), actualiza la última compra según fecha de confirmación y marca `cdpCompraProcesada` para evitar incrementos duplicados. No computa pedido pendiente ni escritura retroactiva de registros históricos null. La devolución y reversión de compras confirmadas requieren decisión D2; no se promete corrección automática.
 
-El servicio `deduplication-service.ts` proporciona:
-
-```typescript
-// Detecta si un cliente es duplicado de otro existente
-export function detectarDuplicado(
-  cliente: any,
-  existentes: any[],
-): DuplicadoInfo | null
-
-// Encuentra todos los duplicados en una lista de clientes
-export function encontrarDuplicados(
-  clientes: any[],
-): DuplicadoGroup[]
-
-// Determina cuál cliente es el "principal" (el que se mantiene)
-export function determinarClientePrincipal(grupo: any[]): any
-```
-
-#### Criterios de detección
-
-- **Email coincidente** (exacto o normalizado)
-- **Teléfono coincidente** (con normalización de formato)
-- **Nombre similar** (comparación fuzzy)
-
-#### Ejemplo: Buscar duplicados
-
-```typescript
-const result = await encontrarDuplicadosAction();
-if (result.success) {
-  result.data.duplicados.forEach((grupo) => {
-    console.log(`Grupo: ${grupo.clientes.map(c => c.nombre).join(', ')}`);
-    console.log(`Principal: ${grupo.clientePrincipal.nombre}`);
-  });
-}
-```
-
-## Actualización Automática
-
-Los campos denormalizados del cliente se actualizan automáticamente en cada venta:
-
-```typescript
-// Dentro de la transacción de la venta:
-await tx.cliente.update({
-  where: { clienteId },
-  data: {
-    ultimaCompra: new Date(),
-    totalComprado: { increment: venta.total },
-    cantidadCompras: { increment: 1 },
-    canalPreferido: venta.canal,
-  },
-});
-```
-
-## Consideraciones
-
-- **Tenant isolation**: Todos los queries filtran por `tenantId`
-- **Performance**: La segmentación automática puede ser costosa; ejecutarla como job nocturno para tenants con muchos clientes
-- **Consentimientos**: Respetar las preferencias de comunicación del cliente antes de enviar marketing
-- **GDPR/LOPD**: Los consentimientos se almacenan en formato JSON y deben ser verificados antes de cualquier comunicación
+La edición de consentimiento por la acción del servidor cuenta con auditoría transaccional, pero la UI actual no ofrece esa edición ni campañas. No asumir uso de datos para comunicaciones externas.
