@@ -44,3 +44,16 @@ it('cupones distinguen centavos, contexto de carrito y cashback bloqueado', () =
   expect(doc).toContain('D3 pendiente');
   expect(doc).not.toContain('floor(valor * 100)');
 });
+
+it('checkout confirma reserva atómica, no una aplicación legacy independiente', () => {
+  const doc = read('cupones');
+  const reservation = source('src/features/cupones/services/cupon-reserva.ts');
+  expect(reservation).toContain('FOR UPDATE');
+  expect(reservation).toContain('CUPON_CONFLICTO');
+  expect(doc).toContain('registrarUsoCupon');
+  expect(doc).toContain('CUPON_CONFLICTO');
+  expect(doc).toContain('no reserva');
+  expect(doc).toContain('cotizarCuponPosAction');
+  expect(doc).not.toContain('createABTestAction');
+  expect(doc).not.toContain('getCuponAction');
+});
