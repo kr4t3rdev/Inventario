@@ -70,3 +70,9 @@ it('rechaza la venta ausente en el tenant antes de consultar el ledger', async (
   await expect(revertirPuntosDeCompra(tx, input)).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
   expect(db.historialPuntos.findFirst).not.toHaveBeenCalled();
 });
+it('no bloquea una devolución histórica sin crédito ni total registrado', async () => {
+  db.$queryRaw.mockReset().mockResolvedValueOnce([{ ...venta, total: null }]).mockResolvedValueOnce([{ clienteId: 'c1' }]);
+  db.historialPuntos.findFirst.mockReset().mockResolvedValue(null);
+  expect(await revertirPuntosDeCompra(tx, input)).toBe(0);
+  expect(db.historialPuntos.create).not.toHaveBeenCalled();
+});
