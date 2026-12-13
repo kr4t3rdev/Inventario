@@ -17,15 +17,18 @@ import type { BasketItem } from '../services/basket-analyzer';
 /**
  * @description Ejecuta el job nocturno completo de analytics.
  * @param {object} options - Opciones del job.
- * @param {string} [options.tenantId] - Si se proporciona, solo actualiza ese tenant.
+ * @param {string} options.tenantId - Tenant que se actualiza.
  * @returns {Promise<object>} Resumen de lo procesado.
  */
-export async function ejecutarJobAnalyticsNocturno(options: { tenantId?: string } = {}): Promise<{
+export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }): Promise<{
   clientesActualizados: number;
   basketParesActualizados: number;
   errores: string[];
 }> {
   const errores: string[] = [];
+  if (typeof options?.tenantId !== 'string' || !options.tenantId.trim()) {
+    return { clientesActualizados: 0, basketParesActualizados: 0, errores: ['Tenant obligatorio'] };
+  }
 
   try {
     // 1. Actualizar RFM y CLV de todos los clientes activos
@@ -46,14 +49,13 @@ export async function ejecutarJobAnalyticsNocturno(options: { tenantId?: string 
 
 /**
  * @description Actualiza los datos RFM y CLV de todos los clientes.
- * @param {string | undefined} tenantId - Tenant específico o todos.
+ * @param {string} tenantId - Tenant específico.
  * @returns {Promise<number>} Cantidad de clientes actualizados.
  */
-async function actualizarRFMClientes(tenantId?: string): Promise<number> {
-  const where = tenantId ? { tenantId } : {};
+async function actualizarRFMClientes(tenantId: string): Promise<number> {
   const clientes = await prisma.cliente.findMany({
     where: {
-      ...where,
+      tenantId,
       cantidadCompras: { gte: 1 },
     },
     select: {
@@ -138,19 +140,20 @@ const errores: string[] = [];
 
 /**
  * @description Actualiza el basket analysis con datos recientes.
- * @param {string | undefined} tenantId - Tenant específico o todos.
+ * @param {string} tenantId - Tenant específico.
  * @returns {Promise<number>} Cantidad de pares actualizados.
  */
-async function actualizarBasketAnalysis(tenantId?: string): Promise<number> {
+async function actualizarBasketAnalysis(tenantId: string): Promise<number> {
   // Obtener items de ventas de los últimos 90 días
   const fechaCorte = new Date();
   fechaCorte.setDate(fechaCorte.getDate() - 90);
 
   const ventas = await prisma.venta.findMany({
     where: {
-      ...(tenantId ? { tenantId } : {}),
+      tenantId,
       createdAt: { gte: fechaCorte },
-      estado: 'COMPLETADA' as any,
+      estado: { in: ['ENTREGADA', 'FACTURADA'] },
+      deletedAt: null,
     },
     include: {
       items: true,
@@ -172,35 +175,31 @@ async function actualizarBasketAnalysis(tenantId?: string): Promise<number> {
   // Upsert pares en BasketAnalysis
   let count = 0;
   for (const par of resultado.pares) {
-    try {
-      await prisma.basketAnalysis.upsert({
-        where: {
-          tenantId_productoA_productoB: {
-            tenantId: tenantId || '',
-            productoA: par.productoA,
-            productoB: par.productoB,
-          },
-        },
-        create: {
-          tenantId: tenantId || '',
+    await prisma.basketAnalysis.upsert({
+      where: {
+        tenantId_productoA_productoB: {
+          tenantId,
           productoA: par.productoA,
           productoB: par.productoB,
-          coocurrencias: par.coocurrencias,
-          soporte: par.soporte,
-          confianza: par.confianza,
-          levantamiento: par.levantamiento,
         },
-        update: {
-          coocurrencias: par.coocurrencias,
-          soporte: par.soporte,
-          confianza: par.confianza,
-          levantamiento: par.levantamiento,
-        },
-      });
-      count++;
-    } catch (err) {
-      // Skip if tenantId is empty (no filter)
-    }
+      },
+      create: {
+        tenantId,
+        productoA: par.productoA,
+        productoB: par.productoB,
+        coocurrencias: par.coocurrencias,
+        soporte: par.soporte,
+        confianza: par.confianza,
+        levantamiento: par.levantamiento,
+      },
+      update: {
+        coocurrencias: par.coocurrencias,
+        soporte: par.soporte,
+        confianza: par.confianza,
+        levantamiento: par.levantamiento,
+      },
+    });
+    count++;
   }
 
   return count;
@@ -208,13 +207,13 @@ async function actualizarBasketAnalysis(tenantId?: string): Promise<number> {
 
 /**
  * @description Detecta clientes en riesgo de churn y actualiza sus registros.
- * @param {string | undefined} tenantId - Tenant específico o todos.
+ * @param {string} tenantId - Tenant específico.
  * @returns {Promise<void>}
  */
-async function detectarChurnClientes(tenantId?: string): Promise<void> {
+async function detectarChurnClientes(tenantId: string): Promise<void> {
   const analyticsList = await prisma.clienteAnalytics.findMany({
     where: {
-      ...(tenantId ? { tenantId } : {}),
+      tenantId,
       totalCompras: { gte: 1 },
     },
   });
