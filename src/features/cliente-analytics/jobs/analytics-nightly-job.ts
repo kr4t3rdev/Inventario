@@ -9,6 +9,7 @@
 
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma';
+import { getTenantContext } from '@/lib/db/tenant-context';
 import { calcularRFMCompleto, diasDesdeUltimaCompra, cohorteAdquisicion, ticketPromedio, repeatPurchaseRate } from '../services/rfm-calculator';
 import { calcularCLV, frecuenciaAnual } from '../services/clv-calculator';
 import { cargarHistorialCompras, type HistorialCompras } from '../services/historial-compras';
@@ -20,7 +21,7 @@ import type { BasketItem } from '../services/basket-analyzer';
 type Etapa = 'historial' | 'rfm' | 'basket' | 'cohortes' | 'churn';
 type EstadoEtapa = 'ok' | 'error' | 'omitida';
 export interface ResumenJobAnalytics {
-  estado: 'exito' | 'parcial' | 'fallo';
+  estado: 'exito' | 'parcial' | 'fallo' | 'ocupado';
   clientesActualizados: number;
   basketParesActualizados: number;
   cohortesActualizadas: number;
@@ -29,40 +30,72 @@ export interface ResumenJobAnalytics {
   errores: string[];
 }
 
-/** Ejecuta las etapas independientes y devuelve solo contadores confirmados. */
-export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }): Promise<ResumenJobAnalytics> {
-  const resumen: ResumenJobAnalytics = {
+function resumenVacio(): ResumenJobAnalytics {
+  return {
     estado: 'fallo', clientesActualizados: 0, basketParesActualizados: 0,
     cohortesActualizadas: 0, churnClientesActualizados: 0,
     etapas: { historial: 'omitida', rfm: 'omitida', basket: 'omitida', cohortes: 'omitida', churn: 'omitida' },
     errores: [],
   };
+}
+
+/** Lock transaccional compartido por la entrada manual y cron. */
+export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }): Promise<ResumenJobAnalytics> {
+  const vacio = resumenVacio();
   if (typeof options?.tenantId !== 'string' || !options.tenantId.trim()) {
-    resumen.errores.push('Tenant obligatorio');
-    return resumen;
+    vacio.errores.push('Tenant obligatorio');
+    return vacio;
   }
   const { tenantId } = options;
+  const contexto = getTenantContext();
+  if (contexto && contexto.tenantId !== tenantId) {
+    vacio.errores.push('Tenant incompatible con el contexto');
+    return vacio;
+  }
+  try {
+    return await prisma.$transaction(async tx => {
+      const lockKey = JSON.stringify(['crm-analytics', tenantId]);
+      const lock = await tx.$queryRaw<Array<{ locked: boolean }>>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${lockKey}, 0)) AS locked`;
+      if (!lock[0]?.locked) return { ...vacio, estado: 'ocupado', errores: ['Ejecución ya en curso'] };
+      return ejecutarEtapas(tx, tenantId);
+    }, { maxWait: 2000, timeout: 30_000 });
+  } catch (error) {
+    // Si la transacción expiró o no confirmó, ningún contador se considera persistido.
+    vacio.errores.push(`Error en transacción: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    return vacio;
+  }
+}
+
+async function ejecutarEtapas(tx: Prisma.TransactionClient, tenantId: string): Promise<ResumenJobAnalytics> {
+  const resumen = resumenVacio();
   const ahora = new Date();
   async function etapa<T>(nombre: Etapa, fn: () => Promise<T>): Promise<T | undefined> {
+    // Un fallo SQL deja abortada la tx hasta recuperar el savepoint fijo.
+    await tx.$executeRawUnsafe('SAVEPOINT analytics_stage');
+    let resultado: T;
     try {
-      const resultado = await fn();
-      resumen.etapas[nombre] = 'ok';
-      return resultado;
+      resultado = await fn();
     } catch (error) {
+      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT analytics_stage');
+      await tx.$executeRawUnsafe('RELEASE SAVEPOINT analytics_stage');
       resumen.etapas[nombre] = 'error';
       resumen.errores.push(`Error en ${nombre}: ${error instanceof Error ? error.message : 'Unknown error'}`);
       return undefined;
     }
+    await tx.$executeRawUnsafe('RELEASE SAVEPOINT analytics_stage');
+    resumen.etapas[nombre] = 'ok';
+    return resultado;
   }
-  const historiales = await etapa('historial', () => cargarHistorialCompras(tenantId, ahora));
+  const historiales = await etapa('historial', () => cargarHistorialCompras(tx, tenantId, ahora));
   if (historiales) {
-    resumen.clientesActualizados = await etapa('rfm', () => prisma.$transaction(tx => actualizarRFMClientes(tx, tenantId, historiales, ahora))) ?? 0;
+    resumen.clientesActualizados = await etapa('rfm', () => actualizarRFMClientes(tx, tenantId, historiales, ahora)) ?? 0;
   }
-  resumen.basketParesActualizados = await etapa('basket', () => actualizarBasketAnalysis(tenantId)) ?? 0;
+  resumen.basketParesActualizados = await etapa('basket', () => actualizarBasketAnalysis(tx, tenantId, ahora)) ?? 0;
   if (historiales) {
-    resumen.cohortesActualizadas = await etapa('cohortes', () => actualizarCohortes(tenantId, historiales, ahora)) ?? 0;
+    resumen.cohortesActualizadas = await etapa('cohortes', () => actualizarCohortes(tx, tenantId, historiales, ahora)) ?? 0;
     if (resumen.etapas.rfm === 'ok') {
-      resumen.churnClientesActualizados = await etapa('churn', () => prisma.$transaction(tx => detectarChurnClientes(tx, tenantId, historiales, ahora))) ?? 0;
+      resumen.churnClientesActualizados = await etapa('churn', () => detectarChurnClientes(tx, tenantId, historiales, ahora)) ?? 0;
     }
   }
   const exitos = [resumen.etapas.rfm, resumen.etapas.basket, resumen.etapas.cohortes, resumen.etapas.churn].filter(s => s === 'ok').length;
@@ -123,15 +156,14 @@ async function actualizarRFMClientes(tx: Prisma.TransactionClient, tenantId: str
  * @param {string} tenantId - Tenant específico.
  * @returns {Promise<number>} Cantidad de pares actualizados.
  */
-async function actualizarBasketAnalysis(tenantId: string): Promise<number> {
+async function actualizarBasketAnalysis(tx: Prisma.TransactionClient, tenantId: string, ahora: Date): Promise<number> {
   // Obtener items de ventas de los últimos 90 días
-  const fechaCorte = new Date();
-  fechaCorte.setDate(fechaCorte.getDate() - 90);
+  const fechaCorte = new Date(ahora.getTime() - 90 * 86_400_000);
 
-  const ventas = await prisma.venta.findMany({
+  const ventas = await tx.venta.findMany({
     where: {
       tenantId,
-      createdAt: { gte: fechaCorte },
+      createdAt: { gte: fechaCorte, lte: ahora },
       estado: { in: ['ENTREGADA', 'FACTURADA'] },
       deletedAt: null,
     },
@@ -162,18 +194,16 @@ async function actualizarBasketAnalysis(tenantId: string): Promise<number> {
 
   // Reemplazar la foto completa elimina pares que ya no cumplen los umbrales.
   // La transacción evita dejar una foto vacía o parcial ante un fallo.
-  return prisma.$transaction(async (tx) => {
-    await tx.basketAnalysis.deleteMany({ where: { tenantId } });
-    if (resultado.pares.length === 0) return 0;
-    const persisted = await tx.basketAnalysis.createMany({
-      data: resultado.pares.map(par => ({ tenantId, ...par })),
-    });
-    return persisted.count;
+  await tx.basketAnalysis.deleteMany({ where: { tenantId } });
+  if (resultado.pares.length === 0) return 0;
+  const persisted = await tx.basketAnalysis.createMany({
+    data: resultado.pares.map(par => ({ tenantId, ...par })),
   });
+  return persisted.count;
 }
 
 /** Cohorte agregada: el canal de adquisición no se infiere del canal preferido. */
-async function actualizarCohortes(tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<number> {
+async function actualizarCohortes(tx: Prisma.TransactionClient, tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<number> {
   const miembros = historiales.filter(h => h.compras.length > 0).map(({ clienteId, compras }) => ({
     clienteId, primeraCompra: compras[0].fecha,
     compras: compras.map(c => c.fecha),
@@ -185,12 +215,10 @@ async function actualizarCohortes(tenantId: string, historiales: HistorialCompra
     ltvPromedio: c.ltvPromedio === null ? null : c.ltvPromedio / 100,
     aovPromedio: c.aovPromedio === null ? null : c.aovPromedio / 100,
   }));
-  return prisma.$transaction(async tx => {
-    // Elimina también las antiguas filas agregadas NULL (NULL no es único en PostgreSQL).
-    await tx.cohorteAnalytics.deleteMany({ where: { tenantId } });
-    if (data.length === 0) return 0;
-    return (await tx.cohorteAnalytics.createMany({ data })).count;
-  });
+  // Elimina también las antiguas filas agregadas NULL (NULL no es único en PostgreSQL).
+  await tx.cohorteAnalytics.deleteMany({ where: { tenantId } });
+  if (data.length === 0) return 0;
+  return (await tx.cohorteAnalytics.createMany({ data })).count;
 }
 
 /** Detecta churn con historial neto y señales de engagement persistidas. */

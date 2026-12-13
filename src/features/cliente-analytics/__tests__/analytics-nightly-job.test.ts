@@ -10,6 +10,8 @@ const db = vi.hoisted(() => ({
   cuponUso: { groupBy: vi.fn() },
   progresoMision: { groupBy: vi.fn() },
   cohorteAnalytics: { deleteMany: vi.fn(), createMany: vi.fn() },
+  $queryRaw: vi.fn(),
+  $executeRawUnsafe: vi.fn(),
   $transaction: vi.fn(),
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
@@ -21,6 +23,8 @@ const venta = (ventaId: string, productos: string[]) => ({
 describe('basket nocturno aislado por tenant', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    db.$queryRaw.mockResolvedValue([{ locked: true }]);
+    db.$executeRawUnsafe.mockResolvedValue(0);
     db.cliente.findMany.mockResolvedValue([]);
     db.clienteAnalytics.findMany.mockResolvedValue([]);
     db.clienteLealtad.findMany.mockResolvedValue([]);
@@ -43,12 +47,12 @@ describe('basket nocturno aislado por tenant', () => {
       expect(db.venta.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
         where: expect.objectContaining({
           tenantId, estado: { in: ['ENTREGADA', 'FACTURADA'] }, deletedAt: null,
-          createdAt: { gte: expect.any(Date) },
+          createdAt: { gte: expect.any(Date), lte: expect.any(Date) },
         }),
       }));
     }
     expect(db.basketAnalysis.createMany).toHaveBeenCalledTimes(2);
-    expect(db.$transaction).toHaveBeenCalledTimes(8);
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
     expect(db.basketAnalysis.createMany.mock.calls.flatMap(([args]) => args.data)).toEqual([
       expect.objectContaining({ tenantId: 'empresa-a', productoA: 'x', productoB: 'y', coocurrencias: 1, soporte: 0.5, confianza: 1, levantamiento: 1 }),
       expect.objectContaining({ tenantId: 'empresa-b', productoA: 'v', productoB: 'w', coocurrencias: 2, soporte: 0.6667, confianza: 1, levantamiento: 1 }),
@@ -77,7 +81,7 @@ describe('basket nocturno aislado por tenant', () => {
     db.venta.findMany.mockResolvedValue([]);
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
     expect(r).toMatchObject({ basketParesActualizados: 0, errores: [] });
-    expect(db.$transaction).toHaveBeenCalledTimes(4);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
     expect(db.basketAnalysis.deleteMany).toHaveBeenCalledWith({ where: { tenantId: 'empresa-a' } });
     expect(db.basketAnalysis.createMany).not.toHaveBeenCalled();
   });
@@ -87,13 +91,15 @@ describe('basket nocturno aislado por tenant', () => {
     db.basketAnalysis.createMany.mockRejectedValue(new Error('fallo snapshot'));
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
     expect(r).toMatchObject({ basketParesActualizados: 0, errores: [expect.stringContaining('fallo snapshot')] });
-    expect(db.$transaction).toHaveBeenCalledTimes(4);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('RFM y CLV desde ventas netas reales', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    db.$queryRaw.mockResolvedValue([{ locked: true }]);
+    db.$executeRawUnsafe.mockResolvedValue(0);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
     db.venta.findMany.mockResolvedValue([]);
@@ -204,5 +210,23 @@ describe('RFM y CLV desde ventas netas reales', () => {
     } });
     expect(db.cohorteAnalytics.deleteMany).not.toHaveBeenCalled();
     expect(db.clienteAnalytics.upsert).not.toHaveBeenCalled();
+  });
+
+  it('no lee ni escribe si otra corrida tiene el lock de la empresa', async () => {
+    db.$queryRaw.mockResolvedValue([{ locked: false }]);
+    db.cliente.findMany.mockResolvedValue([]);
+    const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
+    expect(r).toMatchObject({ estado: 'ocupado', clientesActualizados: 0, basketParesActualizados: 0 });
+    expect(db.cliente.findMany).not.toHaveBeenCalled();
+    expect(db.venta.findMany).not.toHaveBeenCalled();
+    expect(db.basketAnalysis.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('si falla el commit, no informa como confirmados los contadores tentativos', async () => {
+    db.$transaction.mockImplementation(async callback => { await callback(db); throw new Error('fallo commit'); });
+    db.cliente.findMany.mockResolvedValue([]);
+    const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
+    expect(r).toMatchObject({ estado: 'fallo', clientesActualizados: 0, basketParesActualizados: 0,
+      cohortesActualizadas: 0, churnClientesActualizados: 0, errores: [expect.stringContaining('fallo commit')] });
   });
 });
