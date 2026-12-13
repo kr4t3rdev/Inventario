@@ -79,3 +79,14 @@ it('integración documenta misma transacción y E2E solo desechable', () => {
   expect(doc).not.toContain('fuera de la transacción');
   expect(doc).not.toContain('no debe fallar la venta');
 });
+
+it('lealtad usa neto en centavos, ratio y compra confirmada', () => {
+  const doc = read('lealtad');
+  const ledger = source('src/features/lealtad/services/lealtad-ledger-service.ts');
+  expect(ledger).toContain('.div(100)');
+  expect(ledger).toContain("'COMPRA', ventaId");
+  expect(doc).toContain('floor(totalNetoCentavos × puntosPorPeso / 100)');
+  expect(doc).toContain('solo consulta');
+  expect(doc).toContain('No recalcula');
+  expect(doc).not.toContain('Resultado: 50000 puntos');
+});
