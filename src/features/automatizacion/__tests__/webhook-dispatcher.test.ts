@@ -3,7 +3,7 @@
  *
  * @module features/automatizacion/__tests__/webhook-dispatcher.test.ts
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   generarHMACSignature,
   verificarHMACSignature,
@@ -91,8 +91,18 @@ describe('crearWebhookPayload', () => {
 });
 
 describe('dispatchWebhook', () => {
-  it('es una función async disponible', async () => {
-    expect(typeof dispatchWebhook).toBe('function');
+  it('no entrega ni reintenta aunque el destino esté activo', async () => {
+    const red = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+    try {
+      const destino = { webhookId: 'w1', tenantId: 't1', activo: true,
+        url: 'https://example.invalid/hook', eventos: ['puntos_acumulados'], secreto: 'fixture' };
+      const resultado = await dispatchWebhook(destino, crearWebhookPayload({
+        evento: 'puntos_acumulados', tenantId: 't1', clienteId: 'c1', datos: { puntos: 1 },
+      }));
+      expect(resultado).toMatchObject({ exitoso: false, intentos: 0 });
+      expect(resultado.error).toBe('Entrega externa deshabilitada');
+      expect(red).not.toHaveBeenCalled();
+    } finally { red.mockRestore(); }
   });
 });
 
