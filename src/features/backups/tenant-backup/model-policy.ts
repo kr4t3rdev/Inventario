@@ -83,7 +83,7 @@ const EXCLUDED_MODELS = [
   'AccountingPolicyRolloutRun', 'AccountingPolicyRolloutEntry', 'AccountingPolicyTenantApproval', 'AlertHistory',
   'AuditLog', 'ReportHistory', 'ScheduledReport', 'ScenarioSimulation',
   'ProductoCostSheetTemplate', 'ReplayPreflight', 'ReplayApproval', 'ReplayRun',
-  'ShadowPosteoOutbox', 'BackupLog', 'BackupPlan', 'PeriodoCache',
+  'ShadowPosteoOutbox', 'EventoLealtadOutbox', 'BackupLog', 'BackupPlan', 'PeriodoCache',
 ] as const;
 const BUSINESS_MODEL_NAMES = [
   'Categoria', 'Unidad', 'UnidadConversion', 'Vendor', 'InyeccionCapital',
@@ -215,6 +215,12 @@ const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
     'Tenant-owned product and stock sequence cursor; retain atomically with its journal to preserve incremental sync continuity.',
 };
 
+const EXCLUDED_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  EventoLealtadOutbox:
+    'Operational delivery state; exclude from tenant export and restore until replay and '
+    + 'retention policy is reviewed to prevent duplicate external effects.',
+};
+
 const MODEL_ROWS: readonly TenantBackupModelPolicy[] = [
   ...DIRECT_TENANT_MODELS.map((model) => ({
     model,
@@ -241,7 +247,7 @@ const MODEL_ROWS: readonly TenantBackupModelPolicy[] = [
     model,
     kind: 'excluded' as const,
     ownerPath: 'none; excluded',
-    rationale: POLICY_RATIONALE.excluded,
+    rationale: EXCLUDED_RATIONALE_OVERRIDES[model] ?? POLICY_RATIONALE.excluded,
     protectedEvidenceCandidate: PROTECTED_EVIDENCE_MODEL_SET.has(model),
   })),
 ];
