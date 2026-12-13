@@ -45,7 +45,7 @@ export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }
     const cohortesActualizadas = await actualizarCohortes(options.tenantId, historiales, ahora);
 
     // 4. Detectar churn
-    await detectarChurnClientes(options.tenantId);
+    await detectarChurnClientes(options.tenantId, historiales, ahora);
 
     return { clientesActualizados, basketParesActualizados, cohortesActualizadas, errores };
   } catch (error) {
@@ -177,48 +177,39 @@ async function actualizarCohortes(tenantId: string, historiales: HistorialCompra
   });
 }
 
-/**
- * @description Detecta clientes en riesgo de churn y actualiza sus registros.
- * @param {string} tenantId - Tenant específico.
- * @returns {Promise<void>}
- */
-async function detectarChurnClientes(tenantId: string): Promise<void> {
-  const analyticsList = await prisma.clienteAnalytics.findMany({
-    where: {
-      tenantId,
-      totalCompras: { gte: 1 },
-    },
-  });
+/** Detecta churn con historial neto y señales de engagement persistidas. */
+async function detectarChurnClientes(tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<void> {
+  const activos = historiales.filter(h => h.compras.length > 0);
+  if (activos.length === 0) return;
+  const [perfiles, cupones, misiones] = await Promise.all([
+    prisma.clienteLealtad.findMany({ where: { tenantId }, select: { clienteId: true, puntosGanados: true, tierActual: true } }),
+    prisma.cuponUso.groupBy({ by: ['clienteId'], where: { tenantId, clienteId: { not: null } }, _count: { _all: true } }),
+    prisma.progresoMision.groupBy({ by: ['clienteId'], where: { tenantId, completado: true }, _count: { _all: true } }),
+  ]);
+  const perfilPorCliente = new Map(perfiles.map(p => [p.clienteId, p]));
+  const cuponesPorCliente = new Map(cupones.map(c => [c.clienteId, c._count._all]));
+  const misionesPorCliente = new Map(misiones.map(m => [m.clienteId, m._count._all]));
 
-  for (const record of analyticsList) {
-    try {
-      const churnInput = {
-        diasDesdeUltimaCompra: record.diasDesdeUltima ?? 9999,
-        totalCompras: record.totalCompras,
-        totalGastado: record.totalGastado,
-        ticketPromedio: record.ticketPromedio,
-        comprasUltimos30Dias: 0, // Simplificado; se puede mejorar con query adicional
-        comprasUltimos60Dias: 0,
-        comprasUltimos90Dias: 0,
-        gastoUltimos30Dias: 0,
-        gastoUltimos60Dias: 0,
-        puntosLealtad: 0,
-        tierActual: null,
-        cuponesRedimidos: 0,
-        misionesCompletadas: 0,
-      };
-
-      const churnResult = predecirChurn(churnInput);
-
-      await prisma.clienteAnalytics.update({
-        where: { analyticsId: record.analyticsId },
-        data: {
-          probabilidadChurn: churnResult.probabilidadChurn,
-          senalesChurn: churnResult.senales as any,
-        },
-      });
-    } catch (err) {
-      // Silenciar errores individuales
-    }
+  for (const { clienteId, compras } of activos) {
+    const suma = (lista: HistorialCompras['compras']) => lista.reduce((total, c) => total + c.neto, 0);
+    const ventana = (dias: number) => compras.filter(c => ahora.getTime() - c.fecha.getTime() <= dias * 86_400_000);
+    const ultimos30 = ventana(30);
+    const ultimos60 = ventana(60);
+    const perfil = perfilPorCliente.get(clienteId);
+    const churnResult = predecirChurn({
+      diasDesdeUltimaCompra: diasDesdeUltimaCompra(compras[compras.length - 1].fecha, ahora),
+      totalCompras: compras.length, totalGastado: suma(compras),
+      ticketPromedio: ticketPromedio(suma(ultimos30), ultimos30.length),
+      comprasUltimos30Dias: ultimos30.length, comprasUltimos60Dias: ultimos60.length,
+      comprasUltimos90Dias: ventana(90).length,
+      gastoUltimos30Dias: suma(ultimos30), gastoUltimos60Dias: suma(ultimos60),
+      puntosLealtad: perfil?.puntosGanados ?? 0, tierActual: perfil?.tierActual ?? null,
+      cuponesRedimidos: cuponesPorCliente.get(clienteId) ?? 0,
+      misionesCompletadas: misionesPorCliente.get(clienteId) ?? 0,
+    });
+    await prisma.clienteAnalytics.update({
+      where: { clienteId, tenantId },
+      data: { probabilidadChurn: churnResult.probabilidadChurn, senalesChurn: churnResult.senales.map(senal => ({ ...senal })) },
+    });
   }
 }
