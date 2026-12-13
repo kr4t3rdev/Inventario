@@ -103,3 +103,15 @@ it('lealtad enumera acciones reales sin habilitar canje ni reversión', () => {
   expect(doc).not.toContain('getProgramaAction');
   expect(doc).not.toContain('fuera de la transacción');
 });
+
+it('analytics distingue CLV mayor, compras netas y basket por snapshot', () => {
+  const doc = read('analytics');
+  const history = source('src/features/cliente-analytics/services/historial-compras.ts');
+  const job = source('src/features/cliente-analytics/jobs/analytics-nightly-job.ts');
+  expect(history).toContain('REGISTRADA');
+  expect(job).toContain('clvResult.clvHistorico / 100');
+  expect(doc).toContain('unidades monetarias');
+  expect(doc).toContain('margen fijo del 25%');
+  expect(doc).toContain('reemplaza foto completa');
+  expect(doc).not.toContain('vidaPromedioAnios');
+});

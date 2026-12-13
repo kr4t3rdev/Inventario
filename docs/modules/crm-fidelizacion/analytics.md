@@ -4,7 +4,7 @@ RFM, CLV, Basket Analysis, Churn Prediction y Cohort Analysis para entender el c
 
 ## Visión General
 
-El módulo de analytics proporciona métricas avanzadas sobre el comportamiento de compra de los clientes. Los cálculos pesados se ejecutan en un job nocturno para no afectar el rendimiento del checkout. Los resultados se almacenan en modelos denormalizados para consultas rápidas.
+El módulo de analytics proporciona métricas avanzadas sobre el comportamiento de compra de los clientes. Los servicios calculan y almacenan resultados por tenant; la página auditada consulta los snapshots existentes. El endpoint de cron está construido pero desactivado por defecto y no tiene scheduling habilitado en el tren.
 
 ## Modelo de Datos
 
@@ -25,8 +25,8 @@ model ClienteAnalytics {
   segmentoRfm          String?  // "Champion", "Loyal", "At Risk", "Lost", "New", "Regular"
   scoreLealtad         Int?     // 1-100
   // CLV
-  clv                  Float?   // Valor de vida calculado
-  clvProyectado        Float?   // Proyección a 12 meses
+  clv                  Float?   // Valor histórico estimado, en unidades monetarias
+  clvProyectado        Float?   // Proyección a 12 meses, en unidades monetarias
   // Categorías preferidas
   categoriasFrecuentes Json?   // [{ categoriaId, count, porcentaje }]
   productosFrecuentes  Json?   // [{ productoId, count, porcentaje }]
@@ -71,9 +71,9 @@ model CohorteAnalytics {
   periodo             String   // "2026-Q1", "2026-01"
   canalAdquisicion    String?
   totalClientes       Int      @default(0)
-  retencionMes1       Float?
-  retencionMes2       Float?
-  retencionMes3       Float?
+  retencionMes1       Float?   // Porcentaje 0–100; null no observable
+  retencionMes2       Float?   // Porcentaje 0–100; null no observable
+  retencionMes3       Float?   // Porcentaje 0–100; null no observable
   ltvPromedio         Float?
   aovPromedio         Float?
   diasHastaSegunda    Float?
@@ -84,133 +84,24 @@ model CohorteAnalytics {
 }
 ```
 
-## RFM (Recency, Frequency, Monetary)
+## RFM y base de compras efectiva
 
-El algoritmo RFM clasifica los clientes según tres dimensiones:
+`cargarHistorialCompras` toma compras ENTREGADA/FACTURADA no eliminadas, fecha de confirmación (fecha de creación para compras legacy sin fecha de costo) y devoluciones REGISTRADA del mismo tenant hasta fecha de referencia. Una devolución parcial reduce neto y una total remueve la compra efectiva. No concede ni revierte puntos/CDP (D2 sigue pendiente). No sumar pedidos/ventas anuladas.
 
-| Dimensión | Qué mide | Mejor valor |
-|-----------|----------|-------------|
-| **Recencia** | Días desde la última compra | Menor (compró recientemente) |
-| **Frecuencia** | Número total de compras | Mayor (compra seguido) |
-| **Monetario** | Total gastado | Mayor (gasta más) |
+- Recencia: días desde la última compra efectiva; frecuencia: cantidad de compras efectivas; monetario: suma neta en centavos. Ticket promedio también en centavos.
+- `calcularSegmentoRFM` aplica en orden Champion (≤30 días, ≥5 compras, ≥50000 centavos), Loyal (≤60 días/≥3), Lost (>180 días), At Risk (>90 días/≥2), New (1 compra/≤30 días), Regular (resto).
+- Sin historial efectivo se limpian las métricas derivadas y no se fabrica un segmento o CLV.
+- La vista muestra distribución por conteo, no ejecuta promociones.
 
-### Segmentos RFM
+## CLV
 
-| Segmento | Criterio | Estrategia |
-|----------|----------|------------|
-| **Champion** | Recencia ≤ 30, Frecuencia ≥ 5, Monetario ≥ $500 | Premiar y fidelizar |
-| **Loyal** | Recencia ≤ 60, Frecuencia ≥ 3 | Mantener engagement |
-| **At Risk** | Recencia > 90, Frecuencia ≥ 2 | Re-engagement urgente |
-| **Lost** | Recencia > 180 | Intentar recuperar o archivar |
-| **New** | Frecuencia = 1, Recencia ≤ 30 | Onboarding y segunda compra |
-| **Regular** | Resto | Mejorar frecuencia |
+`calcularCLV` calcula histórico = total gastado × margen; proyección a 12 meses = ticket × frecuencia anual × margen; modelo de vida total aplica decaimiento. El job usa margen fijo del 25% y vida esperada de 3 años (supuestos, no margen contable observado).
 
-### Servicio
+Los cálculos internos operan en centavos; el snapshot persiste CLV histórico y proyectado en **unidades monetarias** (divide una sola vez por 100). La vista muestra histórico estimado, top 10, no proyección como resultado real. Sin estimación, no se sustituye por cero.
 
-```typescript
-export function calcularSegmentoRFM(params: {
-  recencia: number;    // días desde última compra
-  frecuencia: number;  // total de compras
-  monetario: number;   // total gastado en centavos
-}): string
+## Basket Analysis
 
-export function calcularScoreLealtad(params: {
-  recencia: number;
-  frecuencia: number;
-  monetario: number;
-}): number  // 1-100
-```
-
-### Ejemplo
-
-```typescript
-import { calcularSegmentoRFM } from '@/features/cliente-analytics/services/rfm-calculator';
-
-const segmento = calcularSegmentoRFM({
-  recencia: 15,     // Compró hace 15 días
-  frecuencia: 8,    // 8 compras totales
-  monetario: 120000, // $1,200 gastado
-});
-// Resultado: "Champion"
-```
-
-## CLV (Customer Lifetime Value)
-
-El CLV estima el valor total que un cliente generará durante su relación con la empresa.
-
-### Fórmula
-
-```
-CLV = Ticket Promedio × Frecuencia × Vida Promedio (años)
-```
-
-### Servicio
-
-```typescript
-export function calcularCLV(params: {
-  ticketPromedio: number;    // Centavos
-  frecuenciaAnual: number;   // Compras por año
-  vidaPromedioAnios: number; // Años de relación esperada
-  margenBruto?: number;      // Margen como decimal (0.3 = 30%)
-}): { clv: number; clvProyectado: number }
-```
-
-### Ejemplo
-
-```typescript
-import { calcularCLV } from '@/features/cliente-analytics/services/clv-calculator';
-
-const resultado = calcularCLV({
-  ticketPromedio: 50000,    // $500 promedio
-  frecuenciaAnual: 12,      // 12 compras al año
-  vidaPromedioAnios: 3,     // 3 años esperados
-  margenBruto: 0.3,         // 30% margen
-});
-// { clv: 1800000, clvProyectado: 1800000 }
-// CLV: $18,000 (con margen: $5,400 de ganancia)
-```
-
-## Basket Analysis (Market Basket)
-
-Identifica productos que se compran juntos usando el algoritmo Apriori para reglas de asociación.
-
-### Métricas
-
-| Métrica | Fórmula | Significado |
-|---------|---------|-------------|
-| **Soporte (Support)** | Frecuencia(A ∩ B) / Total transacciones | Qué tan común es la combinación |
-| **Confianza (Confidence)** | Frecuencia(A ∩ B) / Frecuencia(A) | Si compran A, ¿qué probabilidad de comprar B? |
-| **Levantamiento (Lift)** | Confianza / Soporte(B) | Si > 1, hay correlación positiva |
-
-### Servicio
-
-```typescript
-export function calcularBasketAnalysis(params: {
-  transacciones: { productoIds: string[] }[];
-  minSoporte?: number;   // Default: 0.01
-  minConfianza?: number; // Default: 0.1
-}): BasketRule[]
-
-interface BasketRule {
-  productoA: string;
-  productoB: string;
-  coocurrencias: number;
-  soporte: number;
-  confianza: number;
-  levantamiento: number;
-}
-```
-
-### Ejemplo de uso
-
-```typescript
-// Reglas encontradas:
-// - Quien compra "Cerveza" tiene 65% de probabilidad de comprar "Papas fritas" (Lift: 2.3)
-// - Quien compra "Leche" tiene 40% de probabilidad de comprar "Pan" (Lift: 1.8)
-
-// Uso para cross-sell:
-// "Los clientes que compraron X también compraron Y"
-```
+`analizarCesta` calcula pares a partir de compras confirmadas de últimos 90 días por fecha de creación, descartando productos de otros tenants. Soporte = coocurrencias / ventas consideradas; confianza = coocurrencias / compras de antecedente; lift = confianza / soporte del consecuente. El job reemplaza foto completa en una transacción; no deja pares obsoletos o una foto parcial si falla. La vista no ofrece sugerencias de cross-sell ni ejecución de promociones. No atribuir a basket las reversiones netas de RFM/cohortes.
 
 ## Churn Prediction
 
