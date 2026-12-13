@@ -69,6 +69,12 @@ export async function openCheckout(page: Page, name: string) {
   return dialog;
 }
 
+/** @description Allow cold Next.js route compilation, requiring real invoice navigation. */
+export async function expectInvoice(page: Page) {
+  await expect(page).toHaveURL(/\/busy\/invoice\/print\?id=/, { timeout: 120_000 });
+  await expect(page.getByRole('heading', { name: 'FACTURA' })).toBeVisible({ timeout: 120_000 });
+}
+
 export async function expectCommitted(scenario: Scenario) {
   const state = await snapshot(scenario);
   expect(state.ventas).toHaveLength(1);

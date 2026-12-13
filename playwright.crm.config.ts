@@ -11,7 +11,7 @@ process.env.E2E_CRM_FIXTURES = '1';
 
 export default defineConfig({
   testDir: './e2e-crm',
-  timeout: 180_000,
+  timeout: 300_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
