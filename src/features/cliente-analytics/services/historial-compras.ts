@@ -1,4 +1,3 @@
-import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma';
 
 export interface HistorialCompras {
@@ -7,12 +6,12 @@ export interface HistorialCompras {
 }
 
 /** Centavos netos por compra efectiva; devoluciones sin alterar saldo ni puntos. */
-export async function cargarHistorialCompras(tenantId: string, ahora: Date): Promise<HistorialCompras[]> {
+export async function cargarHistorialCompras(tx: Prisma.TransactionClient, tenantId: string, ahora: Date): Promise<HistorialCompras[]> {
   const where: Prisma.VentaWhereInput = {
     tenantId, estado: { in: ['ENTREGADA', 'FACTURADA'] }, deletedAt: null,
     total: { not: null, gte: 0 },
   };
-  const clientes = await prisma.cliente.findMany({
+  const clientes = await tx.cliente.findMany({
     where: { tenantId, OR: [{ Venta: { some: where } }, { analytics: { is: { tenantId } } }] },
     select: {
       clienteId: true,

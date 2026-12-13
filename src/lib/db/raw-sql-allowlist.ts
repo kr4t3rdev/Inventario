@@ -301,6 +301,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Cada query parametrizada filtra por tenantId; los IDs de devolución y CxP se resuelven dentro del mismo tenant.',
   },
   {
+    file: 'src/features/cliente-analytics/jobs/analytics-nightly-job.ts',
+    occurrences: 5,
+    reason: 'Lock transaccional de analytics y savepoint literal para aislar etapas y conservar resultados confirmados.',
+    tenantGuarantee: 'Lock parametriza namespace y tenantId explícito; todas las consultas de datos usan el mismo tx y tenant.',
+  },
+  {
     file: 'src/features/fidelizacion-dashboard/actions.ts',
     occurrences: 3,
     reason: 'Agregados de dashboard: tiers, tendencia de churn y redención con GROUP BY.',
