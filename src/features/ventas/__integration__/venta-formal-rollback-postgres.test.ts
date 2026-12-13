@@ -561,6 +561,53 @@ describe(
       } finally { await limpiarPuntos(programa.programaId); }
     });
 
+    it('POS completo: cupón limitado, CDP y puntos usan el neto y revierten juntos', async () => {
+      const programa = await programaConFallo();
+      const cupon = await prisma.cupon.create({ data: { tenantId, codigo: `L06-${randomUUID()}`.toUpperCase(),
+        tipo: 'PORCENTAJE', valor: 10, validoDesde: new Date('2020-01-01'), vecesMaximo: 1, vecesPorCliente: 1 } });
+      const pv = await prisma.puntoDeVenta.findUniqueOrThrow({ where: { tenantId, pvId } });
+      await prisma.puntoDeVenta.update({ where: { tenantId, pvId }, data: { cuponPolitica: 'ESTRICTA' } });
+      const input = { ...datosCompra(), cuponCodigo: cupon.codigo, montoEfectivo: 450 };
+      const leerCupon = () => prisma.cupon.findUniqueOrThrow({ where: { tenantId, cuponId: cupon.cuponId } });
+      const usos = () => prisma.cuponUso.findMany({ where: { tenantId, cuponId: cupon.cuponId } });
+      try {
+        const antes = await readSnapshot(), antesCdp = await leerCdp();
+        await expect(crearVenta(input)).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
+        expect(await readSnapshot()).toEqual(antes);
+        expect(await leerCdp()).toEqual(antesCdp);
+        expect(await leerPuntos()).toEqual([]);
+        expect(await leerCupon()).toMatchObject({ vecesUsado: 0 });
+        expect(await usos()).toEqual([]);
+        await prisma.programaLealtad.update({ where: { tenantId, programaId: programa.programaId }, data: { puntosPorPeso: 1 } });
+        const v = await crearVenta(input);
+        expect(await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: v.ventaId } })).toMatchObject({
+          total: 450, descuento: 50, montoEfectivo: 450, estado: 'FACTURADA', cdpCompraProcesada: true,
+        });
+        const factura = await prisma.factura.findFirstOrThrow({ where: { tenantId, ventaId: v.ventaId } });
+        expect([Number(factura.total), Number(factura.descuento)]).toEqual([450, 50]);
+        expect(await usos()).toEqual([expect.objectContaining({ ventaId: v.ventaId, clienteId, descuentoAplicado: 50 })]);
+        expect(await leerCupon()).toMatchObject({ vecesUsado: 1 });
+        await comprobarCompra(v.ventaId, antesCdp);
+        expect(await leerPuntos()).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 4, saldoAcumulado: 4 })]);
+        const after = await readSnapshot(), cdp = await leerCdp(), puntos = await leerPuntos();
+        expect(after.ventas).toBe(antes.ventas + 1);
+        expect(after.facturas).toBe(antes.facturas + 1);
+        expect(after.kardex).toBe(antes.kardex + 1);
+        expect(Number(after.banco)).toBe(Number(antes.banco) + 450);
+        await expect(crearVenta(input)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+        expect(await readSnapshot()).toEqual(after);
+        expect(await leerCdp()).toEqual(cdp);
+        expect(await leerPuntos()).toEqual(puntos);
+        expect(await usos()).toHaveLength(1);
+        expect(await leerCupon()).toMatchObject({ vecesUsado: 1 });
+      } finally {
+        await prisma.cuponUso.deleteMany({ where: { tenantId, cuponId: cupon.cuponId } });
+        await prisma.cupon.delete({ where: { tenantId, cuponId: cupon.cuponId } });
+        await prisma.puntoDeVenta.update({ where: { tenantId, pvId }, data: { cuponPolitica: pv.cuponPolitica } });
+        await limpiarPuntos(programa.programaId);
+      }
+    });
+
     it('pedido: no otorga al crear, rollback de entrega fallida, reintento y facturación sin duplicación', async () => {
       const programa = await programaConFallo();
       try {
