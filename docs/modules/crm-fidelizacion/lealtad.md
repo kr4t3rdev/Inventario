@@ -97,152 +97,26 @@ La vista consulta los niveles activos configurados y sus umbrales de gasto en ce
 
 El programa puede informar puntos mínimos y valor de canje configurados. La UI de consulta **no habilita canje ni manuales**, cambios administrativos, expirar puntos o cashback. Los canjes legacy requieren auditoría propia; no se habilitan por consultar saldo.
 
-## Gamificación
+## Gamificación y referidos (inventario legacy)
 
-### Misiones y Desafíos
+Los modelos de misiones, progreso y referidos permanecen en el esquema; la compra auditada no automatiza misiones, ascensos, recompensas de referido ni acciones de marketing. Las operaciones administrativas y de escritura correspondientes no se ofrecen en esta UI.
 
-```prisma
-model MisionLealtad {
-  misionId          String           @id @default(cuid())
-  tenantId          String
-  programaId        String
-  nombre            String           // "Compra 3 productos de la línea X"
-  descripcion       String?
-  tipo              String           // "COMPRA_CATEGORIA", "FRECUENCIA", "AOV", "PRIMERA_COMPRA"
-  reglas            Json             // { categoriaId, cantidad: 3, periodo: "mes" }
-  recompensaPuntos  Int              // Puntos al completar
-  validoDesde       DateTime
-  validoHasta       DateTime?
-  activo            Boolean          @default(true)
-  vecesMaximo       Int?             // Límite total de completados
-  progresos         ProgresoMision[]
-}
+## Idempotencia y saldo
 
-model ProgresoMision {
-  progresoId        String         @id @default(cuid())
-  tenantId          String
-  clienteId         String
-  misionId          String
-  progreso          Int            @default(0)
-  completado        Boolean        @default(false)
-  completadoEn      DateTime?
-  mision            MisionLealtad  @relation(fields: [misionId], references: [misionId])
-  @@unique([clienteId, misionId])
-}
-```
+`HistorialPuntos.idempotenciaKey` es única por tenant. La compra confirmada usa `COMPRA-{ventaId}`, con lock del cliente para serializar el saldo. Si reintenta la misma referencia y coincide cliente/tipo/venta, devuelve el movimiento existente; un conflicto falla. No asumir que los IDs nuevos de venta son idempotentes.
 
-### Motor de Misiones
+La reversión de puntos y CDP en devolución/anulación está pendiente (D2), especialmente puntos ya gastados y devoluciones parciales/repetidas. No se programa compensación ni se habilita cashback D3.
 
-El servicio `mision-engine.ts` evalúa el progreso:
+## Server Actions de consulta
 
-```typescript
-// Evalúa el progreso de misiones tras una compra
-export async function evaluarProgresoMisiones(tx: PrismaTransaction, params: {
-  tenantId: string;
-  clienteId: string;
-  venta: any;
-}): Promise<{ misionesCompletadas: string[]; puntosGanados: number }>
-```
+| Action | Uso |
+|---|---|
+| `getProgramaLealtadAction` | Programa activo canónico y tiers activos o null. |
+| `getClienteLealtadAction` | ID de cliente; saldo, puntos ganados/canjeados, nivel y programa. |
+| `getHistorialPuntosAction` | ID de cliente; últimos 50 movimientos, sin clave interna. |
 
-## Programa de Referidos
+Todas requieren `lealtad-programa` y tenant activo; el backend comprueba que cliente y programa pertenecen al mismo tenant. Se distinguen datos ausentes de errores de permiso/validación.
 
-### Modelo de Datos
+## Evidencia
 
-```prisma
-model ReferidoLealtad {
-  referidoId        String   @id @default(cuid())
-  tenantId          String
-  codigoReferral    String   // Código único del refiriente
-  refirienteId      String   // clienteId del que refiere
-  referidoClienteId String?  // clienteId del referido
-  estado            String   // "PENDIENTE", "REGISTRADO", "COMPRA_COMPLETADA"
-  incentivoRefiriente Int    // Puntos para el refiriente
-  incentivoReferido   Int    // Puntos para el referido
-  puntosRefiriente    Boolean @default(false)
-  puntosReferido      Boolean @default(false)
-  createdAt         DateTime @default(now())
-  @@unique([tenantId, codigoReferral])
-}
-```
-
-### Motor de Referidos
-
-El servicio `referido-engine.ts` maneja el tracking:
-
-```typescript
-// Genera un código de referido para un cliente
-export function generarCodigoReferral(clienteId: string): string
-
-// Registra un referido con un código
-export async function registrarReferido(tx: PrismaTransaction, params: {
-  tenantId: string;
-  codigoReferral: string;
-  nuevoClienteId: string;
-}): Promise<{ exito: boolean; motivo?: string }>
-
-// Otorga incentivos cuando el referido completa su primera compra
-export async function otorgarIncentivosReferido(tx: PrismaTransaction, params: {
-  tenantId: string;
-  referidoId: string;
-}): Promise<void>
-```
-
-## Idempotencia
-
-El servicio `idempotency-service.ts` previene duplicados:
-
-```typescript
-// Genera una clave de idempotencia
-export function crearIdempotenciaKey(tipo: string, referenciaId: string): string
-// Ejemplo: crearIdempotenciaKey('COMPRA', 'venta123') → 'COMPRA-venta123'
-```
-
-La clave se usa en `HistorialPuntos.idempotenciaKey` con un índice único en `(tenantId, idempotenciaKey)`. Si una operación se reejecuta, la base de datos rechaza el duplicado.
-
-## Server Actions
-
-### Actions de Lealtad
-
-| Action | Descripción |
-|--------|-------------|
-| `getProgramaAction` | Obtiene el programa de lealtad activo |
-| `getClienteLealtadAction` | Obtiene el perfil de lealtad de un cliente |
-| `canjePuntosAction` | Canjea puntos por descuento |
-| `addPuntosManualesAction` | Agrega puntos manualmente (bonus) |
-| `acumularPuntosPorCompraAction` | Acumula puntos por una compra |
-
-### Actions de Admin
-
-| Action | Descripción |
-|--------|-------------|
-| `createProgramaAction` | Crea un programa de lealtad |
-| `updateProgramaAction` | Actualiza el programa |
-| `toggleProgramaAction` | Activa/desactiva el programa |
-| `createTierAction` | Crea un nuevo tier |
-| `updateTierAction` | Actualiza un tier |
-| `deleteTierAction` | Elimina un tier |
-| `createMisionAction` | Crea una misión |
-| `updateMisionAction` | Actualiza una misión |
-| `getMisionesActivasAction` | Lista misiones activas |
-| `generarCodigoReferralAction` | Genera código de referido |
-
-## Flujo de Acumulación Automática
-
-Cuando se crea una venta exitosa:
-
-1. Se verifica que exista un programa de lealtad activo
-2. Se calculan los puntos: `floor(totalCompra * puntosPorPeso)`
-3. Se verifica la idempotencia con la clave `venta-{ventaId}`
-4. Se crea el registro en `HistorialPuntos`
-5. Se actualiza el saldo en `ClienteLealtad`
-6. Se evalúa si el cliente subió de tier
-7. Se evalúa el progreso de misiones activas
-
-Todo esto ocurre fuera de la transacción principal de la venta para no bloquear el checkout.
-
-## Consideraciones
-
-- **Idempotencia**: Siempre usar `idempotenciaKey` para evitar duplicados de puntos
-- **Tenant isolation**: Todos los queries filtran por `tenantId`
-- **Performance**: La evaluación de tiers y misiones es rápida; no afecta el checkout
-- **Errores silenciosos**: Los errores de lealtad no fallan la venta; se loguean pero la venta se completa
+PostgreSQL verifica el ledger en compra de neto 450 centavos, 4 puntos con ratio 1 por unidad monetaria, con rollback de factura/cupo/CDP si falla el ledger, y entrega de pedido sin duplicación. Chromium comprueba venta neta 135 centavos, un punto y un uso. Datos sintéticos exclusivamente. No cambia el estado de licencias ni activa operación legacy.
