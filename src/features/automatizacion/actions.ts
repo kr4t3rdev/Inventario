@@ -92,7 +92,9 @@ export const getTriggersAction = withAction(
     const tenantId = requireTenant(user);
     return prisma.triggerAutomatizacion.findMany({
       where: { tenantId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { triggerId: 'asc' }],
+      select: { triggerId: true, nombre: true, evento: true, accion: true,
+        canal: true, activo: true, vecesMaximo: true },
     });
   },
 );
