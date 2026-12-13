@@ -67,3 +67,15 @@ it('integración POS documenta revalidación y dos políticas de caja', () => {
   expect(doc).toContain('no alterar silenciosamente el total');
   expect(doc).not.toContain('await tx.cuponUso.create');
 });
+
+it('integración documenta misma transacción y E2E solo desechable', () => {
+  const doc = read('integracion-ventas');
+  const wrapper = source('src/features/ventas/services/lealtad-integration.ts');
+  expect(wrapper).toContain('acumularPuntosPorCompraTx(tx');
+  expect(doc).toContain('dentro de la transacción');
+  expect(doc).toContain('cdpCompraProcesada=false');
+  expect(doc).toContain('playwright.crm.config.ts');
+  expect(doc).toContain('el esquema desechable completo');
+  expect(doc).not.toContain('fuera de la transacción');
+  expect(doc).not.toContain('no debe fallar la venta');
+});

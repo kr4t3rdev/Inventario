@@ -17,94 +17,21 @@ En `src/features/ventas/services/venta-mutation-service.ts`: `prepararVenta` cal
 
 La transacción crea venta, reserva cupón mediante `registrarUsoCupon`, actualiza inventario, documento/factura y cobro/contabilidad según modo. La reserva serializa la venta y el cupón con locks, comprueba límites y recalcula beneficio antes de registrar `CuponUso` e incrementar `vecesUsado`; nunca invocar una creación independiente de uso.
 
-### Paso 3: Acumulación de Puntos (fuera de la transacción)
+## Compra confirmada y ledger
 
-```typescript
-// Después de prisma.$transaction
-import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
+`acumularPuntosPorCompraTx` y `registrarCompraEnPerfil` se llaman dentro de la transacción de venta o entrega confirmada, con tenant y venta persistida. CDP se registra con feature CRM o lealtad; puntos solamente con feature lealtad y programa activo. El saldo del cliente se serializa y la clave `COMPRA-{ventaId}` evita un segundo movimiento de compra. Se calcula floor(neto en centavos × puntosPorPeso / 100). Si no hay programa activo o se obtienen cero puntos, no se fabrica movimiento.
 
-if (!esPedido && parsed.clienteId) {
-  try {
-    await acumularPuntosPorCompraVenta({
-      clienteId: parsed.clienteId,
-      ventaId: venta.ventaId,
-      totalCompra: Math.max(totalVenta, 0),
-      tenantId,
-    });
-  } catch (error) {
-    // Error en lealtad no debe fallar la venta; solo se loguea
-    console.error('[VentaMutationService] Error acumulando puntos de lealtad:', error);
-  }
-}
-```
+CDP reclama `cdpCompraProcesada=false` antes de sumar neto, cantidad 1 y última compra; null histórico se preserva. Al crear pedido pendiente no otorga puntos/CDP; al entregar confirma una vez. Facturar después no vuelve a acreditar.
 
-## `lealtad-integration.ts` — Puente entre Ventas y Lealtad
+Falla de stock, cobro, factura, contabilidad, reserva, ledger o CDP durante la transacción revierte efectos conjuntos. No se promete reversión automática por devolución o anulación (D2), ni idempotencia universal para nuevos IDs de venta. Los tiers, canjes, misiones y referidos no se activan desde este checkout.
 
-Archivo: `src/features/ventas/services/lealtad-integration.ts`
+Outbox opcional local, con licencia y flag explícito; no se programan trabajos/entregas externas. Los eventos retenidos/simulados no implican delivery.
 
-Esta función es el puente entre el módulo de ventas y el de lealtad. Se llama fuera de la transacción principal para no bloquear el checkout.
+## Pruebas y ejecución segura
 
-```typescript
-export async function acumularPuntosPorCompraVenta(params: {
-  clienteId: string;
-  ventaId: string;
-  totalCompra: number;
-  tenantId: string;
-}): Promise<{ puntos: number; motivo: string }>
-```
+- PostgreSQL desechable: rollback real de venta/cobro/factura, cupón concurrente, puntos y CDP, entrega de pedido sin doble acreditación.
+- Chromium mediante `playwright.crm.config.ts`: dos escenarios independientes, datos sintéticos. Cupón válido 150 → descuento 15 → neto 135; un uso, un punto y CDP 135/1. Rechazo no escribe, recotizar y doble click confirman a lo sumo una venta.
+- Migraciones en base desechable incluyen corrección de columnas de arqueo existentes en schema; consulta real de turno activo y navegación FACTURA verificadas.
+- Para ejecutar, usar checkout sin archivos de entorno, PostgreSQL local con nombre `tcp_test_*`, URL explícita igual para DATABASE_URL, DATABASE_URL_TEST y DIRECT_URL, ALLOW_DISPOSABLE_TEST_DB=1, E2E_CRM_PORT dedicado y contraseña sintética E2E_TEST_PASSWORD de al menos 16 caracteres. Aplicar migraciones y seed de planes **solo** a esa base; ejecutar el Playwright instalado con `--config playwright.crm.config.ts`. El setup crea dos escenarios CRM; teardown elimina el esquema desechable completo. Nunca reutilizar servidor ni apuntar a datos reales.
 
-### Qué hace internamente
-
-1. Busca el programa de lealtad activo del tenant
-2. Verifica la idempotencia con la clave `COMPRA-{ventaId}`
-3. Calcula los puntos: `floor(totalCompra * puntosPorPeso)`
-4. Obtiene o crea el perfil `ClienteLealtad`
-5. Crea el registro en `HistorialPuntos`
-6. Actualiza el saldo en `ClienteLealtad`
-7. Actualiza los campos denormalizados de `Cliente`:
-   - `ultimaCompra` → fecha actual
-   - `totalComprado` → incrementa con el total de la compra
-   - `cantidadCompras` → incrementa en 1
-
-### Por qué está fuera de la transacción
-
-La acumulación de puntos ocurre **después** de que la venta se confirma, en una transacción separada. Esto garantiza que:
-
-- **La venta no se bloquea** por operaciones de lealtad lentas
-- **El checkout es rápido** — el usuario no espera a que se procesen los puntos
-- **Si falla la lealtad, la venta sigue siendo válida** — solo se loguea el error
-
-## Consideraciones de Performance
-
-| Operación | Ubicación | Impacto en checkout |
-|-----------|-----------|---------------------|
-| Validación de cupón | Antes de la transacción | Bajo (~1-2ms) |
-| Registro de CuponUso | Dentro de la transacción | Bajo (~1ms) |
-| Acumulación de puntos | Fuera de la transacción | Nulo (async) |
-| Evaluación de tier | Fuera de la transacción | Nulo (async) |
-| Evaluación de misiones | Fuera de la transacción | Nulo (async) |
-
-## Manejo de Errores
-
-| Escenario | Comportamiento |
-|-----------|---------------|
-| Cupón inválido | Se rechaza la venta con `CUPON_INVALIDO` |
-| Cupón no encontrado | Se rechaza la venta con `CUPON_NO_ENCONTRADO` |
-| Error acumulando puntos | Se loguea, la venta se completa normalmente |
-| Sin programa de lealtad activo | Se loguea silenciosamente, la venta se completa |
-| Puntos ya procesados (idempotencia) | Se retorna el resultado existente sin duplicar |
-
-## Pruebas
-
-Para probar la integración:
-
-1. Crear un programa de lealtad activo
-2. Crear un cupón activo
-3. Crear una venta con `cuponCodigo`
-4. Verificar que:
-   - El descuento se aplicó correctamente
-   - Se registró el `CuponUso`
-   - Se incrementó `vecesUsado`
-   - Se acumularon puntos en `HistorialPuntos`
-   - Se actualizó `ClienteLealtad.saldoPuntos`
-   - Se actualizaron `Cliente.ultimaCompra`, `totalComprado`, `cantidadCompras`
+Las decisiones D1–D4 continúan pendientes.
