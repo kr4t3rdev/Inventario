@@ -40,6 +40,12 @@ export const createVentaAction = withAction(
 	},
 );
 
+/** Cotización sin efectos; la venta vuelve a validar el cupón y el cobro. */
+export const cotizarCuponPosAction = withAction(
+	async (input: CreateVentaInput, user: AuthenticatedUser) =>
+		VentaMutationService.cotizarCupon({ input, user }),
+);
+
 /**
  * @description Anula una venta por ID.
  *

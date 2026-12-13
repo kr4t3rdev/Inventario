@@ -442,6 +442,40 @@ describe('resolución server-side del cupón POS', () => {
     mockTx.cuponUso.count.mockResolvedValue(0);
   });
 
+  it('cotiza el neto usando las mismas líneas y reglas sin crear turno ni reservar cupo', async () => {
+    const quote = await VentaMutationService.cotizarCupon({
+      input: { ...input, descuento: 50, cargoTransporte: 20 }, user: adminUser,
+    });
+    expect(quote).toEqual({ total: 870, descuentoCupon: 100 });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(getOrCreateTurnoActivo).not.toHaveBeenCalled();
+    expect(mockTx.cuponUso.create).not.toHaveBeenCalled();
+  });
+
+  it('cotiza sin descuento en política tolerante, sin escribir', async () => {
+    vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({
+      pvId: 'pv-1', listaPrecioId: null, cuponPolitica: 'TOLERANTE',
+    } as never);
+    vi.mocked(prisma.cupon.findFirst).mockResolvedValue(null);
+    expect(await VentaMutationService.cotizarCupon({ input, user: adminUser }))
+      .toEqual({ total: 1000, descuentoCupon: 0 });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rechaza cupón inválido estricto sin efectos, incluso al cotizar', async () => {
+    vi.mocked(prisma.cupon.findFirst).mockResolvedValue(null);
+    await expect(VentaMutationService.cotizarCupon({ input, user: adminUser }))
+      .rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('no cotiza cupones sin licencia ni permiso de registrar ventas', async () => {
+    await expect(VentaMutationService.cotizarCupon({
+      input, user: { ...adminUser, role: 'user', planFeatures: {} } as AuthenticatedUser,
+    })).rejects.toMatchObject({ code: 'FEATURE_NOT_AVAILABLE' });
+    expect(prisma.puntoDeVenta.findFirst).not.toHaveBeenCalled();
+  });
+
   it('valida el segmento y la categoría del tenant, resuelve código y descuenta importe autorizado', async () => {
     await VentaMutationService.create({ input, user: adminUser });
     expect(prisma.cliente.findFirst).toHaveBeenCalledWith(expect.objectContaining({

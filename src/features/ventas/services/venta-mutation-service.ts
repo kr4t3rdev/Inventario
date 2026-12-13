@@ -176,20 +176,10 @@ async function aplicarEfectosInventario(
   await allocateFifoForSale(tx, tenantId, ventaId);
 }
 
-/**
- * @description Shared sales mutation service for web and mobile adapters.
- */
-export const VentaMutationService = {
-  /**
-   * @description Creates a sale with its items and stock effects.
-   */
-  async create({
-    input,
-    user,
-  }: {
-    input: CreateVentaInput;
-    user: AuthenticatedUser;
-  }) {
+type VentaRequest = { input: CreateVentaInput; user: AuthenticatedUser };
+
+// Resolución exclusivamente de lectura, compartida por cotización y confirmación.
+async function prepararVenta({ input, user }: VentaRequest) {
     requireFeature(user, 'ventas-pos', 'realizar ventas');
     requirePermission(user, 'ventas.venta.registrar', 'registrar ventas');
     const parsed = createVentaSchema.parse(input);
@@ -496,6 +486,33 @@ export const VentaMutationService = {
 
     // Recalcular total con descuento de cupón
     const totalVentaConCupon = Math.max(totalVenta - cuponDescuento, 0);
+
+    return {
+      parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
+      clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
+      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte,
+    };
+}
+
+/**
+ * @description Shared sales mutation service for web and mobile adapters.
+ */
+export const VentaMutationService = {
+  async cotizarCupon({ input, user }: VentaRequest) {
+    requireFeature(user, 'cupones-promociones', 'cotizar cupones');
+    if (!input.cuponCodigo?.trim() || input.modoPedido) {
+      throw new ActionError('Datos de cupón inválidos', 'VALIDATION_ERROR');
+    }
+    const { totalVentaConCupon, cuponDescuento } = await prepararVenta({ input, user });
+    return { total: totalVentaConCupon, descuentoCupon: cuponDescuento };
+  },
+
+  async create({ input, user }: VentaRequest) {
+    const {
+      parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
+      clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
+      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte,
+    } = await prepararVenta({ input, user });
 
     // El navegador no determina el importe a cobrar tras decidir el cupón.
     if (parsed.cuponCodigo && !esPedido) {
