@@ -21,6 +21,7 @@ export const PLATFORM_PRISMA_ALLOWLIST = [
   'src/app/api/mobile/v1/auth/**',
   'src/app/api/cron/backups/**',
   'src/app/api/cron/demos/**',
+  'src/app/api/cron/fidelizacion-analytics/route.ts',
   'prisma/seed/**',
   'scripts/**',
 ] as const;
