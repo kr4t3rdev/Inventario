@@ -19,6 +19,7 @@ import {
   seedPlanContable,
   seedPlantillasGlobales,
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
+import { otorgarPuntosPorVenta } from '@/features/lealtad/services/lealtad-ledger-service';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import {
   assertDisposableDatabase,
@@ -307,7 +308,10 @@ async function readSnapshot(actorId: string) {
       orderBy: { productoId: 'asc' },
     }),
   ]);
+  const perfiles = await prisma.clienteLealtad.findMany({ where: { tenantId }, orderBy: { clienteId: 'asc' } });
+  const puntos = await prisma.historialPuntos.findMany({ where: { tenantId }, orderBy: { historialId: 'asc' } });
   return {
+    perfiles, puntos,
     devoluciones,
     items,
     notasCredito,
@@ -406,6 +410,16 @@ describe(
       });
 
       ({ ventaId, ventaItemId } = await crearVentaDeControl());
+      const venta = await prisma.venta.findUniqueOrThrow({ where: { ventaId }, select: { clienteId: true } });
+      if (!venta.clienteId) throw new Error('fixture requiere cliente');
+      const clienteId = venta.clienteId;
+      await prisma.programaLealtad.create({ data: { tenantId, nombre: 'Programa fixture', puntosPorPeso: 1 } });
+      await prisma.$transaction(async tx => {
+        expect((await otorgarPuntosPorVenta(tx, { tenantId, clienteId, ventaId })).puntos).toBe(20);
+        const perfil = await tx.clienteLealtad.findUniqueOrThrow({ where: { clienteId } });
+        await tx.historialPuntos.create({ data: { tenantId, clienteId, programaId: perfil.programaId, tipo: 'CANJE', puntos: -15, saldoAcumulado: 5 } });
+        await tx.clienteLealtad.update({ where: { clienteId }, data: { saldoPuntos: 5, puntosCanjeados: 15 } });
+      });
 
       await prisma.$executeRawUnsafe(
         `CREATE FUNCTION public."${auditFailureFunction}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."usuarioId" LIKE 'formal_audit_fail_%' THEN RAISE EXCEPTION 'forced audit failure' USING ERRCODE = '23514'; END IF; RETURN NEW; END $$`,
@@ -451,6 +465,9 @@ describe(
       expect(after.kardex).toBe(before.kardex + 1);
       expect(after.auditCount).toBe(before.auditCount + 1);
       expect(after.ledger).toHaveLength(before.ledger.length + 1);
+      expect(after.perfiles[0]).toMatchObject({ saldoPuntos: -5, puntosGanados: 20, puntosCanjeados: 15 });
+      expect(after.puntos).toHaveLength(before.puntos.length + 1);
+      expect(after.puntos).toContainEqual(expect.objectContaining({ tipo: 'REVERSO_COMPRA', puntos: -10, referenciaId: ventaId, saldoAcumulado: -5 }));
 
       const asiento = await prisma.asiento.findUniqueOrThrow({
         where: {
