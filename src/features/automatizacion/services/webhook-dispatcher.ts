@@ -1,8 +1,7 @@
 /**
- * @description Dispatcher de webhooks con retry y HMAC verification.
+ * @description Contrato de webhooks y verificación HMAC.
  *
- * Envía eventos de lealtad a endpoints externos configurados
- * con verificación HMAC para seguridad.
+ * Entrega externa bloqueada hasta que se apruebe la política operativa.
  *
  * @module features/automatizacion/services/webhook-dispatcher
  */
@@ -100,70 +99,18 @@ export function crearWebhookPayload(params: {
   };
 }
 
-/**
- * @description Envía un webhook HTTP real con retry y exponential backoff.
- * Usa fetch() disponible en Next.js server runtime.
- * @param {WebhookDefinicion} webhook - Definición del webhook.
- * @param {WebhookPayload} payload - Payload del webhook.
- * @param {number} maxIntentos - Máximo de intentos.
- * @returns {Promise<WebhookResultado>} Resultado del dispatch.
- */
+/** @description Frontera legacy fail-closed: no envía ni reintenta hasta D4. */
 export async function dispatchWebhook(
   webhook: WebhookDefinicion,
-  payload: WebhookPayload,
-  maxIntentos: number = 3
+  _payload: WebhookPayload,
+  _maxIntentos = 3,
 ): Promise<WebhookResultado> {
-  const payloadStr = JSON.stringify(payload);
-  const signature = generarHMACSignature(payloadStr, webhook.secreto);
-
-  for (let intento = 1; intento <= maxIntentos; intento++) {
-    try {
-      const response = await fetch(webhook.url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Webhook-Signature': signature,
-        },
-        body: payloadStr,
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (response.ok) {
-        return {
-          webhookId: webhook.webhookId,
-          url: webhook.url,
-          exitoso: true,
-          statusCode: response.status,
-          intentos: intento,
-        };
-      }
-
-      if (intento < maxIntentos) {
-        const delay = calcularRetryDelay(intento, 1000);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    } catch (error) {
-      if (intento === maxIntentos) {
-        return {
-          webhookId: webhook.webhookId,
-          url: webhook.url,
-          exitoso: false,
-          statusCode: undefined,
-          intentos: intento,
-          error: error instanceof Error ? error.message : 'Error desconocido',
-        };
-      }
-      const delay = calcularRetryDelay(intento, 1000);
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-  }
-
   return {
     webhookId: webhook.webhookId,
     url: webhook.url,
     exitoso: false,
-    intentos: maxIntentos,
-    error: 'Se agotaron los intentos',
+    intentos: 0,
+    error: 'Entrega externa deshabilitada',
   };
 }
 
