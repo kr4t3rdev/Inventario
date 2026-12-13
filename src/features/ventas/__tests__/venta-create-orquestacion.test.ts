@@ -471,8 +471,13 @@ describe('resolución server-side del cupón POS', () => {
 
   it('no cotiza cupones sin licencia ni permiso de registrar ventas', async () => {
     await expect(VentaMutationService.cotizarCupon({
-      input, user: { ...adminUser, role: 'user', planFeatures: {} } as AuthenticatedUser,
+      input, user: { ...adminUser, role: 'regularUser', planFeatures: {} } as AuthenticatedUser,
     })).rejects.toMatchObject({ code: 'FEATURE_NOT_AVAILABLE' });
+    await expect(VentaMutationService.cotizarCupon({
+      input, user: { ...adminUser, role: 'regularUser', planFeatures: {
+        ...adminUser.planFeatures, 'cupones-promociones': true,
+      }, permissions: new Set() },
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(prisma.puntoDeVenta.findFirst).not.toHaveBeenCalled();
   });
 
