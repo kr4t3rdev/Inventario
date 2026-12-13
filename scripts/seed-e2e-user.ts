@@ -5,6 +5,16 @@ import { randomUUID } from 'node:crypto';
  * @description Siembra fixtures nuevas y atómicas solo en una base local desechable.
  * @returns {Promise<void>} Finaliza sin modificar identidades existentes.
  */
+interface CrmScenario {
+  clienteId: string;
+  cuponId: string;
+  codigo: string;
+}
+interface CrmFixtures {
+  valid: CrmScenario;
+  retry: CrmScenario;
+  programaId: string;
+}
 export interface E2EFixtureOwnership {
   tenantId: string;
   userId: string;
@@ -13,6 +23,7 @@ export interface E2EFixtureOwnership {
     almacenId: string;
     productoId: string;
     proveedorId: string;
+    crm?: CrmFixtures;
   };
   /** Tenant vacío para el E2E de inicialización de cuentas (sin catálogo). */
   initTenant: {
@@ -215,6 +226,9 @@ export async function run(): Promise<E2EFixtureOwnership> {
               // LP-1.4: el flujo POS con cliente exige facturación.
               facturacion: true,
               'ventas-factura': true,
+              ...(process.env.E2E_CRM_FIXTURES === '1' ? {
+                'crm-cdp': true, 'lealtad-programa': true, 'cupones-promociones': true,
+              } : {}),
             },
           },
           create: {
@@ -236,6 +250,9 @@ export async function run(): Promise<E2EFixtureOwnership> {
               // LP-1.4: el flujo POS con cliente exige facturación.
               facturacion: true,
               'ventas-factura': true,
+              ...(process.env.E2E_CRM_FIXTURES === '1' ? {
+                'crm-cdp': true, 'lealtad-programa': true, 'cupones-promociones': true,
+              } : {}),
             },
             listPriceUsd: 0,
             finalPriceUsd: 0,
@@ -549,6 +566,32 @@ export async function run(): Promise<E2EFixtureOwnership> {
        * @description Ejecuta la siembra del usuario y del catálogo E2E.
        * @returns {Promise<void>} Promesa resuelta cuando todas las fixtures quedan listas.
        */
+      /** @description CRM fixtures opt-in, independientes por escenario. */
+      async function seedCrmCatalog(): Promise<CrmFixtures> {
+        const tenantId = E2E_TENANT_ID;
+        const programaId = fixtureId + '-crm-programa';
+        await prisma.programaLealtad.create({ data: {
+          tenantId, programaId, nombre: 'E2E Lealtad', puntosPorPeso: 1,
+        } });
+        await prisma.puntoDeVenta.update({
+          where: { tenantId, pvId: E2E_FIXTURES.pvListaId }, data: { cuponPolitica: 'ESTRICTA' },
+        });
+        async function scenario(name: 'valido' | 'reintento'): Promise<CrmScenario> {
+          const clienteId = fixtureId + '-crm-' + name;
+          const cuponId = fixtureId + '-cupon-' + name;
+          const codigo = 'E2E-' + name.toUpperCase();
+          await prisma.cliente.create({ data: {
+            tenantId, clienteId, nombre: 'E2E CRM ' + name, listaPrecioId: E2E_FIXTURES.listaClienteId,
+          } });
+          await prisma.cupon.create({ data: {
+            tenantId, cuponId, codigo, tipo: 'PORCENTAJE', valor: 10, validoDesde: new Date(0),
+            vecesMaximo: 1, vecesPorCliente: 1, canalAplicacion: 'POS',
+          } });
+          return { clienteId, cuponId, codigo };
+        }
+        return { valid: await scenario('valido'), retry: await scenario('reintento'), programaId };
+      }
+
       async function main() {
         const hashedPassword = await bcrypt.hash(E2E_USER.password, 10)
 
@@ -606,6 +649,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
         await seedServiciosCatalog()
         await seedPrecioListaCatalog()
         await seedPaymentCatalog()
+        const crm = process.env.E2E_CRM_FIXTURES === '1' ? await seedCrmCatalog() : undefined;
 
         return {
           tenantId: E2E_TENANT_ID,
@@ -615,6 +659,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
             almacenId: E2E_FIXTURES.almacenId,
             productoId: E2E_FIXTURES.productoAceiteId,
             proveedorId: `${fixtureId}-proveedor-1`,
+            ...(crm ? { crm } : {}),
           },
           initTenant,
         };
