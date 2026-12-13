@@ -55,6 +55,14 @@ describe('acciones de configuración de triggers', () => {
     });
   });
 
+  it('consulta solo metadatos, nunca payload o condiciones de acciones', async () => {
+    expect(await getTriggersAction()).toMatchObject({ success: true, data: [] });
+    expect(trigger.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 't-1' },
+      select: { triggerId: true, nombre: true, evento: true, accion: true, canal: true, activo: true, vecesMaximo: true },
+    }));
+  });
+
   it('un entitlement sin permiso no autoriza leer ni modificar triggers', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue({ ...actor, permissions: new Set() } as never);
     for (const res of [await getTriggersAction(), await createTriggerAction(nuevo),
