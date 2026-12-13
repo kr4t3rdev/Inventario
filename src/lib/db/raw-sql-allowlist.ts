@@ -308,8 +308,8 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/fidelizacion-dashboard/actions.ts',
-    occurrences: 3,
-    reason: 'Agregados de dashboard: tiers, tendencia de churn y redención con GROUP BY.',
+    occurrences: 2,
+    reason: 'Agregados de dashboard: tiers y redención con GROUP BY; se retiró la falsa tendencia por updatedAt.',
     tenantGuarantee: 'Cada query parametrizada filtra por tenantId de requireTenant en el WHERE.',
   },
   {

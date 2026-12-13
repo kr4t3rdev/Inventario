@@ -3,23 +3,24 @@ vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 const db = vi.hoisted(() => ({
   cliente: { count: vi.fn() },
-  clienteAnalytics: { groupBy: vi.fn(), count: vi.fn(), aggregate: vi.fn() },
+  clienteAnalytics: { groupBy: vi.fn(), count: vi.fn(), aggregate: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   clienteLealtad: { count: vi.fn(), aggregate: vi.fn() },
   $queryRaw: vi.fn(),
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
-import { getSegmentoDistribucionAction, getFidelizacionKPIsAction } from '../actions';
-import { getRFMDistribucionAction, getFidelizacionKPIsAction as getDashboardKPIs } from '@/features/fidelizacion-dashboard/actions';
+import { getSegmentoDistribucionAction, getFidelizacionKPIsAction, getTopClientesCLVAction, getClientesChurnRiskAction, getClienteAnalyticsAction } from '../actions';
+import { getRFMDistribucionAction, getChurnTrendAction, getFidelizacionKPIsAction as getDashboardKPIs } from '@/features/fidelizacion-dashboard/actions';
 
 describe('lecturas de RFM y KPI netos', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'u', tenantId: 'a', role: 'manager', tenantRole: 'manager',
-      isActive: true, planFeatures: { 'cliente-analytics': true, 'fidelizacion-dashboard': true }, permissions: new Set() } as never);
+      isActive: true, planFeatures: { 'cliente-analytics': true, 'fidelizacion-dashboard': true, 'cliente-churn': true }, permissions: new Set() } as never);
     db.clienteAnalytics.groupBy.mockResolvedValue([{ segmentoRfm: 'Loyal', _count: { segmentoRfm: 2 } }]);
     db.clienteAnalytics.count.mockImplementation(async ({ where }) => where.totalCompras?.gte === 2 ? 1 : where.diasDesdeUltima ? 0 : 2);
     db.cliente.count.mockResolvedValue(99);
+    db.clienteAnalytics.findMany.mockResolvedValue([]);
     db.clienteLealtad.count.mockResolvedValue(0);
     db.clienteLealtad.aggregate.mockResolvedValue({ _sum: {} });
     db.clienteAnalytics.aggregate.mockResolvedValue({ _avg: { clv: 70, ticketPromedio: 14000 } });
@@ -34,6 +35,32 @@ describe('lecturas de RFM y KPI netos', () => {
     expect(db.clienteAnalytics.groupBy).toHaveBeenCalledWith(expect.objectContaining({
       by: ['segmentoRfm'], where: { tenantId: 'a', segmentoRfm: { not: null }, cliente: { tenantId: 'a' } },
     }));
+    expect(db.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('CLV y riesgo consultan solo clientes del tenant y DTO sin contacto', async () => {
+    expect(await getTopClientesCLVAction({ topN: 10 })).toMatchObject({ success: true });
+    expect(db.clienteAnalytics.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'a', cliente: { tenantId: 'a' }, clv: { not: null } },
+      select: { clienteId: true, clv: true, cliente: { select: { nombre: true } } },
+    }));
+    expect(await getClientesChurnRiskAction({ riesgo: 'alto' })).toMatchObject({ success: true });
+    expect(db.clienteAnalytics.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'a', cliente: { tenantId: 'a' }, probabilidadChurn: { gte: 0.5, lte: 1 } },
+      select: { clienteId: true, probabilidadChurn: true, cliente: { select: { nombre: true } } },
+    }));
+  });
+
+  it('rechaza topN sin límites, riesgo inválido y cliente vacío', async () => {
+    expect(await getTopClientesCLVAction({ topN: 1000 })).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(await getClientesChurnRiskAction({ riesgo: 'inventado' })).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(await getClienteAnalyticsAction()).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(db.clienteAnalytics.findMany).not.toHaveBeenCalled();
+    expect(db.clienteAnalytics.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('no construye una tendencia histórica desde updatedAt', async () => {
+    expect(await getChurnTrendAction()).toMatchObject({ success: false, error: { code: 'FEATURE_DISABLED' } });
     expect(db.$queryRaw).not.toHaveBeenCalled();
   });
 

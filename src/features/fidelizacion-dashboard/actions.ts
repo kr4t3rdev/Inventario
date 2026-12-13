@@ -8,7 +8,7 @@
  */
 'use server';
 
-import { withAction } from '@/lib/server-actions';
+import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
 import { leerDistribucionRFM } from '@/features/cliente-analytics/services/rfm-read';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
@@ -128,19 +128,9 @@ export const getTierDistribucionAction = withAction(
 export const getChurnTrendAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar tendencia de churn');
-    const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ mes: string; churnRate: number }>>`
-      SELECT
-        TO_CHAR(updated_at, 'YYYY-MM') as mes,
-        AVG(probabilidad_churn)::float as "churnRate"
-      FROM cliente_analytics
-      WHERE tenant_id = ${tenantId}
-        AND probabilidad_churn IS NOT NULL
-        AND updated_at >= NOW() - INTERVAL '6 months'
-      GROUP BY TO_CHAR(updated_at, 'YYYY-MM')
-      ORDER BY mes DESC
-    `;
-    return resultados;
+    requireTenant(user);
+    // updatedAt no es un snapshot histórico: nunca presentarlo como tendencia.
+    throw new ActionError('No existe una serie histórica de churn verificable', 'FEATURE_DISABLED');
   },
 );
 
