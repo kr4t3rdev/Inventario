@@ -186,6 +186,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Ambos WHERE parametrizan tenantId e ID; se comprueba propietario de la venta antes del movimiento.',
   },
   {
+    file: 'src/features/lealtad/services/reversion-ledger.ts',
+    occurrences: 1,
+    reason: 'Lock FOR UPDATE de la venta para serializar reversiones acumuladas antes del lock de cliente.',
+    tenantGuarantee: 'WHERE parametriza tenantId y ventaId; las devoluciones y crédito original se verifican en el mismo tenant.',
+  },
+  {
     file: 'src/features/mermas/actions.ts',
     occurrences: 1,
     reason: 'Agregado mensual de mermas.',
