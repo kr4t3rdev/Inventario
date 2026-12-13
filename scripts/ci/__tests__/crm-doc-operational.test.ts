@@ -57,3 +57,13 @@ it('checkout confirma reserva atómica, no una aplicación legacy independiente'
   expect(doc).not.toContain('createABTestAction');
   expect(doc).not.toContain('getCuponAction');
 });
+
+it('integración POS documenta revalidación y dos políticas de caja', () => {
+  const doc = read('integracion-ventas');
+  expect(doc).toContain('cotizarCuponPosAction');
+  expect(doc).toContain('registrarUsoCupon');
+  expect(doc).toContain('TOLERANTE');
+  expect(doc).toContain('ESTRICTA');
+  expect(doc).toContain('no alterar silenciosamente el total');
+  expect(doc).not.toContain('await tx.cuponUso.create');
+});
