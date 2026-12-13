@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectCommitted, fixture, openCheckout, snapshot } from './pos-fixtures';
+import { expectCommitted, expectInvoice, fixture, openCheckout, snapshot } from './pos-fixtures';
 
 test('cupón rechazado no escribe y reintentar la cotización confirma una sola venta', async ({ page }) => {
   const before = await snapshot('retry');
@@ -23,6 +23,6 @@ test('cupón rechazado no escribe y reintentar la cotización confirma una sola 
   }
   await expect(dialog).toContainText(/Total a cobrar:\s*135,00\s*CUP/);
   await cobrar.click({ clickCount: 2 });
-  await expect(page.getByRole('heading', { name: 'FACTURA' })).toBeVisible({ timeout: 30_000 });
+  await expectInvoice(page);
   await expectCommitted('retry');
 });
