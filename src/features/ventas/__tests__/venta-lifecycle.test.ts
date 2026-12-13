@@ -25,6 +25,7 @@ vi.mock('@/lib/services/audit-log-service', () => ({
 vi.mock('@/features/ventas/services/facturacion-workflow', () => ({
 	applyFacturacionCobroWorkflow: vi.fn(),
 }));
+vi.mock('@/features/crm/services/cdp-perfil-service', () => ({ registrarCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
 vi.mock('@/features/ventas/services/lealtad-integration', () => ({
   acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
 }));
@@ -88,6 +89,7 @@ import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -213,6 +215,16 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
     expect(mockTx.venta.findUnique).toHaveBeenCalledWith({ where: { ventaId: 'venta-1', tenantId: 'tenant-1' }, select: { clienteId: true } });
   });
 
+  it('entrega CDP sin lealtad y habilita marcador de pedidos históricos', async () => {
+    mirarVenta(ventaPedido);
+    const user = { ...adminUser, role: 'regularUser', planFeatures: { 'ventas-pedidos': true, 'crm-cdp': true },
+      permissions: new Set(['ventas.pedido.gestionar']) } as AuthenticatedUser;
+    await svc.entregarVenta({ ventaId: 'venta-1', user });
+    expect(registrarCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', clienteId: 'cliente-1', ventaId: 'venta-1' });
+    expect(mockTx.venta.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ cdpCompraProcesada: false }) }));
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+  });
+
   it('si falla el ledger no confirma entrega ni registra el audit de éxito', async () => {
     mirarVenta(ventaPedido);
     vi.mocked(acumularPuntosPorCompraTx).mockRejectedValueOnce(new Error('fallo de puntos'));
@@ -297,6 +309,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 			}),
 		);
     expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled(); // ya se otorgó al entregar
+    expect(registrarCompraEnPerfil).not.toHaveBeenCalled();
 		expect(mockTx.factura.create).toHaveBeenCalledWith(
 			expect.objectContaining({
 				data: expect.objectContaining({

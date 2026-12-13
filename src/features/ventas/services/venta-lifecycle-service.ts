@@ -11,6 +11,7 @@ import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tena
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
@@ -201,7 +202,7 @@ export const VentaLifecycleService = {
       const fechaCostoVenta = new Date();
       const claimed = await tx.venta.updateMany({
         where: { ventaId, tenantId, estado: 'PEDIDO', deletedAt: null },
-        data: { estado: 'ENTREGADA', costoVentaFecha: fechaCostoVenta },
+        data: { estado: 'ENTREGADA', costoVentaFecha: fechaCostoVenta, cdpCompraProcesada: false },
       });
       if (claimed.count !== 1) {
         throw new ActionError(
@@ -264,10 +265,15 @@ export const VentaLifecycleService = {
       }
 
       // La entrega es la única transición de compra de un pedido; leer cliente bajo el lock del estado.
-      if (hasFeature(user, 'lealtad-programa')) {
+      const lealtad = hasFeature(user, 'lealtad-programa');
+      if (lealtad || hasFeature(user, 'crm-cdp')) {
         const confirmada = await tx.venta.findUnique({ where: { ventaId, tenantId }, select: { clienteId: true } });
         if (!confirmada) throw new ActionError('Venta no encontrada', 'NOT_FOUND');
-        if (confirmada.clienteId) await acumularPuntosPorCompraTx(tx, { tenantId, ventaId, clienteId: confirmada.clienteId });
+        if (confirmada.clienteId) {
+          const compra = { tenantId, ventaId, clienteId: confirmada.clienteId };
+          await registrarCompraEnPerfil(tx, compra);
+          if (lealtad) await acumularPuntosPorCompraTx(tx, compra);
+        }
       }
 
       await AuditLogService.logStrict(

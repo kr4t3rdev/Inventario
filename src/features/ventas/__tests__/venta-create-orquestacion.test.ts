@@ -24,6 +24,7 @@ vi.mock('@/lib/services/audit-log-service', () => ({
 vi.mock('@/features/ventas/services/facturacion-workflow', () => ({
 	applyFacturacionCobroWorkflow: vi.fn(),
 }));
+vi.mock('@/features/crm/services/cdp-perfil-service', () => ({ registrarCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
 vi.mock('@/features/ventas/services/lealtad-integration', () => ({
   acumularPuntosPorCompraVenta: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
   acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
@@ -79,6 +80,7 @@ import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/f
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { acumularPuntosPorCompraVenta, acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -183,6 +185,17 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
     });
     else expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
     expect(acumularPuntosPorCompraVenta).not.toHaveBeenCalled();
+    if (activo) expect(registrarCompraEnPerfil).toHaveBeenCalledOnce();
+    else expect(registrarCompraEnPerfil).not.toHaveBeenCalled();
+  });
+
+  it('CDP registra una compra con lealtad desactivada, sin puntos', async () => {
+    const user = { ...adminUser, role: 'regularUser', permissions: new Set(['ventas.venta.registrar']),
+      planFeatures: { ...adminUser.planFeatures, 'crm-cdp': true, 'lealtad-programa': false } } as AuthenticatedUser;
+    await VentaMutationService.create({ input: { puntoDeVentaId: 'pv-1', clienteId: 'c-1', items,
+      metodoPago: 'EFECTIVO', montoEfectivo: 1000 }, user });
+    expect(registrarCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' });
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
   });
 
   it('si falla el ledger dentro de la venta, falla el checkout y no devuelve venta confirmada', async () => {

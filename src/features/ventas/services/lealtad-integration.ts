@@ -5,13 +5,7 @@ import { otorgarPuntosPorVenta, type CompraLedger } from '@/features/lealtad/ser
 
 /** Usa la misma transacción que confirma la compra; cualquier fallo se propaga. */
 export async function acumularPuntosPorCompraTx(tx: Prisma.TransactionClient, data: CompraLedger): Promise<{ puntos: number; motivo: string }> {
-  const { clienteId, tenantId } = data;
-  const { puntos, motivo, totalCompra } = await otorgarPuntosPorVenta(tx, data);
-  // Preservar comportamiento CDP legacy hasta separarlo en L03.
-  if (motivo === 'OK') await tx.cliente.update({
-    where: { clienteId, tenantId },
-    data: { ultimaCompra: new Date(), totalComprado: { increment: totalCompra }, cantidadCompras: { increment: 1 } },
-  });
+  const { puntos, motivo } = await otorgarPuntosPorVenta(tx, data);
   return { puntos, motivo };
 }
 

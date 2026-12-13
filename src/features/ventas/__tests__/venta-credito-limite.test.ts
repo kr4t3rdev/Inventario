@@ -17,6 +17,7 @@ vi.mock('@/lib/services/fifo-allocation', () => ({
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
 }));
+vi.mock('@/features/crm/services/cdp-perfil-service', () => ({ registrarCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
 vi.mock('@/features/ventas/services/lealtad-integration', () => ({
   acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 0, motivo: 'Sin programa activo' }),
 }));
@@ -68,6 +69,7 @@ vi.mock('@/lib/prisma', () => ({
 import { prisma } from '@/lib/prisma';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -157,6 +159,7 @@ describe('enforcement del límite de crédito (CRM-T2)', () => {
 		} as unknown as AuthenticatedUser;
 		const r = await VentaMutationService.create({ input: baseVentaACredito, user: managerConOverride });
 		expect(r?.ventaId).toBe('v-1');
+    expect(registrarCompraEnPerfil).toHaveBeenCalledOnce();
     expect(acumularPuntosPorCompraTx).toHaveBeenCalledWith(mockTx, { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' });
 		expect(AuditLogService.logStrict).toHaveBeenCalledWith(
 			expect.objectContaining({ detalles: expect.objectContaining({ tipo: 'CREDITO_OVERRIDE' }) }),

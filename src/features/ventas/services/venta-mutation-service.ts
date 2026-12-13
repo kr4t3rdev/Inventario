@@ -5,6 +5,7 @@ import { hasFeature, hasPermission, requireFeature, requirePermission, requireTe
 import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-validator';
 import { registrarUsoCupon } from '@/features/cupones/services/cupon-reserva';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
@@ -781,9 +782,12 @@ export const VentaMutationService = {
         }
       }
 
-      // Puntos y venta se confirman juntos; cualquier error revierte toda la operación.
-      if (parsed.clienteId && !esPedido && hasFeature(user, 'lealtad-programa')) {
-        await acumularPuntosPorCompraTx(tx, { clienteId: parsed.clienteId, ventaId: venta.ventaId, tenantId });
+      // Conserva CDP para planes de lealtad legacy y para CRM sin programa de puntos.
+      if (parsed.clienteId && !esPedido) {
+        const compra = { clienteId: parsed.clienteId, ventaId: venta.ventaId, tenantId };
+        const lealtad = hasFeature(user, 'lealtad-programa');
+        if (lealtad || hasFeature(user, 'crm-cdp')) await registrarCompraEnPerfil(tx, compra);
+        if (lealtad) await acumularPuntosPorCompraTx(tx, compra);
       }
       ventaId = venta.ventaId;
     });

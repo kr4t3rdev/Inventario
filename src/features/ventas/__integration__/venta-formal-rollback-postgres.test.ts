@@ -513,17 +513,45 @@ describe(
       await prisma.programaLealtad.delete({ where: { programaId, tenantId } });
     }
     const leerPuntos = () => prisma.historialPuntos.findMany({ where: { tenantId, clienteId } });
+    const leerCdp = () => prisma.cliente.findUniqueOrThrow({ where: { tenantId, clienteId }, select: {
+      totalComprado: true, cantidadCompras: true, ultimaCompra: true,
+    } });
+    async function comprobarCompra(ventaId: string, antes: Awaited<ReturnType<typeof leerCdp>>) {
+      const v = await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId } });
+      expect(v.cdpCompraProcesada).toBe(true);
+      expect(await leerCdp()).toEqual({ totalComprado: (antes.totalComprado ?? 0) + v.total!,
+        cantidadCompras: (antes.cantidadCompras ?? 0) + 1, ultimaCompra: v.costoVentaFecha });
+    }
+
+    it.each(['CDP sin lealtad', 'sin programa activo', 'cero puntos'])('POS cuenta %s', async (caso) => {
+      const antes = await leerCdp();
+      const programa = caso === 'cero puntos'
+        ? await prisma.programaLealtad.create({ data: { tenantId, nombre: `CDP-${randomUUID()}`, puntosPorPeso: 0.001 } }) : null;
+      try {
+        const actor = caso === 'CDP sin lealtad' ? { ...userFor(userId), role: 'regularUser', tenantRole: 'manager',
+          planFeatures: { ...userFor(userId).planFeatures, 'crm-cdp': true, 'lealtad-programa': false },
+          permissions: new Set(['ventas.venta.registrar']) } as AuthenticatedUser : userFor(userId);
+        const v = await withTestTenant(tenantId, () => VentaMutationService.create({ input: datosCompra() as never, user: actor }));
+        expect(v).not.toBeNull();
+        await comprobarCompra(v!.ventaId, antes);
+        expect(await leerPuntos()).toEqual([]);
+      } finally { if (programa) await limpiarPuntos(programa.programaId); }
+    });
+
 
     it('POS: un fallo del ledger revierte incluso factura, cobro y kardex; reintento confirma todo', async () => {
       const programa = await programaConFallo();
       try {
         const before = await readSnapshot();
+        const antesCdp = await leerCdp();
         await expect(crearVenta(datosCompra())).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
         expect(await readSnapshot()).toEqual(before);
+        expect(await leerCdp()).toEqual(antesCdp);
         expect(await leerPuntos()).toEqual([]);
         expect(await prisma.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toBeNull();
         await prisma.programaLealtad.update({ where: { programaId: programa.programaId, tenantId }, data: { puntosPorPeso: 1 } });
         const v = await crearVenta(datosCompra());
+        await comprobarCompra(v.ventaId, antesCdp);
         expect(await leerPuntos()).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 5, saldoAcumulado: 5 })]);
         const after = await readSnapshot();
         expect(after.ventas).toBe(before.ventas + 1);
@@ -536,22 +564,30 @@ describe(
     it('pedido: no otorga al crear, rollback de entrega fallida, reintento y facturación sin duplicación', async () => {
       const programa = await programaConFallo();
       try {
+        const antesCdp = await leerCdp();
         const v = await crearVenta({ ...datosCompra(), modoPedido: true });
+        expect(await leerCdp()).toEqual(antesCdp);
+        // Pedido anterior al despliegue del marcador, todavía elegible al entregar.
+        await prisma.venta.update({ where: { tenantId, ventaId: v.ventaId }, data: { cdpCompraProcesada: null } });
         expect(await leerPuntos()).toEqual([]);
         const before = await readSnapshot();
         const entregar = () => withTestTenant(tenantId, () => VentaLifecycleService.entregarVenta({ ventaId: v.ventaId, user: userFor(userId) }));
         await expect(entregar()).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
         expect(await readSnapshot()).toEqual(before);
-        expect(await prisma.venta.findUniqueOrThrow({ where: { ventaId: v.ventaId } })).toMatchObject({ estado: 'PEDIDO', costoVentaFecha: null });
+        expect(await prisma.venta.findUniqueOrThrow({ where: { ventaId: v.ventaId } })).toMatchObject({ estado: 'PEDIDO', costoVentaFecha: null, cdpCompraProcesada: null });
+        expect(await leerCdp()).toEqual(antesCdp);
         expect(await leerPuntos()).toEqual([]);
         await prisma.programaLealtad.update({ where: { programaId: programa.programaId, tenantId }, data: { puntosPorPeso: 1 } });
         await expect(entregar()).resolves.toMatchObject({ estado: 'ENTREGADA' });
+        await comprobarCompra(v.ventaId, antesCdp);
+        const cdpEntregado = await leerCdp();
         await expect(entregar()).rejects.toMatchObject({ code: 'ESTADO_INVALIDO' });
         const historial = await leerPuntos();
         expect(historial).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 5, saldoAcumulado: 5 })]);
         await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({ ventaId: v.ventaId,
           user: userFor(userId), input: { metodoPago: 'EFECTIVO', montoEfectivo: 500, tipoVencimiento: 'contra_pago', cuentaBancariaId: bancoId } }));
         expect(await leerPuntos()).toEqual(historial);
+        expect(await leerCdp()).toEqual(cdpEntregado);
         expect(await prisma.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toMatchObject({ saldoPuntos: 5, puntosGanados: 5 });
       } finally { await limpiarPuntos(programa.programaId); }
     });

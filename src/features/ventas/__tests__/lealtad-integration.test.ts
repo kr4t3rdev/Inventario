@@ -22,9 +22,7 @@ describe('integración de compra usa venta persistida', () => {
   it('conserva retorno legacy pero usa total real, no el argumento', async () => {
     expect(await acumularPuntosPorCompraVenta(input)).toEqual({ puntos: 3, motivo: 'OK' });
     expect(db.historialPuntos.create).toHaveBeenCalledWith({ data: expect.objectContaining({ puntos: 3, idempotenciaKey: 'COMPRA-v1' }) });
-    expect(db.cliente.update).toHaveBeenCalledWith({ where: { tenantId: 't1', clienteId: 'c1' }, data: {
-      ultimaCompra: expect.any(Date), totalComprado: { increment: 199 }, cantidadCompras: { increment: 1 },
-    } });
+    expect(db.cliente.update).not.toHaveBeenCalled(); // el CDP ya no pertenece al ledger
   });
 
   it('un replay no modifica CDP ni saldo', async () => {
@@ -48,7 +46,7 @@ describe('integración transaccional', () => {
     expect(await acumularPuntosPorCompraTx(tx, input)).toEqual({ puntos: 3, motivo: 'OK' });
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(db.historialPuntos.create).toHaveBeenCalledOnce();
-    expect(db.cliente.update).toHaveBeenCalledOnce();
+    expect(db.cliente.update).not.toHaveBeenCalled();
   });
   it('propaga el fallo de persistencia a la transacción que confirma la venta', async () => {
     db.historialPuntos.create.mockRejectedValue(new Error('ledger indisponible'));
