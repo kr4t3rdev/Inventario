@@ -66,6 +66,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Queries parametrizadas incluyen tenantId resuelto por autenticación.',
   },
   {
+    file: 'src/features/crm/actions.ts',
+    occurrences: 1,
+    reason: 'Serializa lectura de consentimientos, edición del perfil y auditoría del delta.',
+    tenantGuarantee: 'SELECT parametrizado por clienteId y tenantId de requireTenant.',
+  },
+  {
     file: 'src/features/crm/services/cdp-perfil-service.ts',
     occurrences: 1,
     reason: 'Incremento atómico de contadores CDP nullable desde una compra reclamada.',
