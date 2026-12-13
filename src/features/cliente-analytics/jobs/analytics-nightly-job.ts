@@ -10,6 +10,7 @@
 import { prisma } from '@/lib/prisma';
 import { calcularRFMCompleto, diasDesdeUltimaCompra, cohorteAdquisicion, ticketPromedio, repeatPurchaseRate } from '../services/rfm-calculator';
 import { calcularCLV, frecuenciaAnual } from '../services/clv-calculator';
+import { cargarHistorialCompras, type HistorialCompras } from '../services/historial-compras';
 import { predecirChurn } from '../services/churn-predictor';
 import { analizarCesta } from '../services/basket-analyzer';
 import type { BasketItem } from '../services/basket-analyzer';
@@ -32,7 +33,9 @@ export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }
 
   try {
     // 1. Actualizar RFM y CLV de todos los clientes activos
-    const clientesActualizados = await actualizarRFMClientes(options.tenantId);
+    const ahora = new Date();
+    const historiales = await cargarHistorialCompras(options.tenantId, ahora);
+    const clientesActualizados = await actualizarRFMClientes(options.tenantId, historiales, ahora);
 
     // 2. Ejecutar basket analysis incremental
     const basketParesActualizados = await actualizarBasketAnalysis(options.tenantId);
@@ -47,74 +50,51 @@ export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }
   }
 }
 
-/**
- * @description Actualiza los datos RFM y CLV de todos los clientes.
- * @param {string} tenantId - Tenant específico.
- * @returns {Promise<number>} Cantidad de clientes actualizados.
- */
-async function actualizarRFMClientes(tenantId: string): Promise<number> {
-  const clientes = await prisma.cliente.findMany({
-    where: {
-      tenantId,
-      cantidadCompras: { gte: 1 },
-    },
-    select: {
-      clienteId: true,
-      tenantId: true,
-      ultimaCompra: true,
-      totalComprado: true,
-      cantidadCompras: true,
-    },
-  });
-
+/** Persiste RFM y CLV derivados de compras efectivas, no de contadores CDP. */
+async function actualizarRFMClientes(tenantId: string, historiales: HistorialCompras[], ahora: Date): Promise<number> {
   let count = 0;
-  const ahora = new Date();
+  for (const { clienteId, compras } of historiales) {
+    const frecuencia = compras.length;
+    if (frecuencia === 0) {
+      const reset = await prisma.clienteAnalytics.updateMany({
+        where: { tenantId, clienteId },
+        data: { ultimaCompra: null, diasDesdeUltima: null, totalCompras: 0, totalGastado: 0,
+          ticketPromedio: null, segmentoRfm: null, scoreLealtad: null, clv: null, clvProyectado: null,
+          cohorteAdquisicion: null, diasHastaSegunda: null, repeatPurchaseRate: 0,
+          probabilidadChurn: null, senalesChurn: [] },
+      });
+      count += reset.count;
+      continue;
+    }
 
-  for (const cliente of clientes) {
-    const recencia = diasDesdeUltimaCompra(cliente.ultimaCompra, ahora);
-    const frecuencia = cliente.cantidadCompras || 0;
-    const monetario = cliente.totalComprado || 0;
-
+    const primera = compras[0].fecha;
+    const ultimaCompra = compras[frecuencia - 1].fecha;
+    const recencia = diasDesdeUltimaCompra(ultimaCompra, ahora);
+    const monetario = compras.reduce((suma, compra) => suma + compra.neto, 0);
     const rfm = calcularRFMCompleto({ recencia, frecuencia, monetario });
     const tPromedio = ticketPromedio(monetario, frecuencia);
-
-    // Calcular CLV
-    const diasDesdePrimera = cliente.ultimaCompra
-      ? Math.max(0, Math.floor((ahora.getTime() - cliente.ultimaCompra.getTime()) / (1000 * 60 * 60 * 24)))
-      : 0;
-    const freqAnual = frecuenciaAnual(frecuencia, Math.max(diasDesdePrimera, 1));
-
+    const diasDesdePrimera = Math.max(1, diasDesdeUltimaCompra(primera, ahora));
     const clvResult = calcularCLV({
-      ticketPromedio: tPromedio || 0,
-      frecuenciaAnual: freqAnual,
-      margenBruto: 0.25, // Default 25%
-      vidaEsperadaAnios: 3,
-      totalGastado: monetario,
-      totalCompras: frecuencia,
-      diasDesdePrimeraCompra: Math.max(diasDesdePrimera, 1),
+      ticketPromedio: tPromedio ?? 0, frecuenciaAnual: frecuenciaAnual(frecuencia, diasDesdePrimera),
+      margenBruto: 0.25, vidaEsperadaAnios: 3, totalGastado: monetario,
+      totalCompras: frecuencia, diasDesdePrimeraCompra: diasDesdePrimera,
     });
-
     const datos = {
-      ultimaCompra: cliente.ultimaCompra,
-      diasDesdeUltima: recencia,
-      totalCompras: frecuencia,
-      totalGastado: monetario,
-      ticketPromedio: tPromedio,
-      segmentoRfm: rfm.segmento,
-      scoreLealtad: rfm.scoreLealtad,
-      clv: clvResult.clvHistorico / 100,
+      ultimaCompra, diasDesdeUltima: recencia, totalCompras: frecuencia,
+      totalGastado: monetario, ticketPromedio: tPromedio, segmentoRfm: rfm.segmento,
+      scoreLealtad: rfm.scoreLealtad, clv: clvResult.clvHistorico / 100,
       clvProyectado: clvResult.clvProyectado / 100,
+      cohorteAdquisicion: cohorteAdquisicion(primera),
+      diasHastaSegunda: frecuencia > 1 ? diasDesdeUltimaCompra(primera, compras[1].fecha) : null,
       repeatPurchaseRate: repeatPurchaseRate(frecuencia),
     };
     await prisma.clienteAnalytics.upsert({
-      where: { clienteId: cliente.clienteId, tenantId },
-      create: { tenantId, clienteId: cliente.clienteId, ...datos },
+      where: { clienteId, tenantId },
+      create: { tenantId, clienteId, ...datos },
       update: datos,
     });
-
     count++;
   }
-
   return count;
 }
 
