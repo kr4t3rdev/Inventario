@@ -6,6 +6,7 @@ import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-
 import { registrarUsoCupon } from '@/features/cupones/services/cupon-reserva';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
+import { retenerEventosCompra } from '@/features/automatizacion/services/outbox-compra';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
@@ -788,6 +789,8 @@ export const VentaMutationService = {
         const lealtad = hasFeature(user, 'lealtad-programa');
         if (lealtad || hasFeature(user, 'crm-cdp')) await registrarCompraEnPerfil(tx, compra);
         if (lealtad) await acumularPuntosPorCompraTx(tx, compra);
+        await retenerEventosCompra(tx, compra,
+          hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
       }
       ventaId = venta.ventaId;
     });
