@@ -3,9 +3,12 @@ import { ejecutarJobAnalyticsNocturno } from '../jobs/analytics-nightly-job';
 
 const db = vi.hoisted(() => ({
   cliente: { findMany: vi.fn() },
-  clienteAnalytics: { findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
+  clienteAnalytics: { findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
   venta: { findMany: vi.fn() },
   basketAnalysis: { deleteMany: vi.fn(), createMany: vi.fn() },
+  clienteLealtad: { findMany: vi.fn() },
+  cuponUso: { groupBy: vi.fn() },
+  progresoMision: { groupBy: vi.fn() },
   cohorteAnalytics: { deleteMany: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -20,6 +23,9 @@ describe('basket nocturno aislado por tenant', () => {
     vi.resetAllMocks();
     db.cliente.findMany.mockResolvedValue([]);
     db.clienteAnalytics.findMany.mockResolvedValue([]);
+    db.clienteLealtad.findMany.mockResolvedValue([]);
+    db.cuponUso.groupBy.mockResolvedValue([]);
+    db.progresoMision.groupBy.mockResolvedValue([]);
     db.cohorteAnalytics.deleteMany.mockResolvedValue({ count: 0 });
     db.cohorteAnalytics.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
     db.basketAnalysis.deleteMany.mockResolvedValue({ count: 1 });
@@ -92,6 +98,9 @@ describe('RFM y CLV desde ventas netas reales', () => {
     vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
     db.venta.findMany.mockResolvedValue([]);
     db.clienteAnalytics.findMany.mockResolvedValue([]);
+    db.clienteLealtad.findMany.mockResolvedValue([]);
+    db.cuponUso.groupBy.mockResolvedValue([]);
+    db.progresoMision.groupBy.mockResolvedValue([]);
     db.cohorteAnalytics.deleteMany.mockResolvedValue({ count: 0 });
     db.cohorteAnalytics.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
     db.clienteAnalytics.upsert.mockResolvedValue({});
@@ -153,5 +162,25 @@ describe('RFM y CLV desde ventas netas reales', () => {
     expect(db.cohorteAnalytics.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({
       tenantId: 'empresa-a', periodo: '2026-Q1', canalAdquisicion: 'TODOS', totalClientes: 2, ltvPromedio: 100, aovPromedio: 100,
     })] });
+  });
+
+  it('churn usa compras y gasto recientes reales, no ceros ficticios y engagement real', async () => {
+    const fecha = new Date('2026-10-28T12:00:00Z');
+    db.cliente.findMany.mockResolvedValue([{ clienteId: 'a', Venta: [
+      { total: 10000, createdAt: fecha, devoluciones: [] },
+      { total: 20000, createdAt: new Date('2026-10-20T12:00:00Z'), devoluciones: [] },
+    ] }]);
+    db.clienteAnalytics.findMany.mockResolvedValue([{ analyticsId: 'ana-a', clienteId: 'a', diasDesdeUltima: 45, totalCompras: 2, totalGastado: 30000, ticketPromedio: 15000 }]);
+    db.clienteLealtad.findMany.mockResolvedValue([{ clienteId: 'a', puntosGanados: 20, tierActual: 'Bronce' }]);
+    db.cuponUso.groupBy.mockResolvedValue([]);
+    db.progresoMision.groupBy.mockResolvedValue([]);
+    expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ errores: [] });
+    expect(db.clienteAnalytics.update).toHaveBeenCalledWith({
+      where: { tenantId: 'empresa-a', clienteId: 'a' },
+      data: { probabilidadChurn: 0.55, senalesChurn: [
+        expect.objectContaining({ senal: 'disminucion_frecuencia' }),
+        expect.objectContaining({ senal: 'disminucion_gasto' }),
+      ] },
+    });
   });
 });
