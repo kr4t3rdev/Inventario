@@ -215,8 +215,8 @@ export const getSegmentosDeClienteAction = withAction(
     const tenantId = requireTenant(user);
 
     return prisma.clienteSegmento.findMany({
-      where: { tenantId, clienteId },
-      include: { segmento: true },
+      where: { tenantId, clienteId, cliente: { tenantId }, segmento: { tenantId } },
+      select: { id: true, segmento: { select: { nombre: true } } },
     });
   },
 );
@@ -254,8 +254,8 @@ export const buscarDuplicadosAction = withAction(
     });
 
     return duplicados.map((d) => ({
-      clienteA: d.clienteA,
-      clienteB: d.clienteB,
+      clienteA: { clienteId: d.clienteA.clienteId, nombre: d.clienteA.nombre },
+      clienteB: { clienteId: d.clienteB.clienteId, nombre: d.clienteB.nombre },
       criteriosMatch: d.criteriosMatch,
       similitud: d.similitud,
     }));
