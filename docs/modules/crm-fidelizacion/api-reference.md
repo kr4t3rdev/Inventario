@@ -1,83 +1,47 @@
 # Referencia de API — Server Actions
 
-Lista completa de todas las server actions del ecosistema CRM y Fidelización.
-
-## Convenciones
-
-Todas las server actions usan el wrapper `withAction` de `@/lib/server-actions`. El retorno es siempre:
-
-```typescript
-// Éxito
-{ success: true, data: T }
-
-// Error
-{ success: false, error: { message: string; code?: string } }
-```
-
-Las actions manejan autenticación automáticamente. Se debe llamar a `requireTenant(user)` dentro de cada action para validar el tenant.
-
----
+Contrato de las superficies auditadas del tren, no un inventario de todas las acciones legacy. Las mutaciones y lecturas requieren sesión, tenant activo y gates indicados. Las acciones envueltas en `withAction` retornan `{ success: true, data }` o `{ success: false, error: { message, code? } }`. No son endpoints REST por el solo hecho de tener un export.
 
 ## Módulo CRM (CDP y Segmentación)
 
 Archivo: `src/features/crm/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getSegmentosAction` | `?` | `{ segmentos: SegmentoCliente[] }` | Lista todos los segmentos del tenant |
-| `createSegmentoAction` | `{ nombre, tipo, reglas?, descripcion?, color? }` | `{ segmento: SegmentoCliente }` | Crea un nuevo segmento |
-| `updateSegmentoAction` | `{ segmentoId, ...datos }` | `{ segmento: SegmentoCliente }` | Actualiza un segmento existente |
-| `deleteSegmentoAction` | `{ segmentoId }` | `{ eliminado: true }` | Elimina un segmento |
-| `asignarSegmentoAction` | `{ clienteId, segmentoId }` | `{ asignado: true }` | Asigna un segmento a un cliente manualmente |
-| `quitarSegmentoAction` | `{ clienteId, segmentoId }` | `{ quitado: true }` | Quita un segmento de un cliente |
-| `ejecutarSegmentacionAutoAction` | `?` | `{ procesados: number }` | Ejecuta la segmentación automática para todos los clientes |
-| `encontrarDuplicadosAction` | `?` | `{ duplicados: DuplicadoGroup[] }` | Busca clientes duplicados |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getSegmentosDeClienteAction` | `clienteId: string` | `crm-segmentacion` | Lista {id, segmento: {nombre}}, relaciones acotadas al tenant. |
+| `buscarDuplicadosAction` | void | `crm-cdp` | Pares {clienteA, clienteB, criteriosMatch, similitud}; IDs/nombres, no contacto. |
+| `actualizarPerfilCdpAction` | `ClienteCdpInput` | `crm-cdp` + `operaciones.clientes.gestionar` | {actualizado: true}; modifica solo campos proporcionados; la UI restringe a un campo explícito. |
 
----
+Gestión de segmentos, segmentación automática y fusión no están expuestas en la vista auditada.
 
 ## Módulo Lealtad
 
 Archivo: `src/features/lealtad/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getProgramaAction` | `?` | `{ programa: ProgramaLealtad }` | Obtiene el programa de lealtad activo |
-| `getClienteLealtadAction` | `{ clienteId }` | `{ perfil: ClienteLealtad; historial: HistorialPuntos[] }` | Obtiene el perfil de lealtad de un cliente |
-| `canjePuntosAction` | `{ clienteId, puntosACanjar }` | `{ exito: boolean; descuento: number; motivo?: string }` | Canjea puntos por descuento |
-| `addPuntosManualesAction` | `{ clienteId, puntos, motivo }` | `{ puntosAgregados: number }` | Agrega puntos manualmente (bonus) |
-| `acumularPuntosPorCompraAction` | `{ clienteId, ventaId, totalCompra }` | `{ puntos: number; motivo: string }` | Acumula puntos por una compra |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getProgramaLealtadAction` | void | `lealtad-programa` | Programa activo canónico o null; tiers activos, sin mutación. |
+| `getClienteLealtadAction` | `clienteId: string` | `lealtad-programa` | Saldo, ganados, canjeados, tier actual y nombre/estado del programa. |
+| `getHistorialPuntosAction` | `clienteId: string` | `lealtad-programa` | Hasta 50 movimientos, sin clave interna. |
 
-Archivo: `src/features/lealtad/actions-admin.ts`
-
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `createProgramaAction` | `{ nombre, puntosPorPeso?, puntosMinimos?, valorCanje?, reglas? }` | `{ programa: ProgramaLealtad }` | Crea un programa de lealtad |
-| `updateProgramaAction` | `{ programaId, ...datos }` | `{ programa: ProgramaLealtad }` | Actualiza el programa |
-| `toggleProgramaAction` | `{ programaId, activo }` | `{ programa: ProgramaLealtad }` | Activa/desactiva el programa |
-| `createTierAction` | `{ programaId, nombre, orden, umbralGasto, umbralFrecuencia?, beneficios, color?, icono? }` | `{ tier: TierLealtad }` | Crea un nuevo tier |
-| `updateTierAction` | `{ tierId, ...datos }` | `{ tier: TierLealtad }` | Actualiza un tier |
-| `deleteTierAction` | `{ tierId }` | `{ eliminado: true }` | Elimina un tier |
-| `createMisionAction` | `{ programaId, nombre, tipo, reglas, recompensaPuntos, validoDesde, validoHasta? }` | `{ mision: MisionLealtad }` | Crea una misión |
-| `updateMisionAction` | `{ misionId, ...datos }` | `{ mision: MisionLealtad }` | Actualiza una misión |
-| `getMisionesActivasAction` | `{ programaId? }` | `{ misiones: MisionLealtad[] }` | Lista misiones activas |
-| `generarCodigoReferralAction` | `{ clienteId }` | `{ codigo: string }` | Genera código de referido |
-
----
+Acciones de administración, canje y acreditaciones manuales legacy no se exponen en esta UI. Acreditación de compras confirmadas por el servicio transaccional; devolución/reversión D2 no habilitada.
 
 ## Módulo Cupones
 
 Archivo: `src/features/cupones/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getCuponesAction` | `{ activo?: boolean }` | `{ cupones: Cupon[] }` | Lista cupones del tenant |
-| `getCuponAction` | `{ cuponId }` | `{ cupon: Cupon }` | Obtiene un cupón por ID |
-| `createCuponAction` | `{ codigo, tipo, valor, ... }` | `{ cupon: Cupon }` | Crea un nuevo cupón |
-| `updateCuponAction` | `{ cuponId, ...datos }` | `{ cupon: Cupon }` | Actualiza un cupón |
-| `deleteCuponAction` | `{ cuponId }` | `{ eliminado: true }` | Elimina un cupón |
-| `aplicarCuponAction` | `{ codigo, clienteId?, totalCompra, canal, productoIds? }` | `{ valido: boolean; descuento?: number; motivoRechazo?: string }` | Valida y aplica un cupón en el checkout |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getCuponesAction` | void | `cupones-promociones` | Cupones activos: código, tipo, valor, vigencia y contadores. |
+| `aplicarCuponAction` | `AplicarCuponInput` | `cupones-promociones` + `ventas.venta.registrar` | Solo consulta un uso ya persistido por venta; no reserva ni confirma un cupón nuevo. |
 
----
+Archivo: `src/features/ventas/actions.ts`
+
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `cotizarCuponPosAction` | `CreateVentaInput` | `cupones-promociones` + `ventas-pos` + `ventas.venta.registrar` | {total, descuentoCupon} calculados en servidor; no escribe. |
+
+REST: `POST /api/ventas/punto-venta/ventas` es el registro POS real con `CreateVentaInput`; envía `cuponCodigo` explícito y desglose de cobro, sin confiar en que una cotización anterior reserve el cupo. El backend aplica política estricta/tolerante y reserva atómicamente; facturar exige `ventas-factura`. Admin de cupones y cashback D3 no habilitados en la vista.
 
 ## Módulo Analytics
 
