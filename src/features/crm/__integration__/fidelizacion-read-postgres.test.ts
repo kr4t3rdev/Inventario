@@ -5,6 +5,8 @@ import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { getSegmentosDeClienteAction, buscarDuplicadosAction } from '../actions';
 import { getClienteLealtadAction, getHistorialPuntosAction, getProgramaLealtadAction } from '@/features/lealtad/actions';
 import { getCuponesAction } from '@/features/cupones/actions';
+import { getClienteAnalyticsAction, getSegmentoDistribucionAction, getTopClientesCLVAction, getClientesChurnRiskAction, getCohortesAction } from '@/features/cliente-analytics/actions';
+import { getChurnTrendAction } from '@/features/fidelizacion-dashboard/actions';
 
 vi.mock('@/lib/server-actions/get-current-user');
 assertDisposableDatabase(process.env);
@@ -45,8 +47,17 @@ beforeAll(async () => {
     { tenantId: tenants[0], clienteId: clients[0], programaId: programs[0], puntos: 25, tipo: 'COMPRA', saldoAcumulado: 25 },
     { tenantId: tenants[0], clienteId: clients[0], programaId: programs[1], puntos: 99, tipo: 'COMPRA', saldoAcumulado: 99 },
   ] });
+  await db.clienteAnalytics.createMany({ data: [
+    { tenantId: tenants[0], clienteId: clients[0], segmentoRfm: 'Loyal', clv: 70, probabilidadChurn: 0.7 },
+    { tenantId: tenants[0], clienteId: clients[1], segmentoRfm: 'Foreign', clv: 999, probabilidadChurn: 0.99 },
+  ] });
+  await db.cohorteAnalytics.createMany({ data: tenants.map((tenantId, index) => ({
+    tenantId, periodo: '2026-Q2', canalAdquisicion: 'TODOS', totalClientes: index ? 999 : 8,
+    retencionMes1: 25, retencionMes2: 0, retencionMes3: null,
+  })) });
   vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'fixture', tenantId: tenants[0], role: 'regularUser', isActive: true,
-    planFeatures: { 'crm-cdp': true, 'crm-segmentacion': true, 'lealtad-programa': true, 'cupones-promociones': true },
+    planFeatures: { 'crm-cdp': true, 'crm-segmentacion': true, 'lealtad-programa': true, 'cupones-promociones': true,
+      'cliente-analytics': true, 'cliente-churn': true, 'fidelizacion-dashboard': true },
     permissions: new Set() } as never);
 });
 
@@ -55,6 +66,8 @@ afterAll(async () => {
   try {
     if (verified) {
       const where = { tenantId: { in: tenants } };
+      await db.clienteAnalytics.deleteMany({ where });
+      await db.cohorteAnalytics.deleteMany({ where });
       await db.historialPuntos.deleteMany({ where });
       await db.clienteLealtad.deleteMany({ where });
       await db.clienteSegmento.deleteMany({ where });
@@ -77,6 +90,17 @@ describe('lecturas de fidelización en PostgreSQL desechable', () => {
     expect(await getClienteLealtadAction(clients[2])).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
     expect(await getHistorialPuntosAction(clients[0])).toMatchObject({ success: true, data: [{ puntos: 25 }] });
     expect(await getHistorialPuntosAction(clients[1])).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+  });
+
+  it('analítica verifica la relación cliente-tenant y las unidades persistidas', async () => {
+    expect(await getSegmentoDistribucionAction()).toMatchObject({ success: true, data: [{ segmento: 'Loyal', count: 1 }] });
+    expect(await getTopClientesCLVAction({ topN: 10 })).toMatchObject({ success: true, data: [{ clienteId: clients[0], clv: 70 }] });
+    expect(await getClientesChurnRiskAction({ riesgo: 'medio' })).toMatchObject({ success: true, data: [{ clienteId: clients[0], probabilidadChurn: 0.7 }] });
+    expect(await getClienteAnalyticsAction(clients[1])).toEqual({ success: true, data: null });
+    expect(await getCohortesAction()).toMatchObject({ success: true, data: [{
+      periodo: '2026-Q2', canalAdquisicion: null, totalClientes: 8, retencionMes1: 25, retencionMes2: 0, retencionMes3: null,
+    }] });
+    expect(await getChurnTrendAction()).toMatchObject({ success: false, error: { code: 'FEATURE_DISABLED' } });
   });
 
   it('lector con licencia ve programa y cupón propios, duplicados sin datos de contacto', async () => {
