@@ -567,9 +567,29 @@ export async function run(): Promise<E2EFixtureOwnership> {
        * @returns {Promise<void>} Promesa resuelta cuando todas las fixtures quedan listas.
        */
       /** @description CRM fixtures opt-in, independientes por escenario. */
-      async function seedCrmCatalog(): Promise<CrmFixtures> {
+      async function seedCrmCatalog(userId: string): Promise<CrmFixtures> {
         const tenantId = E2E_TENANT_ID;
         const programaId = fixtureId + '-crm-programa';
+        // The sale must traverse formal accounting and FIFO, not a mocked ledger.
+        const now = new Date();
+        await prisma.periodoContable.create({ data: {
+          tenantId, tipo: 'MENSUAL', estado: 'ABIERTO',
+          fechaInicio: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
+          fechaFin: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999)),
+        } });
+        await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: 'CUP', updatedBy: userId } });
+        await seedPlanContable(prisma as never, tenantId);
+        const compraDocumentoId = fixtureId + '-crm-compra';
+        await prisma.compraDocumento.create({ data: {
+          compraDocumentoId, tenantId, proveedorId: fixtureId + '-proveedor-1', formaPago: 'EFECTIVO', estado: 'RECIBIDA',
+        } });
+        await prisma.compraDocumentoItem.create({ data: {
+          compraDocumentoId, tenantId, productoId: E2E_FIXTURES.productoAceiteId,
+          cantidad: 50, precioUnitario: 120, totalLinea: 6000,
+        } });
+        await prisma.turnoPuntoVenta.create({ data: {
+          tenantId, puntoDeVentaId: E2E_FIXTURES.pvListaId, estado: 'ABIERTO',
+        } });
         await prisma.programaLealtad.create({ data: {
           tenantId, programaId, nombre: 'E2E Lealtad', puntosPorPeso: 1,
         } });
@@ -649,7 +669,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
         await seedServiciosCatalog()
         await seedPrecioListaCatalog()
         await seedPaymentCatalog()
-        const crm = process.env.E2E_CRM_FIXTURES === '1' ? await seedCrmCatalog() : undefined;
+        const crm = process.env.E2E_CRM_FIXTURES === '1' ? await seedCrmCatalog(user.userId) : undefined;
 
         return {
           tenantId: E2E_TENANT_ID,
