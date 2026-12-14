@@ -41,10 +41,29 @@ export async function retenerEventosCompra(
   });
   const usos = await tx.cuponUso.findMany({
     where: { tenantId, ventaId, clienteId },
-    select: { usoId: true, descuentoAplicado: true, createdAt: true },
+    select: { usoId: true, descuentoAplicado: true, createdAt: true, cashbackProgramaId: true,
+      cashbackPuntos: true, cashbackMoneda: true, cashbackRecompensaCentavos: true },
     orderBy: { usoId: 'asc' },
   });
   for (const uso of usos) {
+    if (uso.cashbackProgramaId) {
+      if (!uso.cashbackPuntos || !uso.cashbackMoneda || !uso.cashbackRecompensaCentavos || uso.descuentoAplicado !== 0) {
+        throw new Error('Cashback sin evidencia');
+      }
+      const movimiento = await tx.historialPuntos.findFirst({
+        where: { tenantId, clienteId, programaId: uso.cashbackProgramaId, tipo: 'CASHBACK',
+          referenciaId: uso.usoId, idempotenciaKey: crearIdempotenciaKey('CASHBACK', uso.usoId), puntos: uso.cashbackPuntos },
+        select: { historialId: true, puntos: true, createdAt: true },
+      });
+      if (!movimiento) throw new Error('Cashback no acreditado');
+      await retenerEventoLealtad(tx, {
+        ...base, tipo: 'cashback_acumulado', referenciaId: movimiento.historialId,
+        datos: { puntos: movimiento.puntos, recompensaCentavos: uso.cashbackRecompensaCentavos, moneda: uso.cashbackMoneda },
+        ahora: movimiento.createdAt,
+      });
+      continue;
+    }
+    if (uso.descuentoAplicado <= 0) continue;
     await retenerEventoLealtad(tx, {
       ...base, tipo: 'cupon_redimido', referenciaId: uso.usoId,
       datos: { descuentoCentavos: uso.descuentoAplicado }, ahora: uso.createdAt,
