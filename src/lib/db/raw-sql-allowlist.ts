@@ -157,9 +157,9 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/cupones/services/cupon-reserva.ts',
-    occurrences: 2,
-    reason: 'Locks FOR UPDATE de Venta y Cupon para serializar reintentos y reservas de cupo.',
-    tenantGuarantee: 'Ambos WHERE parametrizan tenantId e ID; se valida cliente y venta vigente antes del canje, y el writer POS usa requireTenant.',
+    occurrences: 3,
+    reason: 'Locks FOR UPDATE de Venta y Cupon y FOR SHARE del programa activo para fijar conversión de cashback.',
+    tenantGuarantee: 'Los tres WHERE parametrizan tenantId; venta y cupón además por ID, programa canónico activo por tenant. Se valida cliente, vigencia y conversión antes del canje.',
   },
   {
     file: 'src/features/empleados/api/nomina.ts',

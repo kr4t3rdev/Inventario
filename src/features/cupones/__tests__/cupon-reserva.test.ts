@@ -103,6 +103,7 @@ const snapshotPersistido = { ...data, descuentoAplicado: 0, cashbackProgramaId: 
 describe('reserva de cashback', () => {
   beforeEach(() => {
     db.cupon.findFirst.mockResolvedValue({ ...cupon, tipo: 'CASHBACK_PUNTOS' });
+    db.$queryRaw.mockResolvedValueOnce([{ programaId: 'p1', monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 100 }]);
     db.ventaItem.findMany.mockResolvedValue([{ id: 'i1', cantidad: 2, total: 1000 }]);
   });
   it('persiste unidades exactas y líneas de la venta sin alterar descuento', async () => {
@@ -130,6 +131,14 @@ describe('reserva de cashback', () => {
     db.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c1' }]);
     await expect(registrarUsoCupon(tx, { ...datosCashback, cashback: { ...cashback, puntos: 50 } }, validar))
       .rejects.toMatchObject({ code: 'CUPON_CONFLICTO' });
+    expect(db.cuponUso.create).not.toHaveBeenCalled();
+  });
+  it.each([{ programaId: 'otro', monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 100 },
+    { programaId: 'p1', monedaCanje: 'USD', puntosMinimos: 100, valorCanje: 100 },
+    { programaId: 'p1', monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 101 }])('rechaza conversión cambiada bajo lock %j', async (programa) => {
+    db.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c1' }]).mockResolvedValueOnce([{ cuponId: 'cup1' }])
+      .mockResolvedValueOnce([programa]);
+    await expect(registrarUsoCupon(tx, datosCashback, validar)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
     expect(db.cuponUso.create).not.toHaveBeenCalled();
   });
   it('no acepta snapshot de cupón monetario', async () => {
