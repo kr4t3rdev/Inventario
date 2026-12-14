@@ -107,7 +107,7 @@ Los modelos de misiones, progreso y referidos permanecen en el esquema; la compr
 
 D2: la devolución registrada y la anulación de una compra acreditada emiten `REVERSO_COMPRA` negativo dentro de la transacción fiscal, sin modificar el movimiento original ni los ganados históricos. El objetivo acumulado usa puntos originales y neto devuelto; el delta es idempotente por origen y movimiento. Si ya gastó puntos, el saldo contable puede ser negativo: saldo utilizable = max(0, saldo); la vista muestra «Puntos pendientes de compensar». Compras posteriores compensan sin deuda monetaria. No se libera cupo de cupón ni se habilita canje legacy.
 
-La reversión CDP es independiente de los puntos. La evidencia real cubre PostgreSQL y rollback fiscal; el evento de reversión se retiene transaccionalmente con flag y licencia explícitos. Faltan el evento de cashback y la prueba E2E específica de devolución. No se habilita cashback D3 ni entrega externa.
+La reversión CDP es independiente de los puntos. La evidencia real cubre PostgreSQL y rollback fiscal; el evento de reversión se retiene transaccionalmente con flag y licencia explícitos. E2E de devolución con nota de crédito verificado en Chromium/PostgreSQL aislado; al devolver compra gratuita se repone el costo FIFO sin ingreso ficticio, o se omite asiento si el costo verificable también es cero. Falta el evento de cashback. No se habilita cashback D3 ni entrega externa.
 
 ## Server Actions de consulta
 
