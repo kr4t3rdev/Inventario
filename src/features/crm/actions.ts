@@ -282,6 +282,7 @@ export const fusionarClientesAction = withAction(
     user: AuthenticatedUser,
   ) => {
     requireFeature(user, 'crm-cdp', 'fusionar clientes duplicados');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'fusionar clientes duplicados');
     const tenantId = requireTenant(user);
     if (
       typeof input?.clientePrincipal !== 'string' || !input.clientePrincipal.trim() ||

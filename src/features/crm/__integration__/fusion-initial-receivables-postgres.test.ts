@@ -39,6 +39,7 @@ describe('fusión y CxC inicial concurrentes en PostgreSQL', { timeout: 30_000 }
     vi.mocked(getCurrentUser).mockResolvedValue({
       userId: 'qa', tenantId, name: 'QA', email: 'qa@test.invalid', role: 'ADMIN',
       isActive: true, planFeatures: { 'crm-cdp': true },
+      permissions: new Set(['operaciones.clientes.gestionar']),
     } as never);
   });
 
