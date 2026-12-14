@@ -19,6 +19,7 @@ vi.mock('@/lib/services/fifo-allocation', () => ({
 vi.mock('@/features/contabilidad-formal/services/reversal-service', () => ({
 	reverseFormalEntries: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('@/features/crm/services/cdp-reversion-service', () => ({ revertirCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
 vi.mock('@/features/lealtad/services/reversion-ledger', () => ({ revertirPuntosDeCompra: vi.fn().mockResolvedValue(10) }));
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
@@ -88,6 +89,7 @@ import { reverseFormalEntries } from '@/features/contabilidad-formal/services/re
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { ActionError } from '@/lib/server-actions';
+import { revertirCompraEnPerfil } from '@/features/crm/services/cdp-reversion-service';
 import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
@@ -484,6 +486,7 @@ describe('anularVentaPorEstado', () => {
 		expect(revertirMovimientosDeOrigen).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
 		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
+		expect(revertirCompraEnPerfil).not.toHaveBeenCalled();
 	});
 
 	it('anula una ENTREGADA revirtiendo stock, kardex y allocations', async () => {
@@ -505,11 +508,21 @@ describe('anularVentaPorEstado', () => {
 		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA', clienteId: null });
 		await svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser });
 		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
+		expect(revertirCompraEnPerfil).not.toHaveBeenCalled();
 	});
 	it('propaga el error de reversión dentro de la misma transacción', async () => {
 		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
 		vi.mocked(revertirPuntosDeCompra).mockRejectedValueOnce(new Error('ledger indisponible'));
 		await expect(svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser })).rejects.toThrow('ledger indisponible');
+		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
+	});
+
+	it('ajusta CDP aunque no existan puntos y aborta en fallo CDP', async () => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
+		vi.mocked(revertirPuntosDeCompra).mockResolvedValueOnce(0);
+		vi.mocked(revertirCompraEnPerfil).mockRejectedValueOnce(new Error('CDP indisponible'));
+		await expect(svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser })).rejects.toThrow('CDP indisponible');
+		expect(revertirCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' });
 		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
 	});
 

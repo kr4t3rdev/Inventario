@@ -17,6 +17,7 @@ import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/factur
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
 import { lockOferta } from '@/features/ofertas/lib/oferta-lock';
+import { revertirCompraEnPerfil } from '@/features/crm/services/cdp-reversion-service';
 import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { anularVentaSchema, facturarVentaSchema } from '@/features/ventas/schemas';
@@ -820,6 +821,7 @@ export const VentaLifecycleService = {
 
       if (currentVenta.clienteId) {
         await revertirPuntosDeCompra(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' });
+        await revertirCompraEnPerfil(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' });
       }
 
       await AuditLogService.logStrict(
