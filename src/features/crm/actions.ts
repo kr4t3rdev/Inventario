@@ -60,6 +60,7 @@ export const createSegmentoAction = withAction(
     user: AuthenticatedUser,
   ) => {
     requireFeature(user, 'crm-segmentacion', 'crear segmentos');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'crear segmentos');
     const tenantId = requireTenant(user);
 
     const segmento = await prisma.segmentoCliente.create({
@@ -89,6 +90,7 @@ export const createSegmentoAction = withAction(
 export const asignarSegmentoAction = withAction(
   async (input: { clienteId: string; segmentoId: string }, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'asignar segmentos');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'asignar segmentos');
     const tenantId = requireTenant(user);
 
     // Verificar que el segmento pertenece al tenant
@@ -127,6 +129,7 @@ export const asignarSegmentoAction = withAction(
 export const ejecutarSegmentacionAutoAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'ejecutar segmentación automática');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'ejecutar segmentación automática');
     const tenantId = requireTenant(user);
 
     // Obtener segmentos automáticos
