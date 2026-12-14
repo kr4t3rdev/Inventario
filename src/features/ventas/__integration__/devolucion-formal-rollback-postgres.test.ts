@@ -19,6 +19,7 @@ import {
   seedPlanContable,
   seedPlantillasGlobales,
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { otorgarPuntosPorVenta } from '@/features/lealtad/services/lealtad-ledger-service';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import {
@@ -149,6 +150,7 @@ async function crearVentaDeControl(): Promise<{ ventaId: string; ventaItemId: st
       puntoDeVentaId: pv.pvId,
       clienteId: cliente.clienteId,
       total: 2000,
+      costoVentaFecha: new Date('2026-12-01T00:00:00Z'),
       estado: 'FACTURADA',
       metodoPago: 'CREDITO',
       esVentaUnica: true,
@@ -310,8 +312,12 @@ async function readSnapshot(actorId: string) {
   ]);
   const perfiles = await prisma.clienteLealtad.findMany({ where: { tenantId }, orderBy: { clienteId: 'asc' } });
   const puntos = await prisma.historialPuntos.findMany({ where: { tenantId }, orderBy: { historialId: 'asc' } });
+  const cdp = await prisma.cliente.findMany({ where: { tenantId }, orderBy: { clienteId: 'asc' },
+    select: { totalComprado: true, cantidadCompras: true, ultimaCompra: true } });
+  const marcadoresCdp = await prisma.venta.findMany({ where: { tenantId }, orderBy: { ventaId: 'asc' },
+    select: { cdpCompraProcesada: true, cdpImporteRevertido: true, cdpFrecuenciaRevertida: true } });
   return {
-    perfiles, puntos,
+    cdp, marcadoresCdp, perfiles, puntos,
     devoluciones,
     items,
     notasCredito,
@@ -415,6 +421,7 @@ describe(
       const clienteId = venta.clienteId;
       await prisma.programaLealtad.create({ data: { tenantId, nombre: 'Programa fixture', puntosPorPeso: 1 } });
       await prisma.$transaction(async tx => {
+        expect(await registrarCompraEnPerfil(tx, { tenantId, clienteId, ventaId })).toBe(true);
         expect((await otorgarPuntosPorVenta(tx, { tenantId, clienteId, ventaId })).puntos).toBe(20);
         const perfil = await tx.clienteLealtad.findUniqueOrThrow({ where: { clienteId } });
         await tx.historialPuntos.create({ data: { tenantId, clienteId, programaId: perfil.programaId, tipo: 'CANJE', puntos: -15, saldoAcumulado: 5 } });
@@ -465,6 +472,9 @@ describe(
       expect(after.kardex).toBe(before.kardex + 1);
       expect(after.auditCount).toBe(before.auditCount + 1);
       expect(after.ledger).toHaveLength(before.ledger.length + 1);
+      expect(before.cdp[0]).toMatchObject({ totalComprado: 2000, cantidadCompras: 1 });
+      expect(after.cdp[0]).toMatchObject({ totalComprado: 1000, cantidadCompras: 1 });
+      expect(after.marcadoresCdp[0]).toMatchObject({ cdpImporteRevertido: 1000, cdpFrecuenciaRevertida: false });
       expect(after.perfiles[0]).toMatchObject({ saldoPuntos: -5, puntosGanados: 20, puntosCanjeados: 15 });
       expect(after.puntos).toHaveLength(before.puntos.length + 1);
       expect(after.puntos).toContainEqual(expect.objectContaining({ tipo: 'REVERSO_COMPRA', puntos: -10, referenciaId: ventaId, saldoAcumulado: -5 }));
