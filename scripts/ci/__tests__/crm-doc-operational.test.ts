@@ -134,6 +134,8 @@ it('analytics no confunde riesgo histórico, cohortes ni programación real', ()
   expect(doc).toContain('null si ningún miembro es observable');
   expect(doc).toContain('FEATURE_DISABLED');
   expect(doc).toContain('Scheduling D4 no habilitado');
+  for (const term of ['08:00–10:00 UTC', 'AnalyticsCronCursor', 'AnalyticsCronEjecucion', 'alertaPendiente']) expect(doc).toContain(term);
+  expect(cron).toContain('FUERA_VENTANA');
   expect(doc).not.toContain('0 2 * * *');
   expect(doc).not.toContain('getRFMDistributionAction');
 });
@@ -147,6 +149,7 @@ it('eventos de automatización son internos y se basan en referencias reales', (
   }
   expect(doc).toContain('CRM_LOYALTY_OUTBOX_ENABLED');
   expect(doc).toContain('No es payload externo aprobado');
+  for (const term of ['proyectarEventoExterno', 'CRM_LOYALTY_DELIVERY_ENABLED', 'DestinoWebhookCrm', 'EntregaWebhookCrm', 'procesarEntregaCrm', '30 días', '90 días']) expect(doc).toContain(term);
   expect(doc).not.toContain('delayMinutos: 30');
 });
 

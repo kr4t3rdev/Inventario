@@ -54,7 +54,7 @@ Archivo: `src/features/cliente-analytics/actions.ts`
 | `getTopClientesCLVAction` | {topN?: número, 1–100} | `cliente-analytics` | IDs/nombres y CLV en unidades monetarias. |
 | `getClientesChurnRiskAction` | {riesgo?: medio/alto/critico} | `cliente-churn`; página requiere además `cliente-analytics` | Hasta 100 IDs/nombres y probabilidad en [0,1], umbrales .25/.5/.8. |
 
-Sin controles de ejecución o programación en la vista. El endpoint `GET /api/cron/fidelizacion-analytics` exige `CRON_SECRET` en Bearer y responde 503 con `CRM_ANALYTICS_CRON_ENABLED` desactivado; scheduling D4 pendiente.
+Sin controles de ejecución o programación en la vista. El endpoint `GET /api/cron/fidelizacion-analytics` exige `CRON_SECRET` en Bearer y responde 503 con `CRM_ANALYTICS_CRON_ENABLED` desactivado; ventana 08:00–10:00 UTC, cursor e historial persistidos, respuesta FUERA_VENTANA sin efectos y alertas agregadas; scheduling real apagado.
 
 ## Módulo Automatización
 

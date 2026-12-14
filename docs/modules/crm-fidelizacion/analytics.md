@@ -4,7 +4,7 @@ RFM, CLV, Basket Analysis, Churn Prediction y Cohort Analysis para entender el c
 
 ## Visión General
 
-El módulo de analytics proporciona métricas avanzadas sobre el comportamiento de compra de los clientes. Los servicios calculan y almacenan resultados por tenant; la página auditada consulta los snapshots existentes. El endpoint de cron está construido pero desactivado por defecto y no tiene scheduling habilitado en el tren.
+El módulo de analytics proporciona métricas avanzadas sobre el comportamiento de compra de los clientes. Los servicios calculan y almacenan resultados por tenant; la página auditada consulta los snapshots existentes. El endpoint de cron y cursor D4 están implementados, desactivados por defecto y sin scheduling real habilitado.
 
 ## Modelo de Datos
 
@@ -113,7 +113,11 @@ Agrupación por adquisición; el job guarda canal `TODOS` (se lee null como todo
 
 ## Ejecución y scheduling
 
-`ejecutarJobAnalyticsNocturno` valida contexto tenant, lock advisory transaccional por empresa y savepoints por etapa. Contadores reportan únicamente efectos confirmados y ocupación/fallos, no estimaciones. El cron `GET /api/cron/fidelizacion-analytics` exige Bearer con `CRON_SECRET`; sin `CRM_ANALYTICS_CRON_ENABLED=true` retorna 503. Selecciona licencias elegibles y tiene presupuesto temporal. Scheduling D4 no habilitado; no ejecutar ni configurar como parte de esta guía.
+`ejecutarJobAnalyticsNocturno` valida contexto tenant, lock advisory transaccional por empresa y savepoints por etapa. Contadores reportan únicamente efectos confirmados y ocupación/fallos, no estimaciones. El cron `GET /api/cron/fidelizacion-analytics` exige Bearer con `CRON_SECRET`; sin `CRM_ANALYTICS_CRON_ENABLED=true` retorna 503. Selecciona licencias vigentes y efectivas y las revalida al reclamar. Scheduling D4 no habilitado; no ejecutar ni configurar como parte de esta guía.
+
+D4: responsable técnico operador de plataforma. Ventana diaria **08:00–10:00 UTC**, inicio inclusive y fin exclusivo, fuera devuelve 200 FUERA_VENTANA sin consultar licencias ni escribir. Dentro, admisión máxima de 10 candidatos y presupuesto 25s; job por tenant bloqueado transaccionalmente, máximo 32s. `AnalyticsCronCursor` persiste última admisión y prioriza nunca admitidos y más antiguos; éxito por jornada no se repite y las omisiones permanecen elegibles. Lease 45s por empresa, recuperación de expiración, máximo 3 intentos/jornada, retry 1m/5m dentro de ventana. `AnalyticsCronEjecucion` conserva intento/estado/fechas y contadores confirmados sin PII ni errores SQL. CAS impide finalizar lease viejo; `alertaPendiente` tras fallo repetido/agotado se resuelve con éxito. La respuesta y log estructurado sólo informan cantidad de alertas al operador, sin envío real ni secretos.
+
+Smoke PostgreSQL desechable con horario sintético, licencia vigente/denegada/vencida, flag off, repetición sin nueva ejecución, ventana cerrada y pruebas de concurrencia/lease/retry. No modificar schedule de Vercel/Railway ni cron real; validación staging y habilitación necesitan aprobación separada.
 
 ## Server Actions de la vista auditada
 
