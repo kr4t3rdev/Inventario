@@ -5,7 +5,7 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../s
 import { PrismaClient } from '../src/generated/prisma';
 
 type CrmFixtures = NonNullable<E2EFixtureOwnership['fixtures']['crm']>;
-type Scenario = 'valid' | 'retry' | 'refund';
+type Scenario = 'valid' | 'retry' | 'refund' | 'cashback';
 
 export function fixture(scenario: Scenario) {
   const ownership = JSON.parse(readFileSync('test-results/e2e-fixture-ownership.json', 'utf8')) as E2EFixtureOwnership;
@@ -36,7 +36,12 @@ export async function snapshot(scenario: Scenario) {
       select: { total: true, estado: true, montoSaldoFavor: true, facturaNotaCredito: { select: { total: true, tipoDocumento: true } } } });
     const perfil = await db.clienteLealtad.findFirst({ where: { tenantId, clienteId, programaId },
       select: { saldoPuntos: true, puntosGanados: true } });
-    return { ventas, usos, puntos, cliente, cupon, perfil, devoluciones: devoluciones.map(d => ({
+    const cashbackUsos = scenario === 'cashback' ? await db.cuponUso.findMany({ where: { tenantId, cuponId },
+      select: { usoId: true, cashbackPuntos: true, cashbackMoneda: true, cashbackBaseCentavos: true,
+        cashbackRecompensaCentavos: true, cashbackLineas: { select: { ventaItemId: true, cantidadOriginal: true, baseElegibleCentavos: true } } } }) : [];
+    const eventos = scenario === 'cashback' ? await db.eventoLealtadOutbox.findMany({ where: { tenantId, clienteId },
+      select: { tipo: true, datos: true, estado: true } }) : [];
+    return { ventas, usos, puntos, cliente, cupon, perfil, cashbackUsos, eventos, devoluciones: devoluciones.map(d => ({
       ...d, facturaNotaCredito: d.facturaNotaCredito && {
         ...d.facturaNotaCredito, total: d.facturaNotaCredito.total.toString(),
       },
