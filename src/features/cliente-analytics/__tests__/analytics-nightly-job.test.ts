@@ -121,9 +121,9 @@ describe('RFM y CLV desde ventas netas reales', () => {
     db.cliente.findMany.mockResolvedValue([{
       clienteId: 'cliente-a', tenantId: 'empresa-a', cantidadCompras: 99, totalComprado: 999999, ultimaCompra: fecha,
       Venta: [
-        { total: 10000, costoVentaFecha: new Date('2025-12-12T12:00:00Z'), createdAt: new Date('2025-12-01'), devoluciones: [{ total: 2000 }] },
-        { total: 20000, costoVentaFecha: null, createdAt: fecha, devoluciones: [] },
-        { total: 5000, costoVentaFecha: fecha, createdAt: fecha, devoluciones: [{ total: 5000 }] },
+        { total: 10000, costoVentaFecha: new Date('2025-12-12T12:00:00Z'), createdAt: new Date('2025-12-01'), items: [], devoluciones: [{ total: 2000, items: [] }] },
+        { total: 20000, costoVentaFecha: null, createdAt: fecha, items: [], devoluciones: [] },
+        { total: 5000, costoVentaFecha: fecha, createdAt: fecha, items: [], devoluciones: [{ total: 5000, items: [] }] },
       ],
     }]);
     expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ clientesActualizados: 1, errores: [] });
@@ -141,6 +141,23 @@ describe('RFM y CLV desde ventas netas reales', () => {
     expect(db.clienteAnalytics.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: data, update: data }));
   });
 
+  it('no cuenta compras agotadas de neto cero o con transporte retenido', async () => {
+    const fecha = new Date('2026-12-07T12:00:00Z');
+    db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', Venta: [
+      { total: 1000, createdAt: fecha, items: [], devoluciones: [] },
+      { total: 0, createdAt: fecha, items: [{ id: 'libre', cantidad: 1 }],
+        devoluciones: [{ total: 0, items: [{ ventaItemId: 'libre', cantidad: 1 }] }] },
+      { total: 120, createdAt: fecha, items: [{ id: 'transporte', cantidad: 2 }],
+        devoluciones: [{ total: 100, items: [{ ventaItemId: 'transporte', cantidad: 2 }] }] },
+      { total: 300, createdAt: fecha, items: [{ id: 'parcial', cantidad: 3 }],
+        devoluciones: [{ total: 100, items: [{ ventaItemId: 'parcial', cantidad: 1 }] }] },
+    ] }]);
+    expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ errores: [] });
+    expect(db.clienteAnalytics.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ totalCompras: 2, totalGastado: 1200, ticketPromedio: 600 }),
+    }));
+  });
+
   it('limpia las métricas derivadas si ya no quedan compras efectivas', async () => {
     db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', Venta: [] }]);
     expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ clientesActualizados: 1, errores: [] });
@@ -151,15 +168,15 @@ describe('RFM y CLV desde ventas netas reales', () => {
   });
 
   it('propaga error de persistencia, sin fingir éxito', async () => {
-    db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', Venta: [{ total: 100, costoVentaFecha: null, createdAt: new Date('2026-12-01'), devoluciones: [] }] }]);
+    db.cliente.findMany.mockResolvedValue([{ clienteId: 'cliente-a', tenantId: 'empresa-a', Venta: [{ total: 100, costoVentaFecha: null, createdAt: new Date('2026-12-01'), items: [], devoluciones: [] }] }]);
     db.clienteAnalytics.upsert.mockRejectedValue(new Error('fallo RFM'));
     expect(await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' })).toMatchObject({ errores: [expect.stringContaining('fallo RFM')] });
   });
 
   it('persiste una cohorte agregada con clave no nula y montos en unidades mayores', async () => {
     db.cliente.findMany.mockResolvedValue([
-      { clienteId: 'a', Venta: [{ total: 12500, createdAt: new Date('2026-01-10'), devoluciones: [] }] },
-      { clienteId: 'b', Venta: [{ total: 7500, createdAt: new Date('2026-02-10'), devoluciones: [] }] },
+      { clienteId: 'a', Venta: [{ total: 12500, createdAt: new Date('2026-01-10'), items: [], devoluciones: [] }] },
+      { clienteId: 'b', Venta: [{ total: 7500, createdAt: new Date('2026-02-10'), items: [], devoluciones: [] }] },
     ]);
     db.cohorteAnalytics.createMany.mockResolvedValue({ count: 1 });
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
@@ -173,8 +190,8 @@ describe('RFM y CLV desde ventas netas reales', () => {
   it('churn usa compras y gasto recientes reales, no ceros ficticios y engagement real', async () => {
     const fecha = new Date('2026-10-28T12:00:00Z');
     db.cliente.findMany.mockResolvedValue([{ clienteId: 'a', Venta: [
-      { total: 10000, createdAt: fecha, devoluciones: [] },
-      { total: 20000, createdAt: new Date('2026-10-20T12:00:00Z'), devoluciones: [] },
+      { total: 10000, createdAt: fecha, items: [], devoluciones: [] },
+      { total: 20000, createdAt: new Date('2026-10-20T12:00:00Z'), items: [], devoluciones: [] },
     ] }]);
     db.clienteAnalytics.findMany.mockResolvedValue([{ analyticsId: 'ana-a', clienteId: 'a', diasDesdeUltima: 45, totalCompras: 2, totalGastado: 30000, ticketPromedio: 15000 }]);
     db.clienteLealtad.findMany.mockResolvedValue([{ clienteId: 'a', puntosGanados: 20, tierActual: 'Bronce' }]);
@@ -192,7 +209,7 @@ describe('RFM y CLV desde ventas netas reales', () => {
 
   it('conserva contadores confirmados y continúa cohortes/churn cuando falla basket', async () => {
     db.cliente.findMany.mockResolvedValue([{ clienteId: 'a', Venta: [
-      { total: 10000, createdAt: new Date('2026-12-01'), devoluciones: [] },
+      { total: 10000, createdAt: new Date('2026-12-01'), items: [], devoluciones: [] },
     ] }]);
     db.basketAnalysis.deleteMany.mockRejectedValue(new Error('fallo basket'));
     const r = await ejecutarJobAnalyticsNocturno({ tenantId: 'empresa-a' });
