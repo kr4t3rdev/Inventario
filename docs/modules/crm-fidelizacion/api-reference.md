@@ -22,9 +22,9 @@ Archivo: `src/features/lealtad/actions.ts`
 |---|---|---|---|
 | `getProgramaLealtadAction` | void | `lealtad-programa` | Programa activo canónico o null; tiers activos, sin mutación. |
 | `getClienteLealtadAction` | `clienteId: string` | `lealtad-programa` | Saldo, ganados, canjeados, tier actual y nombre/estado del programa. |
-| `getHistorialPuntosAction` | `clienteId: string` | `lealtad-programa` | Hasta 50 movimientos, sin clave interna. |
+| `getHistorialPuntosAction` | `clienteId: string` | `lealtad-programa` | Hasta 50 movimientos, referencia de venta en la reversión; sin clave interna ni referencias libres. |
 
-Acciones de administración, canje y acreditaciones manuales legacy no se exponen en esta UI. Acreditación de compras confirmadas por el servicio transaccional; devolución/reversión D2 no habilitada.
+Acciones de administración, canje y acreditaciones manuales legacy no se exponen en esta UI. Acreditación de compras confirmadas por el servicio transaccional; la reversión D2 del ledger y CDP se ejecuta dentro de la transacción fiscal; no habilita canje.
 
 ## Módulo Cupones
 

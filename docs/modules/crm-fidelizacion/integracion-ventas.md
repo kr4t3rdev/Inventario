@@ -23,7 +23,7 @@ La transacción crea venta, reserva cupón mediante `registrarUsoCupon`, actuali
 
 CDP reclama `cdpCompraProcesada=false` antes de sumar neto, cantidad 1 y última compra; null histórico se preserva. Al crear pedido pendiente no otorga puntos/CDP; al entregar confirma una vez. Facturar después no vuelve a acreditar.
 
-Falla de stock, cobro, factura, contabilidad, reserva, ledger o CDP durante la transacción revierte efectos conjuntos. No se promete reversión automática por devolución o anulación (D2), ni idempotencia universal para nuevos IDs de venta. Los tiers, canjes, misiones y referidos no se activan desde este checkout.
+Falla de stock, cobro, factura, contabilidad, reserva, ledger o CDP durante la transacción revierte efectos conjuntos. D2 ajusta ledger histórico y perfil CDP en la misma transacción de devolución/anulación, después de efectos fiscales y antes de auditoría estricta. No se libera cupo ni se promete idempotencia universal para nuevos IDs de venta. Los tiers, canjes, misiones y referidos no se activan desde este checkout.
 
 Outbox opcional local, con licencia y flag explícito; no se programan trabajos/entregas externas. Los eventos retenidos/simulados no implican delivery.
 
