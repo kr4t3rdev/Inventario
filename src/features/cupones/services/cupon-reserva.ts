@@ -88,6 +88,18 @@ export async function registrarUsoCupon(
   }
 
   if (cashback) {
+    // Mismo programa canónico que el ledger ordinario: impedir cambios de conversión durante el canje.
+    const [programa] = await tx.$queryRaw<Array<{
+      programaId: string; monedaCanje: string | null; puntosMinimos: number; valorCanje: number;
+    }>>`
+      SELECT "programaId", "monedaCanje", "puntosMinimos", "valorCanje" FROM "ProgramaLealtad"
+      WHERE "tenantId" = ${tenantId} AND "activo" = true
+      ORDER BY "programaId" ASC LIMIT 1 FOR SHARE
+    `;
+    if (!programa || programa.programaId !== cashback.programaId || programa.monedaCanje !== cashback.moneda ||
+      programa.puntosMinimos !== cashback.puntosMinimos || programa.valorCanje !== cashback.valorCanjeCentavos) {
+      throw new ActionError('Cupón no válido', 'CUPON_INVALIDO');
+    }
     const items = await tx.ventaItem.findMany({
       where: { ventaId, venta: { tenantId }, id: { in: cashback.lineas.map(l => l.ventaItemId) } },
       select: { id: true, cantidad: true, total: true },
