@@ -49,10 +49,14 @@ describe('lecturas del programa de lealtad', () => {
     s.historial.mockResolvedValue([
       { tipo: 'REVERSO_COMPRA', referenciaId: 'v1', puntos: -5 },
       { tipo: 'MANUAL', referenciaId: 'texto libre', puntos: 4 },
+      { tipo: 'CASHBACK', referenciaId: 'uso-interno', puntos: 10 },
+      { tipo: 'REVERSO_CASHBACK', referenciaId: 'uso-interno', puntos: -3 },
     ]);
     expect(await getHistorialPuntosAction('c1')).toMatchObject({ success: true, data: [
       { tipo: 'REVERSO_COMPRA', referenciaId: 'v1', puntos: -5 },
       { tipo: 'MANUAL', referenciaId: null, puntos: 4 },
+      { tipo: 'CASHBACK', referenciaId: null, puntos: 10 },
+      { tipo: 'REVERSO_CASHBACK', referenciaId: null, puntos: -3 },
     ] });
     expect(s.historial).toHaveBeenCalledWith(expect.objectContaining({
       where: { tenantId: 't1', clienteId: 'c1', programa: { tenantId: 't1' } },

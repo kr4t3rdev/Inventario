@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, fireEvent, screen } from '@testing-library/react';
 const state = vi.hoisted(() => ({ user: vi.fn(), cupones: vi.fn() }));
 vi.mock('@/lib/server-actions', () => ({ getCurrentUser: state.user }));
@@ -8,6 +8,7 @@ vi.mock('@/features/lealtad/actions', () => ({
 vi.mock('@/features/cupones/actions', () => ({ getCuponesAction: state.cupones }));
 import LealtadPage from '../lealtad/page';
 
+afterEach(() => vi.unstubAllEnvs());
 const user = { userId: 'a', role: 'regularUser', tenantId: 't1', planFeatures: {} };
 describe('página de lealtad y cupones', () => {
   it('no monta consultas sin licencia', async () => {
@@ -17,6 +18,7 @@ describe('página de lealtad y cupones', () => {
     expect(screen.queryByRole('button', { name: /consultar/i })).not.toBeInTheDocument();
   });
   it('cupones sin lealtad: muestra cupos y cashback bloqueado sin mutaciones', async () => {
+    vi.stubEnv('CRM_CASHBACK_PUNTOS_ENABLED', 'true');
     state.user.mockResolvedValue({ ...user, planFeatures: { 'cupones-promociones': true } });
     state.cupones.mockResolvedValue({ success: true, data: [{
       cuponId: 'c1', codigo: 'VIP', tipo: 'PORCENTAJE', vecesUsado: 4, vecesMaximo: 5, validoDesde: '2026-01-01', validoHasta: null,
@@ -29,6 +31,16 @@ describe('página de lealtad y cupones', () => {
     expect(await screen.findByText(/VIP/)).toBeInTheDocument();
     expect(screen.getByText(/Usos: 4 de 5/)).toBeInTheDocument();
     expect(screen.getByText(/cashback no habilitado/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /crear|editar|canjear/i })).not.toBeInTheDocument();
+  });
+  it('con flag y ambas prestaciones informa validación requerida, sin activar administración', async () => {
+    vi.stubEnv('CRM_CASHBACK_PUNTOS_ENABLED', 'true');
+    state.user.mockResolvedValue({ ...user, planFeatures: { 'cupones-promociones': true, 'lealtad-programa': true } });
+    state.cupones.mockResolvedValue({ success: true, data: [{ cuponId: 'c2', codigo: 'CASH', tipo: 'CASHBACK_PUNTOS',
+      vecesUsado: 0, vecesMaximo: null, validoDesde: '2026-01-01', validoHasta: null }] });
+    render(await LealtadPage());
+    fireEvent.click(screen.getByRole('button', { name: /consultar cupones/i }));
+    expect(await screen.findByText(/Cashback en puntos: requiere validación en POS/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /crear|editar|canjear/i })).not.toBeInTheDocument();
   });
   it('lealtad sin cupones: monta solo programa y consultas', async () => {
