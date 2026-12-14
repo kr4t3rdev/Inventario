@@ -31,7 +31,7 @@ Las server actions auditadas usan el wrapper `withAction` de `@/lib/server-actio
 
 ### Idempotencia
 
-La acumulación de puntos usa una clave `COMPRA-{ventaId}` única por tenant y serializa el saldo del cliente; no vuelve a acreditar una venta confirmada. La reversión sigue pendiente (D2); esto no implica idempotencia universal de nuevas solicitudes de venta.
+La acumulación de puntos usa una clave `COMPRA-{ventaId}` única por tenant y serializa el saldo del cliente; no vuelve a acreditar una venta confirmada. D2 conserva los movimientos y revierte el ledger y CDP una sola vez por origen; esto no implica idempotencia universal de nuevas solicitudes de venta.
 
 ### Job Nocturno
 
@@ -159,7 +159,7 @@ src/features/
 2. **Confirmación**: `PuntoDeVenta.cuponPolitica` estricta rechaza `CUPON_INVALIDO`; tolerante continúa sin descuento cuando no aplica. El servidor recalcula y reserva el cupo atómicamente; un conflicto aborta la transacción.
 3. **Compra confirmada**: el uso de cupón, los puntos y CDP sobre el neto se confirman junto con la venta. En un pedido, se acredita al entregar, no al crear; reintentos no duplican la acreditación. Un fallo transaccional revierte los cambios.
 
-Reversión por devolución/anulación (D2), cashback (D3), ejecución programada/entrega externa (D4) permanecen pendientes. Copy de POS (D1 implementado): permite retirar el código y recalcular el total. No modificar flags de producción.
+D2: reversión de ledger/CDP implementada en el tren de borradores; pendiente evento y E2E de devolución. Cashback (D3) y ejecución programada/entrega externa (D4) permanecen pendientes. Copy de POS (D1 implementado): permite retirar el código y recalcular el total. No modificar flags de producción.
 
 ## Guías de Uso
 

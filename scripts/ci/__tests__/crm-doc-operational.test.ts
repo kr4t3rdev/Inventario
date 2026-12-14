@@ -29,7 +29,7 @@ it('CDP actualiza neto confirmado una vez y no habilita fusión', () => {
   expect(service).toContain("['ENTREGADA', 'FACTURADA']");
   expect(doc).toContain('cdpCompraProcesada');
   expect(doc).toContain('D2');
-  expect(doc).toContain('no se promete corrección automática');
+  expect(doc).toContain('No se deduce agregado de ventas legacy null');
   expect(doc).not.toContain('encontrarDuplicadosAction');
   expect(doc).not.toContain('canalPreferido: venta.canal');
 });
@@ -91,7 +91,7 @@ it('lealtad usa neto en centavos, ratio y compra confirmada', () => {
   expect(doc).not.toContain('Resultado: 50000 puntos');
 });
 
-it('lealtad enumera acciones reales sin habilitar canje ni reversión', () => {
+it('lealtad documenta reversión transaccional sin habilitar canje', () => {
   const doc = read('lealtad');
   const ui = source('src/features/lealtad/components/lealtad-fidelizacion.tsx');
   for (const action of ['getProgramaLealtadAction', 'getClienteLealtadAction', 'getHistorialPuntosAction']) {
@@ -100,6 +100,11 @@ it('lealtad enumera acciones reales sin habilitar canje ni reversión', () => {
   }
   expect(doc).toContain('COMPRA-{ventaId}');
   expect(doc).toContain('D2');
+  expect(doc).toContain('REVERSO_COMPRA');
+  expect(doc).toContain('Puntos pendientes de compensar');
+  expect(doc).not.toContain('reversión de puntos y CDP en devolución/anulación está pendiente');
+  expect(read('cdp')).toContain('cdpImporteRevertido');
+  expect(read('cdp')).toContain('cdpFrecuenciaRevertida');
   expect(doc).not.toContain('getProgramaAction');
   expect(doc).not.toContain('fuera de la transacción');
 });

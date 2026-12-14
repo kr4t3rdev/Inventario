@@ -53,8 +53,8 @@ model HistorialPuntos {
   tenantId          String
   clienteId         String
   programaId        String
-  puntos            Int              // Positivo = ganados, negativo = canjeados
-  tipo              String           // "COMPRA", "CANJE", "BONUS", "CUMPLEANOS", "REFERIDO", "MISION", "MANUAL"
+  puntos            Int              // Positivo = ganados, negativo = canjes o ajustes
+  tipo              String           // "COMPRA", "REVERSO_COMPRA", "CANJE", "BONUS", "CUMPLEANOS", "REFERIDO", "MISION", "MANUAL"
   referenciaId      String?          // ventaId, cuponId, misionId
   saldoAcumulado    Int              // Snapshot del saldo después de esta operación
   idempotenciaKey   String?          // Para prevenir duplicados
@@ -105,7 +105,9 @@ Los modelos de misiones, progreso y referidos permanecen en el esquema; la compr
 
 `HistorialPuntos.idempotenciaKey` es única por tenant. La compra confirmada usa `COMPRA-{ventaId}`, con lock del cliente para serializar el saldo. Si reintenta la misma referencia y coincide cliente/tipo/venta, devuelve el movimiento existente; un conflicto falla. No asumir que los IDs nuevos de venta son idempotentes.
 
-La reversión de puntos y CDP en devolución/anulación está pendiente (D2), especialmente puntos ya gastados y devoluciones parciales/repetidas. No se programa compensación ni se habilita cashback D3.
+D2: la devolución registrada y la anulación de una compra acreditada emiten `REVERSO_COMPRA` negativo dentro de la transacción fiscal, sin modificar el movimiento original ni los ganados históricos. El objetivo acumulado usa puntos originales y neto devuelto; el delta es idempotente por origen y movimiento. Si ya gastó puntos, el saldo contable puede ser negativo: saldo utilizable = max(0, saldo); la vista muestra «Puntos pendientes de compensar». Compras posteriores compensan sin deuda monetaria. No se libera cupo de cupón ni se habilita canje legacy.
+
+La reversión CDP es independiente de los puntos. La evidencia real cubre PostgreSQL y rollback fiscal; aún falta retener los eventos de reversión y cashback y la prueba E2E específica de devolución. No se habilita cashback D3 ni entrega externa.
 
 ## Server Actions de consulta
 
@@ -113,7 +115,7 @@ La reversión de puntos y CDP en devolución/anulación está pendiente (D2), es
 |---|---|
 | `getProgramaLealtadAction` | Programa activo canónico y tiers activos o null. |
 | `getClienteLealtadAction` | ID de cliente; saldo, puntos ganados/canjeados, nivel y programa. |
-| `getHistorialPuntosAction` | ID de cliente; últimos 50 movimientos, sin clave interna. |
+| `getHistorialPuntosAction` | ID de cliente; últimos 50 movimientos, saldo registrado y referencia de venta en la reversión, sin clave interna. |
 
 Todas requieren `lealtad-programa` y tenant activo; el backend comprueba que cliente y programa pertenecen al mismo tenant. Se distinguen datos ausentes de errores de permiso/validación.
 
