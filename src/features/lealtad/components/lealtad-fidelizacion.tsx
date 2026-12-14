@@ -20,7 +20,8 @@ export function LealtadFidelizacion() {
     <ConsultaRemota titulo="Saldo del cliente" requiereCliente consultar={getClienteLealtadAction}
       mostrar={perfil => <div className="space-y-1">
         <p>Programa: {perfil.programa.nombre} ({perfil.programa.activo ? 'activo' : 'inactivo'})</p>
-        <p>Saldo: {perfil.saldoPuntos} puntos</p>
+        <p>Saldo utilizable: {Math.max(0, perfil.saldoPuntos)} puntos</p>
+        {perfil.saldoPuntos < 0 && <p>Puntos pendientes de compensar: {-perfil.saldoPuntos}</p>}
         <p>Ganados: {perfil.puntosGanados} · Canjeados: {perfil.puntosCanjeados}</p>
         <p>Nivel registrado: {perfil.tierActual ?? 'Sin nivel asignado'}</p>
       </div>} />
@@ -28,7 +29,8 @@ export function LealtadFidelizacion() {
       mostrar={historial => historial.length ? <div>
         <p className="text-sm text-muted-foreground">Últimos 50 movimientos como máximo.</p>
         <ul className="space-y-1">{historial.map(m => <li key={m.historialId}>
-          {new Date(m.createdAt).toLocaleDateString('es')} · {m.tipo} · {m.puntos} puntos · Saldo registrado: {m.saldoAcumulado}
+          {new Date(m.createdAt).toLocaleDateString('es')} · {m.tipo === 'REVERSO_COMPRA' ? 'Reversión de compra' : m.tipo} · {m.puntos} puntos · Saldo registrado: {m.saldoAcumulado}
+          {m.referenciaId && ` · Referencia de venta: ${m.referenciaId}`}
         </li>)}</ul>
       </div> : <p>Sin movimientos.</p>} />
   </div>;
