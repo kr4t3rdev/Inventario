@@ -1,5 +1,6 @@
 import type { Prisma } from '@/generated/prisma';
 import { ActionError } from '@/lib/server-actions/types';
+import { retenerEventoLealtad } from '@/features/automatizacion/services/outbox-lealtad';
 import { leerSnapshot } from '@/features/cupones/services/cupon-reserva';
 import { cashbackSnapshotValido } from '@/features/cupones/services/cashback-reserva';
 import { crearIdempotenciaKey } from './idempotency-service';
@@ -10,7 +11,7 @@ import type { ReversionCompra } from './reversion-ledger';
 const conflicto = () => new ActionError('Evidencia de reversión inválida', 'LEDGER_CONFLICTO');
 
 /** Invocar después de validar devolución/anulación y bloquear Venta→Cliente en la misma transacción. */
-export async function revertirCashbackBajoLock(tx: Prisma.TransactionClient, input: ReversionCompra & { clienteId: string }): Promise<number> {
+export async function revertirCashbackBajoLock(tx: Prisma.TransactionClient, input: ReversionCompra & { clienteId: string }, autorizado = false): Promise<number> {
   const { tenantId, ventaId, clienteId } = input;
   const uso = await tx.cuponUso.findFirst({
     where: { tenantId, ventaId, clienteId, cashbackProgramaId: { not: null } },
@@ -55,9 +56,15 @@ export async function revertirCashbackBajoLock(tx: Prisma.TransactionClient, inp
   if (!perfil) throw conflicto();
   const saldoAcumulado = perfil.saldoPuntos - delta;
   if (!Number.isSafeInteger(saldoAcumulado) || saldoAcumulado < -2147483648) throw conflicto();
-  await tx.historialPuntos.create({ data: {
+  const movimiento = await tx.historialPuntos.create({ data: {
     tenantId, clienteId, programaId, puntos: -delta, tipo, referenciaId: uso.usoId, saldoAcumulado, idempotenciaKey,
   } });
   await tx.clienteLealtad.update({ where: { tenantId, clienteId }, data: { saldoPuntos: saldoAcumulado } });
+  if (autorizado && process.env.CRM_LOYALTY_OUTBOX_ENABLED === 'true') {
+    await retenerEventoLealtad(tx, {
+      tenantId, clienteId, tipo: 'cashback_revertido', referenciaId: movimiento.historialId,
+      datos: { puntos: movimiento.puntos, moneda: snapshot.moneda }, ahora: movimiento.createdAt,
+    });
+  }
   return delta;
 }
