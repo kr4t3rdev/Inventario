@@ -4959,6 +4959,8 @@ model ProgramaLealtad {
   puntosPorPeso     Float            @default(1) // 1 punto por $1 gastado
   puntosMinimos     Int              @default(1000) // Para canjear
   valorCanje        Int              @default(100) // $100 por 1000 puntos
+  monedaCanje       String?          // Moneda explícita; null no habilita cashback
+  cashbackUsos      CuponUso[]
   reglas            Json?            // Reglas personalizadas por categoría, canal, periodo
   tenant            Tenant           @relation(fields: [tenantId], references: [tenantId])
   tiers             TierLealtad[]
@@ -4969,6 +4971,7 @@ model ProgramaLealtad {
   updatedAt         DateTime         @updatedAt
 
   @@unique([tenantId, nombre])
+  @@unique([tenantId, programaId])
   @@index([tenantId, activo])
 }
 
@@ -5153,12 +5156,38 @@ model CuponUso {
   ventaId           String
   descuentoAplicado Int      // Centavos
   canal             String   // "POS", "WEB", "APP"
+  /// Snapshot de cashback acreditado: null en cupones monetarios/históricos.
+  cashbackProgramaId String?
+  cashbackMoneda String?
+  cashbackPorcentajeBps Int?
+  cashbackBaseCentavos Int?
+  cashbackRecompensaCentavos Int?
+  cashbackPuntos Int?
+  cashbackPuntosMinimos Int?
+  cashbackValorCanjeCentavos Int?
+  cashbackPrograma ProgramaLealtad? @relation(fields: [tenantId, cashbackProgramaId], references: [tenantId, programaId], onDelete: Restrict)
+  cashbackLineas CuponCashbackLinea[]
   createdAt         DateTime @default(now())
   cupon             Cupon    @relation(fields: [cuponId], references: [cuponId])
 
+  @@unique([tenantId, usoId])
   @@index([tenantId, cuponId])
   @@index([clienteId])
 }
+
+/// Base elegible histórica por línea vendida; el movimiento original no se recalcula.
+model CuponCashbackLinea {
+  tenantId String
+  usoId String
+  ventaItemId String
+  cantidadOriginal Int
+  baseElegibleCentavos Int
+  uso CuponUso @relation(fields: [tenantId, usoId], references: [tenantId, usoId], onDelete: Restrict)
+
+  @@id([tenantId, usoId, ventaItemId])
+  @@index([tenantId, ventaItemId])
+}
+
 
 /// Cupones: A/B Testing
 model CuponABTest {

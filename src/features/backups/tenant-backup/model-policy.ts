@@ -63,7 +63,7 @@ const DIRECT_TENANT_MODELS = [
   'ConfiguracionContratos',
   // CRM y Fidelización
   'BasketAnalysis', 'ClienteAnalytics', 'ClienteDuplicado', 'ClienteLealtad',
-  'ClienteSegmento', 'CohorteAnalytics', 'Cupon', 'CuponABTest', 'CuponUso',
+  'ClienteSegmento', 'CohorteAnalytics', 'Cupon', 'CuponABTest', 'CuponUso', 'CuponCashbackLinea',
   'HistorialPuntos', 'MisionLealtad', 'ProgramaLealtad', 'ProgresoMision',
   'ReferidoLealtad', 'SegmentoCliente', 'TriggerAutomatizacion',
   'TriggerEjecucion', 'WebhookLealtad',
@@ -188,6 +188,7 @@ const DIRECT_OWNER_PATH_OVERRIDES: Readonly<Record<string, string>> = {
 };
 
 const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  CuponCashbackLinea: 'Tenant-owned historical cashback evidence; restore only with matching CuponUso and ledger, pending full CRM backup manifest.',
   TipoContratoCustom:
     'Tenant-owned model; never infer tenant ownership for legacy NULL tenantId rows.',
   ProductoPlantilla:
