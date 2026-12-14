@@ -19,4 +19,14 @@ describe('marcador de compra CDP', () => {
       WHERE table_schema = 'public' AND table_name = 'Venta' AND column_name = 'cdpCompraProcesada'`;
     expect(column).toEqual([{ is_nullable: 'YES', column_default: 'false' }]);
   });
+  it('persiste marcadores acumulativos de reversión con defaults sin tocar el marcador histórico', async () => {
+    const columnas = await db.$queryRaw`SELECT column_name, is_nullable, column_default
+      FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'Venta'
+      AND column_name IN ('cdpImporteRevertido', 'cdpFrecuenciaRevertida') ORDER BY column_name`;
+    expect(columnas).toEqual([
+      { column_name: 'cdpFrecuenciaRevertida', is_nullable: 'NO', column_default: 'false' },
+      { column_name: 'cdpImporteRevertido', is_nullable: 'NO', column_default: '0' },
+    ]);
+  });
+
 });
