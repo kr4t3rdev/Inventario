@@ -5,7 +5,7 @@ CREATE TABLE "crm_webhook_destino" (
   "aprobadoPor" TEXT, "aprobadoEn" TIMESTAMP(3),
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL,
   CONSTRAINT "crm_webhook_destino_pkey" PRIMARY KEY ("tenantId", "destinoId"),
-  CONSTRAINT "crm_webhook_destino_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("tenantId") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "crm_webhook_destino_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "tenants"("tenantId") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "crm_webhook_destino_aprobacion_check" CHECK (
     ("aprobadoPor" IS NULL) = ("aprobadoEn" IS NULL)
     AND (NOT "activo" OR ("aprobadoPor" IS NOT NULL AND length(btrim("aprobadoPor")) > 0 AND cardinality("eventos") > 0))
