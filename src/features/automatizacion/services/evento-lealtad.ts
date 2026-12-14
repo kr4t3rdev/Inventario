@@ -5,12 +5,14 @@ export const EVENTO_VERSION = 1;
 export const EVENTOS_LEALTAD = {
   COMPRA_COMPLETADA: 'COMPRA_COMPLETADA',
   PUNTOS_ACUMULADOS: 'puntos_acumulados',
+  PUNTOS_REVERTIDOS: 'puntos_revertidos',
   CUPON_REDIMIDO: 'cupon_redimido',
 } as const;
 
 type DatosEvento =
   | { tipo: 'COMPRA_COMPLETADA'; datos: { totalCentavos: number } }
   | { tipo: 'puntos_acumulados'; datos: { puntos: number } }
+  | { tipo: 'puntos_revertidos'; datos: { puntos: number } }
   | { tipo: 'cupon_redimido'; datos: { descuentoCentavos: number } };
 
 export type EventoLealtadInput = DatosEvento & {
@@ -36,7 +38,7 @@ function identificadorValido(valor: unknown): valor is string {
 }
 
 /** @description Construye el evento interno a partir de una referencia persistida.
- * Compra y puntos usan ventaId; cupón usa el identificador persistido del uso.
+ * Compra y puntos ganados usan ventaId; reversión usa historialId; cupón usa el uso.
  * La fecha debe provenir del cambio de negocio, no de cada intento de entrega.
  */
 export function crearEventoLealtad(input: EventoLealtadInput): EventoLealtad {
@@ -49,13 +51,14 @@ export function crearEventoLealtad(input: EventoLealtadInput): EventoLealtad {
   }
 
   const campo = tipo === EVENTOS_LEALTAD.COMPRA_COMPLETADA ? 'totalCentavos'
-    : tipo === EVENTOS_LEALTAD.PUNTOS_ACUMULADOS ? 'puntos'
+    : tipo === EVENTOS_LEALTAD.PUNTOS_ACUMULADOS || tipo === EVENTOS_LEALTAD.PUNTOS_REVERTIDOS ? 'puntos'
     : tipo === EVENTOS_LEALTAD.CUPON_REDIMIDO ? 'descuentoCentavos' : null;
   const valor = campo && datos && (datos as Record<string, unknown>)[campo];
   if (!campo || !datos || Array.isArray(datos)
       || Object.keys(datos).length !== 1 || !Object.hasOwn(datos, campo)
       || typeof valor !== 'number' || !Number.isSafeInteger(valor)
-      || valor < (tipo === EVENTOS_LEALTAD.COMPRA_COMPLETADA ? 0 : 1)) {
+      || (tipo === EVENTOS_LEALTAD.PUNTOS_REVERTIDOS ? valor >= 0
+        : valor < (tipo === EVENTOS_LEALTAD.COMPRA_COMPLETADA ? 0 : 1))) {
     throw new Error('Datos del evento de lealtad inválidos');
   }
 

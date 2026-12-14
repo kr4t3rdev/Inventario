@@ -42,6 +42,16 @@ describe('contrato interno de eventos de lealtad', () => {
     ]);
   });
 
+  it('contrato de reversión usa movimiento persistido y puntos negativos sin datos adicionales', () => {
+    const input: EventoLealtadInput = { ...compra, tipo: 'puntos_revertidos', referenciaId: 'mov-1', datos: { puntos: -3 } };
+    const evento = crearEventoLealtad(input);
+    expect(evento).toMatchObject({ tipo: 'puntos_revertidos', referenciaId: 'mov-1', datos: { puntos: -3 } });
+    expect(crearEventoLealtad({ ...input, referenciaId: 'mov-2' }).id).not.toBe(evento.id);
+    for (const datos of [{ puntos: 0 }, { puntos: 3 }, { puntos: -1.5 }, { puntos: -3, email: 'fixture@example.test' }]) {
+      expect(() => crearEventoLealtad({ ...input, datos } as EventoLealtadInput)).toThrow();
+    }
+  });
+
   it.each([
     { tenantId: '' }, { clienteId: ' ' }, { referenciaId: 'a:b' },
     { tenantId: 'a'.repeat(129) }, { clienteId: 'persona@example.test' },
