@@ -1,5 +1,7 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma } from '@/generated/prisma';
+import { retenerEventoLealtad } from '@/features/automatizacion/services/outbox-lealtad';
+vi.mock('@/features/automatizacion/services/outbox-lealtad', () => ({ retenerEventoLealtad: vi.fn() }));
 import { revertirPuntosDeCompra } from '../services/reversion-ledger';
 
 const input = { tenantId: 't1', ventaId: 'v1', origen: 'DEVOLUCION', devolucionId: 'd1' } as const;
@@ -19,7 +21,10 @@ beforeEach(() => {
   db.historialPuntos.findFirst.mockResolvedValueOnce(original).mockResolvedValueOnce(null);
   db.historialPuntos.findMany.mockResolvedValue([]);
   db.clienteLealtad.findFirst.mockResolvedValue({ saldoPuntos: 1 });
+  db.historialPuntos.create.mockResolvedValue({ historialId: 'mov-1', createdAt: new Date(0), puntos: -2 });
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', 'false');
 });
+afterEach(() => vi.unstubAllEnvs());
 it('permite reversión de puntos ya gastados, conserva historial original y no modifica ganados', async () => {
   expect(await revertirPuntosDeCompra(tx, input)).toBe(2);
   expect(db.$queryRaw.mock.calls.map(c => c.slice(1))).toEqual([['v1', 't1'], ['c1', 't1']]);
@@ -75,4 +80,24 @@ it('no bloquea una devolución histórica sin crédito ni total registrado', asy
   db.historialPuntos.findFirst.mockReset().mockResolvedValue(null);
   expect(await revertirPuntosDeCompra(tx, input)).toBe(0);
   expect(db.historialPuntos.create).not.toHaveBeenCalled();
+});
+
+it('retiene solo el movimiento recién creado con flag y autorización', async () => {
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', 'true');
+  expect(await revertirPuntosDeCompra(tx, input, true)).toBe(2);
+  expect(retenerEventoLealtad).toHaveBeenCalledExactlyOnceWith(tx, {
+    tenantId: 't1', clienteId: 'c1', tipo: 'puntos_revertidos', referenciaId: 'mov-1',
+    datos: { puntos: -2 }, ahora: new Date(0),
+  });
+  expect(vi.mocked(retenerEventoLealtad).mock.invocationCallOrder[0]).toBeGreaterThan(db.clienteLealtad.update.mock.invocationCallOrder[0]);
+});
+it.each([[false, 'true'], [true, 'false']] as const)('sin autorización/flag no retiene (%s, %s)', async (autorizado, flag) => {
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', flag);
+  expect(await revertirPuntosDeCompra(tx, input, autorizado)).toBe(2);
+  expect(retenerEventoLealtad).not.toHaveBeenCalled();
+});
+it('no silencia fallo de retención que debe abortar la transacción fiscal', async () => {
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', 'true');
+  vi.mocked(retenerEventoLealtad).mockRejectedValueOnce(new Error('outbox indisponible'));
+  await expect(revertirPuntosDeCompra(tx, input, true)).rejects.toThrow('outbox indisponible');
 });

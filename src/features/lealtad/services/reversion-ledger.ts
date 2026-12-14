@@ -1,5 +1,6 @@
 import type { Prisma } from '@/generated/prisma';
 import { ActionError } from '@/lib/server-actions/types';
+import { retenerEventoLealtad } from '@/features/automatizacion/services/outbox-lealtad';
 import { crearIdempotenciaKey } from './idempotency-service';
 import { lockClienteLedger } from './lealtad-ledger-service';
 import { calcularDeltaReversion } from './reversion-calculo';
@@ -10,7 +11,7 @@ export type ReversionCompra = { tenantId: string; ventaId: string } & (
 const conflicto = () => new ActionError('Evidencia de reversión inválida', 'LEDGER_CONFLICTO');
 
 /** Solo desde la transacción de devolución registrada o anulación ya marcada. */
-export async function revertirPuntosDeCompra(tx: Prisma.TransactionClient, input: ReversionCompra): Promise<number> {
+export async function revertirPuntosDeCompra(tx: Prisma.TransactionClient, input: ReversionCompra, autorizado = false): Promise<number> {
   const { tenantId, ventaId } = input;
   const [venta] = await tx.$queryRaw<Array<{ clienteId: string | null; total: number | null; estado: string; deletedAt: Date | null }>>`
     SELECT "clienteId", "total", "estado", "deletedAt" FROM "Venta"
@@ -51,9 +52,15 @@ export async function revertirPuntosDeCompra(tx: Prisma.TransactionClient, input
   if (!perfil) throw conflicto();
   const saldoAcumulado = perfil.saldoPuntos - delta;
   if (!Number.isSafeInteger(saldoAcumulado) || saldoAcumulado < -2147483648) throw conflicto();
-  await tx.historialPuntos.create({ data: {
+  const movimiento = await tx.historialPuntos.create({ data: {
     tenantId, clienteId, programaId: original.programaId, puntos: -delta, tipo, referenciaId: ventaId, saldoAcumulado, idempotenciaKey,
   } });
   await tx.clienteLealtad.update({ where: { tenantId, clienteId }, data: { saldoPuntos: saldoAcumulado } });
+  if (autorizado && process.env.CRM_LOYALTY_OUTBOX_ENABLED === 'true') {
+    await retenerEventoLealtad(tx, {
+      tenantId, clienteId, tipo: 'puntos_revertidos', referenciaId: movimiento.historialId,
+      datos: { puntos: movimiento.puntos }, ahora: movimiento.createdAt,
+    });
+  }
   return delta;
 }
