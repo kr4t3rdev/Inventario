@@ -8,7 +8,7 @@ const input = { tenantId: 't1', ventaId: 'v1', origen: 'DEVOLUCION', devolucionI
 const venta = { clienteId: 'c1', estado: 'FACTURADA', total: 1000, deletedAt: null };
 const original = { historialId: 'h1', clienteId: 'c1', programaId: 'p1', tipo: 'COMPRA', referenciaId: 'v1', puntos: 7 };
 const db = {
-  $queryRaw: vi.fn(), devolucionVenta: { findFirst: vi.fn(), aggregate: vi.fn() },
+  $queryRaw: vi.fn(), cuponUso: { findFirst: vi.fn() }, devolucionVenta: { findFirst: vi.fn(), aggregate: vi.fn() },
   historialPuntos: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
   clienteLealtad: { findFirst: vi.fn(), update: vi.fn() },
 };
@@ -18,6 +18,7 @@ beforeEach(() => {
   db.$queryRaw.mockResolvedValueOnce([venta]).mockResolvedValueOnce([{ clienteId: 'c1' }]);
   db.devolucionVenta.findFirst.mockResolvedValue({ devolucionId: 'd1' });
   db.devolucionVenta.aggregate.mockResolvedValue({ _sum: { total: 333 } });
+  db.cuponUso.findFirst.mockResolvedValue(null);
   db.historialPuntos.findFirst.mockResolvedValueOnce(original).mockResolvedValueOnce(null);
   db.historialPuntos.findMany.mockResolvedValue([]);
   db.clienteLealtad.findFirst.mockResolvedValue({ saldoPuntos: 1 });
@@ -53,6 +54,9 @@ it('repetición no escribe', async () => {
 it('legacy sin crédito no crea movimiento', async () => {
   db.historialPuntos.findFirst.mockReset().mockResolvedValue(null);
   expect(await revertirPuntosDeCompra(tx, input)).toBe(0);
+  expect(db.cuponUso.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: {
+    tenantId: 't1', ventaId: 'v1', clienteId: 'c1', cashbackProgramaId: { not: null },
+  } }));
   expect(db.historialPuntos.create).not.toHaveBeenCalled();
 });
 it('anulación confirmada revierte todos los puntos, sin consultar devolución', async () => {

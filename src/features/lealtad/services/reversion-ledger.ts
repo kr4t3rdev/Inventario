@@ -4,6 +4,7 @@ import { retenerEventoLealtad } from '@/features/automatizacion/services/outbox-
 import { crearIdempotenciaKey } from './idempotency-service';
 import { lockClienteLedger } from './lealtad-ledger-service';
 import { calcularDeltaReversion } from './reversion-calculo';
+import { revertirCashbackBajoLock } from './cashback-reversion-ledger';
 
 export type ReversionCompra = { tenantId: string; ventaId: string } & (
   { origen: 'DEVOLUCION'; devolucionId: string } | { origen: 'ANULACION' }
@@ -32,6 +33,7 @@ export async function revertirPuntosDeCompra(tx: Prisma.TransactionClient, input
   const clienteId = venta.clienteId;
   if (!clienteId) return 0;
   await lockClienteLedger(tx, tenantId, clienteId);
+  await revertirCashbackBajoLock(tx, { ...input, clienteId }, autorizado);
   const original = await tx.historialPuntos.findFirst({ where: { tenantId, idempotenciaKey: crearIdempotenciaKey('COMPRA', ventaId) } });
   if (!original) return 0;
   if (venta.total === null || venta.total < 0 || acumulado === null) throw conflicto();

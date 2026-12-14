@@ -1,5 +1,7 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma } from '@/generated/prisma';
+import { retenerEventoLealtad } from '@/features/automatizacion/services/outbox-lealtad';
+vi.mock('@/features/automatizacion/services/outbox-lealtad', () => ({ retenerEventoLealtad: vi.fn() }));
 import { revertirCashbackBajoLock } from '../services/cashback-reversion-ledger';
 
 const input = { tenantId: 't1', ventaId: 'v1', clienteId: 'c1', origen: 'DEVOLUCION', devolucionId: 'd1' } as const;
@@ -22,6 +24,8 @@ beforeEach(() => {
   db.historialPuntos.findFirst.mockResolvedValueOnce(original).mockResolvedValueOnce(null);
   db.historialPuntos.findMany.mockResolvedValue([]);
   db.clienteLealtad.findFirst.mockResolvedValue({ saldoPuntos: 1 });
+  db.historialPuntos.create.mockResolvedValue({ historialId: 'hr', puntos: -33, createdAt: new Date(0) });
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', 'false');
 });
 it('revierte únicamente puntos de base elegible acumulada y permite saldo negativo', async () => {
   expect(await revertirCashbackBajoLock(tx, input)).toBe(33);
@@ -72,4 +76,15 @@ it('no mezcla perfil de programa', async () => {
   db.clienteLealtad.findFirst.mockResolvedValue(null);
   await expect(revertirCashbackBajoLock(tx, input)).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
   expect(db.historialPuntos.create).not.toHaveBeenCalled();
+});
+
+afterEach(() => vi.unstubAllEnvs());
+it.each([[true, 'true'], [false, 'true'], [true, 'false']] as const)('retiene solo ajuste real autorizado %s/%s', async (autorizado, flag) => {
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', flag);
+  expect(await revertirCashbackBajoLock(tx, input, autorizado)).toBe(33);
+  if (autorizado && flag === 'true') expect(retenerEventoLealtad).toHaveBeenCalledWith(tx, {
+    tenantId: 't1', clienteId: 'c1', tipo: 'cashback_revertido', referenciaId: 'hr',
+    datos: { puntos: -33, moneda: 'CUP' }, ahora: new Date(0),
+  });
+  else expect(retenerEventoLealtad).not.toHaveBeenCalled();
 });
