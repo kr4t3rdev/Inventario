@@ -156,6 +156,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'buildPendingSalesCountQuery recibe tenantId obligatorio y parametrizado.',
   },
   {
+    file: 'src/features/automatizacion/services/webhook-lease.ts',
+    occurrences: 1,
+    reason: 'Lease de entrega con FOR UPDATE SKIP LOCKED y FIFO por destino.',
+    tenantGuarantee: 'WHERE parametriza tenantId; subconsulta anterior compara tenantId y destinoId al candidato, mismo contexto.',
+  },
+  {
     file: 'src/features/cupones/services/cupon-reserva.ts',
     occurrences: 3,
     reason: 'Locks FOR UPDATE de Venta y Cupon y FOR SHARE del programa activo para fijar conversión de cashback.',

@@ -5,6 +5,7 @@ import { runWithTenantContext } from '@/lib/db/tenant-context';
 import { retenerEventoLealtad } from '../services/outbox-lealtad';
 import { crearEventoLealtad } from '../services/evento-lealtad';
 import { encolarEntregasCrm } from '../services/webhook-encolar';
+import { reclamarEntregaCrm } from '../services/webhook-lease';
 import { claveEntrega } from '../services/webhook-v1-seguridad';
 
 assertDisposableDatabase(process.env);
@@ -36,7 +37,7 @@ it('destino por defecto apagado, aprobación previa y FK de ambos lados; identid
   await expect(db.destinoWebhookCrm.create({ data: { ...destino, destinoId: 'otro-evento', eventos: ['NO_APROBADO'] } })).rejects.toThrow();
   await db.destinoWebhookCrm.create({ data: destino });
   await db.destinoWebhookCrm.create({ data: { ...destino, tenantId: ajeno, destinoId: 'ajeno' } });
-  await db.destinoWebhookCrm.create({ data: { ...destino, destinoId: 'posterior', aprobadoEn: new Date(ahora.getTime() + 1) } });
+  await db.destinoWebhookCrm.create({ data: { ...destino, destinoId: 'posterior', aprobadoEn: new Date(ahora.getTime() + 600_000) } });
   const row = { tenantId, destinoId: 'd1', eventoId: evento.id, id: claveEntrega(tenantId, 'd1', evento.id), proximoIntento: ahora };
   await expect(db.entregaWebhookCrm.create({ data: { ...row, destinoId: 'ajeno' } })).rejects.toThrow();
   await expect(db.entregaWebhookCrm.create({ data: { ...row, eventoId: eventoAjeno.id } })).rejects.toThrow();
@@ -46,4 +47,29 @@ it('destino por defecto apagado, aprobación previa y FK de ambos lados; identid
   expect((await Promise.all([encolar(), encolar()])).sort()).toEqual([0, 1]);
   expect(await db.entregaWebhookCrm.findMany({ where: { tenantId } })).toMatchObject([{ ...row, estado: 'PENDIENTE', intentos: 0 }]);
   expect(await db.entregaWebhookCrm.count({ where: { tenantId: ajeno } })).toBe(0);
+});
+
+it('lease único concurrente por destino FIFO, recuperación y terminal tras sexto intento', async () => {
+  vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'true');
+  const segundo = { ...input, referenciaId: 'venta-fixture-2', ahora: new Date(ahora.getTime() + 1000) };
+  await runWithTenantContext(tenantId, () => db.$transaction(tx => retenerEventoLealtad(tx, segundo)));
+  const evento2 = crearEventoLealtad(segundo);
+  const instante = new Date(ahora.getTime() + 2000);
+  await runWithTenantContext(tenantId, () => db.$transaction(tx => encolarEntregasCrm(tx, { tenantId, eventoId: evento2.id, ahora: instante }, true)));
+  const claim = (fecha: Date) => runWithTenantContext(tenantId, () => db.$transaction(tx => reclamarEntregaCrm(tx, tenantId, fecha, true)));
+  const resultados = await Promise.all([claim(instante), claim(instante)]);
+  const primero = resultados.find(Boolean)!;
+  expect(resultados.filter(Boolean)).toHaveLength(1);
+  expect(primero).toMatchObject({ eventoId: evento.id, intentos: 1, leaseVence: new Date(instante.getTime() + 30_000) });
+  expect(await claim(instante)).toBeNull();
+  const recuperado = await claim(new Date(instante.getTime() + 30_001));
+  expect(recuperado).toMatchObject({ id: primero.id, intentos: 2 });
+  expect(recuperado?.leaseToken).not.toBe(primero.leaseToken);
+  await db.entregaWebhookCrm.update({ where: { tenantId_id: { tenantId, id: primero.id } }, data: { intentos: 6 } });
+  const ultimo = new Date(instante.getTime() + 60_002);
+  expect(await claim(ultimo)).toMatchObject({ eventoId: evento2.id, intentos: 1 });
+  expect(await db.entregaWebhookCrm.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: primero.id } } }))
+    .toMatchObject({ estado: 'FALLO_TERMINAL', motivo: 'LEASE_AGOTADO', terminalEn: ultimo, leaseToken: null, leaseVence: null });
+  vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'false');
+  expect(await claim(ultimo)).toBeNull();
 });
