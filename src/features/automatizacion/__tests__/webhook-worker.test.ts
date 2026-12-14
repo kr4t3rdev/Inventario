@@ -74,3 +74,26 @@ it('lease sin margen o secreto inválido no envía', async () => {
   expect(await ejecutar()).toBe('FALLO_TERMINAL');
   expect(enviar).not.toHaveBeenCalled();
 });
+
+it('proveedor de secreto lento vence a 5s, aborta y no inicia transporte', async () => {
+  vi.useFakeTimers();
+  resolverSecreto.mockImplementation(() => new Promise(() => {}));
+  const p = ejecutar();
+  const assertion = expect(p).resolves.toBe('REINTENTO');
+  await vi.advanceTimersByTimeAsync(5000);
+  await assertion;
+  expect(resolverSecreto.mock.calls[0][1].aborted).toBe(true);
+  expect(enviar).not.toHaveBeenCalled();
+  expect(finalizarEntregaCrm).toHaveBeenCalledWith(tx, expect.objectContaining({ id: clave, intento: 1 }));
+});
+
+it('revocación del flag entre preparación y envío no abre transporte', async () => {
+  resolverSecreto.mockImplementation(async () => {
+    vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'false');
+    vi.mocked(prepararEntregaCrm).mockResolvedValueOnce({ estado: 'DETENIDO' });
+    return secreto;
+  });
+  expect(await ejecutar()).toBe('DETENIDO');
+  expect(enviar).not.toHaveBeenCalled();
+  expect(finalizarEntregaCrm).not.toHaveBeenCalled();
+});
