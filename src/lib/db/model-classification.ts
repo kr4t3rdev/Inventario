@@ -206,6 +206,8 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   VentaServicios: SCOPED(),
 
   // ---- CRM y Fidelización (19 modelos nuevos, todos scoped) ----
+  AnalyticsCronCursor: SCOPED('Cursor operacional de analytics por empresa.'),
+  AnalyticsCronEjecucion: SCOPED('Historial operacional de analytics por tenant, jornada e intento.'),
   BasketAnalysis: SCOPED('Análisis de cesta de compra por tenant.'),
   ClienteAnalytics: SCOPED('Analytics de comportamiento de compra por tenant.'),
   ClienteDuplicado: SCOPED('Registro de fusión de duplicados por tenant.'),

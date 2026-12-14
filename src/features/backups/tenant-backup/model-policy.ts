@@ -83,7 +83,7 @@ const EXCLUDED_MODELS = [
   'AccountingPolicyRolloutRun', 'AccountingPolicyRolloutEntry', 'AccountingPolicyTenantApproval', 'AlertHistory',
   'AuditLog', 'ReportHistory', 'ScheduledReport', 'ScenarioSimulation',
   'ProductoCostSheetTemplate', 'ReplayPreflight', 'ReplayApproval', 'ReplayRun',
-  'ShadowPosteoOutbox', 'EventoLealtadOutbox', 'DestinoWebhookCrm', 'EntregaWebhookCrm', 'BackupLog', 'BackupPlan', 'PeriodoCache',
+  'ShadowPosteoOutbox', 'EventoLealtadOutbox', 'DestinoWebhookCrm', 'EntregaWebhookCrm', 'AnalyticsCronCursor', 'AnalyticsCronEjecucion', 'BackupLog', 'BackupPlan', 'PeriodoCache',
 ] as const;
 const BUSINESS_MODEL_NAMES = [
   'Categoria', 'Unidad', 'UnidadConversion', 'Vendor', 'InyeccionCapital',
@@ -217,6 +217,8 @@ const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
 };
 
 const EXCLUDED_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  AnalyticsCronCursor: 'Operational scheduling cursor and leases must not be restored into another environment.',
+  AnalyticsCronEjecucion: 'Operational execution history is excluded from tenant business restore.',
   EntregaWebhookCrm: 'Operational delivery leases, retry metadata and idempotency; never restore automatically.',
   DestinoWebhookCrm: 'Approved operational destinations and secret references must not be restored across tenants or environments.',
   EventoLealtadOutbox:
