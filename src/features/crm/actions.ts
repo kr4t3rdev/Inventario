@@ -283,6 +283,13 @@ export const fusionarClientesAction = withAction(
   ) => {
     requireFeature(user, 'crm-cdp', 'fusionar clientes duplicados');
     const tenantId = requireTenant(user);
+    if (
+      typeof input?.clientePrincipal !== 'string' || !input.clientePrincipal.trim() ||
+      typeof input?.clienteSecundario !== 'string' || !input.clienteSecundario.trim() ||
+      input.clientePrincipal.trim() === input.clienteSecundario.trim()
+    ) {
+      throw new ActionError('Indica dos clientes válidos y distintos para fusionar', 'VALIDATION_ERROR');
+    }
 
     await prisma.$transaction(async (tx) => {
       await acquireAccountingTenantLock(tx, tenantId);

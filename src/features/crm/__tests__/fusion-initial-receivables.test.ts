@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fusionarClientesAction } from '@/features/crm/actions';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { expectActionFailure } from '@/test/action-response';
+import { prisma } from '@/lib/prisma';
 
 const state = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -34,6 +35,30 @@ beforeEach(() => {
 });
 
 describe('fusión de clientes con evidencia contable de apertura', () => {
+  it.each([
+    { clientePrincipal: 'principal', clienteSecundario: 'principal' },
+    { clientePrincipal: 'principal', clienteSecundario: ' principal ' },
+    { clientePrincipal: 'principal', clienteSecundario: undefined },
+    { clientePrincipal: 'principal' },
+    { clientePrincipal: '', clienteSecundario: 'secundario' },
+    { clientePrincipal: '   ', clienteSecundario: 'secundario' },
+    { clientePrincipal: null, clienteSecundario: 'secundario' },
+    { clientePrincipal: 'principal', clienteSecundario: 7 },
+    undefined,
+    null,
+  ])('rechaza identidades iguales o inválidas sin abrir transacción (%j)', async (invalidInput) => {
+    const result = await fusionarClientesAction(invalidInput as Parameters<typeof fusionarClientesAction>[0]);
+    expect({
+      success: result.success,
+      transacciones: vi.mocked(prisma.$transaction).mock.calls.length,
+      eliminaciones: state.tx.cliente.delete.mock.calls,
+    }).toEqual({ success: false, transacciones: 0, eliminaciones: [] });
+    expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR');
+    expect(acquireAccountingTenantLock).not.toHaveBeenCalled();
+    expect(state.tx.cliente.findFirst).not.toHaveBeenCalled();
+    expect(state.tx.venta.updateMany).not.toHaveBeenCalled();
+  });
+
   it.each(['principal', 'secundario'])(
     'rechaza si el cliente %s tiene CxC inicial y no reasigna relaciones', async (clienteId) => {
       state.tx.cuentaPorCobrar.findFirst.mockResolvedValue({ id: 'cxc-inicial', clienteId });

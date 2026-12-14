@@ -53,6 +53,15 @@ describe('fusión y CxC inicial concurrentes en PostgreSQL', { timeout: 30_000 }
     await prisma.$disconnect();
   });
 
+  it('rechaza la autofusión sin eliminar clientes ni registrar una fusión', async () => {
+    const result = await merge({ clientePrincipal: principal, clienteSecundario: principal });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.code).toBe('VALIDATION_ERROR');
+    expect(await prisma.cliente.count({ where: { tenantId } })).toBe(2);
+    expect(await prisma.cliente.findFirst({ where: { tenantId, clienteId: principal } })).not.toBeNull();
+    expect(await prisma.clienteDuplicado.count({ where: { tenantId } })).toBe(0);
+  });
+
   it('espera a la carga y rechaza la fusión al ver la deuda ya confirmada', async () => {
     let release!: () => void;
     let ready!: () => void;
