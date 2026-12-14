@@ -20,6 +20,7 @@ import {
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
+import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import {
   assertDisposableDatabase,
   assertDisposableDatabaseIdentity,
@@ -704,6 +705,92 @@ describe(
       } finally {
         process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'false';
         await prisma.eventoLealtadOutbox.deleteMany({ where: { tenantId } });
+        await limpiarPuntos(programa.programaId);
+      }
+    });
+
+    it('cashback POS real: cobro intacto, rollback del outbox, devolución fiscal y replay', async () => {
+      const flag = process.env.CRM_CASHBACK_PUNTOS_ENABLED;
+      const programa = await prisma.programaLealtad.create({ data: { tenantId, nombre: 'Cashback fixture',
+        puntosPorPeso: 1, monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 100 } });
+      const cupon = await prisma.cupon.create({ data: { tenantId, codigo: 'CASHBACK-FIXTURE',
+        tipo: 'CASHBACK_PUNTOS', valor: 10, validoDesde: new Date(0), vecesMaximo: 1 } });
+      const pv = await prisma.puntoDeVenta.findUniqueOrThrow({ where: { tenantId, pvId } });
+      const funcion = `cashback_fail_${suffix}`, trigger = `cashback_fail_tr_${suffix}`;
+      try {
+        process.env.CRM_CASHBACK_PUNTOS_ENABLED = 'true';
+        process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true';
+        await prisma.puntoDeVenta.update({ where: { tenantId, pvId }, data: { cuponPolitica: 'ESTRICTA' } });
+        const input = { ...datosCompra(), cuponCodigo: cupon.codigo };
+        const antes = await readSnapshot(), antesCdp = await leerCdp();
+        const usos = () => prisma.cuponUso.findMany({ where: { tenantId, cuponId: cupon.cuponId }, include: { cashbackLineas: true } });
+        const cotizar = () => withTestTenant(tenantId, () => VentaMutationService.cotizarCupon({
+          input: { ...input, montoEfectivo: undefined, metodoPago: undefined, tipoVencimiento: 'contra_pago' }, user: userFor(userId),
+        }));
+        expect(await cotizar()).toEqual({ total: 500, descuentoCupon: 0, cashbackPuntos: 50 });
+        expect(await readSnapshot()).toEqual(antes);
+        expect(await usos()).toEqual([]);
+        const confirmar = () => crearVenta({ ...input, cashbackPuntosEsperados: 50 });
+        await prisma.$executeRawUnsafe(`CREATE FUNCTION "${funcion}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tenantId" = '${tenantId}' AND NEW."tipo" = 'cashback_acumulado' THEN RAISE EXCEPTION 'forced cashback outbox failure'; END IF; RETURN NEW; END $$`);
+        await prisma.$executeRawUnsafe(`CREATE TRIGGER "${trigger}" BEFORE INSERT ON "crm_evento_lealtad_outbox" FOR EACH ROW EXECUTE FUNCTION "${funcion}"()`);
+        try {
+          await expect(confirmar()).rejects.toThrow('forced cashback outbox failure');
+          expect(await readSnapshot()).toEqual(antes);
+          expect(await leerCdp()).toEqual(antesCdp);
+          expect(await usos()).toEqual([]);
+          expect(await prisma.cuponCashbackLinea.count({ where: { tenantId } })).toBe(0);
+          expect(await leerPuntos()).toEqual([]);
+          expect(await leerEventos()).toEqual([]);
+          expect(await prisma.cupon.findUniqueOrThrow({ where: { tenantId, cuponId: cupon.cuponId } })).toMatchObject({ vecesUsado: 0 });
+        } finally {
+          await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${trigger}" ON "crm_evento_lealtad_outbox"`);
+          await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS "${funcion}"()`);
+        }
+        const { ventaId } = await confirmar();
+        const venta = await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId }, include: { items: true } });
+        expect(venta).toMatchObject({ total: 500, descuento: 0, montoEfectivo: 500, estado: 'FACTURADA' });
+        const factura = await prisma.factura.findFirstOrThrow({ where: { tenantId, ventaId } });
+        expect([Number(factura.total), Number(factura.descuento)]).toEqual([500, 0]);
+        expect(await usos()).toMatchObject([{ descuentoAplicado: 0, cashbackPuntos: 50, cashbackProgramaId: programa.programaId,
+          cashbackBaseCentavos: 500, cashbackRecompensaCentavos: 50, cashbackLineas: [{ ventaItemId: venta.items[0].id,
+            cantidadOriginal: 1, baseElegibleCentavos: 500 }] }]);
+        await comprobarCompra(ventaId, antesCdp);
+        expect(await leerPuntos()).toEqual(expect.arrayContaining([
+          expect.objectContaining({ tipo: 'COMPRA', puntos: 5 }), expect.objectContaining({ tipo: 'CASHBACK', puntos: 50, saldoAcumulado: 55 }),
+        ]));
+        expect(await leerEventos()).toEqual(expect.arrayContaining([expect.objectContaining({
+          tipo: 'cashback_acumulado', datos: { puntos: 50, recompensaCentavos: 50, moneda: 'CUP' }, estado: 'RETENIDO',
+        })]));
+        // Reversión histórica incluso tras desactivar el flag y cambiar los parámetros del programa.
+        process.env.CRM_CASHBACK_PUNTOS_ENABLED = 'false';
+        await prisma.programaLealtad.update({ where: { tenantId, programaId: programa.programaId }, data: { valorCanje: 500 } });
+        const datosDev = { ventaId, items: [{ ventaItemId: venta.items[0].id, cantidad: 1 }],
+          motivo: 'Fixture cashback', preferenciaFinanciera: 'SALDO_FAVOR' as const, idempotencyKey: randomUUID() };
+        const devolver = () => withTestTenant(tenantId, () => DevolucionVentaService.registrar({ input: datosDev, user: userFor(userId) }));
+        await devolver();
+        await devolver();
+        expect(await prisma.devolucionVenta.findMany({ where: { tenantId, ventaId }, include: { facturaNotaCredito: true } })).toMatchObject([
+          { total: 500, montoSaldoFavor: 500, facturaNotaCredito: { tipoDocumento: 'NOTA_CREDITO' } },
+        ]);
+        expect(await leerPuntos()).toEqual(expect.arrayContaining([
+          expect.objectContaining({ tipo: 'REVERSO_COMPRA', puntos: -5 }), expect.objectContaining({ tipo: 'REVERSO_CASHBACK', puntos: -50 }),
+        ]));
+        expect(await leerPuntos()).toHaveLength(4);
+        expect(await prisma.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toMatchObject({ saldoPuntos: 0, puntosGanados: 55 });
+        expect(await leerCdp()).toMatchObject({ totalComprado: antesCdp.totalComprado, cantidadCompras: antesCdp.cantidadCompras });
+        expect(await leerEventos()).toEqual(expect.arrayContaining([expect.objectContaining({
+          tipo: 'cashback_revertido', datos: { puntos: -50, moneda: 'CUP' }, estado: 'RETENIDO',
+        })]));
+        expect(await prisma.cupon.findUniqueOrThrow({ where: { tenantId, cuponId: cupon.cuponId } })).toMatchObject({ vecesUsado: 1 });
+      } finally {
+        if (flag === undefined) delete process.env.CRM_CASHBACK_PUNTOS_ENABLED;
+        else process.env.CRM_CASHBACK_PUNTOS_ENABLED = flag;
+        process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'false';
+        await prisma.eventoLealtadOutbox.deleteMany({ where: { tenantId } });
+        await prisma.cuponCashbackLinea.deleteMany({ where: { tenantId } });
+        await prisma.cuponUso.deleteMany({ where: { tenantId, cuponId: cupon.cuponId } });
+        await prisma.cupon.delete({ where: { tenantId, cuponId: cupon.cuponId } });
+        await prisma.puntoDeVenta.update({ where: { tenantId, pvId }, data: { cuponPolitica: pv.cuponPolitica } });
         await limpiarPuntos(programa.programaId);
       }
     });
