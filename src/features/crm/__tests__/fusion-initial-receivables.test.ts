@@ -29,12 +29,24 @@ beforeEach(() => {
   state.getCurrentUser.mockResolvedValue({
     userId: 'u1', tenantId: 'tenant-1', name: 'QA', email: 'test@test.invalid',
     role: 'ADMIN', isActive: true, planFeatures: { 'crm-cdp': true },
+    permissions: new Set(['operaciones.clientes.gestionar']),
   });
   state.tx.cliente.findFirst.mockImplementation(({ where }) => Promise.resolve({ clienteId: where.clienteId }));
   state.tx.cuentaPorCobrar.findFirst.mockResolvedValue(null);
 });
 
 describe('fusión de clientes con evidencia contable de apertura', () => {
+  it('rechaza usuarios sin permiso de gestión antes de abrir la transacción', async () => {
+    state.getCurrentUser.mockResolvedValue({
+      userId: 'u1', tenantId: 'tenant-1', role: 'user', isActive: true,
+      planFeatures: { 'crm-cdp': true }, permissions: new Set<string>(),
+    });
+    const result = await fusionarClientesAction(input);
+    expect(expectActionFailure(result).error?.code).toBe('FORBIDDEN');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(state.tx.cliente.delete).not.toHaveBeenCalled();
+  });
+
   it.each([
     { clientePrincipal: 'principal', clienteSecundario: 'principal' },
     { clientePrincipal: 'principal', clienteSecundario: ' principal ' },
