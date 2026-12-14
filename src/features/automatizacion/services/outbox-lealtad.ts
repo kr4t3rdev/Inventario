@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Prisma } from '@/generated/prisma';
 import { getTenantContext } from '@/lib/db/tenant-context';
 import { crearEventoLealtad, type EventoLealtadInput } from './evento-lealtad';
+import { tieneLicenciaWebhook } from './webhook-licencia';
+import { encolarEntregasCrm } from './webhook-encolar';
 
 /** @description Escribe únicamente dentro de la transacción del negocio.
  * Una repetición idéntica conserva la fila; una identidad en conflicto aborta.
@@ -15,7 +17,15 @@ export async function retenerEventoLealtad(
   const { ocurridoEn, ...evento } = crearEventoLealtad(input);
   const data = { ...evento, ocurridoEn: new Date(ocurridoEn), estado: 'RETENIDO' };
   const inserted = await tx.eventoLealtadOutbox.createMany({ data, skipDuplicates: true });
-  if (inserted.count === 1) return true;
+  if (inserted.count === 1) {
+    if (process.env.CRM_LOYALTY_DELIVERY_ENABLED === 'true') {
+      const ahora = new Date();
+      if (await tieneLicenciaWebhook(tx, evento.tenantId, ahora)) {
+        await encolarEntregasCrm(tx, { tenantId: evento.tenantId, eventoId: evento.id, ahora }, true);
+      }
+    }
+    return true;
+  }
 
   const previo = await tx.eventoLealtadOutbox.findFirst({
     where: { tenantId: evento.tenantId, id: evento.id },

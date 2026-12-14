@@ -1,8 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@/generated/prisma';
 import { runWithTenantContext } from '@/lib/db/tenant-context';
 import { crearEventoLealtad, type EventoLealtadInput } from '../services/evento-lealtad';
 import { retenerEventoLealtad } from '../services/outbox-lealtad';
+import { tieneLicenciaWebhook } from '../services/webhook-licencia';
+import { encolarEntregasCrm } from '../services/webhook-encolar';
+vi.mock('../services/webhook-licencia', () => ({ tieneLicenciaWebhook: vi.fn() }));
+vi.mock('../services/webhook-encolar', () => ({ encolarEntregasCrm: vi.fn() }));
+
+beforeEach(() => { vi.resetAllMocks(); vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'false'); });
+afterEach(() => vi.unstubAllEnvs());
 
 const input = {
   tipo: 'puntos_acumulados', tenantId: 't-1', clienteId: 'c-1',
@@ -61,4 +68,29 @@ describe('outbox transaccional de lealtad', () => {
     await expect(runWithTenantContext('t-1', () => retenerEventoLealtad(tx, input)))
       .rejects.toThrow('error simulado');
   });
+});
+
+it('solo nuevo evento, flag y licencia externa encolan en la misma transacción', async () => {
+  const { mock, tx } = db();
+  vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'true');
+  vi.mocked(tieneLicenciaWebhook).mockResolvedValue(true);
+  expect(await runWithTenantContext('t-1', () => retenerEventoLealtad(tx, input))).toBe(true);
+  expect(tieneLicenciaWebhook).toHaveBeenCalledWith(tx, 't-1', expect.any(Date));
+  expect(encolarEntregasCrm).toHaveBeenCalledExactlyOnceWith(tx, { tenantId: 't-1', eventoId: evento.id, ahora: expect.any(Date) }, true);
+  expect(vi.mocked(encolarEntregasCrm).mock.invocationCallOrder[0]).toBeGreaterThan(mock.createMany.mock.invocationCallOrder[0]);
+  mock.createMany.mockResolvedValue({ count: 0 });
+  mock.findFirst.mockResolvedValue(fila);
+  expect(await runWithTenantContext('t-1', () => retenerEventoLealtad(tx, input))).toBe(false);
+  expect(encolarEntregasCrm).toHaveBeenCalledTimes(1);
+});
+it('captura interna independiente de permiso delivery y fallo de cola revierte', async () => {
+  const { tx } = db();
+  expect(await runWithTenantContext('t-1', () => retenerEventoLealtad(tx, input))).toBe(true);
+  expect(tieneLicenciaWebhook).not.toHaveBeenCalled();
+  vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'true');
+  vi.mocked(tieneLicenciaWebhook).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  expect(await runWithTenantContext('t-1', () => retenerEventoLealtad(tx, input))).toBe(true);
+  expect(encolarEntregasCrm).not.toHaveBeenCalled();
+  vi.mocked(encolarEntregasCrm).mockRejectedValueOnce(new Error('cola indisponible'));
+  await expect(runWithTenantContext('t-1', () => retenerEventoLealtad(tx, input))).rejects.toThrow('cola indisponible');
 });
