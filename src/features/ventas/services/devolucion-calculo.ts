@@ -67,7 +67,7 @@ export function calcularDisponibles(
 
 /**
  * @description Valida la selección y calcula subtotal, prorrateo de descuento
- * (floor, cap por subtotal y por lo que resta del descuento) y total.
+ * (floor acumulado, cap por subtotal y descuento restante) y total.
  * @param {object} params - Ítems de la venta, descuentos y selección a devolver.
  * @returns {MontosDevolucion} Montos calculados de la devolución.
  * @throws {ActionError} CANTIDAD_EXCEDIDA si supera lo disponible;
@@ -131,19 +131,20 @@ export function calcularMontosDevolucion(params: {
 
   const subtotal = items.reduce((sum, i) => sum + i.total, 0);
 
-  // Prorrateo determinista del descuento global de la venta (ver design.md):
-  // floor por ítem, cap por subtotal del ítem y por lo que resta del descuento.
+  // Objetivo acumulado: cada devolución absorbe el residuo de redondeo
+  // de las anteriores, utilizando el descuento registrado (no recalculado).
   const bruto = itemsVenta.reduce((sum, i) => sum + i.total, 0);
-  let descuentoRestante = Math.max(descuentoVenta - descuentoYaDevuelto, 0);
-  let descuento = 0;
-  let total = 0;
-  for (const item of items) {
-    const prorrateo = bruto > 0 ? Math.floor((descuentoVenta * item.total) / bruto) : 0;
-    const aplicado = Math.min(prorrateo, descuentoRestante, item.total);
-    descuentoRestante -= aplicado;
-    descuento += aplicado;
-    total += item.total - aplicado;
-  }
+  const brutoPrevio = itemsVenta.reduce((sum, i) =>
+    sum + Math.max(0, i.cantidad - (disponibles.get(i.id) ?? 0)) * i.precioUnitario, 0);
+  const descuentoOriginal = Math.max(0, Math.min(descuentoVenta, bruto));
+  const brutoAcumulado = Math.min(bruto, brutoPrevio + subtotal);
+  const objetivo = bruto > 0
+    ? Number(BigInt(descuentoOriginal) * BigInt(brutoAcumulado) / BigInt(bruto))
+    : 0;
+  // El historial legacy puede haber perdido residuos: nunca devolver un
+  // total negativo ni alterar los documentos ya registrados.
+  const descuento = Math.max(0, Math.min(objetivo - descuentoYaDevuelto, subtotal));
+  const total = subtotal - descuento;
 
   return { items, subtotal, descuento, total };
 }
