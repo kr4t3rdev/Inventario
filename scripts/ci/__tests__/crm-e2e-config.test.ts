@@ -17,4 +17,8 @@ it('requires an explicit disposable database and isolated port for CRM browser t
   expect(config).toContain("globalTeardown: './e2e/global-teardown.cjs'");
   expect(config).toContain('existsSync(path)');
   expect(config).toContain('retries: 0');
+  const allow = config.indexOf("process.env.CRM_CASHBACK_PUNTOS_ENABLED = 'true'");
+  const outbox = config.indexOf("process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true'");
+  expect(allow).toBeGreaterThan(config.indexOf('existsSync(path)'));
+  expect(outbox).toBeGreaterThan(config.indexOf('existsSync(path)'));
 });
