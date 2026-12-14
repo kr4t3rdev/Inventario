@@ -186,6 +186,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Locks incluyen tenantId; lecturas posteriores validan tenantId antes de mutar.',
   },
   {
+    file: 'src/features/lealtad/services/cashback-ledger-service.ts',
+    occurrences: 1,
+    reason: 'Lock FOR UPDATE de venta antes de acreditar cashback independiente.',
+    tenantGuarantee: 'WHERE parametriza ventaId y tenantId; comprueba cliente y estado confirmado, después lockClienteLedger scoped.',
+  },
+  {
     file: 'src/features/lealtad/services/lealtad-ledger-service.ts',
     occurrences: 2,
     reason: 'Lock FOR UPDATE de Venta confirmada y FOR NO KEY UPDATE de Cliente para serializar el ledger sin bloquear sus FK.',
