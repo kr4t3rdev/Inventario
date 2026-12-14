@@ -30,11 +30,11 @@ describe('cron analytics con licencias reales sintéticas (sin scheduler)', () =
       await prisma.venta.create({ data: { tenantId, puntoDeVentaId: pv.pvId, clienteId: cliente.clienteId, cantidad: 1, total: 10000 } });
       await prisma.tenantLicense.create({ data: {
         tenantId, activa: true, inicio: new Date(ahora - 2 * 86_400_000),
-        expiracion: new Date(ahora + (tenantId === vencida ? -1 : 1) * 86_400_000),
+        expiracion: new Date(ahora + (tenantId === vencida ? -1 : 2) * 86_400_000),
         features: { 'cliente-analytics': true },
       } });
       if (tenantId === activa || tenantId === denegada) await prisma.tenantLicense.create({ data: {
-        tenantId, activa: true, inicio: new Date(ahora - 86_400_000), expiracion: new Date(ahora + 86_400_000),
+        tenantId, activa: true, inicio: new Date(ahora - 86_400_000), expiracion: new Date(ahora + 2 * 86_400_000),
         features: { 'cliente-analytics': true }, featureOverrides: { 'cliente-analytics': tenantId === activa },
       } });
     });
@@ -42,6 +42,8 @@ describe('cron analytics con licencias reales sintéticas (sin scheduler)', () =
   afterAll(async () => {
     try {
       if (verified) for (const tenantId of tenants) await withTestTenant(tenantId, async () => {
+        await prisma.analyticsCronEjecucion.deleteMany({ where: { tenantId } });
+        await prisma.analyticsCronCursor.deleteMany({ where: { tenantId } });
         await prisma.basketAnalysis.deleteMany({ where: { tenantId } });
         await prisma.cohorteAnalytics.deleteMany({ where: { tenantId } });
         await prisma.clienteAnalytics.deleteMany({ where: { tenantId } });
@@ -65,11 +67,26 @@ describe('cron analytics con licencias reales sintéticas (sin scheduler)', () =
     expect(await Promise.all(tenants.map(contar))).toEqual([0, 0, 0]);
     // Exclusivamente dentro del proceso de prueba contra el clúster desechable.
     vi.stubEnv('CRM_ANALYTICS_CRON_ENABLED', 'true');
+    const jornada = new Date(Date.now() + 86_400_000); jornada.setUTCHours(8, 0, 0, 0);
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(jornada);
+    try {
     const r = await GET(request());
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ tenantIds: [tenants[0]], clientesActualizados: 1,
       cohortesActualizadas: 1, churnClientesActualizados: 1,
       resultados: [{ tenantId: tenants[0], estado: 'exito', errores: [] }] });
     expect(await Promise.all(tenants.map(contar))).toEqual([1, 0, 0]);
+    const repetido = await GET(request());
+    expect(repetido.status).toBe(200);
+    expect(await repetido.json()).toMatchObject({ admitidos: 0, noAdmitidos: 0, resultados: [], alertasPendientes: 0 });
+    expect(await withTestTenant(tenants[0], async () => await prisma.analyticsCronEjecucion.count({ where: { tenantId: tenants[0] } }))).toBe(1);
+    expect(await withTestTenant(tenants[0], async () => await prisma.analyticsCronCursor.findUniqueOrThrow({ where: { tenantId: tenants[0] } }))).toMatchObject({
+      estado: 'COMPLETO', intentos: 1, alertaPendiente: false,
+    });
+    vi.setSystemTime(new Date(jornada.getTime()+2*3600000));
+    const fuera = await GET(request());
+    expect(fuera.status).toBe(200);
+    expect(await fuera.json()).toMatchObject({ estado: 'FUERA_VENTANA', resultados: [] });
+    } finally { vi.useRealTimers(); }
   });
 });
