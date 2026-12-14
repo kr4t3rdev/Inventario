@@ -3,7 +3,7 @@
  * el flujo clásico termina ENTREGADA/FACTURADA con efectos; el modo pedido crea la
  * venta en PEDIDO sin efectos de stock/FIFO/factura.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 	upsertStockUbicacion: vi.fn(),
@@ -26,6 +26,7 @@ vi.mock('@/features/ventas/services/facturacion-workflow', () => ({
 }));
 // Fronteras explícitas: no simular parcialmente Prisma del ledger y esconder fallos.
 vi.mock('@/features/crm/services/cdp-perfil-service', () => ({ registrarCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
+vi.mock('@/features/lealtad/services/cashback-ledger-service', () => ({ otorgarCashbackPorUso: vi.fn().mockResolvedValue({ puntos: 100, historialId: 'h1' }) }));
 vi.mock('@/features/ventas/services/lealtad-integration', () => ({
   acumularPuntosPorCompraVenta: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
   acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
@@ -51,10 +52,12 @@ const { mockTx, mockPrismaExtras } = vi.hoisted(() => {
 		factura: { create: vi.fn() },
 		cupon: { findFirst: vi.fn(), update: vi.fn() },
 		cuponUso: { create: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
+		ventaItem: { findMany: vi.fn() },
 	};
 	const mockPrismaExtras = {
 		cupon: { findFirst: vi.fn(), update: vi.fn() },
 		cuponUso: { create: vi.fn(), count: vi.fn() },
+		programaLealtad: { findFirst: vi.fn() },
 	};
 	return { mockTx, mockPrismaExtras };
 });
@@ -78,6 +81,7 @@ import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/f
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { acumularPuntosPorCompraVenta, acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { otorgarCashbackPorUso } from '@/features/lealtad/services/cashback-ledger-service';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -91,6 +95,7 @@ const adminUser = {
 	planFeatures: { facturacion: true, 'ventas-factura': true, 'ventas-pos': true },
 } as unknown as AuthenticatedUser;
 
+afterEach(() => vi.unstubAllEnvs());
 const items = [{ productoId: 'prod-1', cantidad: 2, precioUnitario: 500 }];
 
 beforeEach(() => {
@@ -440,6 +445,53 @@ describe('resolución server-side del cupón POS', () => {
     mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([{ cuponId: 'cup-1' }]);
     mockTx.cuponUso.findFirst.mockResolvedValue(null);
     mockTx.cuponUso.count.mockResolvedValue(0);
+  });
+
+  describe('cashback POS D3', () => {
+    const programa = { programaId: 'p1', activo: true, monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 100 };
+    beforeEach(() => {
+      vi.stubEnv('CRM_CASHBACK_PUNTOS_ENABLED', 'true');
+      const cash = { ...cupon, tipo: 'CASHBACK_PUNTOS' };
+      vi.mocked(prisma.cupon.findFirst).mockResolvedValue(cash as never);
+      vi.mocked(prisma.programaLealtad.findFirst).mockResolvedValue(programa as never);
+      mockTx.cupon.findFirst.mockResolvedValue(cash);
+      mockTx.$queryRaw.mockResolvedValueOnce([programa]);
+      mockTx.ventaItem.findMany.mockImplementation(async () => mockTx.venta.create.mock.calls[0][0].data.items.create);
+    });
+    it('cotiza cashback sin descuento ni reserva y exige gate explícito', async () => {
+      expect(await VentaMutationService.cotizarCupon({ input, user: adminUser })).toEqual({ total: 1000, descuentoCupon: 0, cashbackPuntos: 100 });
+      expect(mockTx.venta.create).not.toHaveBeenCalled();
+      vi.stubEnv('CRM_CASHBACK_PUNTOS_ENABLED', 'false');
+      await expect(VentaMutationService.cotizarCupon({ input, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    });
+    it('confirma monto intacto, snapshot por línea y ledger independiente en la misma transacción', async () => {
+      await VentaMutationService.create({ input: { ...input, cashbackPuntosEsperados: 100, metodoPago: 'EFECTIVO', montoEfectivo: 1000 }, user: adminUser });
+      expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ total: 1000, descuento: 0, montoEfectivo: 1000 }) }));
+      const itemId = mockTx.venta.create.mock.calls[0][0].data.items.create[0].id;
+      expect(mockTx.cuponUso.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+        descuentoAplicado: 0, cashbackPuntos: 100, cashbackProgramaId: 'p1',
+        cashbackLineas: { create: [{ ventaItemId: itemId, cantidadOriginal: 2, baseElegibleCentavos: 1000 }] },
+      }) });
+      expect(otorgarCashbackPorUso).toHaveBeenCalledWith(mockTx, { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' });
+      expect(vi.mocked(otorgarCashbackPorUso).mock.invocationCallOrder[0]).toBeGreaterThan(mockTx.cuponUso.create.mock.invocationCallOrder[0]);
+    });
+    it.each([undefined, 99])('rechaza puntos no confirmados o cotización obsoleta (%s)', async cashbackPuntosEsperados => {
+      await expect(VentaMutationService.create({ input: { ...input, cashbackPuntosEsperados }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+      expect(mockTx.venta.create).not.toHaveBeenCalled();
+    });
+    it('rechaza cambio de porcentaje bajo lock aunque el total a cobrar siga igual', async () => {
+      mockTx.cupon.findFirst.mockResolvedValue({ ...cupon, tipo: 'CASHBACK_PUNTOS', valor: 20 });
+      await expect(VentaMutationService.create({ input: { ...input, cashbackPuntosEsperados: 100 }, user: adminUser }))
+        .rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+      expect(mockTx.cuponUso.create).not.toHaveBeenCalled();
+      expect(otorgarCashbackPorUso).not.toHaveBeenCalled();
+    });
+    it('no convierte cashback cotizado en compra sin beneficio bajo política tolerante', async () => {
+      vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({ pvId: 'pv-1', listaPrecioId: null, cuponPolitica: 'TOLERANTE' } as never);
+      vi.stubEnv('CRM_CASHBACK_PUNTOS_ENABLED', 'false');
+      await expect(VentaMutationService.create({ input: { ...input, cashbackPuntosEsperados: 100 }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+      expect(mockTx.venta.create).not.toHaveBeenCalled();
+    });
   });
 
   it('cotiza el neto usando las mismas líneas y reglas sin crear turno ni reservar cupo', async () => {
