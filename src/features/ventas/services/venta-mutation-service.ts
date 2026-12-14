@@ -835,22 +835,37 @@ export const VentaMutationService = {
     requirePermission(user, 'ventas.venta.editar', 'editar ventas');
     // No permitir que una propiedad extra del payload reabra el marcador CDP o el estado.
     const { ventaId, observaciones, descuento } = input;
-    const data = { ...(observaciones !== undefined ? { observaciones } : {}), ...(descuento !== undefined ? { descuento } : {}) };
+    const data: Prisma.VentaUpdateInput = observaciones !== undefined ? { observaciones } : {};
     const tenantId = requireTenant(user);
+    const where: Prisma.VentaWhereUniqueInput = { ventaId, tenantId, deletedAt: null };
     const existing = await prisma.venta.findFirst({
-      where: { ventaId, tenantId, deletedAt: null },
-      select: { ventaId: true },
+      where,
+      select: { ventaId: true, estado: true, total: true, descuento: true, items: { select: { total: true } } },
     });
 
     if (!existing) {
       throw new ActionError('Venta no encontrada', 'NOT_FOUND');
     }
 
-    return prisma.venta.update({
-      where: { ventaId, tenantId, deletedAt: null },
-      data,
-      select: VENTA_SELECT,
-    });
+    if (descuento !== undefined && descuento !== (existing.descuento ?? 0)) {
+      if (existing.estado !== 'PEDIDO') {
+        throw new ActionError('El descuento de una venta confirmada no se puede modificar', 'VALIDATION_ERROR');
+      }
+      const bruto = existing.items.reduce((suma, item) => suma + item.total, 0);
+      const previo = existing.descuento ?? 0;
+      const totalNuevo = (existing.total ?? 0) + previo - descuento;
+      if (!Number.isSafeInteger(descuento) || descuento < 0 || descuento > bruto ||
+          existing.total === null || existing.items.length === 0 ||
+          existing.total + previo < bruto || totalNuevo < 0 || totalNuevo > 2147483647) {
+        throw new ActionError('Descuento o total de pedido inválido', 'VALIDATION_ERROR');
+      }
+      data.descuento = descuento;
+      data.total = totalNuevo;
+      // Compare-and-set: no cambiar el neto si el pedido fue entregado o editado.
+      Object.assign(where, { estado: 'PEDIDO', total: existing.total, descuento: existing.descuento });
+    }
+
+    return prisma.venta.update({ where, data, select: VENTA_SELECT });
   },
 
   /**

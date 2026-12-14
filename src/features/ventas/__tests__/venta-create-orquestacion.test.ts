@@ -561,4 +561,28 @@ describe('edición de venta protege marcador CDP', () => {
       where: { ventaId: 'v-1', tenantId: 'tenant-1', deletedAt: null }, data: { observaciones: 'nota' },
     }));
   });
+  it.each(['ENTREGADA', 'FACTURADA'])('impide modificar descuento histórico de venta %s', async estado => {
+    vi.mocked(prisma.venta.findFirst).mockResolvedValue({ ventaId: 'v1', estado, total: 900, descuento: 100,
+      items: [{ total: 1000 }] } as never);
+    await expect(VentaMutationService.update({ user: adminUser, input: { ventaId: 'v1', descuento: 0 } }))
+      .rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(prisma.venta.update).not.toHaveBeenCalled();
+  });
+  it('recalcula neto de pedido pendiente conservando envío y usa condición contra carrera de entrega', async () => {
+    vi.mocked(prisma.venta.findFirst).mockResolvedValue({ ventaId: 'v1', estado: 'PEDIDO', total: 920, descuento: 100,
+      items: [{ total: 1000 }] } as never);
+    await VentaMutationService.update({ user: adminUser, input: { ventaId: 'v1', descuento: 200 } });
+    expect(prisma.venta.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ventaId: 'v1', tenantId: 'tenant-1', deletedAt: null, estado: 'PEDIDO', total: 920, descuento: 100 },
+      data: { descuento: 200, total: 820 },
+    }));
+  });
+  it.each([-1, 1.5, 1001])('rechaza descuento de pedido inválido %s', async descuento => {
+    vi.mocked(prisma.venta.findFirst).mockResolvedValue({ ventaId: 'v1', estado: 'PEDIDO', total: 920, descuento: 100,
+      items: [{ total: 1000 }] } as never);
+    await expect(VentaMutationService.update({ user: adminUser, input: { ventaId: 'v1', descuento } }))
+      .rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(prisma.venta.update).not.toHaveBeenCalled();
+  });
+
 });
