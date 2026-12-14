@@ -3,11 +3,14 @@
 import { ConsultaRemota } from '@/features/crm/components/consulta-remota';
 import { getClienteLealtadAction, getHistorialPuntosAction, getProgramaLealtadAction } from '../actions';
 
-const etiquetaMovimiento = (tipo: string) => ({
-  REVERSO_COMPRA: 'Reversión de compra',
-  CASHBACK: 'Cashback en puntos',
-  REVERSO_CASHBACK: 'Reversión de cashback',
-} as Record<string, string>)[tipo] ?? tipo;
+const etiquetaMovimiento = (tipo: string) => {
+  switch (tipo) {
+    case 'REVERSO_COMPRA': return 'Reversión de compra';
+    case 'CASHBACK': return 'Cashback en puntos';
+    case 'REVERSO_CASHBACK': return 'Reversión de cashback';
+    default: return tipo;
+  }
+};
 
 export function LealtadFidelizacion() {
   return <div className="space-y-4">

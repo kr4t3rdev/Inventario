@@ -65,6 +65,7 @@ it('distingue cashback acreditado y reversión independiente sin prometer dinero
   state.historial.mockResolvedValue({ success: true, data: [
     { historialId: 'h1', tipo: 'CASHBACK', puntos: 10, saldoAcumulado: 10, referenciaId: null, createdAt: new Date(0) },
     { historialId: 'h2', tipo: 'REVERSO_CASHBACK', puntos: -3, saldoAcumulado: 7, referenciaId: null, createdAt: new Date(0) },
+    { historialId: 'legacy', tipo: 'constructor', puntos: 2, saldoAcumulado: 9, referenciaId: null, createdAt: new Date(0) },
   ] });
   render(<LealtadFidelizacion />);
   const area = within(screen.getByRole('heading', { name: 'Historial de puntos' }).closest('section')!);
@@ -72,5 +73,6 @@ it('distingue cashback acreditado y reversión independiente sin prometer dinero
   fireEvent.click(area.getByRole('button', { name: /consultar/i }));
   expect(await screen.findByText(/Cashback en puntos/)).toHaveTextContent('10 puntos');
   expect(screen.getByText(/Reversión de cashback/)).toHaveTextContent('-3 puntos');
+  expect(screen.getByText(/constructor/)).toHaveTextContent('2 puntos');
   expect(screen.queryByText(/Referencia de venta:/)).not.toBeInTheDocument();
 });
