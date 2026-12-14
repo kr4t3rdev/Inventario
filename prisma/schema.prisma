@@ -5010,6 +5010,7 @@ model EventoLealtadOutbox {
   destinoSimulado String?
   createdAt    DateTime @default(now())
   tenant       Tenant   @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  entregas     EntregaWebhookCrm[]
 
   @@id([tenantId, id])
   @@unique([tenantId, tipo, referenciaId, version], map: "crm_evento_lealtad_identidad_key")
@@ -5030,10 +5031,38 @@ model DestinoWebhookCrm {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   tenant        Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  entregas      EntregaWebhookCrm[]
 
   @@id([tenantId, destinoId])
   @@index([tenantId, activo])
   @@map("crm_webhook_destino")
+}
+
+/// D4: identidad y estado por destino/evento, sin cuerpos, respuestas ni secretos.
+model EntregaWebhookCrm {
+  tenantId       String
+  id             String
+  destinoId      String
+  eventoId       String
+  estado         String @default("PENDIENTE")
+  intentos       Int @default(0)
+  proximoIntento DateTime? @default(now())
+  leaseToken     String?
+  leaseVence     DateTime?
+  ultimoStatus   Int?
+  motivo         String?
+  enviadoEn      DateTime?
+  terminalEn     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  destino        DestinoWebhookCrm @relation(fields: [tenantId, destinoId], references: [tenantId, destinoId], onDelete: Restrict)
+  evento         EventoLealtadOutbox @relation(fields: [tenantId, eventoId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, destinoId, eventoId])
+  @@index([tenantId, estado, proximoIntento])
+  @@index([tenantId, estado, leaseVence])
+  @@map("crm_webhook_entrega")
 }
 
 /// Loyalty: Historial de movimientos de puntos
