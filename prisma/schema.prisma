@@ -372,6 +372,8 @@ model Tenant {
   shadowPosteos                  ShadowPosteoOutbox[]
   eventosLealtad                  EventoLealtadOutbox[]
   destinosWebhookCrm              DestinoWebhookCrm[]
+  analyticsCronCursor             AnalyticsCronCursor?
+  analyticsCronEjecuciones        AnalyticsCronEjecucion[]
   mobileProductSyncCursor       MobileProductSyncCursor?
   mobileProductSyncChanges      MobileProductSyncChange[]
   stockUbicacionDetalles         StockUbicacionDetalle[]
@@ -5063,6 +5065,45 @@ model EntregaWebhookCrm {
   @@index([tenantId, estado, proximoIntento])
   @@index([tenantId, estado, leaseVence])
   @@map("crm_webhook_entrega")
+}
+
+/// D4: cursor durable de admisión y reintento de analytics por empresa.
+model AnalyticsCronCursor {
+  tenantId          String @id
+  jornada           String?
+  estado            String @default("PENDIENTE")
+  intentos          Int @default(0)
+  ultimoIntentoEn   DateTime?
+  proximoIntentoEn  DateTime?
+  leaseToken        String?
+  leaseVence        DateTime?
+  fallosConsecutivos Int @default(0)
+  alertaPendiente   Boolean @default(false)
+  ultimaFinalizacionEn DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  tenant            Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@map("crm_analytics_cursor")
+}
+
+/// Registro operacional sin PII; una fila por jornada e intento.
+model AnalyticsCronEjecucion {
+  tenantId          String
+  jornada           String
+  intento           Int
+  estado            String @default("EN_PROCESO")
+  iniciadoEn        DateTime
+  finalizadoEn      DateTime?
+  clientesActualizados Int @default(0)
+  basketParesActualizados Int @default(0)
+  cohortesActualizadas Int @default(0)
+  churnClientesActualizados Int @default(0)
+  tenant            Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@id([tenantId, jornada, intento])
+  @@index([tenantId, iniciadoEn])
+  @@map("crm_analytics_ejecucion")
 }
 
 /// Loyalty: Historial de movimientos de puntos
