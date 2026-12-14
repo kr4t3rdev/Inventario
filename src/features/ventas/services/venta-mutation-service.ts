@@ -4,6 +4,10 @@ import { ActionError } from '@/lib/server-actions';
 import { hasFeature, hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-validator';
 import { registrarUsoCupon } from '@/features/cupones/services/cupon-reserva';
+import type { BeneficioCashback } from '@/features/cupones/services/cashback-calculo';
+import { coincideCashback } from '@/features/cupones/services/cashback-reserva';
+import { cargarCashbackPos, snapshotCashbackPos } from './cashback-pos-contexto';
+import { otorgarCashbackPorUso } from '@/features/lealtad/services/cashback-ledger-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { retenerEventosCompra } from '@/features/automatizacion/services/outbox-compra';
@@ -431,8 +435,10 @@ async function prepararVenta({ input, user }: VentaRequest) {
     // CRM-T6: validar cupón antes de la transacción (si hay cuponCodigo)
     let cuponDescuento = 0;
     let cuponIdAplicado: string | null = null;
+    let cashback: BeneficioCashback | undefined;
+    let cashbackContexto: Awaited<ReturnType<typeof cargarCashbackPos>> = null;
     const cuponCodigo = parsed.cuponCodigo?.trim().toUpperCase();
-    const calcularCupon = (cupon: Cupon, usosPorCliente: number): number => {
+    const calcularCupon = (cupon: Cupon, usosPorCliente: number) => {
       const validacion = validarCupon({
         cupon: {
           ...cupon,
@@ -452,10 +458,13 @@ async function prepararVenta({ input, user }: VentaRequest) {
           })),
         },
         usosPorCliente,
+        ...(cupon.tipo === 'CASHBACK_PUNTOS' && cashbackContexto ? { cashback: cashbackContexto.contexto } : {}),
       });
-      return validacion.valido
-        ? Math.min(validacion.descuento ?? 0, Math.max(subtotalVenta - (parsed.descuento ?? 0), 0))
-        : 0;
+      return {
+        descuento: validacion.valido
+          ? Math.min(validacion.descuento ?? 0, Math.max(subtotalVenta - (parsed.descuento ?? 0), 0)) : 0,
+        cashback: validacion.valido ? validacion.cashback : undefined,
+      };
     };
     if (cuponCodigo && parsed.clienteId && !esPedido && hasFeature(user, 'cupones-promociones')) {
       try {
@@ -470,8 +479,13 @@ async function prepararVenta({ input, user }: VentaRequest) {
               })
             : 0;
 
-          cuponDescuento = calcularCupon(cupon, usosPorCliente);
-          if (cuponDescuento > 0) cuponIdAplicado = cupon.cuponId;
+          if (cupon.tipo === 'CASHBACK_PUNTOS') {
+            cashbackContexto = await cargarCashbackPos(prisma, user, tenantId, parsed.clienteId, parsed.descuento ?? 0);
+          }
+          const beneficio = calcularCupon(cupon, usosPorCliente);
+          cuponDescuento = beneficio.descuento;
+          cashback = beneficio.cashback;
+          if (cuponDescuento > 0 || cashback) cuponIdAplicado = cupon.cuponId;
         }
       } catch {
         // La política del punto de venta determina si la operación puede continuar.
@@ -490,7 +504,7 @@ async function prepararVenta({ input, user }: VentaRequest) {
     return {
       parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
       clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
-      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte,
+      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte, cashback, cashbackContexto,
     };
 }
 
@@ -503,16 +517,24 @@ export const VentaMutationService = {
     if (!input.cuponCodigo?.trim() || input.modoPedido) {
       throw new ActionError('Datos de cupón inválidos', 'VALIDATION_ERROR');
     }
-    const { totalVentaConCupon, cuponDescuento } = await prepararVenta({ input, user });
-    return { total: totalVentaConCupon, descuentoCupon: cuponDescuento };
+    const { totalVentaConCupon, cuponDescuento, cashback } = await prepararVenta({ input, user });
+    return { total: totalVentaConCupon, descuentoCupon: cuponDescuento, ...(cashback ? { cashbackPuntos: cashback.puntos } : {}) };
   },
 
   async create({ input, user }: VentaRequest) {
     const {
       parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
       clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
-      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte,
+      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte, cashback, cashbackContexto,
     } = await prepararVenta({ input, user });
+
+    if (parsed.cashbackPuntosEsperados !== cashback?.puntos) {
+      throw new ActionError('Cupón no válido; vuelve a cotizar', 'CUPON_INVALIDO');
+    }
+    const itemsConId: Array<(typeof itemsData)[number] & { id?: string }> = cashback
+      ? itemsData.map(item => ({ ...item, id: crypto.randomUUID() })) : itemsData;
+    const snapshot = cashback && cashbackContexto
+      ? snapshotCashbackPos(cashbackContexto.programaId, cashback, itemsConId) : null;
 
     // El navegador no determina el importe a cobrar tras decidir el cupón.
     if (parsed.cuponCodigo && !esPedido) {
@@ -676,7 +698,7 @@ export const VentaMutationService = {
           cantidad: totalCantidad,
           esVentaUnica: true,
           items: {
-            create: itemsData,
+            create: itemsConId,
           },
         },
       });
@@ -690,8 +712,14 @@ export const VentaMutationService = {
           clienteId: parsed.clienteId ?? null,
           descuentoAplicado: cuponDescuento,
           canal: 'POS',
-        }, (vigente, usos) => vigente.codigo === cuponCodigo
-          && calcularCupon(vigente, usos) === cuponDescuento);
+          ...(snapshot ? { cashback: snapshot } : {}),
+        }, (vigente, usos) => {
+          const actual = calcularCupon(vigente, usos);
+          const actualSnapshot = actual.cashback && cashbackContexto
+            ? snapshotCashbackPos(cashbackContexto.programaId, actual.cashback, itemsConId) : null;
+          return vigente.codigo === cuponCodigo && actual.descuento === cuponDescuento
+            && coincideCashback(snapshot, actualSnapshot);
+        });
       }
 
       // CRM-T2: se persiste evidencia del override dentro de la transacción.
@@ -806,6 +834,7 @@ export const VentaMutationService = {
         const lealtad = hasFeature(user, 'lealtad-programa');
         if (lealtad || hasFeature(user, 'crm-cdp')) await registrarCompraEnPerfil(tx, compra);
         if (lealtad) await acumularPuntosPorCompraTx(tx, compra);
+        if (snapshot) await otorgarCashbackPorUso(tx, compra);
         await retenerEventosCompra(tx, compra,
           hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
       }
