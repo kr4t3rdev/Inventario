@@ -1057,6 +1057,23 @@ describe('recolectarCandidatos', () => {
 		});
 	});
 
+	it('incluye devolución de neto cero cuando hay costo FIFO y diagnostica cero sin efecto', async () => {
+		const base = { total: 0, montoAplicadoCxc: 0, montoSaldoFavor: 0, montoReembolsado: 0 };
+		const client = crearClient({ devolucionVenta: { findMany: vi.fn().mockResolvedValue([
+			devolucion({ ...base, devolucionId: 'dev-coste', costoFifoFuncional: new Prisma.Decimal(400) }),
+			devolucion({ ...base, devolucionId: 'dev-cero', costoFifoFuncional: new Prisma.Decimal(0) }),
+			devolucion({ ...base, devolucionId: 'dev-idi', costoFifoFuncional: null }),
+		]) } });
+		const candidatos = await recolectarCandidatos('tenant-1', client as never);
+		expect(candidatos).toHaveLength(3);
+		expect(candidatos.find(c => c.origenId === 'dev-coste')).toMatchObject({
+			evento: { monto: 0, montoFuncional: 0, auxiliares: { costoFifo: 400 } },
+		});
+		expect(candidatos.find(c => c.origenId === 'dev-coste')?.causaOmision).toBeUndefined();
+		expect(candidatos.find(c => c.origenId === 'dev-cero')?.causaOmision).toBe('MONTO_NO_POSITIVO');
+		expect(candidatos.find(c => c.origenId === 'dev-idi')?.causaOmision).toBe('VALORACION_FUNCIONAL_NO_VERIFICABLE');
+	});
+
 	it('omite la devolucion anulada', async () => {
 		const client = crearClient({
 			devolucionVenta: {

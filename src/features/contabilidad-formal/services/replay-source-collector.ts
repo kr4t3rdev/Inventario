@@ -1736,8 +1736,14 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 
 	for (const devolucion of devolucionesVenta) {
 		const total = Math.abs(Number(devolucion.total));
-		// El writer solo emite cuando el importe devuelto es positivo.
-		if (!Number.isFinite(total) || total <= 0) continue;
+		if (!Number.isFinite(total)) continue;
+		const costo = devolucion.costoFifoFuncional === null ? null : Number(devolucion.costoFifoFuncional);
+		const desgloseCero = [devolucion.montoAplicadoCxc, devolucion.montoSaldoFavor, devolucion.montoReembolsado]
+			.every(v => Number(v) === 0);
+		// Debe coincidir con la política operativa de devolución sin ingreso.
+		const omisionCero = total !== 0 ? undefined
+			: !desgloseCero || costo === null || !Number.isFinite(costo) || costo < 0
+				? CAUSA_VALORACION_NO_VERIFICABLE : costo === 0 ? 'MONTO_NO_POSITIVO' : undefined;
 		// El desglose y el costo FIFO repuesto se leen de lo que el writer
 		// persistio: el replay no recalcula nada que el asiento no registrara.
 		const evento = construirEventoDevolucionVenta(
@@ -1749,9 +1755,7 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 				montoAplicadoCxc: devolucion.montoAplicadoCxc,
 				montoSaldoFavor: devolucion.montoSaldoFavor,
 				montoReembolsado: devolucion.montoReembolsado,
-				costoFifo: devolucion.costoFifoFuncional === null
-					? null
-					: Number(devolucion.costoFifoFuncional),
+				costoFifo: costo,
 				tasaCambio: devolucion.tasaCambio === null
 					? null
 					: Number(devolucion.tasaCambio),
@@ -1762,11 +1766,11 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		);
 		const omision = devolucion.estado === 'ANULADA'
 			? CAUSA_ANULADO
-			: evento.montoFuncional === null && evento.monedaFuncional !== evento.moneda
+			: omisionCero ?? (evento.montoFuncional === null && evento.monedaFuncional !== evento.moneda
 				? devolucion.tasaCambio === null
 					? CAUSA_TASA_NO_PERSISTIDA
 					: CAUSA_VALORACION_NO_VERIFICABLE
-				: undefined;
+				: undefined);
 		candidatos.push({
 			origenTipo: DEVOLUCION_VENTA_ORIGIN_TYPE,
 			origenId: devolucion.devolucionId,
