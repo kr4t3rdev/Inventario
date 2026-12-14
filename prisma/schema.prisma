@@ -953,6 +953,9 @@ model Venta {
   costoVentaFecha    DateTime?
   /// CDP: null = histórica, false = pendiente, true = registrada.
   cdpCompraProcesada Boolean?              @default(false)
+  /// CDP: neto confirmado ya restado y frecuencia retirada una sola vez.
+  cdpImporteRevertido Int                   @default(0)
+  cdpFrecuenciaRevertida Boolean            @default(false)
   metodoPago         MetodoPagoVenta?
   montoCredito       Int?
   montoEfectivo      Int?
