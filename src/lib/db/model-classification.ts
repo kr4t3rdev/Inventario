@@ -218,6 +218,7 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   CuponCashbackLinea: SCOPED('Snapshot histórico de base elegible con FK compuesta al uso del mismo tenant (tenantId).'),
   EventoLealtadOutbox: SCOPED('Evento interno con identidad y FK por tenantId.'),
   DestinoWebhookCrm: SCOPED('Destino D4 con aprobación y referencia de secreto scoped al tenant.'),
+  EntregaWebhookCrm: SCOPED('Entrega D4 con identidad y FK compuestas tenant/destino/evento.'),
   HistorialPuntos: SCOPED('Historial de puntos de lealtad por tenant.'),
   MisionLealtad: SCOPED('Misión de gamificación por tenant.'),
   ProgramaLealtad: SCOPED('Programa de lealtad del tenant.'),
