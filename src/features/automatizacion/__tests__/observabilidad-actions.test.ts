@@ -8,6 +8,7 @@ vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('../services/outbox-simulacion', () => ({ simularEventoRetenido: vi.fn() }));
 const { db } = vi.hoisted(() => ({ db: {
   triggerEjecucion: { findMany: vi.fn() }, eventoLealtadOutbox: { groupBy: vi.fn() },
+  entregaWebhookCrm: { groupBy: vi.fn(), count: vi.fn() },
   $transaction: vi.fn((fn) => fn({})),
 } }));
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
@@ -22,6 +23,9 @@ beforeEach(() => {
   db.eventoLealtadOutbox.groupBy.mockResolvedValue([
     { estado: 'RETENIDO', _count: { _all: 3 } }, { estado: 'SIMULADO', _count: { _all: 2 } },
   ]);
+  db.entregaWebhookCrm.groupBy.mockResolvedValue([{ estado: 'PENDIENTE', _count: { _all: 2 } },
+    { estado: 'ENVIADO', _count: { _all: 3 } }, { estado: 'FALLO_TERMINAL', _count: { _all: 1 } }]);
+  db.entregaWebhookCrm.count.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
   db.triggerEjecucion.findMany.mockResolvedValue([
     { ejecucionId: 'e-1', triggerId: 'tr-1', clienteId: 'c-1', estado: 'FALLIDO',
       error: 'credencial privada', eventoData: { email: 'oculto@example.test' }, enviadoEn: new Date(0) },
@@ -53,6 +57,18 @@ describe('observabilidad CRM por tenant, sin entrega real', () => {
     expect(db.eventoLealtadOutbox.groupBy).toHaveBeenCalledWith({
       by: ['estado'], where: { tenantId: 't-1' }, _count: { _all: true },
     });
+  });
+
+  it('mide entregas separadas y candidatos a revisión sin leer destinos, cuerpos o secretos', async () => {
+    const res = await getEstadoAutomatizacionAction();
+    expect(res).toMatchObject({ success: true, data: { entregas: { pendientes: 2, enProceso: 0,
+      reintentos: 0, enviados: 3, fallosTerminales: 1, enviadosParaRevision: 2, fallosParaRevision: 1 } } });
+    expect(db.entregaWebhookCrm.groupBy).toHaveBeenCalledWith({ by: ['estado'], where: { tenantId: 't-1' }, _count: { _all: true } });
+    expect(db.entregaWebhookCrm.count).toHaveBeenCalledWith({ where: { tenantId: 't-1', estado: 'ENVIADO', enviadoEn: { lte: expect.any(Date) } } });
+    expect(db.entregaWebhookCrm.count).toHaveBeenCalledWith({ where: { tenantId: 't-1', estado: 'FALLO_TERMINAL', terminalEn: { lte: expect.any(Date) } } });
+    vi.mocked(getCurrentUser).mockResolvedValue({ ...actor, planFeatures: { 'automatizacion-triggers': true } } as never);
+    expect(await getEstadoAutomatizacionAction()).toMatchObject({ success: true, data: { entregas: null } });
+    expect(db.entregaWebhookCrm.groupBy).toHaveBeenCalledTimes(1);
   });
 
   it('simular exige flag explícito y un ID válido; solo transacción local del tenant', async () => {

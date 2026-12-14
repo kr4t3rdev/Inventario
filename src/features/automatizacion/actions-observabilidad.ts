@@ -26,7 +26,7 @@ export const getEjecucionesTriggerAction = withAction(async (_input: void, user:
   }));
 });
 
-/** @description Contadores de eventos internos; no son métricas de entrega. */
+/** @description Contadores separados de eventos internos y entregas; retención solo revisión. */
 export const getEstadoAutomatizacionAction = withAction(async (_input: void, user: AuthenticatedUser) => {
   if (!hasFeature(user, 'automatizacion-webhooks')) {
     requireFeature(user, 'automatizacion-triggers', 'consultar automatización');
@@ -36,7 +36,21 @@ export const getEstadoAutomatizacionAction = withAction(async (_input: void, use
   const grupos = await prisma.eventoLealtadOutbox.groupBy({
     by: ['estado'], where: { tenantId }, _count: { _all: true },
   });
+  let entregas: { pendientes: number; enProceso: number; reintentos: number; enviados: number;
+    fallosTerminales: number; enviadosParaRevision: number; fallosParaRevision: number } | null = null;
+  if (hasFeature(user, 'automatizacion-webhooks')) {
+    const ahora = Date.now();
+    const [estados, enviadosParaRevision, fallosParaRevision] = await Promise.all([
+      prisma.entregaWebhookCrm.groupBy({ by: ['estado'], where: { tenantId }, _count: { _all: true } }),
+      prisma.entregaWebhookCrm.count({ where: { tenantId, estado: 'ENVIADO', enviadoEn: { lte: new Date(ahora - 30 * 86400000) } } }),
+      prisma.entregaWebhookCrm.count({ where: { tenantId, estado: 'FALLO_TERMINAL', terminalEn: { lte: new Date(ahora - 90 * 86400000) } } }),
+    ]);
+    const count = (estado: string) => estados.find(g => g.estado === estado)?._count._all ?? 0;
+    entregas = { pendientes: count('PENDIENTE'), enProceso: count('EN_PROCESO'), reintentos: count('REINTENTO'),
+      enviados: count('ENVIADO'), fallosTerminales: count('FALLO_TERMINAL'), enviadosParaRevision, fallosParaRevision };
+  }
   return {
+    entregas,
     retenidos: grupos.find((g) => g.estado === 'RETENIDO')?._count._all ?? 0,
     simulados: grupos.find((g) => g.estado === 'SIMULADO')?._count._all ?? 0,
     entregaHabilitada: false as const,

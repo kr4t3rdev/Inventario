@@ -17,6 +17,14 @@ export function ObservabilidadFidelizacion({ conTriggers, conWebhooks }: { conTr
         <p>Simulados: {estado.simulados}</p>
         <p>Entrega externa deshabilitada.</p>
         <p className="text-sm text-muted-foreground">Estos conteos no representan envíos.</p>
+        {estado.entregas && <div className="border-t pt-2">
+          <h4 className="font-medium">Entregas registradas por destino</h4>
+          <p>Pendientes: {estado.entregas.pendientes} · En proceso: {estado.entregas.enProceso} · Reintentos: {estado.entregas.reintentos}</p>
+          <p>Entregas confirmadas: {estado.entregas.enviados}</p>
+          <p>Fallos terminales: {estado.entregas.fallosTerminales}</p>
+          <p>Revisión de retención: {estado.entregas.enviadosParaRevision} entregadas, {estado.entregas.fallosParaRevision} fallidas.</p>
+          <p className="text-sm text-muted-foreground">Solo revisión (30/90 días); no purga ni reenvío automático.</p>
+        </div>}
       </div>} />}
     {conWebhooks && <ConsultaRemota titulo="Webhooks configurados" consultar={() => getWebhooksAction()}
       mostrar={webhooks => webhooks.length ? <ul className="space-y-2">{webhooks.map(w =>
