@@ -17,6 +17,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { Loader2 } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
+import { calcularDescuentoAcumulado } from '../services/devolucion-descuento';
 import {
 	getDevolucionContextoAction,
 	registrarDevolucionAction,
@@ -29,6 +30,7 @@ interface ItemContexto {
 	yaDevuelto: number;
 	disponible: number;
 	precioUnitario: number;
+	total: number;
 }
 
 interface DevolucionWizardProps {
@@ -51,7 +53,7 @@ export function DevolucionWizard({ ventaId, open, onOpenChange }: DevolucionWiza
 	const [hayTurnoAbierto, setHayTurnoAbierto] = useState(false);
 	const [hayCliente, setHayCliente] = useState(true);
 	const [descuentoVenta, setDescuentoVenta] = useState(0);
-	const [brutoVenta, setBrutoVenta] = useState(0);
+	const [descuentoYaDevuelto, setDescuentoYaDevuelto] = useState(0);
 	const [motivo, setMotivo] = useState('');
 	const [preferencia, setPreferencia] = useState<'SALDO_FAVOR' | 'REEMBOLSO_EFECTIVO'>('SALDO_FAVOR');
 	const [seleccion, setSeleccion] = useState<Map<string, number>>(new Map());
@@ -80,9 +82,7 @@ export function DevolucionWizard({ ventaId, open, onOpenChange }: DevolucionWiza
 					setHayTurnoAbierto(data.hayTurnoAbierto);
 					setHayCliente(data.venta.cliente != null);
 					setDescuentoVenta(data.venta.descuento ?? 0);
-					setBrutoVenta(
-						data.items.reduce((acc, i) => acc + i.precioUnitario * i.cantidadVendida, 0),
-					);
+					setDescuentoYaDevuelto(data.descuentoYaDevuelto);
 					// Sin cliente, el default orienta al único canal posible del excedente.
 					if (data.venta.cliente == null && data.hayTurnoAbierto) {
 						setPreferencia('REEMBOLSO_EFECTIVO');
@@ -101,12 +101,13 @@ export function DevolucionWizard({ ventaId, open, onOpenChange }: DevolucionWiza
 			items.reduce((acc, item) => acc + (seleccion.get(item.ventaItemId) ?? 0) * item.precioUnitario, 0),
 		[items, seleccion],
 	);
-	// Preview del descuento prorrateado (misma fórmula del motor: floor + cap).
+	// Misma fórmula que el writer, con descuento de devoluciones registradas.
 	const descuentoEstimado = useMemo(() => {
-		if (subtotal <= 0) return 0;
-		const prorrateo = brutoVenta > 0 ? Math.floor((descuentoVenta * subtotal) / brutoVenta) : 0;
-		return Math.min(prorrateo, subtotal);
-	}, [subtotal, descuentoVenta, brutoVenta]);
+		const bruto = items.reduce((sum, item) => sum + item.total, 0);
+		const brutoPrevio = items.reduce((sum, item) =>
+			sum + (item.cantidadVendida - item.disponible) * item.precioUnitario, 0);
+		return calcularDescuentoAcumulado(bruto, brutoPrevio, subtotal, descuentoVenta, descuentoYaDevuelto);
+	}, [items, subtotal, descuentoVenta, descuentoYaDevuelto]);
 	const totalEstimado = subtotal - descuentoEstimado;
 	const aplicableCxc = Math.min(totalEstimado, saldoCxc);
 	const excedente = totalEstimado - aplicableCxc;
@@ -114,8 +115,9 @@ export function DevolucionWizard({ ventaId, open, onOpenChange }: DevolucionWiza
 	const setCantidad = (ventaItemId: string, cantidad: number, disponible: number) => {
 		setSeleccion((prev) => {
 			const next = new Map(prev);
-			if (cantidad <= 0) next.delete(ventaItemId);
-			else next.set(ventaItemId, Math.min(cantidad, disponible));
+			const entera = Number.isFinite(cantidad) ? Math.min(Math.trunc(cantidad), disponible) : 0;
+			if (entera <= 0) next.delete(ventaItemId);
+			else next.set(ventaItemId, entera);
 			return next;
 		});
 	};

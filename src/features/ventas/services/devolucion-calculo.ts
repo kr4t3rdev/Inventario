@@ -1,4 +1,5 @@
 import { ActionError } from '@/lib/server-actions';
+import { calcularDescuentoAcumulado } from './devolucion-descuento';
 
 /**
  * @description Motor puro de devoluciones de venta (DNC): sin I/O ni Prisma.
@@ -136,14 +137,7 @@ export function calcularMontosDevolucion(params: {
   const bruto = itemsVenta.reduce((sum, i) => sum + i.total, 0);
   const brutoPrevio = itemsVenta.reduce((sum, i) =>
     sum + Math.max(0, i.cantidad - (disponibles.get(i.id) ?? 0)) * i.precioUnitario, 0);
-  const descuentoOriginal = Math.max(0, Math.min(descuentoVenta, bruto));
-  const brutoAcumulado = Math.min(bruto, brutoPrevio + subtotal);
-  const objetivo = bruto > 0
-    ? Number(BigInt(descuentoOriginal) * BigInt(brutoAcumulado) / BigInt(bruto))
-    : 0;
-  // El historial legacy puede haber perdido residuos: nunca devolver un
-  // total negativo ni alterar los documentos ya registrados.
-  const descuento = Math.max(0, Math.min(objetivo - descuentoYaDevuelto, subtotal));
+  const descuento = calcularDescuentoAcumulado(bruto, brutoPrevio, subtotal, descuentoVenta, descuentoYaDevuelto);
   const total = subtotal - descuento;
 
   return { items, subtotal, descuento, total };
