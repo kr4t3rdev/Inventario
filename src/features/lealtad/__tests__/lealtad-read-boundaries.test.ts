@@ -45,11 +45,18 @@ describe('lecturas del programa de lealtad', () => {
     expect(await getHistorialPuntosAction('c1')).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
     expect(s.historial).not.toHaveBeenCalled();
   });
-  it('filtra historial por programa tenant y no filtra la clave de idempotencia', async () => {
-    expect(await getHistorialPuntosAction('c1')).toMatchObject({ success: true });
+  it('limita referencias del historial a movimientos canónicos de venta, sin devolver la clave de idempotencia', async () => {
+    s.historial.mockResolvedValue([
+      { tipo: 'REVERSO_COMPRA', referenciaId: 'v1', puntos: -5 },
+      { tipo: 'MANUAL', referenciaId: 'texto libre', puntos: 4 },
+    ]);
+    expect(await getHistorialPuntosAction('c1')).toMatchObject({ success: true, data: [
+      { tipo: 'REVERSO_COMPRA', referenciaId: 'v1', puntos: -5 },
+      { tipo: 'MANUAL', referenciaId: null, puntos: 4 },
+    ] });
     expect(s.historial).toHaveBeenCalledWith(expect.objectContaining({
       where: { tenantId: 't1', clienteId: 'c1', programa: { tenantId: 't1' } },
-      take: 50, select: { historialId: true, tipo: true, puntos: true, saldoAcumulado: true, createdAt: true },
+      take: 50, select: { historialId: true, tipo: true, puntos: true, saldoAcumulado: true, createdAt: true, referenciaId: true },
     }));
   });
 });

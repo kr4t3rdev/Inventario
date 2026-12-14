@@ -32,9 +32,31 @@ describe('consultas de fidelización', () => {
       fireEvent.change(area.getByLabelText('Identificador del cliente'), { target: { value: 'c1' } });
       fireEvent.click(area.getByRole('button', { name: /consultar/i }));
     }
-    expect(await screen.findByText(/Saldo: 42/)).toBeInTheDocument();
+    expect(await screen.findByText(/Saldo utilizable: 42/)).toBeInTheDocument();
     expect(screen.getByText(/Nivel registrado: Plata/)).toBeInTheDocument();
     expect(await screen.findByRole('alert')).toHaveTextContent('Historial no disponible');
     expect(screen.queryByText('Sin movimientos.')).not.toBeInTheDocument();
   });
+  it('muestra saldo utilizable cero y compensación en puntos sin sugerir deuda monetaria', async () => {
+    state.perfil.mockResolvedValue({ success: true, data: {
+      clienteId: 'c1', saldoPuntos: -5, puntosGanados: 20, puntosCanjeados: 15, tierActual: null,
+      programa: { nombre: 'Fidelidad', activo: true },
+    } });
+    state.historial.mockResolvedValue({ success: true, data: [{
+      historialId: 'h1', tipo: 'REVERSO_COMPRA', puntos: -10, saldoAcumulado: -5,
+      referenciaId: 'v1', createdAt: new Date('2026-12-01T12:00:00Z'),
+    }] });
+    render(<LealtadFidelizacion />);
+    for (const nombre of ['Saldo del cliente', 'Historial de puntos']) {
+      const area = within(screen.getByRole('heading', { name: nombre }).closest('section')!);
+      fireEvent.change(area.getByLabelText('Identificador del cliente'), { target: { value: 'c1' } });
+      fireEvent.click(area.getByRole('button', { name: /consultar/i }));
+    }
+    expect(await screen.findByText('Saldo utilizable: 0 puntos')).toBeInTheDocument();
+    expect(screen.getByText('Puntos pendientes de compensar: 5')).toBeInTheDocument();
+    expect(await screen.findByText(/Reversión de compra/)).toHaveTextContent('Referencia de venta: v1');
+    expect(screen.getByText(/Reversión de compra/)).toHaveTextContent('Saldo registrado: -5');
+    expect(screen.queryByText(/deuda monetaria|debe pagar/i)).not.toBeInTheDocument();
+  });
+
 });

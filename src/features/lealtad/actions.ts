@@ -80,12 +80,17 @@ export const getHistorialPuntosAction = withAction(
     clienteId = clienteId.trim();
     const cliente = await prisma.cliente.findFirst({ where: { tenantId, clienteId }, select: { clienteId: true } });
     if (!cliente) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
-    return prisma.historialPuntos.findMany({
+    const movimientos = await prisma.historialPuntos.findMany({
       where: { tenantId, clienteId, programa: { tenantId } },
       orderBy: [{ createdAt: 'desc' }, { historialId: 'desc' }],
       take: 50,
-      select: { historialId: true, tipo: true, puntos: true, saldoAcumulado: true, createdAt: true },
+      select: { historialId: true, tipo: true, puntos: true, saldoAcumulado: true, createdAt: true, referenciaId: true },
     });
+    // Los ajustes manuales y canjes legacy permiten texto libre: no exponerlo.
+    return movimientos.map(({ historialId, tipo, puntos, saldoAcumulado, createdAt, referenciaId }) => ({
+      historialId, tipo, puntos, saldoAcumulado, createdAt,
+      referenciaId: tipo === 'REVERSO_COMPRA' ? referenciaId : null,
+    }));
   },
 );
 
