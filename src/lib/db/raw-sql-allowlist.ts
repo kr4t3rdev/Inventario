@@ -156,6 +156,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'buildPendingSalesCountQuery recibe tenantId obligatorio y parametrizado.',
   },
   {
+    file: 'src/features/automatizacion/services/webhook-worker.ts',
+    occurrences: 1,
+    reason: 'Reloj de PostgreSQL para lease y firma sin depender de desfase entre workers.',
+    tenantGuarantee: 'Consulta clock_timestamp sin tablas; transacción y operaciones restantes dentro del tenant.',
+  },
+  {
     file: 'src/features/automatizacion/services/webhook-lease.ts',
     occurrences: 1,
     reason: 'Lease de entrega con FOR UPDATE SKIP LOCKED y FIFO por destino.',
