@@ -34,4 +34,4 @@ Outbox opcional local, con licencia y flag explícito; no se programan trabajos/
 - Migraciones en base desechable incluyen corrección de columnas de arqueo existentes en schema; consulta real de turno activo y navegación FACTURA verificadas.
 - Para ejecutar, usar checkout sin archivos de entorno, PostgreSQL local con nombre `tcp_test_*`, URL explícita igual para DATABASE_URL, DATABASE_URL_TEST y DIRECT_URL, ALLOW_DISPOSABLE_TEST_DB=1, E2E_CRM_PORT dedicado y contraseña sintética E2E_TEST_PASSWORD de al menos 16 caracteres. Aplicar migraciones y seed de planes **solo** a esa base; ejecutar el Playwright instalado con `--config playwright.crm.config.ts`. El setup crea dos escenarios CRM; teardown elimina el esquema desechable completo. Nunca reutilizar servidor ni apuntar a datos reales.
 
-D1 implementado; D2–D4 pendientes de implementación.
+D1 y el ajuste D2 de ledger/CDP/outbox implementados en el tren; queda E2E de devolución. D3–D4 pendientes.

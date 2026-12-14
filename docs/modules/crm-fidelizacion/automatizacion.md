@@ -65,12 +65,13 @@ model WebhookLealtad {
 
 ## Eventos internos v1
 
-El outbox `EventoLealtadOutbox` se llena transaccionalmente solo con `CRM_LOYALTY_OUTBOX_ENABLED` explícito, entitlement y cliente identificado. La compra tiene que estar confirmada y pertenecer al tenant activo. Se retienen eventos de hechos persistidos, no se simulan puntos o cupones inexistentes:
+El outbox `EventoLealtadOutbox` se llena transaccionalmente solo con `CRM_LOYALTY_OUTBOX_ENABLED` explícito, entitlement y cliente identificado. La compra tiene que estar confirmada y pertenecer al tenant activo. Se retienen eventos de hechos persistidos, no se simulan puntos o cupones inexistentes. La reversión fiscal captura el movimiento histórico recién creado con el mismo gate de licencia/flag, en la misma transacción; replay no crea un segundo evento y un rollback descarta ambos:
 
 | Tipo | Referencia | Datos |
 |---|---|---|
 | `COMPRA_COMPLETADA` | ventaId | totalCentavos neto |
 | `puntos_acumulados` | ventaId | puntos reales positivos |
+| `puntos_revertidos` | historialId del ajuste | puntos reales negativos |
 | `cupon_redimido` | usoId | descuentoCentavos positivo |
 
 Identidad canónica `crm-v1-` + SHA256 de JSON [version, tenantId, tipo, referenciaId]. Fecha del cambio de negocio, no de cada intento; antiduplificación por referencia/version/tenant. El envelope interno v1 contiene id, version, tenantId, clienteId, referenciaId, ocurridoEn, tipo y datos acotados. No es payload externo aprobado (D4). No se retienen eventos sin cliente ni se activan triggers por cumpleaños, tier o misión.

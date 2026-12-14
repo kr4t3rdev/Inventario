@@ -39,6 +39,7 @@ const auditFailureTrigger = `formal_devolucion_audit_trigger_${suffix}`;
 const ledgerFailureFunction = `formal_devolucion_ledger_failure_${suffix}`;
 const ledgerFailureTrigger = `formal_devolucion_ledger_trigger_${suffix}`;
 const previousFormalMode = process.env.CONTABILIDAD_FORMAL_MODE;
+const previousOutboxFlag = process.env.CRM_LOYALTY_OUTBOX_ENABLED;
 
 /**
  * @description Construye el actor autenticado de la prueba para el tenant aislado.
@@ -316,8 +317,9 @@ async function readSnapshot(actorId: string) {
     select: { totalComprado: true, cantidadCompras: true, ultimaCompra: true } });
   const marcadoresCdp = await prisma.venta.findMany({ where: { tenantId }, orderBy: { ventaId: 'asc' },
     select: { cdpCompraProcesada: true, cdpImporteRevertido: true, cdpFrecuenciaRevertida: true } });
+  const outbox = await prisma.eventoLealtadOutbox.findMany({ where: { tenantId }, orderBy: { id: 'asc' } });
   return {
-    cdp, marcadoresCdp, perfiles, puntos,
+    outbox, cdp, marcadoresCdp, perfiles, puntos,
     devoluciones,
     items,
     notasCredito,
@@ -356,6 +358,7 @@ describe(
 
     beforeAll(async () => {
       process.env.CONTABILIDAD_FORMAL_MODE = 'enforce';
+      process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true';
       const identity = await prisma.$queryRaw<Array<{
         databaseName: string;
         roleName: string;
@@ -453,17 +456,20 @@ describe(
       await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public."${ledgerFailureFunction}"()`);
       if (previousFormalMode === undefined) delete process.env.CONTABILIDAD_FORMAL_MODE;
       else process.env.CONTABILIDAD_FORMAL_MODE = previousFormalMode;
+      if (previousOutboxFlag === undefined) delete process.env.CRM_LOYALTY_OUTBOX_ENABLED;
+      else process.env.CRM_LOYALTY_OUTBOX_ENABLED = previousOutboxFlag;
     });
 
     it('contabiliza la devolucion con el desglose real y el costo FIFO repuesto', async () => {
       const before = await readSnapshot(userId);
-      const resultado = (await registrarDevolucion({
+      const input = {
         ventaId,
         items: [{ ventaItemId, cantidad: 2 }],
         motivo: 'Devolucion parcial de control',
         preferenciaFinanciera: 'SALDO_FAVOR',
         idempotencyKey: randomUUID(),
-      })) as { devolucionId: string };
+      };
+      const resultado = (await registrarDevolucion(input)) as { devolucionId: string };
 
       const after = await readSnapshot(userId);
       expect(after.devoluciones).toBe(before.devoluciones + 1);
@@ -478,6 +484,13 @@ describe(
       expect(after.perfiles[0]).toMatchObject({ saldoPuntos: -5, puntosGanados: 20, puntosCanjeados: 15 });
       expect(after.puntos).toHaveLength(before.puntos.length + 1);
       expect(after.puntos).toContainEqual(expect.objectContaining({ tipo: 'REVERSO_COMPRA', puntos: -10, referenciaId: ventaId, saldoAcumulado: -5 }));
+      const movimiento = after.puntos.find(p => p.tipo === 'REVERSO_COMPRA')!;
+      expect(before.outbox).toHaveLength(0);
+      expect(after.outbox).toEqual([expect.objectContaining({ tenantId, clienteId: movimiento.clienteId,
+        referenciaId: movimiento.historialId, tipo: 'puntos_revertidos', datos: { puntos: -10 },
+        ocurridoEn: movimiento.createdAt, estado: 'RETENIDO', destinoSimulado: null })]);
+      expect(await registrarDevolucion(input)).toMatchObject({ devolucionId: resultado.devolucionId, repetida: true });
+      expect(await readSnapshot(userId)).toEqual(after);
 
       const asiento = await prisma.asiento.findUniqueOrThrow({
         where: {
