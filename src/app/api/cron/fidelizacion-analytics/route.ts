@@ -3,7 +3,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { prismaPlatform } from '@/lib/db/platform-prisma';
 import { seleccionarTenantsAnalytics } from '@/features/cliente-analytics/jobs/analytics-eligibility';
-import { ejecutarAnalyticsPorTenant } from '@/features/cliente-analytics/jobs/analytics-cron-orchestrator';
+import { ejecutarAnalyticsProgramado } from '@/features/cliente-analytics/jobs/analytics-programado';
+import { convertirVentanaAnalytics, type CursorAnalytics } from '@/features/cliente-analytics/jobs/analytics-ventana-cursor';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -29,8 +30,10 @@ export async function GET(request: Request) {
   // No iniciar otras empresas al superar el presupuesto de admisión.
   // Cada transacción tiene máximo 2s de espera + 30s de ejecución.
   const ahora = new Date();
-  const deadline = ahora.getTime() + 25_000;
-  let tenantIds: string[];
+  const ventana = convertirVentanaAnalytics(ahora);
+  if (!ventana) return responder({ estado: 'FUERA_VENTANA', tenantIds: [], resultados: [], admitidos: 0, noAdmitidos: 0 }, 200);
+  const deadline = Math.min(ahora.getTime() + 25_000, ventana.fin.getTime());
+  let tenantIds: string[], cursores: CursorAnalytics[];
   try {
     const licencias = await prismaPlatform.tenantLicense.findMany({
       where: { activa: true, inicio: { lte: ahora }, expiracion: { gt: ahora } },
@@ -38,16 +41,31 @@ export async function GET(request: Request) {
         features: true, featureOverrides: true, plan: { select: { features: true } } },
     });
     tenantIds = seleccionarTenantsAnalytics(licencias, ahora);
+    cursores = tenantIds.length ? await prismaPlatform.analyticsCronCursor.findMany({
+      where: { tenantId: { in: tenantIds } },
+      select: { tenantId: true, jornada: true, estado: true, intentos: true,
+        ultimoIntentoEn: true, proximoIntentoEn: true, leaseVence: true },
+    }) : [];
   } catch {
     return responder({ error: 'LICENCIAS_NO_DISPONIBLES' }, 500);
   }
-  const { status, ...resumen } = await ejecutarAnalyticsPorTenant(tenantIds, deadline);
+  const { status, ...resumen } = await ejecutarAnalyticsProgramado(tenantIds, cursores, ventana, deadline);
+  let alertasPendientes: number | null = null;
+  try {
+    alertasPendientes = tenantIds.length ? await prismaPlatform.analyticsCronCursor.count({
+      where: { tenantId: { in: tenantIds }, alertaPendiente: true },
+    }) : 0;
+  } catch { console.warn('[crm-analytics-cron-alerta]', JSON.stringify({ jornada: ventana.jornada, estado: 'NO_DISPONIBLE' })); }
+  if (alertasPendientes && alertasPendientes > 0) {
+    // Señal estructurada para el operador, sin destinatario, ID, texto libre ni envío real.
+    console.warn('[crm-analytics-cron-alerta]', JSON.stringify({ jornada: ventana.jornada, alertasPendientes }));
+  }
   console.info('[crm-analytics-cron]', JSON.stringify({
-    status, tenants: tenantIds.length, duracionMs: Date.now() - ahora.getTime(),
+    status, jornada: ventana.jornada, tenants: tenantIds.length, alertasPendientes, duracionMs: Date.now() - ahora.getTime(),
     resultados: resumen.resultados.reduce<Record<string, number>>((acc, r) => {
       acc[r.estado] = (acc[r.estado] ?? 0) + 1;
       return acc;
     }, {}),
   }));
-  return responder({ tenantIds, ...resumen }, status);
+  return responder({ jornada: ventana.jornada, tenantIds, ...resumen, alertasPendientes }, status);
 }
