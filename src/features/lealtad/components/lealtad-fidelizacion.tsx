@@ -3,6 +3,15 @@
 import { ConsultaRemota } from '@/features/crm/components/consulta-remota';
 import { getClienteLealtadAction, getHistorialPuntosAction, getProgramaLealtadAction } from '../actions';
 
+const etiquetaMovimiento = (tipo: string) => {
+  switch (tipo) {
+    case 'REVERSO_COMPRA': return 'Reversión de compra';
+    case 'CASHBACK': return 'Cashback en puntos';
+    case 'REVERSO_CASHBACK': return 'Reversión de cashback';
+    default: return tipo;
+  }
+};
+
 export function LealtadFidelizacion() {
   return <div className="space-y-4">
     <p className="text-sm text-muted-foreground">Solo consulta. La administración de programas y niveles, los canjes y ajustes no están habilitados en esta vista.</p>
@@ -29,7 +38,7 @@ export function LealtadFidelizacion() {
       mostrar={historial => historial.length ? <div>
         <p className="text-sm text-muted-foreground">Últimos 50 movimientos como máximo.</p>
         <ul className="space-y-1">{historial.map(m => <li key={m.historialId}>
-          {new Date(m.createdAt).toLocaleDateString('es')} · {m.tipo === 'REVERSO_COMPRA' ? 'Reversión de compra' : m.tipo} · {m.puntos} puntos · Saldo registrado: {m.saldoAcumulado}
+          {new Date(m.createdAt).toLocaleDateString('es')} · {etiquetaMovimiento(m.tipo)} · {m.puntos} puntos · Saldo registrado: {m.saldoAcumulado}
           {m.referenciaId && ` · Referencia de venta: ${m.referenciaId}`}
         </li>)}</ul>
       </div> : <p>Sin movimientos.</p>} />

@@ -13,6 +13,6 @@ export default async function LealtadPage() {
     <h1 className="text-lg font-semibold">Lealtad y cupones</h1>
     {!lealtad && !cupones && <p>Tu plan no incluye lealtad ni cupones o no hay un tenant activo.</p>}
     {lealtad && <LealtadFidelizacion />}
-    {cupones && <CuponesFidelizacion />}
+    {cupones && <CuponesFidelizacion cashbackDisponible={lealtad && process.env.CRM_CASHBACK_PUNTOS_ENABLED === 'true'} />}
   </main>;
 }
