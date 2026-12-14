@@ -820,7 +820,8 @@ export const VentaLifecycleService = {
       });
 
       if (currentVenta.clienteId) {
-        await revertirPuntosDeCompra(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' });
+        await revertirPuntosDeCompra(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' },
+          hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
         await revertirCompraEnPerfil(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' });
       }
 
