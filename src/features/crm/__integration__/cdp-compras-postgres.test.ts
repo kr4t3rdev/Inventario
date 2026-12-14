@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { registrarCompraEnPerfil } from '../services/cdp-perfil-service';
+import { revertirCompraEnPerfil } from '../services/cdp-reversion-service';
 
 assertDisposableDatabase(process.env);
 let db: PrismaClient;
@@ -33,6 +34,7 @@ describe('CDP real sin ledger de puntos', () => {
   afterAll(async () => {
     try {
       if (verified) {
+        await db.devolucionVenta.deleteMany({ where: { tenantId } });
         await db.venta.deleteMany({ where: { tenantId } });
         await db.cliente.deleteMany({ where: { tenantId } });
         await db.puntoDeVenta.deleteMany({ where: { tenantId } });
@@ -60,4 +62,51 @@ describe('CDP real sin ledger de puntos', () => {
     expect(await contar(v.ventaId)).toBe(true);
     expect(await perfil()).toMatchObject({ totalComprado: 350, cantidadCompras: 3, ultimaCompra: reciente });
   });
+  it('revierte importes de compra contada sin puntos, serializa parciales y resta frecuencia una vez', async () => {
+    const ultima = new Date('2026-12-02T00:00:00Z');
+    const v = await crear(300, ultima);
+    await contar(v.ventaId);
+    const devolver = (total: number, fail = false) => db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "ventaId" FROM "Venta" WHERE "tenantId"=${tenantId} AND "ventaId"=${v.ventaId} FOR UPDATE`;
+      const d = await tx.devolucionVenta.create({ data: { tenantId, ventaId: v.ventaId,
+        total, subtotal: total, descuento: 0, createdById: 'synthetic' } });
+      const input = { tenantId, ventaId: v.ventaId, origen: 'DEVOLUCION' as const, devolucionId: d.devolucionId };
+      const ajustada = await revertirCompraEnPerfil(tx, input);
+      if (fail) throw new Error('rollback ajuste CDP');
+      return { input, ajustada };
+    });
+    await expect(devolver(100, true)).rejects.toThrow('rollback ajuste CDP');
+    expect(await perfil()).toMatchObject({ totalComprado: 650, cantidadCompras: 4, ultimaCompra: ultima });
+    expect(await db.devolucionVenta.count({ where: { tenantId, ventaId: v.ventaId } })).toBe(0);
+    const parciales = await Promise.all([devolver(100), devolver(100)]);
+    expect(parciales.map(p => p.ajustada)).toEqual([true, true]);
+    expect(await perfil()).toMatchObject({ totalComprado: 450, cantidadCompras: 4, ultimaCompra: ultima });
+    expect(await db.$transaction(tx => revertirCompraEnPerfil(tx, parciales[0].input))).toBe(false);
+    expect((await devolver(100)).ajustada).toBe(true);
+    expect(await perfil()).toMatchObject({ totalComprado: 350, cantidadCompras: 3, ultimaCompra: reciente });
+    expect(await db.venta.findUniqueOrThrow({ where: { ventaId: v.ventaId } })).toMatchObject({
+      cdpImporteRevertido: 300, cdpFrecuenciaRevertida: true,
+    });
+    expect(await db.historialPuntos.count({ where: scope })).toBe(0);
+  });
+  it('anulación solo resta el saldo pendiente y no fabrica historial legacy', async () => {
+    const v = await crear(125), legacy = await crear(90, anterior, null);
+    await contar(v.ventaId);
+    const anular = (ventaId: string) => db.$transaction(async tx => {
+      await tx.venta.update({ where: { tenantId, ventaId }, data: { estado: 'ANULADA', deletedAt: new Date() } });
+      return revertirCompraEnPerfil(tx, { tenantId, ventaId, origen: 'ANULACION' });
+    });
+    expect(await anular(legacy.ventaId)).toBe(false);
+    await expect(db.$transaction(tx => revertirCompraEnPerfil(tx, { tenantId: 'ajeno', ventaId: v.ventaId, origen: 'ANULACION' }))).rejects.toMatchObject({ code: 'CDP_CONFLICTO' });
+    await db.$transaction(async tx => {
+      const d = await tx.devolucionVenta.create({ data: { tenantId, ventaId: v.ventaId,
+        subtotal: 25, descuento: 0, total: 25, createdById: 'synthetic' } });
+      expect(await revertirCompraEnPerfil(tx, { tenantId, ventaId: v.ventaId, origen: 'DEVOLUCION', devolucionId: d.devolucionId })).toBe(true);
+    });
+    expect(await perfil()).toMatchObject({ totalComprado: 450, cantidadCompras: 4 });
+    expect(await anular(v.ventaId)).toBe(true);
+    expect(await anular(v.ventaId)).toBe(false);
+    expect(await perfil()).toMatchObject({ totalComprado: 350, cantidadCompras: 3, ultimaCompra: reciente });
+  });
+
 });
