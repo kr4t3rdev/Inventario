@@ -22,6 +22,8 @@ export const createVentaSchema = z.object({
   observaciones: z.string().max(500).optional().nullable(),
   /** Código de cupón opcional para aplicar descuento en el checkout. */
   cuponCodigo: z.string().optional().nullable(),
+  /** Puntos de cashback confirmados por el comprador; el servidor vuelve a calcularlos. */
+  cashbackPuntosEsperados: z.number().int().min(1).max(2147483647).optional(),
   items: z.array(ventaItemSchema).min(1, 'Debe tener al menos un producto'),
   /**
    * Modo pedido (PVE): crea la venta en estado PEDIDO sin efectos de stock,
@@ -44,6 +46,9 @@ export const createVentaSchema = z.object({
   fechaVencimiento: z.string().optional().nullable(),
   cuentaBancariaId: z.string().optional().nullable(),
 }).refine(
+  data => data.cashbackPuntosEsperados === undefined || Boolean(data.cuponCodigo?.trim() && !data.modoPedido),
+  { message: 'Confirma un cupón válido antes de cobrar cashback', path: ['cashbackPuntosEsperados'] },
+).refine(
   (data) => {
     // Si hay recibido registrado, no puede ser menor que la porción en efectivo (VC).
     if (data.montoRecibidoEfectivo != null) {
