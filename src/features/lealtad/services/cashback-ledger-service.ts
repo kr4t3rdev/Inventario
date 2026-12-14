@@ -13,7 +13,7 @@ export async function otorgarCashbackPorUso(tx: Prisma.TransactionClient, data: 
       AND "deletedAt" IS NULL AND "estado" IN ('ENTREGADA', 'FACTURADA') FOR UPDATE`;
   if (!venta || venta.clienteId !== clienteId) throw new ActionError('Venta no válida para puntos', 'VENTA_INVALIDA');
   await lockClienteLedger(tx, tenantId, clienteId);
-  const uso = await tx.cuponUso.findFirst({ where: data, include: { cashbackLineas: true } });
+  const uso = await tx.cuponUso.findFirst({ where: { tenantId, clienteId, ventaId }, include: { cashbackLineas: true } });
   const snapshot = uso && leerSnapshot(uso);
   if (!uso || uso.descuentoAplicado !== 0 || !snapshot) throw new ActionError('Cashback sin evidencia', 'LEDGER_CONFLICTO');
   const items = await tx.ventaItem.findMany({

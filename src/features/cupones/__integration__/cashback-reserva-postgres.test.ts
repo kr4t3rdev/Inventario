@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Prisma, PrismaClient } from '@/generated/prisma';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { registrarUsoCupon } from '../services/cupon-reserva';
+import { otorgarCashbackPorUso } from '@/features/lealtad/services/cashback-ledger-service';
+import { otorgarPuntosPorVenta } from '@/features/lealtad/services/lealtad-ledger-service';
 
 assertDisposableDatabase(process.env);
 let db: PrismaClient;
@@ -43,10 +45,14 @@ it('reserva atómica de último cupo, replay exacto y rollback sin modificar imp
   await expect(db.$transaction(async tx => {
     const datos = await venta(tx);
     await registrarUsoCupon(tx, datos, () => true);
+    await otorgarPuntosPorVenta(tx, datos);
+    await otorgarCashbackPorUso(tx, { tenantId, clienteId, ventaId: datos.ventaId });
     throw new Error('rollback fixture');
   })).rejects.toThrow('rollback fixture');
   expect(await db.venta.count({ where: { tenantId } })).toBe(0);
   expect(await db.cuponUso.count({ where: { tenantId } })).toBe(0);
+  expect(await db.historialPuntos.count({ where: { tenantId } })).toBe(0);
+  expect(await db.clienteLealtad.count({ where: { tenantId } })).toBe(0);
   expect(await db.cupon.findUniqueOrThrow({ where: { cuponId } })).toMatchObject({ vecesUsado: 0 });
   let participantes = 0, liberar!: () => void;
   const barrera = new Promise<void>(resolve => { liberar = resolve; });
@@ -55,6 +61,8 @@ it('reserva atómica de último cupo, replay exacto y rollback sin modificar imp
     if (++participantes === 2) liberar();
     await barrera;
     await registrarUsoCupon(tx, datos, () => true);
+    await otorgarPuntosPorVenta(tx, datos);
+    await otorgarCashbackPorUso(tx, { tenantId, clienteId, ventaId: datos.ventaId });
     return datos;
   }, { timeout: 15_000 })));
   const exitos = resultados.filter(r => r.status === 'fulfilled');
@@ -64,6 +72,18 @@ it('reserva atómica de último cupo, replay exacto y rollback sin modificar imp
   expect(await db.$transaction(tx => registrarUsoCupon(tx, datos, () => true))).toBe(false);
   expect(await db.venta.findUniqueOrThrow({ where: { ventaId: datos.ventaId } })).toMatchObject({ total: 1000 });
   expect(await db.venta.count({ where: { tenantId } })).toBe(1);
+  const movimientos = await db.historialPuntos.findMany({ where: { tenantId, clienteId }, orderBy: { tipo: 'asc' } });
+  expect(movimientos).toMatchObject([{ tipo: 'CASHBACK', puntos: 100, saldoAcumulado: 110 },
+    { tipo: 'COMPRA', puntos: 10, saldoAcumulado: 10 }]);
+  expect(await db.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toMatchObject({
+    saldoPuntos: 110, puntosGanados: 110, programaId,
+  });
+  // El programa puede cambiar después de la compra; un replay no vuelve a calcular ni duplicar.
+  await db.programaLealtad.update({ where: { tenantId, programaId }, data: { valorCanje: 500 } });
+  expect(await db.$transaction(tx => otorgarCashbackPorUso(tx, { tenantId, clienteId, ventaId: datos.ventaId }))).toMatchObject({
+    puntos: 100, historialId: movimientos[0].historialId,
+  });
+  expect(await db.historialPuntos.count({ where: { tenantId } })).toBe(2);
   expect(await db.cuponUso.findMany({ where: { tenantId }, include: { cashbackLineas: true } })).toMatchObject([
     { descuentoAplicado: 0, cashbackPuntos: 100, cashbackLineas: datos.cashback.lineas },
   ]);
