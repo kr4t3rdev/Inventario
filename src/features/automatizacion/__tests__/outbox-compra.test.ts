@@ -85,3 +85,32 @@ describe('captura de eventos de compra, desactivada por defecto', () => {
     await expect(runWithTenantContext('t-1', () => retenerEventosCompra(tx, compra, true))).rejects.toThrow('outbox falla');
   });
 });
+
+it('cashback solo retiene recompensa de movimiento acreditado, no descuento cero', async () => {
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', 'true');
+  const { tx, historialPuntos, cuponUso } = fixture();
+  cuponUso.findMany.mockResolvedValue([{ usoId: 'u-1', descuentoAplicado: 0, createdAt: fechaCupon,
+    cashbackProgramaId: 'p-1', cashbackPuntos: 100, cashbackMoneda: 'CUP', cashbackRecompensaCentavos: 50 }]);
+  historialPuntos.findFirst.mockResolvedValueOnce({ puntos: 4, createdAt: fechaPuntos })
+    .mockResolvedValueOnce({ historialId: 'cash-mov', puntos: 100, createdAt: fechaPuntos });
+  await runWithTenantContext('t-1', () => retenerEventosCompra(tx, compra, true));
+  expect(historialPuntos.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    where: { tenantId: 't-1', clienteId: 'c-1', programaId: 'p-1', tipo: 'CASHBACK',
+      referenciaId: 'u-1', idempotenciaKey: 'CASHBACK-u-1', puntos: 100 },
+  }));
+  expect(retenerEventoLealtad).toHaveBeenCalledWith(tx, {
+    tenantId: 't-1', clienteId: 'c-1', tipo: 'cashback_acumulado', referenciaId: 'cash-mov',
+    datos: { puntos: 100, recompensaCentavos: 50, moneda: 'CUP' }, ahora: fechaPuntos,
+  });
+  expect(vi.mocked(retenerEventoLealtad).mock.calls.map(c => c[1].tipo)).not.toContain('cupon_redimido');
+});
+
+it('no inventa recompensa si snapshot no tiene acreditación comprobada', async () => {
+  vi.stubEnv('CRM_LOYALTY_OUTBOX_ENABLED', 'true');
+  const { tx, historialPuntos, cuponUso } = fixture();
+  cuponUso.findMany.mockResolvedValue([{ usoId: 'u-1', descuentoAplicado: 0, createdAt: fechaCupon,
+    cashbackProgramaId: 'p-1', cashbackPuntos: 100, cashbackMoneda: 'CUP', cashbackRecompensaCentavos: 50 }]);
+  historialPuntos.findFirst.mockResolvedValue(null);
+  await expect(runWithTenantContext('t-1', () => retenerEventosCompra(tx, compra, true))).rejects.toThrow('Cashback');
+  expect(vi.mocked(retenerEventoLealtad).mock.calls.map(c => c[1].tipo)).not.toContain('cashback_acumulado');
+});
