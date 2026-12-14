@@ -146,7 +146,7 @@ export function DevolucionWizard({ ventaId, open, onOpenChange }: DevolucionWiza
 				ventaId,
 				items: itemsOut,
 				motivo: motivo.trim(),
-				preferenciaFinanciera: preferencia,
+				preferenciaFinanciera: totalEstimado === 0 ? 'SALDO_FAVOR' : preferencia,
 				idempotencyKey,
 			});
 			if (r.success) {
@@ -225,7 +225,7 @@ export function DevolucionWizard({ ventaId, open, onOpenChange }: DevolucionWiza
 							/>
 						</div>
 
-						{subtotal > 0 && (
+						{seleccion.size > 0 && (
 							<div className="rounded-md border bg-muted/40 p-3 text-sm space-y-1">
 								<p className="font-medium">
 									Total a devolver: {formatCurrency(totalEstimado)}
@@ -280,7 +280,7 @@ export function DevolucionWizard({ ventaId, open, onOpenChange }: DevolucionWiza
 					<Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
 						Cancelar
 					</Button>
-					<Button onClick={handleSubmit} disabled={isSaving || isLoading || totalEstimado <= 0}>
+					<Button onClick={handleSubmit} disabled={isSaving || isLoading || seleccion.size === 0}>
 						{isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
 						Registrar devolución
 					</Button>
