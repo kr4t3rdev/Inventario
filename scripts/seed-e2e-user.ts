@@ -13,6 +13,7 @@ interface CrmScenario {
 interface CrmFixtures {
   valid: CrmScenario;
   retry: CrmScenario;
+  refund: CrmScenario;
   programaId: string;
 }
 export interface E2EFixtureOwnership {
@@ -596,7 +597,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
         await prisma.puntoDeVenta.update({
           where: { tenantId, pvId: E2E_FIXTURES.pvListaId }, data: { cuponPolitica: 'ESTRICTA' },
         });
-        async function scenario(name: 'valido' | 'reintento'): Promise<CrmScenario> {
+        async function scenario(name: 'valido' | 'reintento' | 'devolucion'): Promise<CrmScenario> {
           const clienteId = fixtureId + '-crm-' + name;
           const cuponId = fixtureId + '-cupon-' + name;
           const codigo = 'E2E-' + name.toUpperCase();
@@ -609,7 +610,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
           } });
           return { clienteId, cuponId, codigo };
         }
-        return { valid: await scenario('valido'), retry: await scenario('reintento'), programaId };
+        return { valid: await scenario('valido'), retry: await scenario('reintento'), refund: await scenario('devolucion'), programaId };
       }
 
       async function main() {
