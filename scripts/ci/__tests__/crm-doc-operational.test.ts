@@ -137,7 +137,7 @@ it('analytics no confunde riesgo histórico, cohortes ni programación real', ()
 it('eventos de automatización son internos y se basan en referencias reales', () => {
   const doc = read('automatizacion');
   const event = source('src/features/automatizacion/services/evento-lealtad.ts');
-  for (const type of ['COMPRA_COMPLETADA', 'puntos_acumulados', 'cupon_redimido']) {
+  for (const type of ['COMPRA_COMPLETADA', 'puntos_acumulados', 'cupon_redimido', 'puntos_revertidos']) {
     expect(event).toContain(type);
     expect(doc).toContain(type);
   }
