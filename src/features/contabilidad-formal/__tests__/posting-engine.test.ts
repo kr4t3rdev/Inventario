@@ -705,6 +705,38 @@ describe('postEvento — generación de líneas', () => {
 		expect(totalDebe.toString()).toBe(totalHaber.toString());
 	});
 
+	it('devolución de neto cero y FIFO positivo registra solo reposición de costo', async () => {
+		const resultado = await postEvento(fixture.tx, { tenantId: TENANT, userId: 'u1' }, eventoBase({
+			tipo: 'DEVOLUCION_VENTA', monto: 0, montoFuncional: 0,
+			auxiliares: { montoAplicadoCxc: 0, montoSaldoFavor: 0, montoReembolsado: 0, costoFifo: 400 },
+		}));
+		expect(resultado.estado).toBe('CONTABILIZADO');
+		const lineas = lineasDe(fixture.crearAsiento);
+		expect(lineas).toHaveLength(2);
+		expect(lineas[0].debe.toString()).toBe('400');
+		expect(lineas[1].haber.toString()).toBe('400');
+	});
+
+	it('omite asiento de devolución solo cuando toda la evidencia financiera y costo son cero', async () => {
+		const resultado = await postEvento(fixture.tx, { tenantId: TENANT, userId: 'u1' }, eventoBase({
+			tipo: 'DEVOLUCION_VENTA', monto: 0, montoFuncional: 0,
+			auxiliares: { montoAplicadoCxc: 0, montoSaldoFavor: 0, montoReembolsado: 0, costoFifo: 0 },
+		}));
+		expect(resultado).toEqual({ estado: 'OMITIDO', motivo: 'DEVOLUCION_SIN_MOVIMIENTO' });
+		expect(fixture.crearAsiento).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ montoAplicadoCxc: 10, montoSaldoFavor: 0, montoReembolsado: 0, costoFifo: 10 },
+		{ montoAplicadoCxc: 0, montoSaldoFavor: 0, montoReembolsado: 0 },
+		{ montoAplicadoCxc: 0, montoSaldoFavor: 0, montoReembolsado: 0, costoFifo: -1 },
+	])('no acepta evidencia de devolución cero inconsistente %j', async auxiliares => {
+		await expect(postEvento(fixture.tx, { tenantId: TENANT, userId: 'u1' }, eventoBase({
+			tipo: 'DEVOLUCION_VENTA', monto: 0, montoFuncional: 0, auxiliares,
+		}))).rejects.toMatchObject({ code: 'MONTO_ORIGINAL_INVALIDO' });
+		expect(fixture.crearAsiento).not.toHaveBeenCalled();
+	});
+
 	it('devolución de venta sin reembolso: omite la línea de caja que no aplica', async () => {
 		await postEvento(fixture.tx, { tenantId: TENANT, userId: 'u1' }, eventoBase({
 			tipo: 'DEVOLUCION_VENTA',
