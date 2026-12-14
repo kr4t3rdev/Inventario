@@ -447,7 +447,7 @@ export const DevolucionVentaService = {
         if (actual.clienteId) {
           await revertirPuntosDeCompra(tx, {
             tenantId, ventaId: actual.ventaId, origen: 'DEVOLUCION', devolucionId: devolucion.devolucionId,
-          });
+          }, hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
           await revertirCompraEnPerfil(tx, {
             tenantId, ventaId: actual.ventaId, origen: 'DEVOLUCION', devolucionId: devolucion.devolucionId,
           });

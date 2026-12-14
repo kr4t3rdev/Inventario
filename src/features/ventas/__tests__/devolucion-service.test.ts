@@ -253,7 +253,7 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		);
 		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, {
 			tenantId: 'tenant-1', ventaId: 'v-1', origen: 'DEVOLUCION', devolucionId: 'dev-1',
-		});
+		}, true);
 		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(emitirDevolucionVenta).mock.invocationCallOrder[0]);
 		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(AuditLogService.logStrict).mock.invocationCallOrder[0]);
 		expect(AuditLogService.logStrict).toHaveBeenCalled();
@@ -407,6 +407,7 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		} as unknown as AuthenticatedUser;
 		const r = await DevolucionVentaService.registrar({ input: inputBase, user: userPlanBasico });
 		expect(r.notaCreditoId).toBeNull();
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'v-1', origen: 'DEVOLUCION', devolucionId: 'dev-1' }, false);
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
 		// El resto de efectos sí se aplican
 		expect(upsertStockUbicacion).toHaveBeenCalled();

@@ -499,9 +499,17 @@ describe('anularVentaPorEstado', () => {
 		);
 		expect(revertirMovimientosDeOrigen).toHaveBeenCalled();
 		expect(mockTx.purchaseAllocation.deleteMany).toHaveBeenCalled();
-		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' });
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' }, true);
 		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeGreaterThan(mockTx.venta.updateMany.mock.invocationCallOrder[0]);
 		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(AuditLogService.logStrict).mock.invocationCallOrder[0]);
+	});
+
+	it.each([false, true])('permite reversión sin licencia de automatización, retención solo con licencia: %s', async autorizado => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
+		const user = { ...adminUser, role: 'regularUser', planFeatures: { 'ventas-pos': true, 'automatizacion-triggers': autorizado },
+			permissions: new Set(['ventas.venta.anular']) } as AuthenticatedUser;
+		await svc.anularVentaPorEstado({ ventaId: 'venta-1', user });
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' }, autorizado);
 	});
 
 	it('no ajusta puntos en una anulación sin cliente', async () => {
