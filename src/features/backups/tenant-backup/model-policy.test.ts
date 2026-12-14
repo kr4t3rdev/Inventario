@@ -16,7 +16,7 @@ const schemaModelNames = [...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map((matc
 
 describe('tenant backup model policy contract', () => {
   it('classifies every current schema model exactly once and rejects unknown additions', () => {
-    expect(schemaModelNames).toHaveLength(202);
+    expect(schemaModelNames).toHaveLength(203);
     expect(getModelPolicy('AperturaPeriodoSolicitud')?.kind).toBe('tenant-direct');
     const coverage = inspectPolicyCoverage(schemaModelNames.map((name) => ({ name })));
 
@@ -31,7 +31,7 @@ describe('tenant backup model policy contract', () => {
     expect(classificationCounts).toEqual({
       'tenant-direct': 136,
       'tenant-child': 17,
-      excluded: 38,
+      excluded: 39,
       'reference-only': 11,
     });
     expect(inspectPolicyCoverage(schemaModelNames.slice(1).map((name) => ({ name })))
@@ -47,6 +47,7 @@ describe('tenant backup model policy contract', () => {
     const policy = getModelPolicy('EventoLealtadOutbox');
     expect(policy).toMatchObject({ kind: 'excluded', ownerPath: 'none; excluded' });
     expect(policy?.rationale).toContain('replay');
+    expect(getModelPolicy('DestinoWebhookCrm')?.kind).toBe('excluded');
     expect(TENANT_BACKUP_BUSINESS_MANIFEST.some(({ model }) => model === 'EventoLealtadOutbox'))
       .toBe(false);
   });

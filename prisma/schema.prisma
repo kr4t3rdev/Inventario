@@ -371,6 +371,7 @@ model Tenant {
   checkpointsFormales CheckpointContableFormal[]
   shadowPosteos                  ShadowPosteoOutbox[]
   eventosLealtad                  EventoLealtadOutbox[]
+  destinosWebhookCrm              DestinoWebhookCrm[]
   mobileProductSyncCursor       MobileProductSyncCursor?
   mobileProductSyncChanges      MobileProductSyncChange[]
   stockUbicacionDetalles         StockUbicacionDetalle[]
@@ -5014,6 +5015,25 @@ model EventoLealtadOutbox {
   @@unique([tenantId, tipo, referenciaId, version], map: "crm_evento_lealtad_identidad_key")
   @@index([tenantId, estado, createdAt], map: "crm_evento_lealtad_estado_idx")
   @@map("crm_evento_lealtad_outbox")
+}
+
+/// D4: destino versionado explícitamente aprobado. No se reutilizan secretos ni destinos legacy.
+model DestinoWebhookCrm {
+  tenantId      String
+  destinoId     String  @default(cuid())
+  url           String
+  secretRef     String
+  eventos       String[]
+  activo        Boolean @default(false)
+  aprobadoPor   String?
+  aprobadoEn    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  tenant        Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@id([tenantId, destinoId])
+  @@index([tenantId, activo])
+  @@map("crm_webhook_destino")
 }
 
 /// Loyalty: Historial de movimientos de puntos
