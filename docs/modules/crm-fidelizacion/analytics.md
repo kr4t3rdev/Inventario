@@ -86,7 +86,7 @@ model CohorteAnalytics {
 
 ## RFM y base de compras efectiva
 
-`cargarHistorialCompras` toma compras ENTREGADA/FACTURADA no eliminadas, fecha de confirmación (fecha de creación para compras legacy sin fecha de costo) y devoluciones REGISTRADA del mismo tenant hasta fecha de referencia. Una devolución parcial reduce neto y una total remueve la compra efectiva. No concede ni revierte puntos/CDP: D2 se contabiliza en el writer fiscal; analytics deriva netos directamente de ventas y devoluciones, sin volver a restar los marcadores CDP. No sumar pedidos/ventas anuladas.
+`cargarHistorialCompras` toma compras ENTREGADA/FACTURADA no eliminadas, fecha de confirmación (fecha de creación para compras legacy sin fecha de costo) y devoluciones REGISTRADA del mismo tenant hasta fecha de referencia. Una devolución parcial reduce neto y una total o que agota todas las líneas remueve la compra efectiva. La métrica de compras no contabiliza transporte retenido de una compra agotada; el agregado monetario CDP conserva lo efectivamente no reembolsado. No concede ni revierte puntos/CDP: D2 se contabiliza en el writer fiscal; analytics deriva netos directamente de ventas y devoluciones, sin volver a restar los marcadores CDP. No sumar pedidos/ventas anuladas.
 
 - Recencia: días desde la última compra efectiva; frecuencia: cantidad de compras efectivas; monetario: suma neta en centavos. Ticket promedio también en centavos.
 - `calcularSegmentoRFM` aplica en orden Champion (≤30 días, ≥5 compras, ≥50000 centavos), Loyal (≤60 días/≥3), Lost (>180 días), At Risk (>90 días/≥2), New (1 compra/≤30 días), Regular (resto).
