@@ -86,7 +86,7 @@ describe('actions de devoluciones (DNC-T4)', () => {
 				},
 			],
 			devoluciones: [
-				{ devolucionId: 'd-1', total: 500, facturaNotaCreditoId: null, items: [{ ventaItemId: 'vi-1', cantidad: 1 }] },
+				{ devolucionId: 'd-1', total: 495, descuento: 5, facturaNotaCreditoId: null, items: [{ ventaItemId: 'vi-1', cantidad: 1 }] },
 			],
 		} as never);
 		vi.mocked(prisma.cuentaPorCobrar.findMany).mockResolvedValue([
@@ -95,9 +95,18 @@ describe('actions de devoluciones (DNC-T4)', () => {
 
 		const r = await getDevolucionContextoAction('v-1');
 		expect(r.success).toBe(true);
+		expect(prisma.venta.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+			where: { ventaId: 'v-1', tenantId: 'tenant-1' },
+			select: expect.objectContaining({ devoluciones: {
+				where: { tenantId: 'tenant-1', estado: 'REGISTRADA' },
+				select: expect.objectContaining({ descuento: true })
+			} }),
+		}));
 		if (r.success && r.data) {
 			expect(r.data.items[0].disponible).toBe(2);
 			expect(r.data.items[0].yaDevuelto).toBe(1);
+			expect(r.data.items[0]).toMatchObject({ total: 1500 });
+			expect(r.data).toMatchObject({ descuentoYaDevuelto: 5 });
 			expect(r.data.saldoCxc).toBe(600);
 			expect(r.data.venta.cliente?.nombre).toBe('Ana');
 		}
