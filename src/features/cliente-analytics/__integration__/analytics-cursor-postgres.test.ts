@@ -4,6 +4,7 @@ import { runWithTenantContext } from '@/lib/db/tenant-context';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { convertirVentanaAnalytics } from '../jobs/analytics-ventana-cursor';
 import { reclamarAnalytics } from '../jobs/analytics-cursor-lease';
+import { finalizarAnalytics } from '../jobs/analytics-cursor-finalizar';
 
 assertDisposableDatabase(process.env);
 let db: PrismaClient;
@@ -48,4 +49,38 @@ it('un lease por empresa; historial de olvidos acotado a 3, alerta y nueva jorna
   vi.stubEnv('CRM_ANALYTICS_CRON_ENABLED', 'false');
   expect(await reclamar(siguiente, ajeno)).toBeNull();
   expect(await db.analyticsCronCursor.count({ where: { tenantId: ajeno } })).toBe(0);
+});
+
+it('finaliza por CAS, conserva parciales sin PII, retry acotado y éxito resuelve alerta', async () => {
+  vi.stubEnv('CRM_ANALYTICS_CRON_ENABLED','true');
+  const cursor = await db.analyticsCronCursor.findUniqueOrThrow({ where: { tenantId } });
+  const lease = { tenantId, jornada: cursor.jornada!, intento: cursor.intentos, leaseToken: cursor.leaseToken!, leaseVence: cursor.leaseVence! };
+  const instante = new Date(lease.leaseVence.getTime() - 1000);
+  const parcial = { estado:'parcial' as const, clientesActualizados:2, basketParesActualizados:0,
+    cohortesActualizadas:1, churnClientesActualizados:0, etapas:{historial:'ok',rfm:'ok',basket:'error',cohortes:'ok',churn:'omitida'} as const,
+    errores:['fixture secreto no debe persistirse'] };
+  const finalizar = (l: typeof lease, ahora: Date, resumen = parcial) => runWithTenantContext(tenantId, () =>
+    db.$transaction(tx => finalizarAnalytics(tx, l, ahora, resumen)));
+  expect(await finalizar({...lease, leaseToken:'viejo'}, instante)).toBe(false);
+  expect(await finalizar(lease, instante)).toBe(true);
+  const due = new Date(instante.getTime()+60000);
+  expect(await db.analyticsCronCursor.findUniqueOrThrow({ where:{tenantId} })).toMatchObject({
+    estado:'REINTENTO', intentos:1, proximoIntentoEn:due, fallosConsecutivos:4, alertaPendiente:true,
+  });
+  const historial = await db.analyticsCronEjecucion.findUniqueOrThrow({ where:{tenantId_jornada_intento:{tenantId,jornada:lease.jornada,intento:1}} });
+  expect(historial).toMatchObject({estado:'PARCIAL',clientesActualizados:2,cohortesActualizadas:1,finalizadoEn:instante});
+  expect(JSON.stringify(historial)).not.toContain('fixture secreto');
+  const reclamar = (fecha: Date) => runWithTenantContext(tenantId, () => db.$transaction(tx =>
+    reclamarAnalytics(tx, tenantId, convertirVentanaAnalytics(fecha)!, fecha)));
+  expect(await reclamar(new Date(due.getTime()-1))).toBeNull();
+  const nuevo = await reclamar(due);
+  expect(nuevo).toMatchObject({intento:2});
+  expect(await finalizar(lease, due)).toBe(false);
+  expect(await runWithTenantContext(tenantId, () => db.$transaction(tx => finalizarAnalytics(tx,nuevo!,due,{
+    ...parcial, estado:'exito', errores:[], etapas:{historial:'ok',rfm:'ok',basket:'ok',cohortes:'ok',churn:'ok'},
+  })))).toBe(true);
+  expect(await db.analyticsCronCursor.findUniqueOrThrow({where:{tenantId}})).toMatchObject({
+    estado:'COMPLETO',intentos:2,leaseToken:null,proximoIntentoEn:null,fallosConsecutivos:0,alertaPendiente:false,
+  });
+  expect(await reclamar(due)).toBeNull();
 });
