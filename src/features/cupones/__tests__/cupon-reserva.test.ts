@@ -7,6 +7,7 @@ const db = {
   $queryRaw: vi.fn(),
   cuponUso: { findFirst: vi.fn(), create: vi.fn(), count: vi.fn() },
   cupon: { findFirst: vi.fn(), update: vi.fn() },
+  ventaItem: { findMany: vi.fn() },
 };
 const tx = db as unknown as Prisma.TransactionClient;
 const cupon = { cuponId: 'cup1', activo: true, validoDesde: new Date('2020-01-01'),
@@ -84,6 +85,60 @@ describe('capacidad verificada bajo bloqueo', () => {
     const comprobar = vi.fn().mockReturnValue(false);
     await expect(registrarUsoCupon(tx, data, comprobar)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
     expect(comprobar).toHaveBeenCalledWith(vigente, 0);
+    expect(db.cuponUso.create).not.toHaveBeenCalled();
+  });
+});
+
+const cashback = {
+  programaId: 'p1', moneda: 'CUP', porcentajeBps: 1000, baseElegibleCentavos: 1000,
+  recompensaCentavos: 100, puntos: 100, puntosMinimos: 100, valorCanjeCentavos: 100,
+  lineas: [{ ventaItemId: 'i1', cantidadOriginal: 2, baseElegibleCentavos: 1000 }],
+};
+const datosCashback = { ...data, descuentoAplicado: 0, cashback };
+const snapshotPersistido = { ...data, descuentoAplicado: 0, cashbackProgramaId: 'p1',
+  cashbackMoneda: 'CUP', cashbackPorcentajeBps: 1000, cashbackBaseCentavos: 1000,
+  cashbackRecompensaCentavos: 100, cashbackPuntos: 100, cashbackPuntosMinimos: 100,
+  cashbackValorCanjeCentavos: 100, cashbackLineas: cashback.lineas };
+
+describe('reserva de cashback', () => {
+  beforeEach(() => {
+    db.cupon.findFirst.mockResolvedValue({ ...cupon, tipo: 'CASHBACK_PUNTOS' });
+    db.ventaItem.findMany.mockResolvedValue([{ id: 'i1', cantidad: 2, total: 1000 }]);
+  });
+  it('persiste unidades exactas y líneas de la venta sin alterar descuento', async () => {
+    expect(await registrarUsoCupon(tx, datosCashback, async () => true)).toBe(true);
+    expect(db.ventaItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ventaId: 'v1', venta: { tenantId: 't1' }, id: { in: ['i1'] } },
+    }));
+    const { cashbackLineas, ...campos } = snapshotPersistido;
+    expect(db.cuponUso.create).toHaveBeenCalledWith({ data: {
+      ...campos, cashbackLineas: { create: cashbackLineas },
+    } });
+  });
+  it('espera revalidación asíncrona y no registra una recompensa desactualizada', async () => {
+    await expect(registrarUsoCupon(tx, datosCashback, async () => false)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(db.cuponUso.create).not.toHaveBeenCalled();
+  });
+  it('rechaza línea ajena', async () => {
+    db.ventaItem.findMany.mockResolvedValueOnce([]);
+    await expect(registrarUsoCupon(tx, datosCashback, validar)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(db.cuponUso.create).not.toHaveBeenCalled();
+  });
+  it('replay exacto conserva el cupo; evidencia diferente causa conflicto', async () => {
+    db.cuponUso.findFirst.mockResolvedValue(snapshotPersistido);
+    expect(await registrarUsoCupon(tx, datosCashback, validar)).toBe(false);
+    db.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c1' }]);
+    await expect(registrarUsoCupon(tx, { ...datosCashback, cashback: { ...cashback, puntos: 50 } }, validar))
+      .rejects.toMatchObject({ code: 'CUPON_CONFLICTO' });
+    expect(db.cuponUso.create).not.toHaveBeenCalled();
+  });
+  it('no acepta snapshot de cupón monetario', async () => {
+    db.cupon.findFirst.mockResolvedValue({ ...cupon, tipo: 'FIJO' });
+    await expect(registrarUsoCupon(tx, datosCashback, validar)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    expect(db.cuponUso.create).not.toHaveBeenCalled();
+  });
+  it('no convierte un cashback nuevo en descuento monetario', async () => {
+    await expect(registrarUsoCupon(tx, data, validar)).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
     expect(db.cuponUso.create).not.toHaveBeenCalled();
   });
 });
