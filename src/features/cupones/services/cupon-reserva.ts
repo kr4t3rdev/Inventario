@@ -12,7 +12,7 @@ export type ReservaCupon = {
   cashback?: CashbackReserva;
 };
 
-function leerSnapshot(uso: CuponUso & { cashbackLineas: CuponCashbackLinea[] }): CashbackReserva | null {
+export function leerSnapshot(uso: CuponUso & { cashbackLineas: CuponCashbackLinea[] }): CashbackReserva | null {
   if (!uso.cashbackProgramaId || !uso.cashbackMoneda || !uso.cashbackPorcentajeBps ||
     !uso.cashbackBaseCentavos || !uso.cashbackRecompensaCentavos || !uso.cashbackPuntos ||
     !uso.cashbackPuntosMinimos || !uso.cashbackValorCanjeCentavos) return null;
