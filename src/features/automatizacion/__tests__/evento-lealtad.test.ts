@@ -52,6 +52,24 @@ describe('contrato interno de eventos de lealtad', () => {
     }
   });
 
+  it('separa recompensa cashback de descuentos y de reversiones ordinarias', () => {
+    const ganado = { ...compra, tipo: 'cashback_acumulado', referenciaId: 'mov-cash',
+      datos: { puntos: 100, recompensaCentavos: 50, moneda: 'CUP' } } as unknown as EventoLealtadInput;
+    const reverso = { ...compra, tipo: 'cashback_revertido', referenciaId: 'mov-cash',
+      datos: { puntos: -33, moneda: 'CUP' } } as unknown as EventoLealtadInput;
+    expect(crearEventoLealtad(ganado)).toMatchObject({ tipo: 'cashback_acumulado', datos: ganado.datos });
+    expect(crearEventoLealtad(reverso)).toMatchObject({ tipo: 'cashback_revertido', datos: reverso.datos });
+    expect(crearEventoLealtad(ganado).id).not.toBe(crearEventoLealtad(reverso).id);
+    for (const datos of [{ puntos: 0, recompensaCentavos: 50, moneda: 'CUP' },
+      { puntos: 100, recompensaCentavos: 0, moneda: 'CUP' }, { puntos: 100, recompensaCentavos: 50, moneda: 'cup' },
+      { puntos: 100, recompensaCentavos: 50, moneda: 'CUP', email: 'fixture@example.test' }]) {
+      expect(() => crearEventoLealtad({ ...ganado, datos } as EventoLealtadInput)).toThrow();
+    }
+    for (const datos of [{ puntos: 33, moneda: 'CUP' }, { puntos: -33, moneda: 'CUP', recompensaCentavos: 10 }]) {
+      expect(() => crearEventoLealtad({ ...reverso, datos } as EventoLealtadInput)).toThrow();
+    }
+  });
+
   it.each([
     { tenantId: '' }, { clienteId: ' ' }, { referenciaId: 'a:b' },
     { tenantId: 'a'.repeat(129) }, { clienteId: 'persona@example.test' },
