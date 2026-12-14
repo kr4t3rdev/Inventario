@@ -8,6 +8,9 @@ for (const path of ['.env', '.env.local', '.env.development', '.env.development.
   if (existsSync(path)) throw new Error('Run CRM E2E from an isolated checkout without environment files.');
 }
 process.env.E2E_CRM_FIXTURES = '1';
+// Flags solo en el proceso E2E guardado por base desechable y ausencia de .env.
+process.env.CRM_CASHBACK_PUNTOS_ENABLED = 'true';
+process.env.CRM_LOYALTY_OUTBOX_ENABLED = 'true';
 
 export default defineConfig({
   testDir: './e2e-crm',

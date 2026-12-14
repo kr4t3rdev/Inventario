@@ -144,7 +144,7 @@ it('returns fixture ownership and removes every owned record during teardown', a
   expect(state.disconnect).toHaveBeenCalledTimes(2);
 });
 
-it('seeds two isolated CRM customers and limited coupons only on explicit opt-in', async () => {
+it('seeds four isolated CRM customers and limited coupons only on explicit opt-in', async () => {
   environment();
   vi.stubEnv('E2E_CRM_FIXTURES', '1');
   state.create.mockResolvedValueOnce({ userId: 'crm-user' });
@@ -154,25 +154,27 @@ it('seeds two isolated CRM customers and limited coupons only on explicit opt-in
   const tenantId = ownership.tenantId;
   expect(state.crmProgram).toHaveBeenCalledWith({ data: {
     tenantId, programaId: tenantId + '-crm-programa', nombre: 'E2E Lealtad', puntosPorPeso: 1,
+    monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 100,
   } });
   expect(state.crmPeriod).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'ABIERTO' }) });
   expect(state.crmPurchase).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'RECIBIDA' }) });
   expect(state.crmPurchaseItem).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, cantidad: 50, totalLinea: 6000 }) });
   expect(state.crmTurn).toHaveBeenCalledWith({ data: { tenantId, puntoDeVentaId: tenantId + '-pv-lista', estado: 'ABIERTO' } });
   expect(state.crmPv).toHaveBeenCalledWith({ where: { tenantId, pvId: tenantId + '-pv-lista' }, data: { cuponPolitica: 'ESTRICTA' } });
-  for (const scenario of ['valido', 'reintento']) {
+  for (const scenario of ['valido', 'reintento', 'devolucion', 'cashback']) {
     const clienteId = tenantId + '-crm-' + scenario;
     expect(state.crmClient).toHaveBeenCalledWith({ data: {
       tenantId, clienteId, nombre: 'E2E CRM ' + scenario, listaPrecioId: tenantId + '-lista-cliente',
     } });
     expect(state.crmCoupon).toHaveBeenCalledWith({ data: expect.objectContaining({
       tenantId, cuponId: tenantId + '-cupon-' + scenario, codigo: 'E2E-' + scenario.toUpperCase(),
-      tipo: 'PORCENTAJE', valor: 10, vecesMaximo: 1, vecesPorCliente: 1, canalAplicacion: 'POS',
+      tipo: scenario === 'cashback' ? 'CASHBACK_PUNTOS' : 'PORCENTAJE', valor: 10, vecesMaximo: 1, vecesPorCliente: 1, canalAplicacion: 'POS',
     }) });
   }
   expect(ownership.fixtures).toMatchObject({ crm: {
     valid: { clienteId: tenantId + '-crm-valido', cuponId: tenantId + '-cupon-valido', codigo: 'E2E-VALIDO' },
     retry: { clienteId: tenantId + '-crm-reintento', cuponId: tenantId + '-cupon-reintento', codigo: 'E2E-REINTENTO' },
+    cashback: { clienteId: tenantId + '-crm-cashback', cuponId: tenantId + '-cupon-cashback', codigo: 'E2E-CASHBACK' },
     programaId: tenantId + '-crm-programa',
   } });
 });

@@ -14,6 +14,7 @@ interface CrmFixtures {
   valid: CrmScenario;
   retry: CrmScenario;
   refund: CrmScenario;
+  cashback: CrmScenario;
   programaId: string;
 }
 export interface E2EFixtureOwnership {
@@ -228,7 +229,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
               facturacion: true,
               'ventas-factura': true,
               ...(process.env.E2E_CRM_FIXTURES === '1' ? {
-                'crm-cdp': true, 'lealtad-programa': true, 'cupones-promociones': true,
+                'crm-cdp': true, 'lealtad-programa': true, 'cupones-promociones': true, 'automatizacion-triggers': true,
               } : {}),
             },
           },
@@ -252,7 +253,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
               facturacion: true,
               'ventas-factura': true,
               ...(process.env.E2E_CRM_FIXTURES === '1' ? {
-                'crm-cdp': true, 'lealtad-programa': true, 'cupones-promociones': true,
+                'crm-cdp': true, 'lealtad-programa': true, 'cupones-promociones': true, 'automatizacion-triggers': true,
               } : {}),
             },
             listPriceUsd: 0,
@@ -593,11 +594,12 @@ export async function run(): Promise<E2EFixtureOwnership> {
         } });
         await prisma.programaLealtad.create({ data: {
           tenantId, programaId, nombre: 'E2E Lealtad', puntosPorPeso: 1,
+          monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 100,
         } });
         await prisma.puntoDeVenta.update({
           where: { tenantId, pvId: E2E_FIXTURES.pvListaId }, data: { cuponPolitica: 'ESTRICTA' },
         });
-        async function scenario(name: 'valido' | 'reintento' | 'devolucion'): Promise<CrmScenario> {
+        async function scenario(name: 'valido' | 'reintento' | 'devolucion' | 'cashback'): Promise<CrmScenario> {
           const clienteId = fixtureId + '-crm-' + name;
           const cuponId = fixtureId + '-cupon-' + name;
           const codigo = 'E2E-' + name.toUpperCase();
@@ -605,12 +607,12 @@ export async function run(): Promise<E2EFixtureOwnership> {
             tenantId, clienteId, nombre: 'E2E CRM ' + name, listaPrecioId: E2E_FIXTURES.listaClienteId,
           } });
           await prisma.cupon.create({ data: {
-            tenantId, cuponId, codigo, tipo: 'PORCENTAJE', valor: 10, validoDesde: new Date(0),
+            tenantId, cuponId, codigo, tipo: name === 'cashback' ? 'CASHBACK_PUNTOS' : 'PORCENTAJE', valor: 10, validoDesde: new Date(0),
             vecesMaximo: 1, vecesPorCliente: 1, canalAplicacion: 'POS',
           } });
           return { clienteId, cuponId, codigo };
         }
-        return { valid: await scenario('valido'), retry: await scenario('reintento'), refund: await scenario('devolucion'), programaId };
+        return { valid: await scenario('valido'), retry: await scenario('reintento'), refund: await scenario('devolucion'), cashback: await scenario('cashback'), programaId };
       }
 
       async function main() {
