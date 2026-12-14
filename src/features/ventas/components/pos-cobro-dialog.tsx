@@ -22,6 +22,7 @@ export type MetodoPagoPos = 'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA' | 'CREDITO'
 /** Datos normalizados del cobro que el diálogo devuelve al confirmarse. */
 export interface CobroPos {
 	cuponCodigo?: string;
+	cashbackPuntosEsperados?: number;
 	metodoPago: MetodoPagoPos;
 	montoEfectivo: number | null;
 	montoTarjeta: number | null;
@@ -30,7 +31,7 @@ export interface CobroPos {
 	montoRecibidoEfectivo: number | null;
 }
 
-type Cotizacion = { total: number; descuentoCupon: number };
+type Cotizacion = { total: number; descuentoCupon: number; cashbackPuntos?: number };
 
 interface PosCobroDialogProps {
 	clienteIdentificado?: boolean;
@@ -120,7 +121,8 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 		if (!puedeCobrar || consultando.current || confirmado.current) return;
 		confirmado.current = true;
 		onConfirm({
-			...(codigoNormalizado && cotizacion ? { cuponCodigo: codigoNormalizado } : {}),
+			...(codigoNormalizado && cotizacion ? { cuponCodigo: codigoNormalizado,
+				...(cotizacion.cashbackPuntos ? { cashbackPuntosEsperados: cotizacion.cashbackPuntos } : {}) } : {}),
 			metodoPago,
 			montoEfectivo: metodoPago === 'EFECTIVO' ? total : metodoPago === 'MIXTO' ? toNum(montoEfectivoTxt) : null,
 			montoTarjeta: metodoPago === 'TARJETA' ? total : metodoPago === 'MIXTO' ? toNum(montoTarjetaTxt) : null,
@@ -159,7 +161,9 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 								</Button>
 							)}
 							{errorCupon && <p role="alert" className="text-destructive">{errorCupon}</p>}
-							{cotizacion && <p role="status">{cotizacion.descuentoCupon > 0
+							{cotizacion && <p role="status">{cotizacion.cashbackPuntos
+								? `${cotizacion.cashbackPuntos} puntos estimados de cashback. El total se mantiene sin descuento`
+								: cotizacion.descuentoCupon > 0
 								? `Descuento de cupón: ${formatCurrency(cotizacion.descuentoCupon)}`
 								: 'El cupón no se aplicó. El total se mantiene sin descuento'}</p>}
 						</div>

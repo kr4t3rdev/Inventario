@@ -176,3 +176,18 @@ describe('D1: recuperación explícita del cupón', () => {
 		expect(screen.getByText(/insuficiente/i)).toBeInTheDocument();
 	});
 });
+
+it('cashback muestra puntos estimados sin descontar dinero y confirma esa cotización', async () => {
+  const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 4800, descuentoCupon: 0, cashbackPuntos: 200 } });
+  const onConfirm = vi.fn();
+  render(<PosCobroDialog {...base} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+  fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TARJETA' } });
+  fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'CASH' } });
+  fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+  expect(await screen.findByRole('status')).toHaveTextContent('200 puntos estimados de cashback');
+  expect(screen.getByRole('status')).toHaveTextContent('El total se mantiene sin descuento');
+  fireEvent.click(screen.getByRole('button', { name: /^cobrar$/i }));
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    cuponCodigo: 'CASH', cashbackPuntosEsperados: 200, montoTarjeta: 4800,
+  }));
+});
