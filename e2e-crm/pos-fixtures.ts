@@ -5,7 +5,7 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../s
 import { PrismaClient } from '../src/generated/prisma';
 
 type CrmFixtures = NonNullable<E2EFixtureOwnership['fixtures']['crm']>;
-type Scenario = 'valid' | 'retry';
+type Scenario = 'valid' | 'retry' | 'refund';
 
 export function fixture(scenario: Scenario) {
   const ownership = JSON.parse(readFileSync('test-results/e2e-fixture-ownership.json', 'utf8')) as E2EFixtureOwnership;
@@ -24,7 +24,7 @@ export async function snapshot(scenario: Scenario) {
     `;
     assertDisposableDatabaseIdentity(identity, process.env);
     const ventas = await db.venta.findMany({ where: { tenantId, clienteId },
-      select: { ventaId: true, total: true, descuento: true, montoEfectivo: true, cdpCompraProcesada: true, estado: true } });
+      select: { ventaId: true, total: true, descuento: true, montoEfectivo: true, cdpCompraProcesada: true, cdpImporteRevertido: true, cdpFrecuenciaRevertida: true, estado: true } });
     const usos = await db.cuponUso.findMany({ where: { tenantId, cuponId },
       select: { clienteId: true, ventaId: true, descuentoAplicado: true, canal: true } });
     const puntos = await db.historialPuntos.findMany({ where: { tenantId, clienteId, programaId },
@@ -32,7 +32,11 @@ export async function snapshot(scenario: Scenario) {
     const cliente = await db.cliente.findUniqueOrThrow({ where: { tenantId, clienteId },
       select: { totalComprado: true, cantidadCompras: true } });
     const cupon = await db.cupon.findUniqueOrThrow({ where: { tenantId, cuponId }, select: { vecesUsado: true } });
-    return { ventas, usos, puntos, cliente, cupon };
+    const devoluciones = await db.devolucionVenta.findMany({ where: { tenantId, venta: { tenantId, clienteId } },
+      select: { total: true, estado: true, montoSaldoFavor: true, facturaNotaCredito: { select: { total: true, tipoDocumento: true } } } });
+    const perfil = await db.clienteLealtad.findFirst({ where: { tenantId, clienteId, programaId },
+      select: { saldoPuntos: true, puntosGanados: true } });
+    return { ventas, usos, puntos, cliente, cupon, devoluciones, perfil };
   } finally {
     await db.$disconnect();
   }
