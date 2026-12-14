@@ -7,6 +7,8 @@
  * @module features/cupones/services/cupon-validator
  */
 
+import { calcularCashback, type BeneficioCashback } from './cashback-calculo';
+
 export interface CuponInfo {
   cuponId: string;
   codigo: string;
@@ -104,6 +106,13 @@ export interface ValidacionParams {
   segmentoCliente?: string | null;
   productoIds?: string[]; // compatibilidad del contrato; no acredita elegibilidad
   contexto?: Pick<ContextoCupon, 'lineas' | 'costoEnvio'>;
+  /** Contexto exclusivamente construido en servidor; sin él el cashback permanece deshabilitado. */
+  cashback?: {
+    habilitado: boolean;
+    descuentoVenta: number;
+    monedaVenta: string;
+    programa: { activo: boolean; monedaCanje: string | null; puntosMinimos: number; valorCanje: number } | null;
+  };
   usosPorCliente?: number;
   ahora?: Date;
 }
@@ -112,6 +121,7 @@ export interface ValidacionResultado {
   valido: boolean;
   motivoRechazo?: string;
   descuento?: number;
+  cashback?: BeneficioCashback;
 }
 
 /**
@@ -165,6 +175,25 @@ export function validarCupon(params: ValidacionParams): ValidacionResultado {
   const aplicableA = cupon.aplicableA === 'SEGMENTO' ? 'TODOS' : cupon.aplicableA;
   if (!contexto && aplicableA != null && aplicableA !== 'TODOS') {
     return { valido: false, motivoRechazo: 'No se pudo verificar el carrito del cupón' };
+  }
+
+  if (cupon.tipo === 'CASHBACK_PUNTOS') {
+    const cashback = params.cashback;
+    if (!cashback?.habilitado || !cashback.programa?.activo || !params.clienteId || !contexto) {
+      return { valido: false, motivoRechazo: 'Cashback no disponible' };
+    }
+    const elegibles = new Set(lineasElegibles({ ...contexto, aplicableA, filtros: cupon.filtros }, totalCompra));
+    if (cupon.usoMinimo != null && subtotal(contexto.lineas) - cashback.descuentoVenta < cupon.usoMinimo) {
+      return { valido: false, motivoRechazo: 'El neto no cumple el mínimo del cupón' };
+    }
+    const beneficio = calcularCashback({
+      lineas: contexto.lineas.map(l => ({ ...l, elegible: elegibles.has(l) })),
+      descuentoVenta: cashback.descuentoVenta, porcentaje: cupon.valor, usoMaximo: cupon.usoMaximo,
+      monedaVenta: cashback.monedaVenta, monedaCanje: cashback.programa.monedaCanje,
+      puntosMinimos: cashback.programa.puntosMinimos, valorCanjeCentavos: cashback.programa.valorCanje,
+    });
+    return beneficio ? { valido: true, descuento: 0, cashback: beneficio }
+      : { valido: false, motivoRechazo: 'El cupón no genera un beneficio aplicable' };
   }
 
   const descuento = calcularDescuento({
