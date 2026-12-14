@@ -19,6 +19,7 @@ import {
   seedPlanContable,
   seedPlantillasGlobales,
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
+import { cargarHistorialCompras } from '@/features/cliente-analytics/services/historial-compras';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { otorgarPuntosPorVenta } from '@/features/lealtad/services/lealtad-ledger-service';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
@@ -606,6 +607,9 @@ describe(
         cdpImporteRevertido: 0, cdpFrecuenciaRevertida: true,
       });
       expect(await prisma.historialPuntos.count({ where: { tenantId, clienteId } })).toBe(0);
+      const historial = await withTestTenant(tenantId, () => prisma.$transaction(tx =>
+        cargarHistorialCompras(tx, tenantId, new Date(Date.now() + 1000))));
+      expect(historial.find(h => h.clienteId === clienteId)?.compras).toEqual([]);
     });
 
   },
