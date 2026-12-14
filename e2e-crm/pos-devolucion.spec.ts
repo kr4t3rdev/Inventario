@@ -26,7 +26,7 @@ test('devolución fiscal real conserva cupo, revierte puntos y CDP del cliente',
   expect(final.ventas).toHaveLength(1);
   expect(final.ventas[0]).toMatchObject({ cdpImporteRevertido: 135, cdpFrecuenciaRevertida: true, total: 135 });
   expect(final.devoluciones).toEqual([{ total: 135, estado: 'REGISTRADA', montoSaldoFavor: 135,
-    facturaNotaCredito: { total: 135, tipoDocumento: 'NOTA_CREDITO' } }]);
+    facturaNotaCredito: { total: '135', tipoDocumento: 'NOTA_CREDITO' } }]);
   expect(final.puntos).toHaveLength(2);
   expect(final.puntos).toContainEqual({ referenciaId: compra.ventas[0].ventaId, puntos: -1, saldoAcumulado: 0, tipo: 'REVERSO_COMPRA' });
   expect(final.perfil).toEqual({ saldoPuntos: 0, puntosGanados: 1 });

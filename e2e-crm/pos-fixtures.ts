@@ -36,7 +36,11 @@ export async function snapshot(scenario: Scenario) {
       select: { total: true, estado: true, montoSaldoFavor: true, facturaNotaCredito: { select: { total: true, tipoDocumento: true } } } });
     const perfil = await db.clienteLealtad.findFirst({ where: { tenantId, clienteId, programaId },
       select: { saldoPuntos: true, puntosGanados: true } });
-    return { ventas, usos, puntos, cliente, cupon, devoluciones, perfil };
+    return { ventas, usos, puntos, cliente, cupon, perfil, devoluciones: devoluciones.map(d => ({
+      ...d, facturaNotaCredito: d.facturaNotaCredito && {
+        ...d.facturaNotaCredito, total: d.facturaNotaCredito.total.toString(),
+      },
+    })) };
   } finally {
     await db.$disconnect();
   }
