@@ -36,6 +36,9 @@ describe('CDP real sin ledger de puntos', () => {
       if (verified) {
         await db.devolucionVenta.deleteMany({ where: { tenantId } });
         await db.venta.deleteMany({ where: { tenantId } });
+        await db.producto.deleteMany({ where: { tenantId } });
+        await db.almacen.deleteMany({ where: { tenantId } });
+        await db.categoria.deleteMany({ where: { tenantId } });
         await db.cliente.deleteMany({ where: { tenantId } });
         await db.puntoDeVenta.deleteMany({ where: { tenantId } });
         await db.tenant.deleteMany({ where: { tenantId } });
@@ -108,5 +111,36 @@ describe('CDP real sin ledger de puntos', () => {
     expect(await anular(v.ventaId)).toBe(false);
     expect(await perfil()).toMatchObject({ totalComprado: 350, cantidadCompras: 3, ultimaCompra: reciente });
   });
+
+  it.each([{ total: 0, precio: 0 }, { total: 120, precio: 50 }])(
+    'retira frecuencia por todas las líneas, incluso neto cero o transporte retenido ($total)',
+    async ({ total, precio }) => {
+      const anterior = await perfil();
+      const categoria = await db.categoria.create({ data: { tenantId, nombre: 'Test' } });
+      const almacen = await db.almacen.create({ data: { tenantId, nombre: 'Test' } });
+      const producto = await db.producto.create({ data: { tenantId, nombre: 'Test', precioCosto: 0,
+        precioVenta: precio, stock: 2, categoriaId: categoria.catId, almacenId: almacen.almacenId } });
+      const fecha = new Date('2026-12-03T00:00:00Z');
+      const v = await db.venta.create({ data: { ...scope, puntoDeVentaId: pvId, cantidad: 2, total,
+        costoVentaFecha: fecha, items: { create: { productoId: producto.id, cantidad: 2, precioUnitario: precio, total: precio * 2 } } },
+        include: { items: true } });
+      await contar(v.ventaId);
+      const devolver = () => db.$transaction(async tx => {
+        const d = await tx.devolucionVenta.create({ data: { tenantId, ventaId: v.ventaId, subtotal: precio, descuento: 0,
+          total: precio, createdById: 'synthetic', items: { create: { ventaItemId: v.items[0].id, productoId: producto.id,
+            cantidad: 1, precioUnitario: precio, total: precio, costoUnitarioDevolucion: 0, tipoUbicacion: 'punto_venta', ubicacionId: pvId } } } });
+        return revertirCompraEnPerfil(tx, { tenantId, ventaId: v.ventaId, origen: 'DEVOLUCION', devolucionId: d.devolucionId });
+      });
+      await devolver();
+      expect(await perfil()).toMatchObject({ totalComprado: anterior.totalComprado! + total - precio,
+        cantidadCompras: anterior.cantidadCompras! + 1, ultimaCompra: fecha });
+      expect(await devolver()).toBe(true);
+      expect(await perfil()).toMatchObject({ totalComprado: anterior.totalComprado! + total - precio * 2,
+        cantidadCompras: anterior.cantidadCompras, ultimaCompra: anterior.ultimaCompra });
+      expect(await db.venta.findUniqueOrThrow({ where: { ventaId: v.ventaId } })).toMatchObject({
+        cdpImporteRevertido: precio * 2, cdpFrecuenciaRevertida: true,
+      });
+    },
+  );
 
 });
