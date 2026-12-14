@@ -163,13 +163,59 @@ describe('calcularMontosDevolucion', () => {
 	it('el descuento prorrateado nunca excede lo que queda por devolver', () => {
 		// ya se devolvieron 90 de 100 en descuento; solo quedan 10
 		const r = calcularMontosDevolucion({
-			itemsVenta,
+			itemsVenta: [{ id: 'vi-1', cantidad: 10, precioUnitario: 50, total: 500 }],
 			descuentoVenta: 100,
 			descuentoYaDevuelto: 90,
-			devolucionesPrevias: [],
+			devolucionesPrevias: [{ ventaItemId: 'vi-1', cantidad: 9 }],
 			seleccion: [{ ventaItemId: 'vi-1', cantidad: 1 }],
 		});
 		expect(r.descuento).toBe(10);
+	});
+
+	it('conserva el neto total de tres devoluciones parciales con residuo de un centavo', () => {
+		const venta = [{ id: 'vi-1', cantidad: 3, precioUnitario: 100, total: 300 }];
+		let descuentoYaDevuelto = 0;
+		const netos = [0, 1, 2].map(cantidad => {
+			const r = calcularMontosDevolucion({
+				itemsVenta: venta, descuentoVenta: 1, descuentoYaDevuelto,
+				devolucionesPrevias: [{ ventaItemId: 'vi-1', cantidad }],
+				seleccion: [{ ventaItemId: 'vi-1', cantidad: 1 }],
+			});
+			descuentoYaDevuelto += r.descuento;
+			return r.total;
+		});
+		expect(netos).toEqual([100, 100, 99]);
+		expect(descuentoYaDevuelto).toBe(1);
+	});
+
+	it('conserva el descuento completo con varias líneas de un centavo', () => {
+		const venta = ['a', 'b', 'c'].map(id => ({ id, cantidad: 1, precioUnitario: 1, total: 1 }));
+		const seleccion = venta.map(({ id }) => ({ ventaItemId: id, cantidad: 1 }));
+		const r = calcularMontosDevolucion({
+			itemsVenta: venta, descuentoVenta: 2, descuentoYaDevuelto: 0,
+			devolucionesPrevias: [], seleccion,
+		});
+		expect(r).toMatchObject({ subtotal: 3, descuento: 2, total: 1 });
+		let descuentoYaDevuelto = 0;
+		for (let i = 0; i < seleccion.length; i++) {
+			const parcial = calcularMontosDevolucion({
+				itemsVenta: venta, descuentoVenta: 2, descuentoYaDevuelto,
+				devolucionesPrevias: seleccion.slice(0, i), seleccion: [seleccion[i]],
+			});
+			descuentoYaDevuelto += parcial.descuento;
+			expect(parcial.total).toBe(i === 0 ? 1 : 0);
+		}
+		expect(descuentoYaDevuelto).toBe(2);
+	});
+
+	it('acota el residuo legacy al subtotal disponible sin devoluciones negativas', () => {
+		const r = calcularMontosDevolucion({
+			itemsVenta: [{ id: 'vi-1', cantidad: 3, precioUnitario: 1, total: 3 }],
+			descuentoVenta: 2, descuentoYaDevuelto: 0,
+			devolucionesPrevias: [{ ventaItemId: 'vi-1', cantidad: 2 }],
+			seleccion: [{ ventaItemId: 'vi-1', cantidad: 1 }],
+		});
+		expect(r).toMatchObject({ descuento: 1, total: 0 });
 	});
 
 	it('con bruto 0 no prorratea nada', () => {
