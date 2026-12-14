@@ -78,6 +78,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'UPDATE parametrizado por clienteId y tenantId de la venta confirmada.',
   },
   {
+    file: 'src/features/crm/services/cdp-reversion-service.ts',
+    occurrences: 1,
+    reason: 'Serializa la reversión acumulativa de una venta contabilizada antes del lock de cliente.',
+    tenantGuarantee: 'SELECT FOR UPDATE parametrizado por ventaId y tenantId del flujo fiscal.',
+  },
+  {
     file: 'src/features/compras-servicios/actions.ts',
     occurrences: 2,
     reason: 'Locks FOR UPDATE para serializar aumentos de obligaciones y eliminación/reversión.',
