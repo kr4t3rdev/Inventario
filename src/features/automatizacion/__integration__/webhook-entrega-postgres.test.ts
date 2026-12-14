@@ -6,6 +6,7 @@ import { retenerEventoLealtad } from '../services/outbox-lealtad';
 import { crearEventoLealtad } from '../services/evento-lealtad';
 import { encolarEntregasCrm } from '../services/webhook-encolar';
 import { reclamarEntregaCrm } from '../services/webhook-lease';
+import { finalizarEntregaCrm } from '../services/webhook-finalizar';
 import { claveEntrega } from '../services/webhook-v1-seguridad';
 
 assertDisposableDatabase(process.env);
@@ -72,4 +73,30 @@ it('lease único concurrente por destino FIFO, recuperación y terminal tras sex
     .toMatchObject({ estado: 'FALLO_TERMINAL', motivo: 'LEASE_AGOTADO', terminalEn: ultimo, leaseToken: null, leaseVence: null });
   vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'false');
   expect(await claim(ultimo)).toBeNull();
+});
+
+it('CAS del lease no acepta token viejo y reintento respeta fecha; éxito libera destino', async () => {
+  vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'true');
+  const fila = await db.entregaWebhookCrm.findFirstOrThrow({ where: { tenantId, estado: 'EN_PROCESO' } });
+  const fecha = new Date(fila.leaseVence!.getTime() - 1000);
+  const finalizar = (extra: Partial<Parameters<typeof finalizarEntregaCrm>[1]>) =>
+    runWithTenantContext(tenantId, () => db.$transaction(tx => finalizarEntregaCrm(tx, {
+      tenantId, id: fila.id, leaseToken: fila.leaseToken!, intento: fila.intentos, ahora: fecha, jitter: 0.5, ...extra,
+    })));
+  expect(await finalizar({ leaseToken: 'viejo', status: 200 })).toBe(false);
+  expect(await finalizar({ ahora: fila.leaseVence!, status: 200 })).toBe(false);
+  expect(await finalizar({ status: 429, retryAfter: '120' })).toBe(true);
+  const due = new Date(fecha.getTime() + 120_000);
+  expect(await db.entregaWebhookCrm.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: fila.id } } })).toMatchObject({
+    estado: 'REINTENTO', intentos: 1, proximoIntento: due, leaseToken: null, ultimoStatus: 429,
+  });
+  const claim = (ahora: Date) => runWithTenantContext(tenantId, () => db.$transaction(tx => reclamarEntregaCrm(tx, tenantId, ahora, true)));
+  expect(await claim(new Date(due.getTime() - 1))).toBeNull();
+  const nuevo = await claim(due);
+  expect(nuevo).toMatchObject({ id: fila.id, intentos: 2 });
+  expect(await finalizar({ ahora: due, status: 200 })).toBe(false);
+  expect(await finalizar({ ahora: due, leaseToken: nuevo!.leaseToken, intento: nuevo!.intentos, status: 204 })).toBe(true);
+  expect(await db.entregaWebhookCrm.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: fila.id } } })).toMatchObject({
+    estado: 'ENVIADO', intentos: 2, enviadoEn: due, leaseToken: null, leaseVence: null, ultimoStatus: 204,
+  });
 });
