@@ -34,14 +34,18 @@ it('CDP actualiza neto confirmado una vez y no habilita fusión', () => {
   expect(doc).not.toContain('canalPreferido: venta.canal');
 });
 
-it('cupones distinguen centavos, contexto de carrito y cashback bloqueado', () => {
+it('cupones distinguen centavos, contexto de carrito y cashback gateado', () => {
   const doc = read('cupones');
   const validator = source('src/features/cupones/services/cupon-validator.ts');
   expect(validator).toContain('descuento = Math.floor(params.valor)');
   expect(doc).toContain('valor en centavos, sin multiplicarlo por 100');
   expect(doc).toContain('POS actual no suministra costoEnvio');
   expect(doc).toContain('unidadesElegibles');
-  expect(doc).toContain('D3 pendiente');
+  for (const term of ['CRM_CASHBACK_PUNTOS_ENABLED', 'cashbackPuntosEsperados', 'CuponCashbackLinea', 'descuentoAplicado=0']) expect(doc).toContain(term);
+  expect(doc).not.toContain('D3 pendiente');
+  expect(read('lealtad')).toContain('REVERSO_CASHBACK');
+  expect(read('automatizacion')).toContain('cashback_revertido');
+  expect(read('api-reference')).toContain('cashbackPuntosEsperados');
   expect(doc).not.toContain('floor(valor * 100)');
 });
 

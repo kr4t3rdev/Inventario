@@ -54,7 +54,7 @@ model HistorialPuntos {
   clienteId         String
   programaId        String
   puntos            Int              // Positivo = ganados, negativo = canjes o ajustes
-  tipo              String           // "COMPRA", "REVERSO_COMPRA", "CANJE", "BONUS", "CUMPLEANOS", "REFERIDO", "MISION", "MANUAL"
+  tipo              String           // "COMPRA", "REVERSO_COMPRA", "CASHBACK", "REVERSO_CASHBACK", "CANJE", "BONUS", "CUMPLEANOS", "REFERIDO", "MISION", "MANUAL"
   referenciaId      String?          // ventaId, cuponId, misionId
   saldoAcumulado    Int              // Snapshot del saldo después de esta operación
   idempotenciaKey   String?          // Para prevenir duplicados
@@ -95,7 +95,7 @@ La vista consulta los niveles activos configurados y sus umbrales de gasto en ce
 
 ## Canje
 
-El programa puede informar puntos mínimos y valor de canje configurados. La UI de consulta **no habilita canje ni manuales**, cambios administrativos, expirar puntos o cashback. Los canjes legacy requieren auditoría propia; no se habilitan por consultar saldo.
+El programa puede informar puntos mínimos y valor de canje configurados. La UI de consulta **no habilita canje ni manuales**, cambios administrativos o expirar puntos; cashback solo se acredita desde POS bajo gate explícito. Los canjes legacy requieren auditoría propia; no se habilitan por consultar saldo.
 
 ## Gamificación y referidos (inventario legacy)
 
@@ -107,7 +107,7 @@ Los modelos de misiones, progreso y referidos permanecen en el esquema; la compr
 
 D2: la devolución registrada y la anulación de una compra acreditada emiten `REVERSO_COMPRA` negativo dentro de la transacción fiscal, sin modificar el movimiento original ni los ganados históricos. El objetivo acumulado usa puntos originales y neto devuelto; el delta es idempotente por origen y movimiento. Si ya gastó puntos, el saldo contable puede ser negativo: saldo utilizable = max(0, saldo); la vista muestra «Puntos pendientes de compensar». Compras posteriores compensan sin deuda monetaria. No se libera cupo de cupón ni se habilita canje legacy.
 
-La reversión CDP es independiente de los puntos. La evidencia real cubre PostgreSQL y rollback fiscal; el evento de reversión se retiene transaccionalmente con flag y licencia explícitos. E2E de devolución con nota de crédito verificado en Chromium/PostgreSQL aislado; al devolver compra gratuita se repone el costo FIFO sin ingreso ficticio, o se omite asiento si el costo verificable también es cero. Falta el evento de cashback. No se habilita cashback D3 ni entrega externa.
+La reversión CDP es independiente de los puntos. La evidencia real cubre PostgreSQL y rollback fiscal; el evento de reversión se retiene transaccionalmente con flag y licencia explícitos. E2E de devolución con nota de crédito verificado en Chromium/PostgreSQL aislado; al devolver compra gratuita se repone el costo FIFO sin ingreso ficticio, o se omite asiento si el costo verificable también es cero. D3: `CASHBACK-{usoId}` acredita la recompensa persistida, independiente de `COMPRA`; `REVERSO_CASHBACK` ajusta sobre cantidades elegibles históricas, incluso si cambia el programa o se apaga el flag de nuevas compras. El ledger no recalcula valores, permite saldo negativo y retiene eventos de acreditación/reversión transaccionalmente. Historial muestra etiquetas en puntos, sin exponer usoId. Compra + devolución fiscal verificadas en PG desechable; E2E cashback pendiente de confirmación del runner. No habilitar canje ni entrega real.
 
 ## Server Actions de consulta
 

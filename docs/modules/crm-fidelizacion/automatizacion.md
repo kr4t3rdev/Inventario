@@ -73,6 +73,10 @@ El outbox `EventoLealtadOutbox` se llena transaccionalmente solo con `CRM_LOYALT
 | `puntos_acumulados` | ventaId | puntos reales positivos |
 | `puntos_revertidos` | historialId del ajuste | puntos reales negativos |
 | `cupon_redimido` | usoId | descuentoCentavos positivo |
+| `cashback_acumulado` | historialId de CASHBACK | puntos positivos, recompensaCentavos y moneda |
+| `cashback_revertido` | historialId del REVERSO_CASHBACK | puntos negativos y moneda |
+
+Cashback no crea descuento ficticio ni `cupon_redimido` cero; se exige acreditación real y snapshot histórico. Estos eventos son internos y no se entregan.
 
 Identidad canónica `crm-v1-` + SHA256 de JSON [version, tenantId, tipo, referenciaId]. Fecha del cambio de negocio, no de cada intento; antiduplificación por referencia/version/tenant. El envelope interno v1 contiene id, version, tenantId, clienteId, referenciaId, ocurridoEn, tipo y datos acotados. No es payload externo aprobado (D4). No se retienen eventos sin cliente ni se activan triggers por cumpleaños, tier o misión.
 

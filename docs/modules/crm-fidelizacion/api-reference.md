@@ -39,9 +39,9 @@ Archivo: `src/features/ventas/actions.ts`
 
 | Action | Entrada | Feature / permiso | Resultado auditado |
 |---|---|---|---|
-| `cotizarCuponPosAction` | `CreateVentaInput` | `cupones-promociones` + `ventas-pos` + `ventas.venta.registrar` | {total, descuentoCupon} calculados en servidor; no escribe. |
+| `cotizarCuponPosAction` | `CreateVentaInput` | `cupones-promociones` + `ventas-pos` + `ventas.venta.registrar` | {total, descuentoCupon, cashbackPuntos?} calculados en servidor; no escribe. |
 
-REST: `POST /api/ventas/punto-venta/ventas` es el registro POS real con `CreateVentaInput`; envía `cuponCodigo` explícito y desglose de cobro, sin confiar en que una cotización anterior reserve el cupo. El backend aplica política estricta/tolerante y reserva atómicamente; facturar exige `ventas-factura`. Admin de cupones y cashback D3 no habilitados en la vista.
+REST: `POST /api/ventas/punto-venta/ventas` es el registro POS real con `CreateVentaInput`; envía `cuponCodigo` explícito y desglose de cobro, sin confiar en que una cotización anterior reserve el cupo. El backend aplica política estricta/tolerante y reserva atómicamente; facturar exige `ventas-factura`. Para cashback D3, `cashbackPuntosEsperados` entero positivo confirma los puntos cotizados; el server rechaza discrepancia (`CUPON_INVALIDO`), reserva snapshot y no cambia importe. Flag `CRM_CASHBACK_PUNTOS_ENABLED` apagado por defecto; administración/canje no habilitados.
 
 ## Módulo Analytics
 

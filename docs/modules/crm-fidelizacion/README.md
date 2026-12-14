@@ -159,7 +159,7 @@ src/features/
 2. **Confirmación**: `PuntoDeVenta.cuponPolitica` estricta rechaza `CUPON_INVALIDO`; tolerante continúa sin descuento cuando no aplica. El servidor recalcula y reserva el cupo atómicamente; un conflicto aborta la transacción.
 3. **Compra confirmada**: el uso de cupón, los puntos y CDP sobre el neto se confirman junto con la venta. En un pedido, se acredita al entregar, no al crear; reintentos no duplican la acreditación. Un fallo transaccional revierte los cambios.
 
-D2: reversión de ledger/CDP implementada en el tren de borradores; evento interno retenido detrás del gate; E2E de devolución positiva verificado en Chromium/PostgreSQL desechable y neto cero probado en PostgreSQL. Cashback (D3) y ejecución programada/entrega externa (D4) permanecen pendientes. Copy de POS (D1 implementado): permite retirar el código y recalcular el total. No modificar flags de producción.
+D2: reversión de ledger/CDP implementada en el tren de borradores; evento interno retenido detrás del gate; E2E de devolución positiva verificado en Chromium/PostgreSQL desechable y neto cero probado en PostgreSQL. Cashback (D3) implementado detrás del gate explícito y compra/devolución validadas en PG desechable; E2E cashback pendiente de confirmación. Ejecución programada/entrega externa (D4) pendiente. Copy de POS (D1 implementado): permite retirar el código y recalcular el total. No modificar flags de producción.
 
 ## Guías de Uso
 
