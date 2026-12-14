@@ -27,6 +27,7 @@ vi.mock('@/lib/services/fifo-allocation', () => ({
 vi.mock('@/features/contabilidad-formal/services/sale-return-posting-service', () => ({
 	emitirDevolucionVenta: vi.fn().mockResolvedValue({ estado: 'OMITIDO' }),
 }));
+vi.mock('@/features/crm/services/cdp-reversion-service', () => ({ revertirCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
 vi.mock('@/features/lealtad/services/reversion-ledger', () => ({ revertirPuntosDeCompra: vi.fn().mockResolvedValue(2) }));
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
@@ -68,6 +69,7 @@ import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
 import { createAnticipoDevolucion } from '@/lib/services/anticipos-workflow';
 import { emitirDevolucionVenta } from '@/features/contabilidad-formal/services/sale-return-posting-service';
+import { revertirCompraEnPerfil } from '@/features/crm/services/cdp-reversion-service';
 import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
@@ -267,12 +269,24 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		expect(r.devolucionId).toBe('dev-previa');
 		expect(mockTx.devolucionVenta.create).not.toHaveBeenCalled();
 		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
+		expect(revertirCompraEnPerfil).not.toHaveBeenCalled();
 	});
 
 	it('aborta la transacción si no puede registrar el ajuste histórico', async () => {
 		preparar();
 		vi.mocked(revertirPuntosDeCompra).mockRejectedValueOnce(new Error('ledger indisponible'));
 		await expect(DevolucionVentaService.registrar({ input: inputBase, user: admin })).rejects.toThrow('ledger indisponible');
+		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
+	});
+
+	it('ajusta CDP aunque no se hubieran acreditado puntos y aborta en fallo CDP', async () => {
+		preparar();
+		vi.mocked(revertirPuntosDeCompra).mockResolvedValueOnce(0);
+		vi.mocked(revertirCompraEnPerfil).mockRejectedValueOnce(new Error('CDP indisponible'));
+		await expect(DevolucionVentaService.registrar({ input: inputBase, user: admin })).rejects.toThrow('CDP indisponible');
+		expect(revertirCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, {
+			tenantId: 'tenant-1', ventaId: 'v-1', origen: 'DEVOLUCION', devolucionId: 'dev-1',
+		});
 		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
 	});
 
