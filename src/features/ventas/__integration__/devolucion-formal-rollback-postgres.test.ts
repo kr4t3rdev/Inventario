@@ -76,19 +76,19 @@ function registrarDevolucion(input: Record<string, unknown>, actorId = userId) {
  * de venta ya descontado.
  * @returns {Promise<{ ventaId: string; ventaItemId: string }>} Identificadores de la venta.
  */
-async function crearVentaDeControl(): Promise<{ ventaId: string; ventaItemId: string }> {
+async function crearVentaDeControl(sufijo = suffix, netoCero = false): Promise<{ ventaId: string; ventaItemId: string }> {
   const categoria = await prisma.categoria.create({
-    data: { nombre: `Cat ${suffix}`, tenantId },
+    data: { nombre: `Cat ${sufijo}`, tenantId },
   });
   const almacen = await prisma.almacen.create({
-    data: { nombre: `Alm ${suffix}`, tenantId },
+    data: { nombre: `Alm ${sufijo}`, tenantId },
   });
   const pv = await prisma.puntoDeVenta.create({
-    data: { nombre: `PV ${suffix}`, tenantId },
+    data: { nombre: `PV ${sufijo}`, tenantId },
   });
   const producto = await prisma.producto.create({
     data: {
-      nombre: `Prod ${suffix}`,
+      nombre: `Prod ${sufijo}`,
       precioCosto: 100,
       precioVenta: 500,
       stock: 5,
@@ -98,10 +98,10 @@ async function crearVentaDeControl(): Promise<{ ventaId: string; ventaItemId: st
     },
   });
   const cliente = await prisma.cliente.create({
-    data: { nombre: `Cliente ${suffix}`, tenantId },
+    data: { nombre: `Cliente ${sufijo}`, tenantId },
   });
   const vendor = await prisma.vendor.create({
-    data: { nombre: `Proveedor ${suffix}`, tenantId },
+    data: { nombre: `Proveedor ${sufijo}`, tenantId },
   });
 
   // Lote barato (3 uds a 100) y lote caro (2 uds a 300).
@@ -150,7 +150,8 @@ async function crearVentaDeControl(): Promise<{ ventaId: string; ventaItemId: st
       cantidad: 4,
       puntoDeVentaId: pv.pvId,
       clienteId: cliente.clienteId,
-      total: 2000,
+      total: netoCero ? 0 : 2000,
+      descuento: netoCero ? 2000 : 0,
       costoVentaFecha: new Date('2026-12-01T00:00:00Z'),
       estado: 'FACTURADA',
       metodoPago: 'CREDITO',
@@ -212,7 +213,7 @@ async function crearVentaDeControl(): Promise<{ ventaId: string; ventaItemId: st
   const serie = await prisma.serieFacturacion.create({
     data: {
       tenantId,
-      prefijo: 'FV',
+      prefijo: netoCero ? 'FZ' : 'FV',
       descripcion: 'Ventas',
       consecutivo: 1,
       esPorDefecto: true,
@@ -223,17 +224,18 @@ async function crearVentaDeControl(): Promise<{ ventaId: string; ventaItemId: st
       tenantId,
       serieId: serie.serieId,
       numeroConsecutivo: 1,
-      numeroFactura: 'FV-000001',
+      numeroFactura: netoCero ? 'FZ-000001' : 'FV-000001',
       clienteId: cliente.clienteId,
       ventaId: venta.ventaId,
       subtotal: 2000,
-      total: 2000,
+      descuento: netoCero ? 2000 : 0,
+      total: netoCero ? 0 : 2000,
       tasaCambio: 1,
       estado: 'PENDIENTE',
       creadoPor: userId,
     },
   });
-  await prisma.cuentaPorCobrar.create({
+  if (!netoCero) await prisma.cuentaPorCobrar.create({
     data: {
       tenantId,
       clienteId: cliente.clienteId,
@@ -578,5 +580,33 @@ describe(
       expect(after).toEqual(before);
       expect(after.ledger).toHaveLength(before.ledger.length);
     });
+
+    it('revierte una venta neto cero real: stock, costo FIFO, NC cero y frecuencia CDP sin ingreso ficticio', async () => {
+      const ids = await crearVentaDeControl(suffix + '-cero', true);
+      const venta = await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: ids.ventaId } });
+      const clienteId = venta.clienteId!;
+      await prisma.$transaction(tx => registrarCompraEnPerfil(tx, { tenantId, clienteId, ventaId: ids.ventaId }));
+      const resultado = (await registrarDevolucion({
+        ventaId: ids.ventaId, items: [{ ventaItemId: ids.ventaItemId, cantidad: 4 }],
+        motivo: 'Compra gratuita devuelta', preferenciaFinanciera: 'SALDO_FAVOR', idempotencyKey: randomUUID(),
+      })) as { devolucionId: string; notaCreditoId: string; total: number };
+      expect(resultado.total).toBe(0);
+      const dev = await prisma.devolucionVenta.findUniqueOrThrow({ where: { devolucionId: resultado.devolucionId } });
+      expect(dev).toMatchObject({ total: 0, montoAplicadoCxc: 0, montoSaldoFavor: 0, montoReembolsado: 0, anticipoId: null });
+      expect(dev.costoFifoFuncional?.toString()).toBe('600');
+      const nota = await prisma.factura.findUniqueOrThrow({ where: { idFactura: resultado.notaCreditoId } });
+      expect(nota.total.toString()).toBe('0');
+      const asiento = await prisma.asiento.findFirstOrThrow({ where: { tenantId, origenTipo: 'devolucion_venta', origenId: dev.devolucionId },
+        include: { lineas: { orderBy: { orden: 'asc' } } } });
+      expect(asiento.lineas.map(l => [l.debe.toString(), l.haber.toString()])).toEqual([['600', '0'], ['0', '600']]);
+      expect(await prisma.cliente.findUniqueOrThrow({ where: { tenantId, clienteId } })).toMatchObject({
+        totalComprado: 0, cantidadCompras: 0, ultimaCompra: null,
+      });
+      expect(await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: ids.ventaId } })).toMatchObject({
+        cdpImporteRevertido: 0, cdpFrecuenciaRevertida: true,
+      });
+      expect(await prisma.historialPuntos.count({ where: { tenantId, clienteId } })).toBe(0);
+    });
+
   },
 );
