@@ -42,6 +42,7 @@ export function SelectorCliente({ onSelect, disabled = false }: SelectorClienteP
       <Input id={id} value={texto} maxLength={100} disabled={disabled}
         onChange={event => {
           version.current += 1;
+          onSelect('');
           setTexto(event.target.value);
           setClientes(null);
           setError('');

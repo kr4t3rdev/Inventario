@@ -1,11 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-const state = vi.hoisted(() => ({ consultar: vi.fn() }));
-vi.mock('../actions', () => ({ getSegmentosDeClienteAction: state.consultar }));
+const state = vi.hoisted(() => ({ consultar: vi.fn(), buscar: vi.fn() }));
+vi.mock('../actions', () => ({
+  getSegmentosDeClienteAction: state.consultar, buscarClientesSelectorAction: state.buscar,
+}));
 import { SegmentosCliente } from '../components/segmentos-cliente';
 
 describe('consulta de segmentos', () => {
   beforeEach(() => vi.clearAllMocks());
+  it('permite seleccionar el cliente por nombre para consultar sus segmentos', async () => {
+    state.buscar.mockResolvedValue({ success: true, data: [{ clienteId: 'c1', nombre: 'Ana' }] });
+    state.consultar.mockResolvedValue({ success: true, data: [] });
+    render(<SegmentosCliente />);
+    fireEvent.change(screen.getByLabelText('Buscar cliente por nombre'), { target: { value: 'Ana' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar clientes' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Ana.*c1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar segmentos' }));
+    expect(state.consultar).toHaveBeenCalledWith('c1');
+  });
   it('consulta solo un cliente indicado y descarta los resultados al editar el ID', async () => {
     state.consultar.mockResolvedValue({ success: true, data: [{ id: 's1', segmento: { nombre: 'VIP' } }] });
     render(<SegmentosCliente />);
