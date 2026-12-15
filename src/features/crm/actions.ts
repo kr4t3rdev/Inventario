@@ -60,6 +60,7 @@ export const createSegmentoAction = withAction(
     user: AuthenticatedUser,
   ) => {
     requireFeature(user, 'crm-segmentacion', 'crear segmentos');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'crear segmentos');
     const tenantId = requireTenant(user);
 
     const segmento = await prisma.segmentoCliente.create({
@@ -89,6 +90,7 @@ export const createSegmentoAction = withAction(
 export const asignarSegmentoAction = withAction(
   async (input: { clienteId: string; segmentoId: string }, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'asignar segmentos');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'asignar segmentos');
     const tenantId = requireTenant(user);
 
     // Verificar que el segmento pertenece al tenant
@@ -127,6 +129,7 @@ export const asignarSegmentoAction = withAction(
 export const ejecutarSegmentacionAutoAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'ejecutar segmentación automática');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'ejecutar segmentación automática');
     const tenantId = requireTenant(user);
 
     // Obtener segmentos automáticos
@@ -282,7 +285,15 @@ export const fusionarClientesAction = withAction(
     user: AuthenticatedUser,
   ) => {
     requireFeature(user, 'crm-cdp', 'fusionar clientes duplicados');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'fusionar clientes duplicados');
     const tenantId = requireTenant(user);
+    if (
+      typeof input?.clientePrincipal !== 'string' || !input.clientePrincipal.trim() ||
+      typeof input?.clienteSecundario !== 'string' || !input.clienteSecundario.trim() ||
+      input.clientePrincipal.trim() === input.clienteSecundario.trim()
+    ) {
+      throw new ActionError('Indica dos clientes válidos y distintos para fusionar', 'VALIDATION_ERROR');
+    }
 
     await prisma.$transaction(async (tx) => {
       await acquireAccountingTenantLock(tx, tenantId);

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fusionarClientesAction } from '@/features/crm/actions';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { expectActionFailure } from '@/test/action-response';
+import { prisma } from '@/lib/prisma';
 
 const state = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -28,12 +29,48 @@ beforeEach(() => {
   state.getCurrentUser.mockResolvedValue({
     userId: 'u1', tenantId: 'tenant-1', name: 'QA', email: 'test@test.invalid',
     role: 'ADMIN', isActive: true, planFeatures: { 'crm-cdp': true },
+    permissions: new Set(['operaciones.clientes.gestionar']),
   });
   state.tx.cliente.findFirst.mockImplementation(({ where }) => Promise.resolve({ clienteId: where.clienteId }));
   state.tx.cuentaPorCobrar.findFirst.mockResolvedValue(null);
 });
 
 describe('fusión de clientes con evidencia contable de apertura', () => {
+  it('rechaza usuarios sin permiso de gestión antes de abrir la transacción', async () => {
+    state.getCurrentUser.mockResolvedValue({
+      userId: 'u1', tenantId: 'tenant-1', role: 'user', isActive: true,
+      planFeatures: { 'crm-cdp': true }, permissions: new Set<string>(),
+    });
+    const result = await fusionarClientesAction(input);
+    expect(expectActionFailure(result).error?.code).toBe('FORBIDDEN');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(state.tx.cliente.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { clientePrincipal: 'principal', clienteSecundario: 'principal' },
+    { clientePrincipal: 'principal', clienteSecundario: ' principal ' },
+    { clientePrincipal: 'principal', clienteSecundario: undefined },
+    { clientePrincipal: 'principal' },
+    { clientePrincipal: '', clienteSecundario: 'secundario' },
+    { clientePrincipal: '   ', clienteSecundario: 'secundario' },
+    { clientePrincipal: null, clienteSecundario: 'secundario' },
+    { clientePrincipal: 'principal', clienteSecundario: 7 },
+    undefined,
+    null,
+  ])('rechaza identidades iguales o inválidas sin abrir transacción (%j)', async (invalidInput) => {
+    const result = await fusionarClientesAction(invalidInput as Parameters<typeof fusionarClientesAction>[0]);
+    expect({
+      success: result.success,
+      transacciones: vi.mocked(prisma.$transaction).mock.calls.length,
+      eliminaciones: state.tx.cliente.delete.mock.calls,
+    }).toEqual({ success: false, transacciones: 0, eliminaciones: [] });
+    expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR');
+    expect(acquireAccountingTenantLock).not.toHaveBeenCalled();
+    expect(state.tx.cliente.findFirst).not.toHaveBeenCalled();
+    expect(state.tx.venta.updateMany).not.toHaveBeenCalled();
+  });
+
   it.each(['principal', 'secundario'])(
     'rechaza si el cliente %s tiene CxC inicial y no reasigna relaciones', async (clienteId) => {
       state.tx.cuentaPorCobrar.findFirst.mockResolvedValue({ id: 'cxc-inicial', clienteId });

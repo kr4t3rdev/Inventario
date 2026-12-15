@@ -39,6 +39,7 @@ describe('fusión y CxC inicial concurrentes en PostgreSQL', { timeout: 30_000 }
     vi.mocked(getCurrentUser).mockResolvedValue({
       userId: 'qa', tenantId, name: 'QA', email: 'qa@test.invalid', role: 'ADMIN',
       isActive: true, planFeatures: { 'crm-cdp': true },
+      permissions: new Set(['operaciones.clientes.gestionar']),
     } as never);
   });
 
@@ -51,6 +52,15 @@ describe('fusión y CxC inicial concurrentes en PostgreSQL', { timeout: 30_000 }
     if (tenantId) await prisma.tenant.delete({ where: { tenantId } });
     if (createdCurrency) await prisma.moneda.delete({ where: { codigo: 'CUP' } });
     await prisma.$disconnect();
+  });
+
+  it('rechaza la autofusión sin eliminar clientes ni registrar una fusión', async () => {
+    const result = await merge({ clientePrincipal: principal, clienteSecundario: principal });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.code).toBe('VALIDATION_ERROR');
+    expect(await prisma.cliente.count({ where: { tenantId } })).toBe(2);
+    expect(await prisma.cliente.findFirst({ where: { tenantId, clienteId: principal } })).not.toBeNull();
+    expect(await prisma.clienteDuplicado.count({ where: { tenantId } })).toBe(0);
   });
 
   it('espera a la carga y rechaza la fusión al ver la deuda ya confirmada', async () => {
