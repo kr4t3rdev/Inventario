@@ -9,9 +9,7 @@ vi.mock('next/navigation', () => ({
 	useSearchParams: () => new URLSearchParams(),
 }));
 
-import {
-	buildInvoiceDataFromFactura,
-} from '@/app/busy/invoice/print/page';
+import { buildInvoiceDataFromFactura } from '@/features/ventas/lib/invoice-data';
 
 const baseFactura = {
 	idFactura: 'f-1',
