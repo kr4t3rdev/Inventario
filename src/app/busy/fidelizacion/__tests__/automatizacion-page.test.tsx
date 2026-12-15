@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 const s = vi.hoisted(() => ({ user: vi.fn() }));
-vi.mock('@/lib/server-actions', () => ({ getCurrentUser: s.user }));
+vi.mock('@/lib/server-actions', () => ({
+  getCurrentUser: s.user,
+  withAction: (action: unknown) => action,
+}));
 vi.mock('@/features/automatizacion/actions', () => ({ getTriggersAction: vi.fn(), getWebhooksAction: vi.fn() }));
 vi.mock('@/features/automatizacion/actions-observabilidad', () => ({
   getEstadoAutomatizacionAction: vi.fn(), getEjecucionesTriggerAction: vi.fn(),

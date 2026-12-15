@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 const s = vi.hoisted(() => ({ user: vi.fn() }));
-vi.mock('@/lib/server-actions', () => ({ getCurrentUser: s.user }));
+vi.mock('@/lib/server-actions', () => ({
+  getCurrentUser: s.user,
+  withAction: (action: unknown) => action,
+}));
 vi.mock('@/features/cliente-analytics/actions', () => ({
   getCohortesAction: vi.fn(), getSegmentoDistribucionAction: vi.fn(), getClientesChurnRiskAction: vi.fn(), getTopClientesCLVAction: vi.fn(),
 }));
