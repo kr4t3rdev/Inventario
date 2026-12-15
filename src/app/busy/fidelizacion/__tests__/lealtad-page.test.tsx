@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, fireEvent, screen } from '@testing-library/react';
 const state = vi.hoisted(() => ({ user: vi.fn(), cupones: vi.fn() }));
-vi.mock('@/lib/server-actions', () => ({ getCurrentUser: state.user }));
+vi.mock('@/lib/server-actions', () => ({
+  getCurrentUser: state.user,
+  withAction: (action: unknown) => action,
+}));
 vi.mock('@/features/lealtad/actions', () => ({
   getProgramaLealtadAction: vi.fn(), getClienteLealtadAction: vi.fn(), getHistorialPuntosAction: vi.fn(),
 }));

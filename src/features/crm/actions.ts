@@ -8,7 +8,7 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
+import { hasFeature, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { Prisma } from '@/generated/prisma';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { clienteCdpSchema, type ClienteCdpInput } from './schemas';
@@ -19,6 +19,29 @@ import { cumpleSegmento, normalizarClienteParaSegmento } from './services/segmen
 import { encontrarDuplicados } from './services/deduplication-service';
 
 // ─── Segmentos ─────────────────────────────────────────────────────────
+
+/**
+ * @description Busca clientes por nombre para los selectores de CRM.
+ * @param {string} input - Texto de búsqueda entre 2 y 100 caracteres.
+ * @param {AuthenticatedUser} user - Usuario autenticado.
+ * @returns {Promise<object[]>} Hasta 20 identificadores y nombres del tenant.
+ */
+export const buscarClientesSelectorAction = withAction(async (input: string, user: AuthenticatedUser) => {
+  const tenantId = requireTenant(user);
+  if (!hasFeature(user, 'crm-segmentacion') && !hasFeature(user, 'crm-cdp')) {
+    throw new ActionError('La función CRM no está disponible', 'FEATURE_NOT_AVAILABLE');
+  }
+  const texto = typeof input === 'string' ? input.trim() : '';
+  if (texto.length < 2 || texto.length > 100) {
+    throw new ActionError('Ingresa entre 2 y 100 caracteres', 'VALIDATION_ERROR');
+  }
+  return prisma.cliente.findMany({
+    where: { tenantId, nombre: { contains: texto, mode: 'insensitive' } },
+    select: { clienteId: true, nombre: true },
+    orderBy: [{ nombre: 'asc' }, { clienteId: 'asc' }],
+    take: 20,
+  });
+});
 
 /**
  * @description Obtiene todos los segmentos de un tenant.
