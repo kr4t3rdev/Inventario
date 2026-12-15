@@ -4,6 +4,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { ActionResponse } from '@/lib/server-actions';
+import { SelectorCliente } from './selector-cliente';
 
 interface Props<T> {
   titulo: string;
@@ -38,6 +39,10 @@ export function ConsultaRemota<T>({ titulo, requiereCliente = false, consultar, 
 
   return <section className="space-y-3 rounded-md border p-4" aria-busy={cargando}>
     <h2 className="font-medium">{titulo}</h2>
+    {requiereCliente && <SelectorCliente disabled={cargando} onSelect={id => {
+      setClienteId(id);
+      setResultado(null);
+    }} />}
     <form className="flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); void ejecutar(); }}>
       {requiereCliente && <div className="space-y-1">
         <label className="text-sm" htmlFor={inputId}>Identificador del cliente</label>
