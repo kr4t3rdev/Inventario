@@ -24,7 +24,7 @@ export async function snapshot(scenario: Scenario) {
     `;
     assertDisposableDatabaseIdentity(identity, process.env);
     const ventas = await db.venta.findMany({ where: { tenantId, clienteId },
-      select: { ventaId: true, total: true, descuento: true, montoEfectivo: true, cdpCompraProcesada: true, cdpImporteRevertido: true, cdpFrecuenciaRevertida: true, estado: true } });
+      select: { ventaId: true, total: true, descuento: true, montoEfectivo: true, cdpCompraProcesada: true, cdpImporteRevertido: true, cdpFrecuenciaRevertida: true, estado: true, items: { select: { id: true } } } });
     const usos = await db.cuponUso.findMany({ where: { tenantId, cuponId },
       select: { clienteId: true, ventaId: true, descuentoAplicado: true, canal: true } });
     const puntos = await db.historialPuntos.findMany({ where: { tenantId, clienteId, programaId },
@@ -37,11 +37,21 @@ export async function snapshot(scenario: Scenario) {
     const perfil = await db.clienteLealtad.findFirst({ where: { tenantId, clienteId, programaId },
       select: { saldoPuntos: true, puntosGanados: true } });
     const cashbackUsos = scenario === 'cashback' ? await db.cuponUso.findMany({ where: { tenantId, cuponId },
-      select: { usoId: true, cashbackPuntos: true, cashbackMoneda: true, cashbackBaseCentavos: true,
+      select: { usoId: true, cashbackPuntos: true, cashbackProgramaId: true, cashbackMoneda: true, cashbackBaseCentavos: true,
         cashbackRecompensaCentavos: true, cashbackLineas: { select: { ventaItemId: true, cantidadOriginal: true, baseElegibleCentavos: true } } } }) : [];
     const eventos = scenario === 'cashback' ? await db.eventoLealtadOutbox.findMany({ where: { tenantId, clienteId },
       select: { tipo: true, datos: true, estado: true } }) : [];
-    return { ventas, usos, puntos, cliente, cupon, perfil, cashbackUsos, eventos, devoluciones: devoluciones.map(d => ({
+    const ventaIds = ventas.map(v => v.ventaId);
+    const facturas = scenario === 'cashback' ? await db.factura.findMany({
+      where: { tenantId, ventaId: { in: ventaIds } },
+      select: { ventaId: true, total: true, descuento: true },
+    }) : [];
+    const conciliaciones = scenario === 'cashback' ? await db.reconciliacionVenta.findMany({
+      where: { tenantId, ventaId: { in: ventaIds } }, select: { ventaId: true, monto: true },
+    }) : [];
+    return { ventas, usos, puntos, cliente, cupon, perfil, cashbackUsos, eventos,
+      facturas: facturas.map(f => ({ ...f, total: Number(f.total), descuento: Number(f.descuento) })),
+      conciliaciones: conciliaciones.map(c => ({ ...c, monto: Number(c.monto) })), devoluciones: devoluciones.map(d => ({
       ...d, facturaNotaCredito: d.facturaNotaCredito && {
         ...d.facturaNotaCredito, total: d.facturaNotaCredito.total.toString(),
       },

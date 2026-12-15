@@ -777,7 +777,10 @@ describe(
         ]));
         expect(await leerPuntos()).toHaveLength(4);
         expect(await prisma.clienteLealtad.findFirst({ where: { tenantId, clienteId } })).toMatchObject({ saldoPuntos: 0, puntosGanados: 55 });
-        expect(await leerCdp()).toMatchObject({ totalComprado: antesCdp.totalComprado, cantidadCompras: antesCdp.cantidadCompras });
+        expect(await leerCdp()).toMatchObject({
+          totalComprado: antesCdp.totalComprado ?? 0,
+          cantidadCompras: antesCdp.cantidadCompras ?? 0,
+        });
         expect(await leerEventos()).toEqual(expect.arrayContaining([expect.objectContaining({
           tipo: 'cashback_revertido', datos: { puntos: -50, moneda: 'CUP' }, estado: 'RETENIDO',
         })]));
