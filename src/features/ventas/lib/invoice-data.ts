@@ -7,6 +7,7 @@ export interface InvoiceItem {
   total: number
   unidad?: string
 }
+
 export interface InvoiceData {
   numeroFactura?: string
   fecha: string
@@ -32,6 +33,7 @@ export interface InvoiceData {
   /** VC: vuelto entregado (null si no aplica). */
   cambioDevuelto?: number | null
 }
+
 export interface LegacyInvoiceData {
   fecha?: string
   puntoDeVenta?: { id: string; nombre: string } | null
@@ -52,6 +54,7 @@ export interface LegacyInvoiceData {
   cargoTransporte?: number
   observaciones?: string
 }
+
 /**
  * @description Construye los datos de impresión a partir de la factura y su venta relacionada.
  * @param {any} factura - Factura con relaciones de venta, cliente y items.
@@ -61,7 +64,9 @@ export function buildInvoiceDataFromFactura(factura: any): InvoiceData {
   const venta = factura?.venta || null
   const cliente = factura?.cliente || venta?.cliente || null
   const fecha = factura?.fechaEmision || venta?.createdAt || new Date().toISOString()
+
   let items: InvoiceItem[] = []
+
   if (venta?.oferta?.items?.length) {
     items = venta.oferta.items.map((it: any) => ({
       id: it.id,
@@ -135,6 +140,7 @@ export function buildInvoiceDataFromFactura(factura: any): InvoiceData {
       },
     ]
   }
+
   return {
     numeroFactura: factura?.numeroFactura || venta?.ventaId || "S/N",
     fecha,
@@ -159,6 +165,7 @@ export function buildInvoiceDataFromFactura(factura: any): InvoiceData {
     cambioDevuelto: venta?.cambioDevuelto ?? null,
   }
 }
+
 /**
  * @description Normaliza el payload legado del sessionStorage a la estructura actual de impresión.
  * @param {LegacyInvoiceData} data - Datos antiguos de impresión.
