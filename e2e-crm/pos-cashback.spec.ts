@@ -3,7 +3,7 @@ import { expectInvoice, fixture, openCheckout, snapshot } from './pos-fixtures';
 
 test('cashback POS real acredita puntos sin descuento y revierte por devolución fiscal', async ({ page }) => {
   const antes = await snapshot('cashback');
-  expect(antes).toMatchObject({ ventas: [], usos: [], cashbackUsos: [], puntos: [], eventos: [], cupon: { vecesUsado: 0 } });
+  expect(antes).toMatchObject({ ventas: [], usos: [], cashbackUsos: [], puntos: [], eventos: [], facturas: [], conciliaciones: [], cupon: { vecesUsado: 0 } });
   const dialog = await openCheckout(page, 'E2E CRM cashback');
   await dialog.getByLabel('Código de cupón').fill(fixture('cashback').codigo);
   await dialog.getByRole('button', { name: 'Validar cupón' }).click();
@@ -14,13 +14,18 @@ test('cashback POS real acredita puntos sin descuento y revierte por devolución
   await dialog.locator('#monto-recibido').fill('200');
   await dialog.getByRole('button', { name: 'Cobrar', exact: true }).click();
   await expectInvoice(page);
+  await expect(page.getByText('E2E CRM cashback')).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'E2E Aceite Volumen 1L' }).filter({ hasText: '150.00' })).toBeVisible();
   const compra = await snapshot('cashback');
   expect(compra.ventas).toHaveLength(1);
   const venta = compra.ventas[0], uso = compra.cashbackUsos[0];
   expect(venta).toMatchObject({ total: 150, descuento: 0, montoEfectivo: 150, estado: 'FACTURADA', cdpCompraProcesada: true });
   expect(compra.usos).toEqual([{ clienteId: fixture('cashback').clienteId, ventaId: venta.ventaId, descuentoAplicado: 0, canal: 'POS' }]);
-  expect(compra.cashbackUsos).toMatchObject([{ cashbackPuntos: 15, cashbackMoneda: 'CUP', cashbackBaseCentavos: 150,
-    cashbackRecompensaCentavos: 15, cashbackLineas: [{ cantidadOriginal: 1, baseElegibleCentavos: 150 }] }]);
+  expect(compra.facturas).toEqual([{ ventaId: venta.ventaId, total: 150, descuento: 0 }]);
+  expect(compra.conciliaciones).toEqual([{ ventaId: venta.ventaId, monto: 150 }]);
+  expect(venta.items).toHaveLength(1);
+  expect(compra.cashbackUsos).toMatchObject([{ cashbackPuntos: 15, cashbackProgramaId: fixture('cashback').programaId, cashbackMoneda: 'CUP', cashbackBaseCentavos: 150,
+    cashbackRecompensaCentavos: 15, cashbackLineas: [{ ventaItemId: venta.items[0].id, cantidadOriginal: 1, baseElegibleCentavos: 150 }] }]);
   expect(compra.puntos).toEqual(expect.arrayContaining([
     { referenciaId: venta.ventaId, puntos: 1, saldoAcumulado: 1, tipo: 'COMPRA' },
     { referenciaId: uso.usoId, puntos: 15, saldoAcumulado: 16, tipo: 'CASHBACK' },
