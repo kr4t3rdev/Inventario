@@ -18,6 +18,7 @@ RUN corepack enable && corepack prepare pnpm@10.22.0 --activate
 # Copiar solo archivos de dependencias primero (mejor caching)
 COPY package.json pnpm-lock.yaml ./
 COPY prisma ./prisma/
+COPY scripts/ci/prisma-preflight.mjs ./scripts/ci/
 
 # Instalar dependencias
 RUN pnpm install --frozen-lockfile --prefer-offline || \
