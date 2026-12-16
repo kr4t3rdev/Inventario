@@ -1,6 +1,5 @@
 # Builder
 FROM node:22 AS builder
-ARG DATABASE_URL
 WORKDIR /app
 
 # Instalar dependencias del sistema necesarias para Prisma y compilación
@@ -28,9 +27,8 @@ RUN pnpm install --frozen-lockfile --prefer-offline || \
 # Copiar código fuente
 COPY . .
 
-# Railway inyecta variables de servicio solo si se declaran con ARG en el Dockerfile
-ARG DATABASE_URL
-ENV DATABASE_URL=$DATABASE_URL
+# La compilación no necesita una conexión real; Railway inyecta la URL solo en runtime.
+ENV DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci
 
 # Generar cliente Prisma (output: src/generated/prisma según schema)
 RUN pnpm prisma generate
