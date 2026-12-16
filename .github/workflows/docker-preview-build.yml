@@ -1,0 +1,37 @@
+name: CRM Docker preview build
+
+on:
+  pull_request:
+    branches: ['feat/crm-train/preintegracion']
+    paths:
+      - '.github/workflows/docker-preview-build.yml'
+      - 'scripts/ci/__tests__/docker-preview-build-contract.test.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  docker-build:
+    name: Clean Docker build (audited SHA)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: cb1f73eb00a1bfc5aa901b3fe18814f5e3a1cf9f
+          persist-credentials: false
+
+      - name: Verify immutable source
+        run: test "$(git rev-parse HEAD)" = "cb1f73eb00a1bfc5aa901b3fe18814f5e3a1cf9f"
+
+      - name: Build image without real database credentials
+        run: |
+          docker build --pull --no-cache \
+            --build-arg DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci \
+            --label org.opencontainers.image.revision=cb1f73eb00a1bfc5aa901b3fe18814f5e3a1cf9f \
+            --tag tcp-crm-preview:cb1f73eb0 .
+
+      - name: Verify runtime image files without starting services
+        run: |
+          docker run --rm --network none --entrypoint sh tcp-crm-preview:cb1f73eb0 \
+            -c 'test -f /app/server.js && test -x /app/start.sh && test -f /app/src/generated/prisma/index.js'
