@@ -13,6 +13,7 @@ import { Prisma } from '@/generated/prisma';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { clienteCdpSchema, type ClienteCdpInput } from './schemas';
 import { diffConsentimientos } from './services/cdp-perfil-service';
+import { lockClienteLedger } from '@/features/lealtad/services/lealtad-ledger-service';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { cumpleSegmento, normalizarClienteParaSegmento } from './services/segmento-engine';
@@ -342,6 +343,42 @@ export const fusionarClientesAction = withAction(
         throw new ActionError(
           'No se pueden fusionar clientes vinculados a una cuenta inicial hasta coordinar su evidencia contable',
           'INITIAL_RECEIVABLE_MERGE_BLOCKED',
+        );
+      }
+
+      // Hasta definir una reconciliación de historiales, no reasignar evidencia CRM.
+      // El mismo lock del ledger serializa adquisiciones de puntos y cambios de CDP.
+      for (const clienteId of [input.clientePrincipal, input.clienteSecundario].sort()) {
+        await lockClienteLedger(tx, tenantId, clienteId);
+      }
+      const clienteId = input.clienteSecundario;
+      const evidenciaCrm = await tx.cliente.findFirst({
+        where: {
+          tenantId, clienteId,
+          OR: [
+            { Venta: { some: { tenantId } } }, { lealtad: { isNot: null } },
+            { asignacionesSegmento: { some: { tenantId } } },
+            { analytics: { isNot: null } },
+            { progresosMision: { some: { tenantId } } },
+            { referidosComoRefiriente: { some: { tenantId } } },
+            { referidosComoReferido: { isNot: null } },
+            { ejecucionesTrigger: { some: { tenantId } } },
+            { ultimaCompra: { not: null } }, { totalComprado: { not: null } },
+            { cantidadCompras: { not: null } }, { clv: { not: null } },
+          ],
+        },
+        select: { clienteId: true },
+      });
+      const historial = await tx.historialPuntos.findFirst({
+        where: { tenantId, clienteId }, select: { historialId: true },
+      });
+      const cupon = await tx.cuponUso.findFirst({
+        where: { tenantId, clienteId }, select: { usoId: true },
+      });
+      if (evidenciaCrm || historial || cupon) {
+        throw new ActionError(
+          'No se puede fusionar un cliente con historial CRM o ventas hasta reconciliar su evidencia',
+          'CRM_HISTORY_MERGE_BLOCKED',
         );
       }
 
