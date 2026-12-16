@@ -21,3 +21,9 @@ it.each([
   expect(scripts[script]).toBe(`pnpm run prisma:generate && ${test}`);
   expect(scripts[`pre${script}`]).toBeUndefined();
 });
+
+it('copies the Prisma preflight before the builder install runs postinstall', () => {
+  const builder = readFileSync('Dockerfile', 'utf8').split('# Runtime')[0];
+  const beforeInstall = builder.split('RUN pnpm install')[0];
+  expect(beforeInstall).toMatch(/^COPY scripts\/ci\/prisma-preflight\.mjs (?:\.\/)?scripts\/ci\//m);
+});
