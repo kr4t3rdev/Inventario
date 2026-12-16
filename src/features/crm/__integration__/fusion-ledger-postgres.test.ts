@@ -77,3 +77,25 @@ it('permite fusionar un secundario sin historial aunque el principal tenga punto
   expect(await prisma.cliente.findUnique({ where: { clienteId: limpio } })).toBeNull();
   expect(await prisma.clienteLealtad.findUniqueOrThrow({ where: { clienteId: destino } })).toMatchObject({ saldoPuntos: 7 });
 });
+
+it('espera una venta concurrente y protege la venta recién confirmada sin puntos', async () => {
+  const destino = (await prisma.cliente.create({ data: { tenantId, nombre: 'Titular concurrente' } })).clienteId;
+  const origen = (await prisma.cliente.create({ data: { tenantId, nombre: 'Comprador concurrente' } })).clienteId;
+  let ready!: () => void, release!: () => void;
+  const inserted = new Promise<void>(resolve => { ready = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const selling = prisma.$transaction(async tx => {
+    const sale = await tx.venta.create({ data: { tenantId, clienteId: origen, puntoDeVentaId: pvId, cantidad: 1, total: 700 } });
+    ready();
+    await gate;
+    return sale.ventaId;
+  });
+  await inserted;
+  const merging = merge({ clientePrincipal: destino, clienteSecundario: origen });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  release();
+  const [ventaId, result] = await Promise.all([selling, merging]);
+  expect(await prisma.venta.findUnique({ where: { ventaId } })).toMatchObject({ clienteId: origen });
+  expect(result.success).toBe(false);
+  if (!result.success) expect(result.error.code).toBe('CRM_HISTORY_MERGE_BLOCKED');
+});

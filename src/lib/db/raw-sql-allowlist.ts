@@ -67,8 +67,8 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/crm/actions.ts',
-    occurrences: 1,
-    reason: 'Serializa lectura de consentimientos, edición del perfil y auditoría del delta.',
+    occurrences: 2,
+    reason: 'Serializa consentimientos y auditoría; FOR UPDATE bloquea nuevas FK antes de verificar evidencia para una fusión.',
     tenantGuarantee: 'SELECT parametrizado por clienteId y tenantId de requireTenant.',
   },
   {

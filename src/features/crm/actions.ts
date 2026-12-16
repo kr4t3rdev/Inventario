@@ -13,7 +13,6 @@ import { Prisma } from '@/generated/prisma';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { clienteCdpSchema, type ClienteCdpInput } from './schemas';
 import { diffConsentimientos } from './services/cdp-perfil-service';
-import { lockClienteLedger } from '@/features/lealtad/services/lealtad-ledger-service';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { cumpleSegmento, normalizarClienteParaSegmento } from './services/segmento-engine';
@@ -347,9 +346,11 @@ export const fusionarClientesAction = withAction(
       }
 
       // Hasta definir una reconciliación de historiales, no reasignar evidencia CRM.
-      // El mismo lock del ledger serializa adquisiciones de puntos y cambios de CDP.
+      // FOR UPDATE también excluye nuevas FK de ventas, evitando borrados en cascada.
       for (const clienteId of [input.clientePrincipal, input.clienteSecundario].sort()) {
-        await lockClienteLedger(tx, tenantId, clienteId);
+        const locked = await tx.$queryRaw<Array<{ clienteId: string }>>`
+          SELECT "clienteId" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+        if (locked.length !== 1) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
       }
       const clienteId = input.clienteSecundario;
       const evidenciaCrm = await tx.cliente.findFirst({

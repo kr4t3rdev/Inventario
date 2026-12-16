@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 const state = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   tx: {
+    $queryRaw: vi.fn(),
     cliente: { findFirst: vi.fn(), delete: vi.fn() },
     historialPuntos: { findFirst: vi.fn() }, cuponUso: { findFirst: vi.fn() },
     cuentaPorCobrar: { findFirst: vi.fn(), updateMany: vi.fn() },
@@ -21,7 +22,6 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: state.
 vi.mock('@/features/contabilidad/services/accounting-tenant-lock-service', () => ({
   acquireAccountingTenantLock: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('@/features/lealtad/services/lealtad-ledger-service', () => ({ lockClienteLedger: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const input = { clientePrincipal: 'principal', clienteSecundario: 'secundario' };
@@ -34,6 +34,7 @@ beforeEach(() => {
     permissions: new Set(['operaciones.clientes.gestionar']),
   });
   state.tx.cliente.findFirst.mockImplementation(({ where }) => Promise.resolve(where.OR ? null : { clienteId: where.clienteId }));
+  state.tx.$queryRaw.mockResolvedValue([{ clienteId: 'locked' }]);
   state.tx.cuentaPorCobrar.findFirst.mockResolvedValue(null);
   state.tx.historialPuntos.findFirst.mockResolvedValue(null);
   state.tx.cuponUso.findFirst.mockResolvedValue(null);
