@@ -7,7 +7,9 @@ import { prisma } from '@/lib/prisma';
 const state = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   tx: {
+    $queryRaw: vi.fn(),
     cliente: { findFirst: vi.fn(), delete: vi.fn() },
+    historialPuntos: { findFirst: vi.fn() }, cuponUso: { findFirst: vi.fn() },
     cuentaPorCobrar: { findFirst: vi.fn(), updateMany: vi.fn() },
     venta: { updateMany: vi.fn() }, factura: { updateMany: vi.fn() },
     contrato: { updateMany: vi.fn() }, oferta: { updateMany: vi.fn() },
@@ -31,8 +33,11 @@ beforeEach(() => {
     role: 'ADMIN', isActive: true, planFeatures: { 'crm-cdp': true },
     permissions: new Set(['operaciones.clientes.gestionar']),
   });
-  state.tx.cliente.findFirst.mockImplementation(({ where }) => Promise.resolve({ clienteId: where.clienteId }));
+  state.tx.cliente.findFirst.mockImplementation(({ where }) => Promise.resolve(where.OR ? null : { clienteId: where.clienteId }));
+  state.tx.$queryRaw.mockResolvedValue([{ clienteId: 'locked' }]);
   state.tx.cuentaPorCobrar.findFirst.mockResolvedValue(null);
+  state.tx.historialPuntos.findFirst.mockResolvedValue(null);
+  state.tx.cuponUso.findFirst.mockResolvedValue(null);
 });
 
 describe('fusión de clientes con evidencia contable de apertura', () => {
@@ -88,6 +93,25 @@ describe('fusión de clientes con evidencia contable de apertura', () => {
       expect(state.tx.cliente.delete).not.toHaveBeenCalled();
     },
   );
+
+  it.each(['historialPuntos', 'cuponUso'] as const)('rechaza evidencia %s del secundario aunque no tenga perfil', async model => {
+    state.tx[model].findFirst.mockResolvedValue({ id: 'evidencia' });
+    const result = await fusionarClientesAction(input);
+    expect(expectActionFailure(result).error?.code).toBe('CRM_HISTORY_MERGE_BLOCKED');
+    expect(state.tx[model].findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'tenant-1', clienteId: 'secundario' },
+    }));
+    expect(state.tx.venta.updateMany).not.toHaveBeenCalled();
+    expect(state.tx.cliente.delete).not.toHaveBeenCalled();
+  });
+
+  it('rechaza relaciones y acumulados CRM del secundario antes de reasignar', async () => {
+    state.tx.cliente.findFirst.mockImplementation(({ where }) => Promise.resolve({ clienteId: where.clienteId }));
+    const result = await fusionarClientesAction(input);
+    expect(expectActionFailure(result).error?.code).toBe('CRM_HISTORY_MERGE_BLOCKED');
+    expect(state.tx.venta.updateMany).not.toHaveBeenCalled();
+    expect(state.tx.cliente.delete).not.toHaveBeenCalled();
+  });
 
   it('serializa con la inicialización y permite la fusión cuando no hay CxC inicial', async () => {
     const result = await fusionarClientesAction(input);

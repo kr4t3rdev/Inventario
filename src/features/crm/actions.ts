@@ -345,6 +345,44 @@ export const fusionarClientesAction = withAction(
         );
       }
 
+      // Hasta definir una reconciliación de historiales, no reasignar evidencia CRM.
+      // FOR UPDATE también excluye nuevas FK de ventas, evitando borrados en cascada.
+      for (const clienteId of [input.clientePrincipal, input.clienteSecundario].sort()) {
+        const locked = await tx.$queryRaw<Array<{ clienteId: string }>>`
+          SELECT "clienteId" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+        if (locked.length !== 1) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
+      }
+      const clienteId = input.clienteSecundario;
+      const evidenciaCrm = await tx.cliente.findFirst({
+        where: {
+          tenantId, clienteId,
+          OR: [
+            { Venta: { some: { tenantId } } }, { lealtad: { isNot: null } },
+            { asignacionesSegmento: { some: { tenantId } } },
+            { analytics: { isNot: null } },
+            { progresosMision: { some: { tenantId } } },
+            { referidosComoRefiriente: { some: { tenantId } } },
+            { referidosComoReferido: { isNot: null } },
+            { ejecucionesTrigger: { some: { tenantId } } },
+            { ultimaCompra: { not: null } }, { totalComprado: { not: null } },
+            { cantidadCompras: { not: null } }, { clv: { not: null } },
+          ],
+        },
+        select: { clienteId: true },
+      });
+      const historial = await tx.historialPuntos.findFirst({
+        where: { tenantId, clienteId }, select: { historialId: true },
+      });
+      const cupon = await tx.cuponUso.findFirst({
+        where: { tenantId, clienteId }, select: { usoId: true },
+      });
+      if (evidenciaCrm || historial || cupon) {
+        throw new ActionError(
+          'No se puede fusionar un cliente con historial CRM o ventas hasta reconciliar su evidencia',
+          'CRM_HISTORY_MERGE_BLOCKED',
+        );
+      }
+
       // Reasignar ventas del secundario al principal
       await tx.venta.updateMany({
         where: { clienteId: input.clienteSecundario, tenantId },
