@@ -776,6 +776,14 @@ export const PERMISSION_REGISTRY: PermissionDef[] = [
 		sensitive: true,
 	},
 	{
+		key: 'operaciones.cupones.gestionar',
+		label: 'Gestionar cupones',
+		description: 'Administrar cupones y consultar sus usos.',
+		category: 'operaciones',
+		defaultRoles: ['manager'],
+		sensitive: true,
+	},
+	{
 		key: 'operaciones.lealtad.ajustar',
 		label: 'Ajustar puntos de lealtad',
 		description: 'Registrar ajustes manuales en el saldo de lealtad.',

@@ -30,8 +30,8 @@ const EXPECTED_CATEGORIES: PermissionCategory[] = [
 const FORBIDDEN_VOSEO = /\b(vos|sos|tenés|querés|podés|probá|hacé|elegí|compartí|ganá|registrate)\b/i;
 
 describe('PERMISSION_REGISTRY — estructura', () => {
-  it('contiene 98 claves, incluidas las dos nuevas de lealtad', () => {
-    expect(PERMISSION_REGISTRY).toHaveLength(98);
+  it('contiene 99 claves, incluidos los permisos de cupones y lealtad', () => {
+    expect(PERMISSION_REGISTRY).toHaveLength(99);
   });
 
   it('las claves son únicas', () => {

@@ -45,6 +45,7 @@ export const getCuponesAction = withAction(
 export const createCuponAction = withAction(
   async (input: CuponInput, user: AuthenticatedUser) => {
     requireFeature(user, 'cupones-promociones', 'crear cupones');
+    requirePermission(user, 'operaciones.cupones.gestionar', 'crear cupones');
     const parsed = cuponSchema.parse(input);
     const tenantId = requireTenant(user);
 
@@ -89,6 +90,7 @@ export const createCuponAction = withAction(
 export const updateCuponAction = withAction(
   async (input: CuponUpdateInput, user: AuthenticatedUser) => {
     requireFeature(user, 'cupones-promociones', 'editar cupones');
+    requirePermission(user, 'operaciones.cupones.gestionar', 'editar cupones');
     const parsed = cuponUpdateSchema.parse(input);
     const tenantId = requireTenant(user);
 
@@ -99,7 +101,7 @@ export const updateCuponAction = withAction(
 
     const { cuponId, ...data } = parsed;
     const cupon = await prisma.cupon.update({
-      where: { cuponId },
+      where: { cuponId, tenantId },
       data: {
         ...(data.codigo !== undefined && { codigo: data.codigo }),
         ...(data.tipo !== undefined && { tipo: data.tipo }),
