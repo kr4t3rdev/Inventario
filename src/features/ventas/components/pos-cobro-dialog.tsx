@@ -117,7 +117,11 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 	const recibidoInsuficiente = requiereEfectivo && recibido == null;
 	const recibidoCorto = requiereEfectivo && recibido != null && recibido < montoEfectivo;
 
-	const puedeCobrar = !cotizando && (!codigoNormalizado || cotizacion !== null) && !isProcessing && !desgloseMixtoIncompleto && !recibidoInsuficiente && !recibidoCorto;
+	const mezclaIncompatible = clienteIdentificado && metodoPago === 'MIXTO' &&
+		montoEfectivo > 0 && (toNum(montoTarjetaTxt) > 0 || toNum(montoTransferenciaTxt) > 0);
+	const puedeCobrar = !cotizando && (!codigoNormalizado || cotizacion !== null) &&
+		!isProcessing && !desgloseMixtoIncompleto && !recibidoInsuficiente &&
+		!recibidoCorto && !mezclaIncompatible;
 
 	const cobrar = () => {
 		if (!puedeCobrar || consultando.current || confirmado.current) return;
@@ -186,6 +190,12 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 						</select>
 					</div>}
 
+					{mezclaIncompatible && (
+						<p role="alert" className="text-sm text-destructive">
+							Esta factura no permite combinar efectivo con tarjeta o transferencia.
+							Elige efectivo o usa solo medios bancarios.
+						</p>
+					)}
 					{metodoPago === 'MIXTO' && (
 						<div className="grid gap-2 rounded-md border p-3">
 							<p className="text-xs font-medium text-muted-foreground">
