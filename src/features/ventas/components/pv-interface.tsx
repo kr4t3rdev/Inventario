@@ -1732,6 +1732,7 @@ export function VentaInterface() {
 			<PosCobroDialog
 				key={JSON.stringify(ventaPayload(cobroObjetivo))}
 				clienteIdentificado={Boolean(ventaPayload(cobroObjetivo).clienteId)}
+				soloCredito={cobroObjetivo === "factura" && tipoVencimiento !== "contra_pago"}
 				cotizarCupon={user?.planFeatures?.["cupones-promociones"] === true || user?.role === "admin"
 					? (cuponCodigo) => cotizarCuponPosAction({ ...ventaPayload(cobroObjetivo), cuponCodigo })
 					: undefined}

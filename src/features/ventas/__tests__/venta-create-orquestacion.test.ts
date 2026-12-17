@@ -83,6 +83,7 @@ import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { acumularPuntosPorCompraVenta, acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { otorgarCashbackPorUso } from '@/features/lealtad/services/cashback-ledger-service';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
+import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -709,5 +710,40 @@ describe('consistencia del cobro contra el neto confirmado', () => {
     expect(mockTx.venta.create).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ estado: 'PEDIDO', metodoPago: null }),
     }));
+  });
+});
+
+describe('una factura pendiente no registra un cobro al contado', () => {
+  const base = { puntoDeVentaId: 'pv-1', turnoId: 'turno-1', clienteId: 'c-1', items };
+  it.each([
+    { tipoVencimiento: 'plazo', metodoPago: 'EFECTIVO', montoEfectivo: 1000 },
+    { tipoVencimiento: 'fecha', fechaVencimiento: '2030-01-01', metodoPago: 'MIXTO', montoEfectivo: 500, montoCredito: 500 },
+    { tipoVencimiento: 'contra_pago', metodoPago: 'CREDITO', montoCredito: 1000 },
+  ] as const)('rechaza vencimiento incompatible con el método (%o)', async campos => {
+    await expect(VentaMutationService.create({ input: { ...base, ...campos }, user: adminUser }))
+      .rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('admite una factura pendiente explícita sin registrar dinero recibido', async () => {
+    await VentaMutationService.create({
+      input: { ...base, tipoVencimiento: 'plazo' }, user: adminUser,
+    });
+    expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ total: 1000, montoEfectivo: null, montoRecibidoEfectivo: null }),
+    }));
+    expect(mockTx.factura.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ estado: 'PENDIENTE', total: 1000 }),
+    }));
+  });
+
+  it('emite una factura de neto cero sin invocar un cobro o deuda', async () => {
+    await VentaMutationService.create({
+      input: { ...base, tipoVencimiento: 'contra_pago', descuento: 1000 }, user: adminUser,
+    });
+    expect(mockTx.factura.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ estado: 'PAGADA', total: 0 }),
+    }));
+    expect(applyFacturacionCobroWorkflow).not.toHaveBeenCalled();
   });
 });

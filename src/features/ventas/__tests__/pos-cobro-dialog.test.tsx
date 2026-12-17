@@ -191,3 +191,20 @@ it('cashback muestra puntos estimados sin descontar dinero y confirma esa cotiza
     cuponCodigo: 'CASH', cashbackPuntosEsperados: 200, montoTarjeta: 4800,
   }));
 });
+
+it('factura diferida confirma el neto del cupón a crédito, sin capturar efectivo', async () => {
+  const onConfirm = vi.fn();
+  const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 900, descuentoCupon: 100 } });
+  render(<PosCobroDialog open onOpenChange={vi.fn()} total={1000} onConfirm={onConfirm}
+    clienteIdentificado soloCredito cotizarCupon={cotizarCupon} />);
+  expect(screen.queryByLabelText(/monto recibido/i)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+  fireEvent.click(screen.getByRole('button', { name: /^validar cupón$/i }));
+  const confirmar = screen.getByRole('button', { name: /confirmar a crédito/i });
+  await waitFor(() => expect(confirmar).toBeEnabled());
+  fireEvent.click(confirmar);
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
+    cuponCodigo: 'VIP', metodoPago: 'CREDITO', montoCredito: 900,
+    montoEfectivo: null, montoRecibidoEfectivo: null,
+  }));
+});

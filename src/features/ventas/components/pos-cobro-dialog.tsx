@@ -34,6 +34,7 @@ export interface CobroPos {
 type Cotizacion = { total: number; descuentoCupon: number; cashbackPuntos?: number };
 
 interface PosCobroDialogProps {
+	soloCredito?: boolean;
 	clienteIdentificado?: boolean;
 	cotizarCupon?: (codigo: string) => Promise<ActionResponse<Cotizacion>>;
 	open: boolean;
@@ -55,8 +56,9 @@ function toNum(v: string): number {
  * @param {PosCobroDialogProps} props - Apertura, total y callback de confirmación.
  * @returns {JSX.Element} Diálogo de cobro.
  */
-export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcessing, onConfirm, cotizarCupon, clienteIdentificado }: PosCobroDialogProps) {
-	const [metodoPago, setMetodoPago] = useState<MetodoPagoPos>('EFECTIVO');
+export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcessing, onConfirm, cotizarCupon, clienteIdentificado, soloCredito }: PosCobroDialogProps) {
+	const [metodoElegido, setMetodoPago] = useState<MetodoPagoPos>('EFECTIVO');
+	const metodoPago = soloCredito ? 'CREDITO' : metodoElegido;
 	const [montoEfectivoTxt, setMontoEfectivoTxt] = useState('');
 	const [montoTarjetaTxt, setMontoTarjetaTxt] = useState('');
 	const [montoTransferenciaTxt, setMontoTransferenciaTxt] = useState('');
@@ -136,9 +138,9 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className="sm:max-w-md">
 				<DialogHeader>
-					<DialogTitle>Cobrar venta</DialogTitle>
+					<DialogTitle>{soloCredito ? 'Venta a crédito' : 'Cobrar venta'}</DialogTitle>
 					<DialogDescription>
-						Total a cobrar: {formatCurrency(total)}
+						{soloCredito ? 'Total pendiente' : 'Total a cobrar'}: {formatCurrency(total)}
 					</DialogDescription>
 				</DialogHeader>
 
@@ -169,7 +171,7 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 						</div>
 					)}
 
-					<div className="grid gap-1">
+					{!soloCredito && <div className="grid gap-1">
 						<Label htmlFor="metodo-pago">Método de pago</Label>
 						<select
 							id="metodo-pago"
@@ -180,10 +182,9 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 							<option value="EFECTIVO">Efectivo</option>
 							<option value="TARJETA">Tarjeta</option>
 							<option value="TRANSFERENCIA">Transferencia</option>
-							<option value="CREDITO">Crédito</option>
 							<option value="MIXTO">Mixto</option>
 						</select>
-					</div>
+					</div>}
 
 					{metodoPago === 'MIXTO' && (
 						<div className="grid gap-2 rounded-md border p-3">
@@ -242,7 +243,7 @@ export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcess
 					</Button>
 					<Button onClick={cobrar} disabled={!puedeCobrar}>
 						{isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-						Cobrar
+						{soloCredito ? 'Confirmar a crédito' : 'Cobrar'}
 					</Button>
 				</div>
 			</DialogContent>

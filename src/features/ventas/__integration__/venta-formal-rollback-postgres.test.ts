@@ -557,6 +557,25 @@ describe(
     });
 
 
+    it('rechaza venta positiva sin cobro; un plazo explícito genera deuda, no ingreso', async () => {
+      const before = await readSnapshot();
+      const { metodoPago: _metodo, montoEfectivo: _efectivo, tipoVencimiento: _vencimiento, ...input } = datosCompra();
+      await expect(crearVenta(input)).rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
+      expect(await readSnapshot()).toEqual(before);
+
+      const venta = await crearVenta({ ...input, tipoVencimiento: 'plazo', descuento: 50 });
+      const after = await readSnapshot();
+      expect(await prisma.venta.findUniqueOrThrow({ where: { ventaId: venta.ventaId, tenantId } })).toMatchObject({
+        total: 450, montoEfectivo: null, montoRecibidoEfectivo: null,
+      });
+      const deuda = after.cxcs.find(({ id }) => !before.cxcs.some(item => item.id === id));
+      expect(after.cxcs).toHaveLength(before.cxcs.length + 1);
+      expect(Number(deuda?.montoDeuda)).toBe(450);
+      expect(Number(deuda?.montoPagado)).toBe(0);
+      expect(after.banco).toEqual(before.banco);
+      expect(after.reconciliaciones).toBe(before.reconciliaciones);
+    });
+
     it('POS: un fallo del ledger revierte incluso factura, cobro y kardex; reintento confirma todo', async () => {
       const programa = await programaConFallo();
       try {
