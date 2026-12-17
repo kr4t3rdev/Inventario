@@ -144,7 +144,7 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 		await expect(VentaMutationService.create({
 			input: {
 				puntoDeVentaId: 'pv-1', clienteId: 'c-1', items,
-				metodoPago: 'CREDITO', tipoVencimiento: 'plazo', fechaVencimiento: '2026-11-15',
+				metodoPago: 'CREDITO', tipoVencimiento: 'plazo',
 			},
 			user: basicUser as AuthenticatedUser,
 		})).rejects.toMatchObject({ code: 'FEATURE_NOT_AVAILABLE' });

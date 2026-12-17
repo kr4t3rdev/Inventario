@@ -334,7 +334,6 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 			input: {
 				metodoPago: 'CREDITO',
 				tipoVencimiento: 'plazo',
-				fechaVencimiento: '2026-10-01',
 			},
 			user: adminUser,
 		});
@@ -358,7 +357,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 
 		await expect(svc.facturarVenta({
 			ventaId: 'venta-1',
-			input: { metodoPago: 'CREDITO', tipoVencimiento: 'plazo', fechaVencimiento: '2026-10-01' },
+			input: { metodoPago: 'CREDITO', tipoVencimiento: 'plazo' },
 			user: basicUser,
 		})).rejects.toMatchObject({ code: 'FEATURE_NOT_AVAILABLE' });
 		expect(prisma.$transaction).not.toHaveBeenCalled();

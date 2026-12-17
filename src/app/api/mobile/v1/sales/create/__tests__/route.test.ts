@@ -105,4 +105,20 @@ describe('mobile sales create route', () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
   });
+  it.each([
+    { tipoVencimiento: 'fecha' },
+    { fechaVencimiento: 'inválida' },
+    { tipoVencimiento: 'contra_pago', fechaVencimiento: '2030-01-01' },
+    { tipoVencimiento: 'plazo', fechaVencimiento: '2030-01-01' },
+  ])('devuelve HTTP 400 para un vencimiento inválido (%o)', async vencimiento => {
+    vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
+    vi.mocked(VentaMutationService.create).mockImplementationOnce(async ({ input }) => createVentaSchema.parse(input) as never);
+    const input = { puntoDeVentaId: 'pv-1', items: [{ productoId: 'prod-1', cantidad: 1, precioUnitario: 500 }], ...vencimiento };
+    const response = await POST(new NextRequest('http://localhost/api/mobile/v1/sales/create', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR', details: { fechaVencimiento: [expect.any(String)] } });
+  });
+
 });
