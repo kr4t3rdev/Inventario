@@ -109,7 +109,10 @@ export const getBasketAnalysisAction = withAction(
   async (input: { topN?: number } = {}, user: AuthenticatedUser) => {
     requireFeature(user, 'cliente-basket', 'consultar basket analysis');
     const tenantId = requireTenant(user);
-    const topN = input.topN ?? 20;
+    const topN = input?.topN ?? 20;
+    if (!Number.isInteger(topN) || topN < 1 || topN > 100) {
+      throw new ActionError('Cantidad de pares inválida', 'VALIDATION_ERROR');
+    }
     return prisma.basketAnalysis.findMany({
       where: { tenantId },
       orderBy: { levantamiento: 'desc' },
