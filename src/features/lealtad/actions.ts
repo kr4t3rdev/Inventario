@@ -104,6 +104,7 @@ export const getHistorialPuntosAction = withAction(
 export const canjePuntosAction = withAction(
   async (input: CanjePuntosInput, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'canjear puntos de lealtad');
+    requirePermission(user, 'operaciones.lealtad.canjear', 'canjear puntos de lealtad');
     const parsed = canjePuntosSchema.parse(input);
     const tenantId = requireTenant(user);
 
@@ -179,6 +180,7 @@ export const canjePuntosAction = withAction(
 export const addPuntosManualesAction = withAction(
   async (input: PuntosManualesInput, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'gestionar puntos manualmente');
+    requirePermission(user, 'operaciones.lealtad.ajustar', 'gestionar puntos manualmente');
     const parsed = puntosManualesSchema.parse(input);
     const tenantId = requireTenant(user);
 
