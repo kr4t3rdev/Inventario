@@ -214,3 +214,12 @@ Se ejecutan con:
 ```bash
 pnpm test -- src/features/lealtad src/features/cliente-analytics src/features/automatizacion
 ```
+
+### Verificación del PR final
+
+Para el PR de integración, usa una rama del repositorio con prefijo `feat/crm-train/` y base `main`.
+En ese PR, **CRM E2E (PostgreSQL / Chromium)** prueba el resultado de integrar con `main`;
+en los PR encadenados conserva el SHA de origen. Cambiar la base del PR también vuelve a evaluar el flujo.
+No se filtra por archivos: así un cambio indirecto no deja sin E2E al PR de integración.
+Antes de fusionar, confirma que el job se ejecutó y aprobó en el PR final, no solo en los del tren.
+Las pruebas siguen usando PostgreSQL y Chromium desechables, sin secretos ni datos de producción.
