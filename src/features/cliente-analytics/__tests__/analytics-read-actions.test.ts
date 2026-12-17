@@ -5,18 +5,19 @@ const db = vi.hoisted(() => ({
   cliente: { count: vi.fn() },
   clienteAnalytics: { groupBy: vi.fn(), count: vi.fn(), aggregate: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   clienteLealtad: { count: vi.fn(), aggregate: vi.fn() },
+  basketAnalysis: { findMany: vi.fn() },
   $queryRaw: vi.fn(),
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
-import { getSegmentoDistribucionAction, getFidelizacionKPIsAction, getTopClientesCLVAction, getClientesChurnRiskAction, getClienteAnalyticsAction } from '../actions';
+import { getSegmentoDistribucionAction, getFidelizacionKPIsAction, getTopClientesCLVAction, getClientesChurnRiskAction, getClienteAnalyticsAction, getBasketAnalysisAction } from '../actions';
 import { getRFMDistribucionAction, getChurnTrendAction, getFidelizacionKPIsAction as getDashboardKPIs } from '@/features/fidelizacion-dashboard/actions';
 
 describe('lecturas de RFM y KPI netos', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'u', tenantId: 'a', role: 'manager', tenantRole: 'manager',
-      isActive: true, planFeatures: { 'cliente-analytics': true, 'fidelizacion-dashboard': true, 'cliente-churn': true }, permissions: new Set() } as never);
+      isActive: true, planFeatures: { 'cliente-analytics': true, 'fidelizacion-dashboard': true, 'cliente-churn': true, 'cliente-basket': true }, permissions: new Set() } as never);
     db.clienteAnalytics.groupBy.mockResolvedValue([{ segmentoRfm: 'Loyal', _count: { segmentoRfm: 2 } }]);
     db.clienteAnalytics.count.mockImplementation(async ({ where }) => where.totalCompras?.gte === 2 ? 1 : where.diasDesdeUltima ? 0 : 2);
     db.cliente.count.mockResolvedValue(99);
@@ -57,6 +58,19 @@ describe('lecturas de RFM y KPI netos', () => {
     expect(await getClienteAnalyticsAction()).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
     expect(db.clienteAnalytics.findMany).not.toHaveBeenCalled();
     expect(db.clienteAnalytics.findFirst).not.toHaveBeenCalled();
+  });
+
+  it.each([-1, 0, 101, 1.5, NaN, Infinity, '20'])('rechaza el tamaño de cesta %s sin consultar', async topN => {
+    expect(await getBasketAnalysisAction({ topN: topN as number })).toMatchObject({
+      success: false, error: { code: 'VALIDATION_ERROR' },
+    });
+    expect(db.basketAnalysis.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 1, 100])('consulta cesta con tamaño acotado %s y tenant correcto', async topN => {
+    db.basketAnalysis.findMany.mockResolvedValue([]);
+    expect(await getBasketAnalysisAction(topN === undefined ? undefined : { topN })).toMatchObject({ success: true });
+    expect(db.basketAnalysis.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: 'a' }, take: topN ?? 20 }));
   });
 
   it('no construye una tendencia histórica desde updatedAt', async () => {
