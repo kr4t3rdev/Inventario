@@ -13,6 +13,7 @@ vi.mock('@/features/ventas/services/venta-mutation-service', () => ({
 
 import { authenticateUser } from '@/lib/auth-middleware';
 import { ActionError } from '@/lib/server-actions';
+import { createVentaSchema } from '@/features/ventas/schemas';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import { POST } from '../route';
 
@@ -52,6 +53,7 @@ describe('mobile sales create route', () => {
       headers: { authorization: 'Bearer mobile-access', 'content-type': 'application/json' },
       body: JSON.stringify({
         puntoDeVentaId: 'pv-1',
+        metodoPago: 'EFECTIVO', montoEfectivo: 1000,
         items: [{ productoId: 'prod-1', cantidad: 2, precioUnitario: 500 }],
       }),
     });
@@ -64,6 +66,7 @@ describe('mobile sales create route', () => {
     expect(VentaMutationService.create).toHaveBeenCalledWith({
       input: {
         puntoDeVentaId: 'pv-1',
+        metodoPago: 'EFECTIVO', montoEfectivo: 1000,
         items: [{ productoId: 'prod-1', cantidad: 2, precioUnitario: 500 }],
       },
       user: mockUser,
@@ -87,5 +90,19 @@ describe('mobile sales create route', () => {
 
     expect(response.status).toBe(400);
     expect(data.error).toBe('Stock insuficiente');
+  });
+
+  it('returns 400 for an invalid payment breakdown rejected by the shared schema', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
+    const input = { puntoDeVentaId: 'pv-1', items: [{ productoId: 'prod-1', cantidad: 1, precioUnitario: 500 }],
+      metodoPago: 'MIXTO', montoEfectivo: 200, montoTarjeta: 100 };
+    const parsed = createVentaSchema.safeParse(input);
+    if (parsed.success) throw new Error('Expected invalid payment');
+    vi.mocked(VentaMutationService.create).mockRejectedValueOnce(parsed.error);
+    const response = await POST(new NextRequest('http://localhost/api/mobile/v1/sales/create', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 });
