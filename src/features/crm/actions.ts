@@ -368,6 +368,12 @@ export const fusionarClientesAction = withAction(
             { ejecucionesTrigger: { some: { tenantId } } },
             { ultimaCompra: { not: null } }, { totalComprado: { not: null } },
             { cantidadCompras: { not: null } }, { clv: { not: null } },
+            { consentimientos: { not: Prisma.DbNull } }, { preferenciasComunicacion: { not: Prisma.DbNull } },
+            { tags: { not: Prisma.DbNull } }, { metadata: { not: Prisma.DbNull } },
+            { segmento: { not: null } }, { canalPreferido: { not: null } },
+            { fechaNacimiento: { not: null } }, { genero: { not: null } },
+            { emailSecondary: { not: null } }, { telefonoSecondary: { not: null } },
+            { limiteCredito: { not: null } },
           ],
         },
         select: { clienteId: true },
@@ -378,9 +384,20 @@ export const fusionarClientesAction = withAction(
       const cupon = await tx.cuponUso.findFirst({
         where: { tenantId, clienteId }, select: { usoId: true },
       });
-      if (evidenciaCrm || historial || cupon) {
+      // Una revocación puede haber dejado el consentimiento actual en NULL.
+      const auditoriaConsentimiento = !(evidenciaCrm || historial || cupon) && await tx.auditLog.findFirst({
+        where: {
+          entidad: 'CLIENTE', entidadId: clienteId,
+          AND: [
+            { detalles: { path: ['tenantId'], equals: tenantId } },
+            { detalles: { path: ['tipo'], equals: 'CDP_CONSENTIMIENTO' } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (evidenciaCrm || historial || cupon || auditoriaConsentimiento) {
         throw new ActionError(
-          'No se puede fusionar un cliente con historial CRM o ventas hasta reconciliar su evidencia',
+          'No se puede fusionar un cliente con datos o historial protegido hasta reconciliarlo',
           'CRM_HISTORY_MERGE_BLOCKED',
         );
       }
