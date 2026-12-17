@@ -114,4 +114,17 @@ describe('/api/ventas/punto-venta/ventas', () => {
     expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR', details: { fechaVencimiento: [expect.any(String)] } });
   });
 
+  it.each([
+    ['{', 400, 'VALIDATION_ERROR'],
+    ['{}', 500, 'INTERNAL_ERROR'],
+  ])('distingue el JSON de entrada %s de un error sintáctico interno', async (body, status, code) => {
+    if (status === 500) vi.mocked(VentaMutationService.create).mockRejectedValueOnce(new SyntaxError('error interno'));
+    const response = await POST(new NextRequest('http://localhost/api/ventas/punto-venta/ventas', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body,
+    }), {});
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ code });
+    if (status === 400) expect(VentaMutationService.create).not.toHaveBeenCalled();
+  });
+
 });

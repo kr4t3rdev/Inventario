@@ -33,7 +33,12 @@ function mapActionErrorStatus(code: string): number {
 export const POST = withAuthPost(
   async (request: NextRequest, _context: unknown, user: AuthenticatedUser) => {
     try {
-      const body = await request.json();
+      const body = await request.json().catch((error: unknown) => {
+        if (error instanceof SyntaxError) {
+          throw new ActionError('El cuerpo de la solicitud no contiene JSON válido', 'VALIDATION_ERROR');
+        }
+        throw error;
+      });
       const result = await VentaMutationService.create({ input: body, user });
       revalidatePath('/busy/sales');
       return successResponse(result);
