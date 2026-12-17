@@ -784,6 +784,14 @@ export const PERMISSION_REGISTRY: PermissionDef[] = [
 		sensitive: true,
 	},
 	{
+		key: 'operaciones.analitica.ejecutar',
+		label: 'Recalcular analítica de clientes',
+		description: 'Ejecutar manualmente el recálculo de analítica de clientes.',
+		category: 'operaciones',
+		defaultRoles: ['manager'],
+		sensitive: true,
+	},
+	{
 		key: 'operaciones.lealtad.ajustar',
 		label: 'Ajustar puntos de lealtad',
 		description: 'Registrar ajustes manuales en el saldo de lealtad.',

@@ -11,7 +11,7 @@
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
 import { leerDistribucionRFM } from '@/features/cliente-analytics/services/rfm-read';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { ejecutarJobAnalyticsNocturno } from './jobs/analytics-nightly-job';
 
@@ -147,6 +147,7 @@ export const getCohortesAction = withAction(
 export const ejecutarJobAnalyticsAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'cliente-analytics', 'ejecutar job de analytics');
+    requirePermission(user, 'operaciones.analitica.ejecutar', 'recalcular la analítica');
     const tenantId = requireTenant(user);
     return ejecutarJobAnalyticsNocturno({ tenantId });
   },
