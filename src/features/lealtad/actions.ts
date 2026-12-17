@@ -11,6 +11,7 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
+import { AuditLogService } from '@/lib/services/audit-log-service';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { canjePuntosSchema, puntosManualesSchema } from './schemas';
 import type { CanjePuntosInput, PuntosManualesInput } from './schemas';
@@ -191,19 +192,22 @@ export const addPuntosManualesAction = withAction(
       });
       if (!clienteLealtad) throw new ActionError('Cliente no tiene lealtad registrada', 'NOT_FOUND');
 
-      // Verificar idempotencia
+      // La operación identifica el ajuste aunque cambien tipo, referencia o cliente.
+      const idemKey = crearIdempotenciaKey('AJUSTE_MANUAL', parsed.operacionId);
+      const existente = await tx.historialPuntos.findFirst({ where: { tenantId, idempotenciaKey: idemKey } });
+      if (existente) throw new ActionError('Esta operación ya fue procesada', 'DUPLICATE');
       if (parsed.referenciaId) {
-        const idemKey = crearIdempotenciaKey(parsed.tipo, parsed.referenciaId);
-        const existente = await tx.historialPuntos.findFirst({
-          where: { tenantId, idempotenciaKey: idemKey },
-        });
-        if (existente) throw new ActionError('Esta operación ya fue procesada', 'DUPLICATE');
+        const legacy = await tx.historialPuntos.findFirst({ where: {
+          tenantId, idempotenciaKey: crearIdempotenciaKey(parsed.tipo, parsed.referenciaId),
+        } });
+        if (legacy) throw new ActionError('Esta operación ya fue procesada', 'DUPLICATE');
       }
 
       const nuevoSaldo = clienteLealtad.saldoPuntos + parsed.puntos;
-      if (nuevoSaldo < 0) throw new ActionError('El saldo no puede ser negativo', 'INVALID_SALDO');
+      if (nuevoSaldo < 0 || nuevoSaldo > 2147483647) {
+        throw new ActionError('El saldo resultante está fuera del rango permitido', 'INVALID_SALDO');
+      }
 
-      const idemKey = parsed.referenciaId ? crearIdempotenciaKey(parsed.tipo, parsed.referenciaId) : null;
       await tx.historialPuntos.create({
         data: {
           tenantId,
@@ -224,6 +228,13 @@ export const addPuntosManualesAction = withAction(
           puntosGanados: parsed.puntos > 0 ? { increment: parsed.puntos } : undefined,
         },
       });
+
+      await AuditLogService.logStrict({
+        accion: 'UPDATE', entidad: 'LEALTAD_AJUSTE', entidadId: parsed.clienteId, usuarioId: user.userId,
+        detalles: { tipo: 'AJUSTE_PUNTOS_LEALTAD', categoria: parsed.tipo, tenantId,
+          operacionId: parsed.operacionId, motivo: parsed.motivo, puntos: parsed.puntos,
+          saldoAnterior: clienteLealtad.saldoPuntos, saldoNuevo: nuevoSaldo },
+      }, tx);
 
       return { nuevoSaldo, puntos: parsed.puntos, tipo: parsed.tipo };
     });
