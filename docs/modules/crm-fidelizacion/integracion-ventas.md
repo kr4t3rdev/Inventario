@@ -19,6 +19,10 @@ La transacción crea venta, reserva cupón mediante `registrarUsoCupon`, actuali
 
 ### Facturación y cobro inmediato
 
+La venta directa y la facturación de un pedido ya entregado comparten `resolverCobroConfirmado`.
+En ambos casos, el desglose debe coincidir con el neto. Si falla la conciliación de un
+pedido, se revierte la factura y el pedido permanece entregado para reintentar el cobro.
+
 Una factura positiva sin vencimiento y con cobro al contado usa `contra_pago`: exige una cuenta de caja o banco apropiada, activa y en CUP, y concilia una sola vez. El cobro a crédito exige un vencimiento válido (`fecha` o `plazo`) y la función de CxC; `plazo` aplica 30 días sin fecha manual. Cero queda pagado sin conciliación ni deuda; un pedido aún no factura ni cobra.
 
 La factura POS solo admite una cuenta de conciliación. No combina caja con banco hasta que contabilidad y replay modelen ese desglose. Antes de integrar, comprobar el manejo de estos errores y requisitos desde clientes iOS y Android; se verificaron los contratos de entrada del servidor.
