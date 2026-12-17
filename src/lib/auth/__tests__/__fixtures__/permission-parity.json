@@ -50,6 +50,7 @@
     "inventario.unidades.gestionar",
     "operaciones.clientes.gestionar",
     "operaciones.clientes.limite-credito",
+    "operaciones.cupones.gestionar",
     "operaciones.lealtad.ajustar",
     "operaciones.lealtad.canjear",
     "operaciones.pos.gestionar",
