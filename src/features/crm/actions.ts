@@ -346,7 +346,7 @@ export const fusionarClientesAction = withAction(
       }
 
       // Hasta definir una reconciliación de historiales, no reasignar evidencia CRM.
-      // FOR UPDATE también excluye nuevas FK de ventas, evitando borrados en cascada.
+      // FOR UPDATE serializa las referencias FK que podrían borrarse en cascada.
       for (const clienteId of [input.clientePrincipal, input.clienteSecundario].sort()) {
         const locked = await tx.$queryRaw<Array<{ clienteId: string }>>`
           SELECT "clienteId" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR UPDATE`;
@@ -358,6 +358,8 @@ export const fusionarClientesAction = withAction(
           tenantId, clienteId,
           OR: [
             { Venta: { some: { tenantId } } }, { lealtad: { isNot: null } },
+            // La FK apunta al cliente por ID: también proteger referencias históricas sin scope coherente.
+            { ventasServicios: { some: {} } }, { notasContacto: { some: {} } },
             { asignacionesSegmento: { some: { tenantId } } },
             { analytics: { isNot: null } },
             { progresosMision: { some: { tenantId } } },
@@ -444,7 +446,7 @@ export const fusionarClientesAction = withAction(
 
       // Eliminar el cliente secundario
       await tx.cliente.delete({
-        where: { clienteId: input.clienteSecundario },
+        where: { clienteId, tenantId },
       });
     }, { isolationLevel: 'ReadCommitted' });
 

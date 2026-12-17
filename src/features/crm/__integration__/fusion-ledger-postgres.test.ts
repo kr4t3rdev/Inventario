@@ -99,3 +99,34 @@ it('espera una venta concurrente y protege la venta recién confirmada sin punto
   expect(result.success).toBe(false);
   if (!result.success) expect(result.error.code).toBe('CRM_HISTORY_MERGE_BLOCKED');
 });
+
+it.each(['venta de servicios', 'nota de cobro'] as const)('protege %s de un borrado en cascada', async tipo => {
+  const destino = await prisma.cliente.create({ data: { tenantId, nombre: 'Titular de prueba' } });
+  const origen = await prisma.cliente.create({ data: { tenantId, nombre: 'Secundario con historial' } });
+  const clienteId = origen.clienteId;
+  const servicio = tipo === 'venta de servicios' ? await prisma.servicios.create({
+    data: { tenantId, nombre: 'Servicio de prueba', precio: 700, descripcion: 'Fixture de fusión' },
+  }) : null;
+  try {
+    if (servicio) {
+      await prisma.ventaServicios.create({
+        data: { tenantId, clienteId, servicioId: servicio.servicioId, cantidad: 1, total: 700 },
+      });
+    } else {
+      await prisma.cobroNota.create({ data: { tenantId, clienteId, texto: 'Contacto de prueba', createdById: 'qa' } });
+    }
+
+    const result = await merge({ clientePrincipal: destino.clienteId, clienteSecundario: clienteId });
+    const where = { tenantId, clienteId };
+    const registros = servicio ? await prisma.ventaServicios.count({ where }) : await prisma.cobroNota.count({ where });
+    expect({ result, registros, origen: await prisma.cliente.count({ where }) }).toMatchObject({
+      result: { success: false, error: { code: 'CRM_HISTORY_MERGE_BLOCKED' } }, registros: 1, origen: 1,
+    });
+  } finally {
+    await prisma.cobroNota.deleteMany({ where: { tenantId, clienteId } });
+    if (servicio) {
+      await prisma.ventaServicios.deleteMany({ where: { tenantId, servicioId: servicio.servicioId } });
+      await prisma.servicios.deleteMany({ where: { tenantId, servicioId: servicio.servicioId } });
+    }
+  }
+});
