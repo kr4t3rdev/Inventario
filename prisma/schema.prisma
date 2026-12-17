@@ -2773,6 +2773,8 @@ model AuditLog {
   ip        String?
   userAgent String?
   createdAt DateTime @default(now())
+
+  @@index([entidad, entidadId, createdAt])
 }
 
 model ReportHistory {
