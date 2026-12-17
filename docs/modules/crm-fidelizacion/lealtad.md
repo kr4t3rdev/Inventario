@@ -85,6 +85,12 @@ model ClienteLealtad {
 
 `otorgarPuntosPorVenta` recibe tenant, cliente y venta, bloquea la venta confirmada no eliminada y verifica que el cliente pertenece al tenant. No confía en un total enviado desde el cliente. Selecciona el programa activo canónico, ordenado por programaId.
 
+Solo la confirmación de la compra puede originar puntos. La acción de compatibilidad
+`acumularPuntosPorCompraAction` consulta el movimiento histórico: devuelve cero si no
+existe y nunca acredita con las reglas de un programa posterior. Una devolución
+registrada, incluso parcial, impide generar un crédito original tardío. Los reversos
+se consultan por separado; la acreditación histórica no representa el saldo actual.
+
 Cálculo: `floor(totalNetoCentavos × puntosPorPeso / 100)`. Ejemplo: 50.000 centavos ($500) con 1 punto por unidad monetaria otorgan 500 puntos, no 50.000. Sin programa o sin puntos aplicables no se crea un movimiento. Se rechazan valores fuera del rango de saldo.
 
 El servicio `acumularPuntosPorCompraTx` usa la transacción de la venta POS confirmada o entrega del pedido. La acumulación no se otorga al crear pedido pendiente, ni al facturar de nuevo una compra ya confirmada. Cualquier falla del ledger aborta la transacción. CDP utiliza un marcador separado; ambos usan el neto.

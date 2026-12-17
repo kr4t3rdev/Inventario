@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { db } = vi.hoisted(() => ({ db: {
+  devolucionVenta: { findFirst: vi.fn() },
   $queryRaw: vi.fn(), programaLealtad: { findFirst: vi.fn() },
   historialPuntos: { findFirst: vi.fn(), create: vi.fn() },
   clienteLealtad: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() }, cliente: { update: vi.fn() },
@@ -19,9 +20,10 @@ beforeEach(() => {
 });
 
 describe('integración de compra usa venta persistida', () => {
-  it('conserva retorno legacy pero usa total real, no el argumento', async () => {
-    expect(await acumularPuntosPorCompraVenta(input)).toEqual({ puntos: 3, motivo: 'OK' });
-    expect(db.historialPuntos.create).toHaveBeenCalledWith({ data: expect.objectContaining({ puntos: 3, idempotenciaKey: 'COMPRA-v1' }) });
+  it('no acredita retroactivamente una compra sin movimiento original', async () => {
+    expect(await acumularPuntosPorCompraVenta(input)).toMatchObject({ puntos: 0 });
+    expect(db.historialPuntos.create).not.toHaveBeenCalled();
+    expect(db.clienteLealtad.update).not.toHaveBeenCalled();
     expect(db.cliente.update).not.toHaveBeenCalled(); // el CDP ya no pertenece al ledger
   });
 

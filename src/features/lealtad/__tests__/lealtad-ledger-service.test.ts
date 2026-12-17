@@ -4,6 +4,7 @@ import { otorgarPuntosPorVenta } from '../services/lealtad-ledger-service';
 
 const data = { tenantId: 't1', clienteId: 'c1', ventaId: 'v1' };
 const db = {
+  devolucionVenta: { findFirst: vi.fn() },
   $queryRaw: vi.fn(), historialPuntos: { findFirst: vi.fn(), create: vi.fn() },
   programaLealtad: { findFirst: vi.fn() }, clienteLealtad: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 };
