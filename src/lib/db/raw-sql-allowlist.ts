@@ -344,9 +344,9 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/fidelizacion-dashboard/actions.ts',
-    occurrences: 2,
-    reason: 'Agregados de dashboard: tiers y redención con GROUP BY; se retiró la falsa tendencia por updatedAt.',
-    tenantGuarantee: 'Cada query parametrizada filtra por tenantId de requireTenant en el WHERE.',
+    occurrences: 1,
+    reason: 'Redención por mes UTC y tipo de movimiento, agregada en PostgreSQL.',
+    tenantGuarantee: 'Filtra el ledger por tenantId autenticado y exige cliente y programa del mismo tenant.',
   },
   {
     file: 'src/features/contabilidad/services/initial-subledger-settlement-writer.ts',
