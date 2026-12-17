@@ -63,6 +63,30 @@ describe('fusión y CxC inicial concurrentes en PostgreSQL', { timeout: 30_000 }
     expect(await prisma.clienteDuplicado.count({ where: { tenantId } })).toBe(0);
   });
 
+  it('traslada una oferta y deuda ordinaria al principal sin cambiar su importe', async () => {
+    const origen = await prisma.cliente.create({ data: { tenantId, nombre: 'Duplicado comercial' } });
+    const clienteId = origen.clienteId;
+    const oferta = await prisma.oferta.create({
+      data: { tenantId, clienteId, numeroOferta: randomUUID(), subtotal: 30, total: 30 },
+    });
+    const cuenta = await prisma.cuentaPorCobrar.create({ data: { tenantId, clienteId, montoDeuda: 30 } });
+    try {
+      expect(await merge({ clientePrincipal: principal, clienteSecundario: clienteId })).toMatchObject({ success: true });
+      expect(await prisma.cliente.findUnique({ where: { clienteId } })).toBeNull();
+      const nuevaOferta = await prisma.oferta.findUniqueOrThrow({ where: { id: oferta.id } });
+      const nuevaCuenta = await prisma.cuentaPorCobrar.findUniqueOrThrow({ where: { id: cuenta.id } });
+      expect([nuevaOferta.clienteId, nuevaCuenta.clienteId]).toEqual([principal, principal]);
+      expect([nuevaOferta.total.toNumber(), nuevaCuenta.montoDeuda.toNumber()]).toEqual([30, 30]);
+      expect(await prisma.clienteDuplicado.findFirst({ where: { tenantId, clientePrincipal: principal } }))
+        .toMatchObject({ clientesFusionados: [principal, clienteId] });
+    } finally {
+      await prisma.oferta.deleteMany({ where: { tenantId, id: oferta.id } });
+      await prisma.cuentaPorCobrar.deleteMany({ where: { tenantId, id: cuenta.id } });
+      await prisma.clienteDuplicado.deleteMany({ where: { tenantId, clientesFusionados: { has: clienteId } } });
+      await prisma.cliente.deleteMany({ where: { tenantId, clienteId } });
+    }
+  });
+
   it('espera a la carga y rechaza la fusión al ver la deuda ya confirmada', async () => {
     let release!: () => void;
     let ready!: () => void;

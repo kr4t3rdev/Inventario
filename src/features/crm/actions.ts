@@ -294,8 +294,8 @@ export const buscarDuplicadosAction = withAction(
 
 /**
  * @description Fusiona dos clientes duplicados. El cliente principal
- * mantiene su ID; el secundario se elimina y sus relaciones se
- * reasignan al principal.
+ * mantiene su ID; el secundario se elimina solo sin historial protegido.
+ * Las relaciones comerciales admitidas se reasignan al principal.
  * @param {object} input - IDs de los clientes a fusionar.
  * @param {string} input.clientePrincipal - ID del cliente que se mantiene.
  * @param {string} input.clienteSecundario - ID del cliente que se elimina.
@@ -402,12 +402,8 @@ export const fusionarClientesAction = withAction(
         );
       }
 
-      // Reasignar ventas del secundario al principal
-      await tx.venta.updateMany({
-        where: { clienteId: input.clienteSecundario, tenantId },
-        data: { clienteId: input.clientePrincipal },
-      });
-
+      // El guard bajo lock excluye ventas, lealtad y segmentos del secundario.
+      // Solo se reasignan las relaciones comerciales no bloqueadas.
       // Reasignar facturas
       await tx.factura.updateMany({
         where: { clienteId: input.clienteSecundario, tenantId },
@@ -434,18 +430,6 @@ export const fusionarClientesAction = withAction(
 
       // Reasignar anticipos
       await tx.anticipo.updateMany({
-        where: { clienteId: input.clienteSecundario, tenantId },
-        data: { clienteId: input.clientePrincipal },
-      });
-
-      // Reasignar lealtad si existe
-      await tx.clienteLealtad.updateMany({
-        where: { clienteId: input.clienteSecundario, tenantId },
-        data: { clienteId: input.clientePrincipal },
-      });
-
-      // Reasignar segmentos
-      await tx.clienteSegmento.updateMany({
         where: { clienteId: input.clienteSecundario, tenantId },
         data: { clienteId: input.clientePrincipal },
       });
