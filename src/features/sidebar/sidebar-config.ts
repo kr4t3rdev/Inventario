@@ -68,11 +68,11 @@ export const GROUP_TONE_BY_TITLE: Record<string, string> = {
   Fidelización: "from-teal-500/15 via-sidebar-accent/45 to-transparent",
 }
 
-/** Acceso de las páginas CRM: features alternativas, y permiso exacto solo para automatización. */
-export const SIDEBAR_FIDELIZACION_ACCESS: Record<string, { features: string[]; permission?: string }> = {
+/** Acceso CRM: basta una feature habilitada, respetando sus permisos. */
+export const SIDEBAR_FIDELIZACION_ACCESS: Record<string, { features: string[]; permission?: string; featurePermissions?: Record<string, string> }> = {
   "Analítica de fidelización": { features: ["cliente-analytics"] },
   "Perfil CDP de clientes": { features: ["crm-cdp", "crm-segmentacion"] },
-  "Programa de lealtad": { features: ["lealtad-programa", "cupones-promociones"] },
+  "Programa de lealtad": { features: ["lealtad-programa", "cupones-promociones"], featurePermissions: { "cupones-promociones": "operaciones.cupones.gestionar" } },
   "Automatización de fidelización": { features: ["automatizacion-triggers", "automatizacion-webhooks"], permission: "operaciones.clientes.gestionar" },
 }
 

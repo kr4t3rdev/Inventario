@@ -58,7 +58,7 @@ beforeAll(async () => {
   vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'fixture', tenantId: tenants[0], role: 'regularUser', isActive: true,
     planFeatures: { 'crm-cdp': true, 'crm-segmentacion': true, 'lealtad-programa': true, 'cupones-promociones': true,
       'cliente-analytics': true, 'cliente-churn': true, 'fidelizacion-dashboard': true },
-    permissions: new Set() } as never);
+    permissions: new Set(['operaciones.cupones.gestionar']) } as never);
 });
 
 afterAll(async () => {
@@ -103,8 +103,11 @@ describe('lecturas de fidelización en PostgreSQL desechable', () => {
     expect(await getChurnTrendAction()).toMatchObject({ success: false, error: { code: 'FEATURE_DISABLED' } });
   });
 
-  it('lector con licencia ve programa y cupón propios, duplicados sin datos de contacto', async () => {
+  it('lector autorizado ve programa y cupón propios, duplicados sin datos de contacto', async () => {
     expect(await getProgramaLealtadAction()).toMatchObject({ success: true, data: { nombre: 'Programa 0' } });
+    const user = await getCurrentUser();
+    vi.mocked(getCurrentUser).mockResolvedValueOnce({ ...user, permissions: new Set(['ventas.venta.registrar']) } as never);
+    expect(await getCuponesAction()).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
     expect(await getCuponesAction()).toMatchObject({ success: true, data: [{ codigo: 'CUPON-0' }] });
     const duplicados = await buscarDuplicadosAction();
     expect(duplicados).toMatchObject({ success: true, data: [{ clienteA: { nombre: 'Cliente fixture' }, clienteB: { nombre: 'Cliente fixture' } }] });

@@ -41,6 +41,10 @@ describe('canje legado no permite fabricar consumos', () => {
   });
 
   it('solo confirma uso ya persistido y devuelve el importe real, no el payload', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValueOnce({
+      userId: 'u-1', tenantId: 'tenant-1', role: 'regularUser', isActive: true,
+      planFeatures: { 'cupones-promociones': true }, permissions: new Set(['ventas.venta.registrar']),
+    } as never);
     db.venta.findFirst.mockResolvedValue({ clienteId: 'c1' });
     db.cuponUso.findFirst.mockResolvedValue({ descuentoAplicado: 100, cupon: { cuponId: 'cup-1', codigo: 'VIP' } });
     expect(await aplicarCuponAction({ ...input, clienteId: 'inventado' })).toMatchObject({

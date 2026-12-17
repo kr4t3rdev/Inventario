@@ -12,7 +12,8 @@ vi.mock('@/features/cupones/actions', () => ({ getCuponesAction: state.cupones }
 import LealtadPage from '../lealtad/page';
 
 afterEach(() => vi.unstubAllEnvs());
-const user = { userId: 'a', role: 'regularUser', tenantId: 't1', planFeatures: {} };
+const user = { userId: 'a', role: 'regularUser', tenantId: 't1', planFeatures: {},
+  permissions: new Set(['operaciones.cupones.gestionar']) };
 describe('página de lealtad y cupones', () => {
   it('no monta consultas sin licencia', async () => {
     state.user.mockResolvedValue(user);
@@ -45,6 +46,13 @@ describe('página de lealtad y cupones', () => {
     fireEvent.click(screen.getByRole('button', { name: /consultar cupones/i }));
     expect(await screen.findByText(/Cashback en puntos: requiere validación en POS/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /crear|editar|canjear/i })).not.toBeInTheDocument();
+  });
+  it('un vendedor con ambas licencias conserva lealtad sin ver el catálogo de cupones', async () => {
+    state.user.mockResolvedValue({ ...user, permissions: new Set(['ventas.venta.registrar']),
+      planFeatures: { 'cupones-promociones': true, 'lealtad-programa': true } });
+    render(await LealtadPage());
+    expect(screen.getByRole('button', { name: 'Consultar programa activo' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /consultar cupones/i })).not.toBeInTheDocument();
   });
   it('lealtad sin cupones: monta solo programa y consultas', async () => {
     state.user.mockResolvedValue({ ...user, planFeatures: { 'lealtad-programa': true } });
