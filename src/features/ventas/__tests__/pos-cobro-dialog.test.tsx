@@ -59,6 +59,20 @@ describe('PosCobroDialog (VC-T3)', () => {
 		expect(btn).not.toBeDisabled();
 	});
 
+	it('bloquea caja más banco en factura y permite corregir el desglose', () => {
+		render(<PosCobroDialog {...base} clienteIdentificado onConfirm={vi.fn()} />);
+		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'MIXTO' } });
+		fireEvent.change(screen.getByLabelText(/monto efectivo/i), { target: { value: '2000' } });
+		fireEvent.change(screen.getByLabelText(/monto tarjeta/i), { target: { value: '2800' } });
+		fireEvent.change(screen.getByLabelText(/monto recibido/i), { target: { value: '4800' } });
+		const btn = screen.getByRole('button', { name: /cobrar/i });
+		expect(btn).toBeDisabled();
+		expect(screen.getByText(/combinar efectivo/i)).toBeVisible();
+		fireEvent.change(screen.getByLabelText(/monto tarjeta/i), { target: { value: '0' } });
+		fireEvent.change(screen.getByLabelText(/monto efectivo/i), { target: { value: '4800' } });
+		expect(btn).not.toBeDisabled();
+	});
+
 	it('MIXTO completo: suma correcta y recibido suficiente → confirma con desglose', () => {
 		const onConfirm = vi.fn();
 		render(<PosCobroDialog {...base} onConfirm={onConfirm} />);
