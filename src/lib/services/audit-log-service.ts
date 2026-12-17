@@ -34,6 +34,7 @@ export type AuditEntity =
   | "EMPLEADO"
   | "TENANT_ROLE"
   | "CLIENTE"
+  | "LEALTAD_AJUSTE"
   | "VENTA_SERVICIO"
   | "CONTRATO"
   | "OFERTA";
@@ -136,7 +137,8 @@ export class AuditLogService {
   }) {
     const { entidad, usuarioId, accion, desde, hasta, limit = 50, offset = 0 } = filters;
 
-    const where: any = {};
+    // Los ajustes de lealtad son privados de la auditoría global de administración.
+    const where: Prisma.AuditLogWhereInput = { NOT: { entidad: "LEALTAD_AJUSTE" } };
     if (entidad) where.entidad = entidad;
     if (usuarioId) where.usuarioId = usuarioId;
     if (accion) where.accion = accion;
