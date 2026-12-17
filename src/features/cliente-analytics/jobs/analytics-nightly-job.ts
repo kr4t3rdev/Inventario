@@ -39,6 +39,13 @@ function resumenVacio(): ResumenJobAnalytics {
   };
 }
 
+export async function adquirirLockAnalytics(tx: Prisma.TransactionClient, tenantId: string) {
+  const lockKey = JSON.stringify(['crm-analytics', tenantId]);
+  const [lock] = await tx.$queryRaw<Array<{ locked: boolean; ahora: Date }>>`
+    SELECT pg_try_advisory_xact_lock(hashtextextended(${lockKey}, 0)) AS locked, clock_timestamp() AS ahora`;
+  return lock;
+}
+
 /** Lock transaccional compartido por la entrada manual y cron. */
 export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }): Promise<ResumenJobAnalytics> {
   const vacio = resumenVacio();
@@ -54,10 +61,8 @@ export async function ejecutarJobAnalyticsNocturno(options: { tenantId: string }
   }
   try {
     return await prisma.$transaction(async tx => {
-      const lockKey = JSON.stringify(['crm-analytics', tenantId]);
-      const lock = await tx.$queryRaw<Array<{ locked: boolean }>>`
-        SELECT pg_try_advisory_xact_lock(hashtextextended(${lockKey}, 0)) AS locked`;
-      if (!lock[0]?.locked) return { ...vacio, estado: 'ocupado', errores: ['Ejecución ya en curso'] };
+      const lock = await adquirirLockAnalytics(tx, tenantId);
+      if (!lock?.locked) return { ...vacio, estado: 'ocupado', errores: ['Ejecución ya en curso'] };
       return ejecutarEtapas(tx, tenantId);
     }, { maxWait: 2000, timeout: 30_000, isolationLevel: 'RepeatableRead' });
   } catch (error) {

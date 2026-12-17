@@ -13,7 +13,7 @@ import { prisma } from '@/lib/prisma';
 import { leerDistribucionRFM } from '@/features/cliente-analytics/services/rfm-read';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import { ejecutarJobAnalyticsNocturno } from './jobs/analytics-nightly-job';
+import { ejecutarJobAnalyticsManual } from './jobs/analytics-manual-job';
 
 /**
  * @description Obtiene los analytics de un cliente específico.
@@ -152,7 +152,7 @@ export const ejecutarJobAnalyticsAction = withAction(
     requireFeature(user, 'cliente-analytics', 'ejecutar job de analytics');
     requirePermission(user, 'operaciones.analitica.ejecutar', 'recalcular la analítica');
     const tenantId = requireTenant(user);
-    return ejecutarJobAnalyticsNocturno({ tenantId });
+    return ejecutarJobAnalyticsManual(tenantId, user.userId);
   },
 );
 

@@ -7,10 +7,13 @@ vi.mock('@/lib/prisma', () => ({ default: { auditLog } }));
 
 import { AuditLogService } from '@/lib/services/audit-log-service';
 
-describe('los ajustes de puntos no se publican en la consulta de auditoría contable', () => {
-  it.each([undefined, 'LEALTAD_AJUSTE'])('excluye el motivo y el actor incluso con filtro explícito (%s)', async entidad => {
+describe('las operaciones CRM no se publican en la consulta de auditoría contable', () => {
+  it.each([undefined, 'LEALTAD_AJUSTE', 'CRM_ANALYTICS_MANUAL'])('excluye el motivo y el actor incluso con filtro explícito (%s)', async entidad => {
     await AuditLogService.getLogs({ entidad });
-    const where = expect.objectContaining({ NOT: { entidad: 'LEALTAD_AJUSTE' } });
+    const where = {
+      entidad: { notIn: ['LEALTAD_AJUSTE', 'CRM_ANALYTICS_MANUAL'] },
+      ...(entidad ? { AND: { entidad } } : {}),
+    };
     expect(auditLog.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where }));
     expect(auditLog.count).toHaveBeenLastCalledWith({ where });
   });
