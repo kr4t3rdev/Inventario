@@ -331,7 +331,7 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 
 	it('la respuesta conserva la forma actual (venta creada)', async () => {
 		const result = await VentaMutationService.create({
-			input: { puntoDeVentaId: 'pv-1', items },
+			input: { puntoDeVentaId: 'pv-1', items, metodoPago: 'EFECTIVO', montoEfectivo: 1000 },
 			user: adminUser,
 		});
 		expect(result).toEqual({ ventaId: 'v-1' });
@@ -413,7 +413,7 @@ describe('política de canje en el POS', () => {
     vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({
       pvId: 'pv-1', listaPrecioId: null, cuponPolitica,
     } as never);
-    await VentaMutationService.create({ input: conCupon, user: adminUser });
+    await VentaMutationService.create({ input: { ...conCupon, metodoPago: 'EFECTIVO', montoEfectivo: 1000 }, user: adminUser });
     expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ total: 1000, descuento: 0 }),
     }));
@@ -481,7 +481,7 @@ describe('resolución server-side del cupón POS', () => {
     });
     it('rechaza cambio de porcentaje bajo lock aunque el total a cobrar siga igual', async () => {
       mockTx.cupon.findFirst.mockResolvedValue({ ...cupon, tipo: 'CASHBACK_PUNTOS', valor: 20 });
-      await expect(VentaMutationService.create({ input: { ...input, cashbackPuntosEsperados: 100 }, user: adminUser }))
+      await expect(VentaMutationService.create({ input: { ...input, cashbackPuntosEsperados: 100, metodoPago: 'EFECTIVO', montoEfectivo: 1000 }, user: adminUser }))
         .rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
       expect(mockTx.cuponUso.create).not.toHaveBeenCalled();
       expect(otorgarCashbackPorUso).not.toHaveBeenCalled();
@@ -534,7 +534,7 @@ describe('resolución server-side del cupón POS', () => {
   });
 
   it('valida el segmento y la categoría del tenant, resuelve código y descuenta importe autorizado', async () => {
-    await VentaMutationService.create({ input, user: adminUser });
+    await VentaMutationService.create({ input: { ...input, metodoPago: 'EFECTIVO', montoEfectivo: 900 }, user: adminUser });
     expect(prisma.cliente.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { clienteId: 'c-1', tenantId: 'tenant-1' },
       select: expect.objectContaining({ segmento: true }),
@@ -586,7 +586,7 @@ describe('resolución server-side del cupón POS', () => {
 
   it('si el descuento cambió entre cotización y transacción, aborta antes de stock o factura', async () => {
     mockTx.cupon.findFirst.mockResolvedValue({ ...cupon, valor: 5 });
-    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    await expect(VentaMutationService.create({ input: { ...input, metodoPago: 'EFECTIVO', montoEfectivo: 900 }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
     expect(prisma.$transaction).toHaveBeenCalled();
     expect(upsertStockUbicacion).not.toHaveBeenCalled();
     expect(mockTx.factura.create).not.toHaveBeenCalled();
@@ -596,7 +596,7 @@ describe('resolución server-side del cupón POS', () => {
   it('si desaparece el cupón original, no aplica el mismo código a otro ID', async () => {
     mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([]);
     mockTx.cupon.findFirst.mockResolvedValue({ ...cupon, cuponId: 'cup-reemplazo' });
-    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
+    await expect(VentaMutationService.create({ input: { ...input, metodoPago: 'EFECTIVO', montoEfectivo: 900 }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
     expect(mockTx.cuponUso.create).not.toHaveBeenCalled();
   });
 
@@ -672,5 +672,42 @@ describe('descuento manual sobre subtotal resuelto por el servidor', () => {
       input: { ...base, cargoTransporte: 2147483647 }, user: adminUser,
     })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('consistencia del cobro contra el neto confirmado', () => {
+  const base = { puntoDeVentaId: 'pv-1', turnoId: 'turno-1', items };
+  it.each([
+    {},
+    { metodoPago: 'EFECTIVO' },
+    { metodoPago: 'EFECTIVO', montoEfectivo: 999 },
+    { metodoPago: 'EFECTIVO', montoTarjeta: 1000 },
+    { metodoPago: 'TARJETA', montoTarjeta: 900, montoEfectivo: 100 },
+    { montoEfectivo: 1000 },
+    { metodoPago: 'TRANSFERENCIA', montoTransferencia: 1000, montoRecibidoEfectivo: 500 },
+    { metodoPago: 'CREDITO' },
+  ] as const)('rechaza un cobro omitido o incompatible (%o) antes de escribir', async campos => {
+    await expect(VentaMutationService.create({
+      input: { ...base, ...campos }, user: adminUser,
+    })).rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(getOrCreateTurnoActivo).not.toHaveBeenCalled();
+  });
+
+  it('permite neto cero sin cobro', async () => {
+    await VentaMutationService.create({ input: { ...base, descuento: 1000 }, user: adminUser });
+    expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ total: 0, metodoPago: null }),
+    }));
+  });
+
+  it('mantiene crédito implícito con cliente y pedidos sin datos de pago', async () => {
+    await VentaMutationService.create({
+      input: { ...base, clienteId: 'c-1', metodoPago: 'CREDITO' }, user: adminUser,
+    });
+    await VentaMutationService.create({ input: { ...base, modoPedido: true }, user: adminUser });
+    expect(mockTx.venta.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ estado: 'PEDIDO', metodoPago: null }),
+    }));
   });
 });
