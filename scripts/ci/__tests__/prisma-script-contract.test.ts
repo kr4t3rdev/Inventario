@@ -27,3 +27,10 @@ it('copies the Prisma preflight before the builder install runs postinstall', ()
   const beforeInstall = builder.split('RUN pnpm install')[0];
   expect(beforeInstall).toMatch(/^COPY scripts\/ci\/prisma-preflight\.mjs (?:\.\/)?scripts\/ci\//m);
 });
+
+it('does not expose service database credentials to Docker build layers', () => {
+  const [builder, runtime] = readFileSync('Dockerfile', 'utf8').split('# Runtime');
+  expect(builder).not.toMatch(/^ARG DATABASE_URL(?:=|\s|$)/m);
+  expect(builder).toContain('ENV DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci');
+  expect(runtime).not.toMatch(/^(?:ARG|ENV) DATABASE_URL(?:=|\s|$)/m);
+});
