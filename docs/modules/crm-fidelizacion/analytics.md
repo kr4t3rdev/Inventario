@@ -127,3 +127,12 @@ Smoke PostgreSQL desechable con horario sintético, licencia vigente/denegada/ve
 - `getClientesChurnRiskAction`: estimaciones registradas con feature de churn.
 
 Las lecturas se ajustan al tenant y feature correspondiente; la página requiere `cliente-analytics`. Los servicios de cálculo y demás acciones no implican controles de ejecución ni métricas visibles.
+
+### Ejecución manual
+
+Requiere la funcionalidad de analítica activa y el permiso `operaciones.analitica.ejecutar`.
+La pausa de cinco minutos se aplica por empresa desde la admisión, incluso si el cálculo falla.
+El registro guarda actor, empresa, estado y etapas, sin detalles internos ni datos de clientes.
+Si el proceso se interrumpe antes de cerrar el registro, queda como iniciado, no como exitoso.
+El cron conserva su propia política. La consulta de cesta devuelve 20 pares por defecto, hasta 100.
+La prueba sintética cubre 500 clientes, 3.000 ventas y 12.000 líneas; no es una garantía para volúmenes mayores.

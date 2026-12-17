@@ -3,22 +3,23 @@ import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import type { EstadoVenta } from '@/generated/prisma';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
+import { ejecutarJobAnalyticsManual } from '../jobs/analytics-manual-job';
 import { ejecutarJobAnalyticsNocturno } from '../jobs/analytics-nightly-job';
 
 assertDisposableDatabase(process.env);
-const tenants = [crypto.randomUUID(), crypto.randomUUID()];
+const tenants = Array.from({ length: 3 }, () => crypto.randomUUID());
 const previousMode = process.env.TENANT_ISOLATION_MODE;
 let verified = false;
 const suffix = crypto.randomUUID().replaceAll('-', '');
 const failTrigger = `basket_fail_${suffix}`;
 
-async function fixture(tenantId: string) {
+async function fixture(tenantId: string, nombres = ['A', 'B', 'C']) {
   return withTestTenant(tenantId, async () => {
     await prisma.tenant.create({ data: { tenantId, nombre: 'Basket test' } });
     const pv = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: 'Caja test' } });
     const categoria = await prisma.categoria.create({ data: { tenantId, nombre: 'Cat test' } });
     const almacen = await prisma.almacen.create({ data: { tenantId, nombre: 'Alm test' } });
-    const productos = await Promise.all(['A', 'B', 'C'].map(nombre => prisma.producto.create({
+    const productos = await Promise.all(nombres.map(nombre => prisma.producto.create({
       data: { id: `${tenantId}-${nombre}`, tenantId, nombre, precioCosto: 100, precioVenta: 200, stock: 10,
         categoriaId: categoria.catId, almacenId: almacen.almacenId },
     })));
@@ -27,7 +28,7 @@ async function fixture(tenantId: string) {
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-function vender(f: Fixture, productos: string[], estado: EstadoVenta = 'ENTREGADA', extras: { createdAt?: Date; deletedAt?: Date; productoId?: string } = {}) {
+function vender(f: Fixture, productos: string[], estado: EstadoVenta = 'ENTREGADA', extras: { createdAt?: Date; deletedAt?: Date; productoId?: string; clienteId?: string; total?: number } = {}) {
   return withTestTenant(f.tenantId, async () => await prisma.venta.create({
     data: { tenantId: f.tenantId, puntoDeVentaId: f.pvId, cantidad: productos.length || 1, estado, total: 200,
       ...extras, items: { create: productos.map(productoId => ({ productoId, cantidad: 1, precioUnitario: 200, total: 200 })) } },
@@ -54,6 +55,10 @@ describe('basket por empresa en PostgreSQL desechable', () => {
         for (const tenantId of tenants) await withTestTenant(tenantId, async () => {
           await prisma.basketAnalysis.deleteMany({ where: { tenantId } });
           await prisma.venta.deleteMany({ where: { tenantId } });
+          await prisma.clienteAnalytics.deleteMany({ where: { tenantId } });
+          await prisma.cohorteAnalytics.deleteMany({ where: { tenantId } });
+          await prisma.cliente.deleteMany({ where: { tenantId } });
+          await prisma.auditLog.deleteMany({ where: { entidad: 'CRM_ANALYTICS_MANUAL', entidadId: tenantId } });
         });
         for (const tenantId of tenants) await withTestTenant(tenantId, async () => {
           await prisma.producto.deleteMany({ where: { tenantId } });
@@ -71,7 +76,7 @@ describe('basket por empresa en PostgreSQL desechable', () => {
   });
 
   it('filtra ventas, conserva denominadores propios, revierte fallo y retira pares obsoletos', async () => {
-    const [a, b] = await Promise.all(tenants.map(fixture));
+    const [a, b] = await Promise.all(tenants.slice(0, 2).map(tenantId => fixture(tenantId)));
     const [ax, ay, az] = a.productos;
     const [bx, by] = b.productos;
     const parA = await vender(a, [ax, ay, bx]); // línea cruzada histórica: nunca se publica
@@ -114,4 +119,31 @@ describe('basket por empresa en PostgreSQL desechable', () => {
     expect(await ejecutar(b.tenantId)).toMatchObject({ basketParesActualizados: 1, errores: [] });
     expect(await leer(b.tenantId)).toHaveLength(1);
   });
+
+  it('recalcula un volumen sintético real dentro del presupuesto de 30 segundos', async () => {
+    const tenantId = tenants[2];
+    const f = await fixture(tenantId, Array.from({ length: 24 }, (_, i) => `Producto ${i}`));
+    const clientes = Array.from({ length: 500 }, (_, i) => ({
+      tenantId, clienteId: `${tenantId}-cliente-${i}`, nombre: `Cliente ${i}`,
+    }));
+    await withTestTenant(tenantId, async () => prisma.cliente.createMany({ data: clientes }));
+    for (const grupo of Array.from({ length: 6 }, (_, i) => i)) {
+      const productos = f.productos.slice(grupo * 4, grupo * 4 + 4);
+      for (let i = 0; i < clientes.length; i += 20) {
+        await Promise.all(clientes.slice(i, i + 20).map(({ clienteId }) =>
+          vender(f, productos, 'ENTREGADA', { clienteId, total: 800 })));
+      }
+    }
+
+    const inicio = performance.now();
+    const resultado = await withTestTenant(tenantId, () => ejecutarJobAnalyticsManual(tenantId, 'actor-sintetico'));
+    const ms = Math.round(performance.now() - inicio);
+    expect(resultado).toMatchObject({
+      estado: 'exito', clientesActualizados: 500, churnClientesActualizados: 500,
+      basketParesActualizados: 36, cohortesActualizadas: 1, errores: [],
+    });
+    expect(ms).toBeLessThan(30_000);
+    expect(await leer(tenantId)).toHaveLength(36);
+    console.info(`[crm-analytics-volumen] 500 clientes, 3.000 ventas, 12.000 líneas: ${ms} ms`);
+  }, 60_000);
 });
