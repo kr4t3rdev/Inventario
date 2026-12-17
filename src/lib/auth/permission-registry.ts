@@ -776,6 +776,22 @@ export const PERMISSION_REGISTRY: PermissionDef[] = [
 		sensitive: true,
 	},
 	{
+		key: 'operaciones.lealtad.ajustar',
+		label: 'Ajustar puntos de lealtad',
+		description: 'Registrar ajustes manuales en el saldo de lealtad.',
+		category: 'operaciones',
+		defaultRoles: ['manager'],
+		sensitive: true,
+	},
+	{
+		key: 'operaciones.lealtad.canjear',
+		label: 'Canjear puntos de lealtad',
+		description: 'Canjear puntos disponibles por un beneficio.',
+		category: 'operaciones',
+		defaultRoles: ['manager'],
+		sensitive: true,
+	},
+	{
 		key: 'operaciones.referidos.gestionar',
 		label: 'Gestionar referidos',
 		description: 'Consultar y gestionar referidos del tenant.',

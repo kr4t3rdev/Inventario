@@ -6,6 +6,7 @@ const { db } = vi.hoisted(() => ({ db: {
   historialPuntos: { findFirst: vi.fn(), create: vi.fn() },
 } }));
 vi.mock('@/lib/prisma', () => ({ prisma: { $transaction: vi.fn((fn) => fn(db)) } }));
+import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { addPuntosManualesAction, canjePuntosAction } from '../actions';
 
@@ -36,5 +37,23 @@ describe('todos los movimientos comparten el lock del cliente del ledger', () =>
     expect(db.clienteLealtad.findFirst).not.toHaveBeenCalled();
     expect(db.historialPuntos.create).not.toHaveBeenCalled();
     expect(db.clienteLealtad.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('la licencia no concede permiso de mutar puntos', () => {
+  it.each(entradas)('$nombre exige su permiso exacto antes de la transacción', async ({ nombre, ejecutar }) => {
+    const permiso = nombre === 'canje' ? 'operaciones.lealtad.canjear' : 'operaciones.lealtad.ajustar';
+    const otro = nombre === 'canje' ? 'operaciones.lealtad.ajustar' : 'operaciones.lealtad.canjear';
+    const usuario = {
+      userId: 'u1', tenantId: 't1', role: 'user', tenantRole: 'dependiente',
+      planFeatures: { 'lealtad-programa': true },
+    };
+    for (const permissions of [new Set<string>(), new Set([otro])]) {
+      vi.mocked(getCurrentUser).mockResolvedValue({ ...usuario, permissions } as never);
+      expect(await ejecutar()).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+    }
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    vi.mocked(getCurrentUser).mockResolvedValue({ ...usuario, permissions: new Set([permiso]) } as never);
+    expect(await ejecutar()).toMatchObject({ success: true });
   });
 });
