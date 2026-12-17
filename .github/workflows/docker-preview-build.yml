@@ -18,20 +18,27 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: cb1f73eb00a1bfc5aa901b3fe18814f5e3a1cf9f
+          ref: 8abf9fed8c5c0d107c73a94ce05438e2cbb84c30
           persist-credentials: false
 
       - name: Verify immutable source
-        run: test "$(git rev-parse HEAD)" = "cb1f73eb00a1bfc5aa901b3fe18814f5e3a1cf9f"
+        run: test "$(git rev-parse HEAD)" = "8abf9fed8c5c0d107c73a94ce05438e2cbb84c30"
 
       - name: Build image without real database credentials
         run: |
           docker build --pull --no-cache \
             --build-arg DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci \
-            --label org.opencontainers.image.revision=cb1f73eb00a1bfc5aa901b3fe18814f5e3a1cf9f \
-            --tag tcp-crm-preview:cb1f73eb0 .
+            --label org.opencontainers.image.revision=8abf9fed8c5c0d107c73a94ce05438e2cbb84c30 \
+            --tag tcp-crm-preview:8abf9fed8 .
 
       - name: Verify runtime image files without starting services
         run: |
-          docker run --rm --network none --entrypoint sh tcp-crm-preview:cb1f73eb0 \
+          docker run --rm --network none --entrypoint sh tcp-crm-preview:8abf9fed8 \
             -c 'test -f /app/server.js && test -x /app/start.sh && test -f /app/src/generated/prisma/index.js'
+
+      - name: Verify no database URL is baked into runtime
+        run: |
+          if docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' tcp-crm-preview:8abf9fed8 | grep -q '^DATABASE_URL='; then
+            echo 'DATABASE_URL is present in runtime image configuration'
+            exit 1
+          fi
