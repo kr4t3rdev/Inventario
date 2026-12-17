@@ -1,7 +1,8 @@
 name: CRM E2E (disposable)
 on:
   pull_request:
-    branches: ['feat/crm-train/**']
+    branches: [main, 'feat/crm-train/**']
+    types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
 concurrency:
@@ -39,7 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          # En main valida el resultado de integrar; en el tren conserva el SHA de origen.
+          ref: ${{ github.base_ref == 'main' && github.sha || github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
         with:

@@ -1,13 +1,18 @@
 import { expect, it } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
-it('runs CRM browser verification on the exact train head with only disposable resources', () => {
-  const path = '.github/workflows/crm-e2e.yml';
-  const workflow = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  expect(workflow).toContain("branches: ['feat/crm-train/**']");
-  expect(workflow).toContain("startsWith(github.head_ref, 'feat/crm-train/')");
-  expect(workflow).toContain('github.event.pull_request.head.repo.full_name == github.repository');
-  expect(workflow).toContain('ref: ${{ github.event.pull_request.head.sha }}');
+const workflow = readFileSync('.github/workflows/crm-e2e.yml', 'utf8');
+
+it('admits the final PR to main and the stacked train; retargeting triggers a run', () => {
+  expect(workflow).toMatch(/^on:\n  pull_request:\n    branches: \[main, 'feat\/crm-train\/\*\*'\]\n    types: \[opened, synchronize, reopened, edited\]\npermissions:/m);
+  expect(workflow).toContain("if: startsWith(github.head_ref, 'feat/crm-train/') && github.event.pull_request.head.repo.full_name == github.repository");
+});
+
+it('tests the candidate merge for main, and retains the exact head for the stack', () => {
+  expect(workflow).toContain("ref: ${{ github.base_ref == 'main' && github.sha || github.event.pull_request.head.sha }}");
+});
+
+it('runs CRM browser verification with only disposable resources', () => {
   expect(workflow).toContain('runs-on: ubuntu-24.04');
   expect(workflow).not.toContain('runs-on: ubuntu-latest');
   expect(workflow).toContain('--health-cmd "pg_isready -U test -d tcp_test_crm"');
