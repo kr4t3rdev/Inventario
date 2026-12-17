@@ -33,6 +33,7 @@ const tenantId = `formal_venta_${suffix}`;
 const userId = `formal_user_${suffix}`;
 const ledgerFailUserId = `formal_ledger_fail_${suffix}`;
 const bancoId = `formal_venta_bank_${suffix}`;
+const tarjetaId = `formal_venta_card_${suffix}`;
 const ledgerFailureFunction = `formal_venta_ledger_failure_${suffix}`;
 const ledgerFailureTrigger = `formal_venta_ledger_trigger_${suffix}`;
 const previousFormalMode = process.env.CONTABILIDAD_FORMAL_MODE;
@@ -326,6 +327,11 @@ describe(
           cuentaDefecto: bancoId,
         },
       });
+      await prisma.cuentaBancaria.create({ data: {
+        cuentaId: tarjetaId, tenantId, nombreBanco: 'Banco tarjeta', numeroCuenta: `card-${suffix}`,
+        tipoCuenta: 'CORRIENTE', moneda: 'CUP', saldo: 0,
+      } });
+      await prisma.tipoPago.create({ data: { tenantId, nombre: 'Tarjeta', cuentaDefecto: tarjetaId } });
       const turno = await prisma.turnoPuntoVenta.create({
         data: {
           tenantId,
@@ -455,16 +461,14 @@ describe(
       expect(haber.toString()).toBe('1000');
     });
 
-    it('contabiliza la venta al contado con su reconciliacion y su cobro', async () => {
+    it.each([
+      { metodoPago: 'EFECTIVO', montoEfectivo: 500, cuentaId: bancoId },
+      { metodoPago: 'TARJETA', montoTarjeta: 500, cuentaId: tarjetaId },
+    ] as const)('contabiliza el contado sin vencimiento en la cuenta correcta (%o)', async ({ cuentaId, ...cobro }) => {
       const before = await readSnapshot();
+      const saldoPrevio = await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId, cuentaId } });
       const venta = await crearVenta({
-        puntoDeVentaId: pvId,
-        clienteId,
-        turnoId,
-        metodoPago: 'EFECTIVO',
-        montoEfectivo: 500,
-        tipoVencimiento: 'contra_pago',
-        cuentaBancariaId: bancoId,
+        puntoDeVentaId: pvId, clienteId, turnoId, ...cobro,
         items: [{ productoId, cantidad: 1, precioUnitario: 500 }],
       });
 
@@ -472,14 +476,20 @@ describe(
       expect(after.ventas).toBe(before.ventas + 1);
       expect(after.facturas).toBe(before.facturas + 1);
       expect(after.reconciliaciones).toBe(before.reconciliaciones + 1);
-      expect(Number(after.banco)).toBe(Number(before.banco) + 500);
+      expect(after.cxcs).toEqual(before.cxcs);
+      expect(Number(after.banco)).toBe(Number(before.banco) + (cuentaId === bancoId ? 500 : 0));
+      const cuenta = await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId, cuentaId } });
+      expect(cuenta.saldo).toBe(saldoPrevio.saldo + 500);
+      expect(await prisma.factura.findFirstOrThrow({ where: { tenantId, ventaId: venta.ventaId } }))
+        .toMatchObject({ estado: 'PAGADA', fechaVencimiento: null, cuentaBancariaId: cuentaId });
       // El asiento de la venta al contado y el devengo de su costo FIFO.
       expect(after.ledger).toHaveLength(before.ledger.length + 2);
 
       const reconciliacion = await prisma.reconciliacionVenta.findFirstOrThrow({
         where: { tenantId, ventaId: venta.ventaId },
-        select: { reconciliacionId: true },
+        select: { reconciliacionId: true, cuentaId: true },
       });
+      expect(reconciliacion.cuentaId).toBe(cuentaId);
       const asiento = await prisma.asiento.findUniqueOrThrow({
         where: {
           tenantId_origenTipo_origenId: {
@@ -492,6 +502,22 @@ describe(
       });
       expect(asiento.estado).toBe('CONTABILIZADO');
       expect(asiento.lineas).toHaveLength(2);
+    });
+
+    it('no concilia la venta en una cuenta incompatible con el medio o en otra moneda', async () => {
+      const cuentaUsd = await prisma.cuentaBancaria.create({ data: {
+        tenantId, nombreBanco: 'Caja USD', numeroCuenta: `usd-${suffix}`, tipoCuenta: 'EFECTIVO', moneda: 'USD',
+      } });
+      await prisma.tipoPago.create({ data: { tenantId, nombre: 'Efectivo USD', cuentaDefecto: cuentaUsd.cuentaId } });
+      const before = await readSnapshot();
+      for (const cuentaBancariaId of [tarjetaId, cuentaUsd.cuentaId]) {
+        await expect(crearVenta({ puntoDeVentaId: pvId, clienteId, turnoId, cuentaBancariaId,
+          metodoPago: 'EFECTIVO', montoEfectivo: 500, items: [{ productoId, cantidad: 1, precioUnitario: 500 }],
+        })).rejects.toMatchObject({ code: 'CONFIGURACION_COBRO_INVALIDA' });
+        expect(await readSnapshot()).toEqual(before);
+      }
+      expect(await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId, cuentaId: cuentaUsd.cuentaId } }))
+        .toMatchObject({ saldo: 0 });
     });
 
     it('revierte la escritura operativa y el libro mayor cuando falla el insert del asiento', async () => {
