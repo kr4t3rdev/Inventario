@@ -49,6 +49,20 @@ async function devolucion(ventaId: string, total: number, fail = false) {
     return { puntos, devolucionId: d.devolucionId };
   }, { timeout: 15000 });
 }
+it.each([300, 700])('no otorga puntos tardíos después de devolver %i de 700', async total => {
+  const clienteId = clientes[0];
+  const { ventaId } = await prisma.venta.create({
+    data: { tenantId, clienteId, puntoDeVentaId: pvId, cantidad: 1, total: 700 },
+  });
+  await devolucion(ventaId, total);
+  const compra = { tenantId, clienteId, ventaId };
+  for (const modo of ['consultar', 'confirmar'] as const) {
+    const resultado = await prisma.$transaction(tx => otorgarPuntosPorVenta(tx, compra, modo));
+    expect(resultado.puntos).toBe(0);
+  }
+  expect(await prisma.historialPuntos.count({ where: { tenantId, referenciaId: ventaId } })).toBe(0);
+});
+
 it('parciales concurrentes, replay, saldo negativo, compensación posterior y ajuste final', async () => {
   const clienteId = clientes[0];
   const ventaId = await compra(clienteId);

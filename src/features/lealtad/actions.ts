@@ -245,8 +245,7 @@ export const addPuntosManualesAction = withAction(
 );
 
 /**
- * @description Registra los puntos acumulados por una compra (se llama desde la transacción de ventas).
- * Delega en `acumularPuntosPorCompraVenta` para evitar duplicación de lógica.
+ * @description Consulta la acreditación original sin otorgar puntos retroactivamente.
  * @param {object} input - Datos de la compra.
  * @param {string} input.clienteId - ID del cliente.
  * @param {string} input.ventaId - ID de la venta (clave de idempotencia).

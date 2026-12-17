@@ -14,5 +14,9 @@ export async function acumularPuntosPorCompraVenta(params: CompraLedger & {
   totalCompra: number;
 }): Promise<{ puntos: number; motivo: string }> {
   const { clienteId, ventaId, tenantId } = params;
-  return prisma.$transaction((tx) => acumularPuntosPorCompraTx(tx, { clienteId, ventaId, tenantId }));
+  return prisma.$transaction(async tx => {
+    const compra = { clienteId, ventaId, tenantId };
+    const { puntos, motivo } = await otorgarPuntosPorVenta(tx, compra, 'consultar');
+    return { puntos, motivo };
+  });
 }
