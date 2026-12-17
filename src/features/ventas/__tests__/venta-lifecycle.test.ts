@@ -298,6 +298,26 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 	const ventaEntregada = { ...ventaPedido, estado: 'ENTREGADA' };
 
+	it.each([
+		{ metodoPago: 'EFECTIVO', montoEfectivo: 1 },
+		{ metodoPago: 'CREDITO' },
+		{ metodoPago: 'EFECTIVO', montoEfectivo: 1000, tipoVencimiento: 'plazo' },
+	] as const)('rechaza el cobro incompatible antes de facturar: %o', async input => {
+		mirarVenta(ventaEntregada);
+		await expect(svc.facturarVenta({ ventaId: 'venta-1', input, user: adminUser }))
+			.rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
+		expect(mockTx.factura.create).not.toHaveBeenCalled();
+	});
+
+	it('marca el pedido gratuito como pagado sin conciliación ni deuda', async () => {
+		mirarVenta({ ...ventaEntregada, total: 0 });
+		await svc.facturarVenta({ ventaId: 'venta-1', input: {}, user: adminUser });
+		expect(mockTx.factura.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ estado: 'PAGADA', total: 0 }),
+		});
+		expect(applyFacturacionCobroWorkflow).not.toHaveBeenCalled();
+	});
+
 	it('crea la factura con serie, reclama el estado y persiste el cobro', async () => {
 		mirarVenta(ventaEntregada);
 		await svc.facturarVenta({
@@ -312,6 +332,8 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 				data: expect.objectContaining({ estado: 'FACTURADA', metodoPago: 'EFECTIVO' }),
 			}),
 		);
+		expect(applyFacturacionCobroWorkflow).toHaveBeenCalledWith(mockTx,
+			expect.objectContaining({ tipoVencimiento: 'contra_pago', claseTesoreria: 'caja' }));
     expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled(); // ya se otorgó al entregar
     expect(registrarCompraEnPerfil).not.toHaveBeenCalled();
 		expect(mockTx.factura.create).toHaveBeenCalledWith(
@@ -344,6 +366,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 	});
 
 	it('blocks new invoice receivable creation when the plan lacks CxC', async () => {
+		mirarVenta(ventaEntregada);
 		const basicUser = {
 			...adminUser,
 			role: 'regularUser',
@@ -435,7 +458,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 				input: { metodoPago: 'MIXTO', montoEfectivo: 600, montoTarjeta: 300 },
 				user: adminUser,
 			}),
-		).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+		).rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
 	});
 });
@@ -760,7 +783,7 @@ describe('revalidación del límite de crédito al facturar (C-2)', () => {
 				},
 				user: vendedorSinOverride,
 			}),
-		).rejects.toMatchObject({ code: 'CREDITO_EXCEDIDO' });
+		).rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
 	});
 
@@ -829,7 +852,7 @@ describe('revalidación del límite de crédito al facturar (C-2)', () => {
 				input: { metodoPago: 'CREDITO', montoCredito: 0, tipoVencimiento: 'plazo' },
 				user: vendedorSinOverride,
 			}),
-		).rejects.toMatchObject({ code: 'CREDITO_EXCEDIDO' });
+		).rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
 	});
 

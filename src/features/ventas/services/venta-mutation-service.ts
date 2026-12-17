@@ -18,6 +18,7 @@ import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tena
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { createVentaSchema } from '@/features/ventas/schemas';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
+import { resolverCobroConfirmado } from '@/features/ventas/services/cobro-confirmado';
 import { resolvePrecioVenta, type PrecioVentaFuente } from '@/features/ventas/services/precio-venta-resolver';
 import { calculateUnitQuantityCost } from '@/lib/unit-quantity-cost';
 import { calculateSaleUnitQuantity } from '@/lib/sale-unit-quantity';
@@ -540,43 +541,11 @@ export const VentaMutationService = {
     const snapshot = cashback && cashbackContexto
       ? snapshotCashbackPos(cashbackContexto.programaId, cashback, itemsConId) : null;
 
-    const vencimiento = parsed.tipoVencimiento ?? (parsed.fechaVencimiento ? 'fecha' : 'contra_pago');
-    const facturaPositiva = Boolean(!esPedido && hasFacturacion && parsed.clienteId && totalVentaConCupon > 0);
-    const facturaPendiente = facturaPositiva && vencimiento !== 'contra_pago';
+    const cobro = esPedido ? null : resolverCobroConfirmado(
+      parsed, totalVentaConCupon, Boolean(hasFacturacion && parsed.clienteId),
+    );
+    const facturaPendiente = cobro?.facturaPendiente;
     if (facturaPendiente) requireFeature(user, 'cuentas-cobrar', 'crear facturas con saldo pendiente');
-
-    const usaCaja = (parsed.montoEfectivo ?? 0) > 0;
-    const usaBanco = (parsed.montoTarjeta ?? 0) > 0 || (parsed.montoTransferencia ?? 0) > 0;
-
-    if (!esPedido) {
-      const metodos = {
-        EFECTIVO: parsed.montoEfectivo ?? 0,
-        TARJETA: parsed.montoTarjeta ?? 0,
-        TRANSFERENCIA: parsed.montoTransferencia ?? 0,
-        CREDITO: parsed.montoCredito ?? 0,
-      };
-      const suma = Object.values(metodos).reduce((total, monto) => total + monto, 0);
-      const metodo = parsed.metodoPago;
-      const sinDesglose = [parsed.montoEfectivo, parsed.montoTarjeta, parsed.montoTransferencia, parsed.montoCredito]
-        .every(monto => monto == null);
-      const creditoImplicito = metodo === 'CREDITO' && sinDesglose;
-      const coincideTotal = metodo == null
-        ? suma === 0 && (totalVentaConCupon === 0 || facturaPendiente)
-        : creditoImplicito || (suma === totalVentaConCupon && (metodo === 'MIXTO' || metodos[metodo] === suma));
-      const recibido = parsed.montoRecibidoEfectivo ?? 0;
-      const llevaCredito = metodo === 'CREDITO' || metodos.CREDITO > 0;
-      const vencimientoIncompatible = (facturaPendiente && metodo != null && metodo !== 'CREDITO')
-        || (totalVentaConCupon > 0 && llevaCredito && !facturaPendiente);
-      if (!coincideTotal || vencimientoIncompatible || (llevaCredito && !parsed.clienteId)
-        || recibido > 2147483647 || (recibido > 0 && metodos.EFECTIVO === 0 && !(metodo === 'EFECTIVO' && totalVentaConCupon === 0))) {
-        throw new ActionError('El método o los importes del cobro no coinciden con el total de la venta.',
-          parsed.cuponCodigo ? 'CUPON_TOTAL_INCONSISTENTE' : 'COBRO_INCONSISTENTE');
-      }
-      if (facturaPositiva && !facturaPendiente && usaCaja && usaBanco) {
-        throw new ActionError('La factura no admite combinar caja y banco en una sola conciliación.',
-          'COBRO_MIXTO_NO_CONFIGURADO');
-      }
-    }
 
     // CRM-T2: una venta al crédito exige que el tope del cliente la cubra; con
     // permiso de override solo deja rastro (el AuditLog real se escribe dentro
@@ -836,7 +805,7 @@ export const VentaMutationService = {
           },
         });
 
-        if (facturaPositiva) {
+        if (cobro?.facturaPositiva) {
           await applyFacturacionCobroWorkflow(tx, {
             ventaId: venta.ventaId,
             facturaId: factura.idFactura,
@@ -845,8 +814,8 @@ export const VentaMutationService = {
             usuarioId: user.userId || 'sistema',
             tenantId,
             observaciones: parsed.observaciones,
-            tipoVencimiento: vencimiento,
-            claseTesoreria: facturaPendiente ? undefined : usaCaja ? 'caja' : 'banco',
+            tipoVencimiento: cobro.vencimiento,
+            claseTesoreria: cobro.claseTesoreria,
             fechaVencimiento: parsed.fechaVencimiento || undefined,
             cuentaBancariaId: parsed.cuentaBancariaId || undefined,
             fechaEmision: factura.fechaEmision,

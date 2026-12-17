@@ -710,6 +710,23 @@ describe(
       }
     });
 
+    it.each([0, 500])('pedido entregado: a plazo solo genera deuda por el neto %i', async total => {
+      const { ventaId } = await crearVenta({
+        ...datosCompra(), modoPedido: true, descuento: 500 - total,
+      });
+      const user = userFor(userId);
+      await withTestTenant(tenantId, () => VentaLifecycleService.entregarVenta({ ventaId, user }));
+      const { facturaId } = await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({
+        ventaId, user, input: { tipoVencimiento: 'plazo', metodoPago: 'CREDITO', montoCredito: total },
+      }));
+      const factura = await prisma.factura.findFirstOrThrow({ where: { tenantId, ventaId } });
+      expect(factura.estado).toBe(total ? 'PENDIENTE' : 'PAGADA');
+      const deuda = await prisma.cuentaPorCobrar.findFirst({ where: { tenantId, facturaId } });
+      if (total) expect(Number(deuda?.montoDeuda)).toBe(total);
+      else expect(deuda).toBeNull();
+      expect(await prisma.reconciliacionVenta.count({ where: { tenantId, ventaId } })).toBe(0);
+    });
+
     it('pedido: no otorga al crear, rollback de entrega fallida, reintento y facturación sin duplicación', async () => {
       const programa = await programaConFallo();
       try {
@@ -741,8 +758,21 @@ describe(
         ]);
         const historial = await leerPuntos();
         expect(historial).toEqual([expect.objectContaining({ referenciaId: v.ventaId, puntos: 5, saldoAcumulado: 5 })]);
-        await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({ ventaId: v.ventaId,
-          user: userFor(userId), input: { metodoPago: 'EFECTIVO', montoEfectivo: 500, tipoVencimiento: 'contra_pago', cuentaBancariaId: bancoId } }));
+        const antesCobro = await readSnapshot();
+        await expect(withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({
+          ventaId: v.ventaId, user: userFor(userId),
+          input: { metodoPago: 'EFECTIVO', montoEfectivo: 500, cuentaBancariaId: tarjetaId },
+        }))).rejects.toMatchObject({ code: 'CONFIGURACION_COBRO_INVALIDA' });
+        expect(await readSnapshot()).toEqual(antesCobro);
+        await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({
+          ventaId: v.ventaId, user: userFor(userId),
+          input: { metodoPago: 'EFECTIVO', montoEfectivo: 500 },
+        }));
+        const where = { tenantId, ventaId: v.ventaId };
+        expect(await prisma.factura.findFirstOrThrow({ where }))
+          .toMatchObject({ estado: 'PAGADA', cuentaBancariaId: bancoId });
+        expect(await prisma.reconciliacionVenta.count({ where })).toBe(1);
+        expect(Number((await readSnapshot()).banco)).toBe(Number(antesCobro.banco) + 500);
         expect(await leerPuntos()).toEqual(historial);
         expect(await leerEventos()).toEqual(eventos);
         expect(await leerCdp()).toEqual(cdpEntregado);

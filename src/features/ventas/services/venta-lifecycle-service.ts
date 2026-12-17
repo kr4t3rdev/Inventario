@@ -14,6 +14,7 @@ import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-in
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { retenerEventosCompra } from '@/features/automatizacion/services/outbox-compra';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
+import { resolverCobroConfirmado } from '@/features/ventas/services/cobro-confirmado';
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
 import { lockOferta } from '@/features/ofertas/lib/oferta-lock';
@@ -321,11 +322,6 @@ export const VentaLifecycleService = {
     requirePermission(user, 'ventas.pedido.gestionar', 'facturar pedidos de venta');
     const tenantId = requireTenant(user);
     const parsed = facturarVentaSchema.parse(input ?? {});
-    const requestedMaturity = parsed.tipoVencimiento
-      ?? (parsed.fechaVencimiento ? 'fecha' : null);
-    if (requestedMaturity && requestedMaturity !== 'contra_pago') {
-      requireFeature(user, 'cuentas-cobrar', 'crear facturas con saldo pendiente');
-    }
 
     const venta = await prisma.venta.findUnique({
       where: { ventaId },
@@ -359,19 +355,13 @@ export const VentaLifecycleService = {
     if (venta.factura?.idFactura) {
       throw new ActionError('La venta ya tiene una factura asociada.', 'ESTADO_INVALIDO');
     }
-    // Invariante MIXTO idéntico al create: el desglose debe sumar el total.
-    if (parsed.metodoPago === 'MIXTO') {
-      const sumaMontos =
-        (parsed.montoEfectivo ?? 0) +
-        (parsed.montoTarjeta ?? 0) +
-        (parsed.montoTransferencia ?? 0) +
-        (parsed.montoCredito ?? 0);
-      if (sumaMontos !== (venta.total ?? 0)) {
-        throw new ActionError(
-          'La suma de los montos desglosados debe ser igual al total de la venta',
-          'VALIDATION_ERROR',
-        );
-      }
+    const totalVenta = venta.total;
+    if (totalVenta == null || totalVenta < 0) {
+      throw new ActionError('El pedido no tiene un total válido.', 'VALIDATION_ERROR');
+    }
+    const cobro = resolverCobroConfirmado(parsed, totalVenta, true);
+    if (cobro.facturaPendiente) {
+      requireFeature(user, 'cuentas-cobrar', 'crear facturas con saldo pendiente');
     }
     const clienteId = venta.clienteId;
 
@@ -403,21 +393,7 @@ export const VentaLifecycleService = {
         );
       }
 
-      // C-2: el pedido no creó deuda, así que el crédito que nace al facturar se
-      // revalida contra el tope del cliente aquí, antes de emitir la factura;
-      // el override (permiso ventas.venta.credito-override) queda auditado en
-      // esta misma transacción. El monto evaluado es EXACTAMENTE la deuda que
-      // el workflow va a crear: con tipoVencimiento fecha/plazo (o fecha de
-      // vencimiento sin tipo) el workflow crea una CxC por el total completo,
-      // sin importar metodoPago/montoCredito; sin workflow, la deuda es el
-      // montoCredito indicado (o el total si el método de pago es CREDITO).
-      const tipoVencimientoEfectivo = parsed.tipoVencimiento
-        ?? (parsed.fechaVencimiento ? 'fecha' : null);
-      const flujoCreaDeudaTotal = tipoVencimientoEfectivo !== null
-        && tipoVencimientoEfectivo !== 'contra_pago';
-      const montoCreditoSolicitado = flujoCreaDeudaTotal
-        ? Math.max(venta.total ?? 0, 0)
-        : (parsed.montoCredito ?? (parsed.metodoPago === 'CREDITO' ? (venta.total ?? 0) : 0));
+      const montoCreditoSolicitado = cobro.facturaPendiente ? totalVenta : 0;
       if (montoCreditoSolicitado > 0) {
         // Lock de crédito del cliente: la evaluación se serializa contra otras
         // ventas/ediciones de deuda concurrentes del mismo cliente.
@@ -453,7 +429,7 @@ export const VentaLifecycleService = {
       const { serieId, numeroConsecutivo, numeroFactura } = await resolverSerieYNumero(tx, tenantId);
 
         const claimed = await tx.venta.updateMany({
-          where: { ventaId, tenantId, estado: 'ENTREGADA', deletedAt: null },
+          where: { ventaId, tenantId, clienteId, total: totalVenta, estado: 'ENTREGADA', deletedAt: null },
           data: {
             estado: 'FACTURADA',
             turnoId: turnoCobroId ?? null,
@@ -474,7 +450,6 @@ export const VentaLifecycleService = {
       // El cargo por transporte no se persiste en Venta (MEDIA-2): si el pedido
       // lo requiriese, se agregará como columna de Venta en un change separado.
       const descuento = venta.descuento ?? 0;
-      const totalVenta = venta.total ?? 0;
       const factura = await tx.factura.create({
         data: {
           tenantId,
@@ -486,24 +461,26 @@ export const VentaLifecycleService = {
           clienteId,
           subtotal: totalVenta + descuento,
           descuento,
-          total: Math.max(totalVenta, 0),
-          estado: 'PENDIENTE',
+          total: totalVenta,
+          estado: cobro.facturaPositiva ? 'PENDIENTE' : 'PAGADA',
           creadoPor: user.userId || 'sistema',
-          fechaVencimiento: parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
+          fechaVencimiento: cobro.facturaPendiente && parsed.fechaVencimiento
+            ? new Date(parsed.fechaVencimiento) : null,
           cuentaBancariaId: parsed.cuentaBancariaId || null,
         },
       });
 
-      if (parsed.tipoVencimiento || parsed.fechaVencimiento) {
+      if (cobro.facturaPositiva) {
         await applyFacturacionCobroWorkflow(tx, {
           ventaId,
           facturaId: factura.idFactura,
           clienteId,
-          montoTotal: Math.max(totalVenta, 0),
+          montoTotal: totalVenta,
           usuarioId: user.userId || 'sistema',
           tenantId,
           observaciones: venta.observaciones,
-          tipoVencimiento: parsed.tipoVencimiento || undefined,
+          tipoVencimiento: cobro.vencimiento,
+          claseTesoreria: cobro.claseTesoreria,
           fechaVencimiento: parsed.fechaVencimiento || undefined,
           cuentaBancariaId: parsed.cuentaBancariaId || undefined,
           fechaEmision: factura.fechaEmision,
