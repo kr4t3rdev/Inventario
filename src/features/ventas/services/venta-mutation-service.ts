@@ -566,7 +566,10 @@ export const VentaMutationService = {
         ? suma === 0 && (totalVentaConCupon === 0 || facturaPendiente)
         : creditoImplicito || (suma === totalVentaConCupon && (metodo === 'MIXTO' || metodos[metodo] === suma));
       const recibido = parsed.montoRecibidoEfectivo ?? 0;
-      if (!coincideTotal || ((metodo === 'CREDITO' || metodos.CREDITO > 0) && !parsed.clienteId)
+      const llevaCredito = metodo === 'CREDITO' || metodos.CREDITO > 0;
+      const vencimientoIncompatible = (facturaPendiente && metodo != null && metodo !== 'CREDITO')
+        || (vencimiento === 'contra_pago' && llevaCredito);
+      if (!coincideTotal || vencimientoIncompatible || (llevaCredito && !parsed.clienteId)
         || recibido > 2147483647 || (recibido > 0 && metodos.EFECTIVO === 0 && !(metodo === 'EFECTIVO' && totalVentaConCupon === 0))) {
         throw new ActionError('El método o los importes del cobro no coinciden con el total de la venta.',
           parsed.cuponCodigo ? 'CUPON_TOTAL_INCONSISTENTE' : 'COBRO_INCONSISTENTE');
@@ -828,14 +831,14 @@ export const VentaMutationService = {
             descuento: (parsed.descuento ?? 0) + cuponDescuento,
             cargoTransporte,
             total: totalVentaConCupon,
-            estado: 'PENDIENTE',
+            estado: totalVentaConCupon === 0 ? 'PAGADA' : 'PENDIENTE',
             creadoPor: user.userId || 'sistema',
             fechaVencimiento: parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
             cuentaBancariaId: parsed.cuentaBancariaId || null,
           },
         });
 
-        if (parsed.tipoVencimiento || parsed.fechaVencimiento) {
+        if (totalVentaConCupon > 0 && (parsed.tipoVencimiento || parsed.fechaVencimiento)) {
           await applyFacturacionCobroWorkflow(tx, {
             ventaId: venta.ventaId,
             facturaId: factura.idFactura,
