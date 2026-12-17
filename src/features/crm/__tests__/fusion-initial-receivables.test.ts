@@ -114,6 +114,26 @@ describe('fusión de clientes con evidencia contable de apertura', () => {
     expect(state.tx.cliente.delete).not.toHaveBeenCalled();
   });
 
+  it('no emite escrituras para relaciones CRM protegidas durante una fusión válida', async () => {
+    const result = await fusionarClientesAction(input);
+    expect(result.success).toBe(true);
+    expect({
+      ventas: state.tx.venta.updateMany.mock.calls.length,
+      lealtad: state.tx.clienteLealtad.updateMany.mock.calls.length,
+      segmentos: state.tx.clienteSegmento.updateMany.mock.calls.length,
+    }).toEqual({ ventas: 0, lealtad: 0, segmentos: 0 });
+    for (const model of ['factura', 'cuentaPorCobrar', 'contrato', 'oferta', 'anticipo'] as const) {
+      expect(state.tx[model].updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { clienteId: 'secundario', tenantId: 'tenant-1' },
+        data: { clienteId: 'principal' },
+      });
+    }
+    expect(state.tx.clienteDuplicado.create).toHaveBeenCalledOnce();
+    expect(state.tx.cliente.delete).toHaveBeenCalledExactlyOnceWith({
+      where: { clienteId: 'secundario', tenantId: 'tenant-1' },
+    });
+  });
+
   it('serializa con la inicialización y permite la fusión cuando no hay CxC inicial', async () => {
     const result = await fusionarClientesAction(input);
     expect(result.success).toBe(true);
