@@ -41,6 +41,9 @@ afterAll(async () => {
     await prisma.clienteDuplicado.deleteMany({ where: { tenantId } });
     await prisma.programaLealtad.deleteMany({ where: { tenantId } });
     await prisma.puntoDeVenta.deleteMany({ where: { tenantId } });
+    await prisma.auditLog.deleteMany({
+      where: { entidad: 'CLIENTE', detalles: { path: ['tenantId'], equals: tenantId } },
+    });
     await prisma.cliente.deleteMany({ where: { tenantId } });
     await prisma.tenant.delete({ where: { tenantId } });
   } finally { await prisma?.$disconnect(); }
@@ -129,4 +132,36 @@ it.each(['venta de servicios', 'nota de cobro'] as const)('protege %s de un borr
       await prisma.servicios.deleteMany({ where: { tenantId, servicioId: servicio.servicioId } });
     }
   }
+});
+
+
+it.each([
+  ['revocación explícita', { consentimientos: { marketing: false } }],
+  ['preferencias de comunicación', { preferenciasComunicacion: { email: false } }],
+  ['segmento manual', { segmento: 'VIP' }],
+  ['límite de crédito cero', { limiteCredito: 0 }],
+] as const)('conserva %s aunque no haya compras en el perfil secundario', async (_caso, datos) => {
+  const destino = await prisma.cliente.create({ data: { tenantId, nombre: 'Titular', consentimientos: { marketing: true } } });
+  const origen = await prisma.cliente.create({ data: { tenantId, nombre: 'Secundario', ...datos } });
+  const result = await merge({ clientePrincipal: destino.clienteId, clienteSecundario: origen.clienteId });
+  expect({
+    result,
+    origen: await prisma.cliente.findUnique({ where: { clienteId: origen.clienteId } }),
+    destino: await prisma.cliente.findUnique({ where: { clienteId: destino.clienteId }, select: { consentimientos: true } }),
+  }).toMatchObject({
+    result: { success: false, error: { code: 'CRM_HISTORY_MERGE_BLOCKED' } },
+    origen: datos, destino: { consentimientos: { marketing: true } },
+  });
+});
+
+it('conserva al cliente si el consentimiento vigente es nulo pero existe revocación auditada', async () => {
+  const destino = await prisma.cliente.create({ data: { tenantId, nombre: 'Titular', consentimientos: { marketing: true } } });
+  const origen = await prisma.cliente.create({ data: { tenantId, nombre: 'Secundario', consentimientos: { marketing: true } } });
+  const { actualizarPerfilCdpAction } = await import('@/features/crm/actions');
+  expect(await actualizarPerfilCdpAction({ clienteId: origen.clienteId, consentimientos: null }))
+    .toMatchObject({ success: true });
+  expect(await prisma.cliente.findUnique({ where: { clienteId: origen.clienteId } })).toMatchObject({ consentimientos: null });
+  expect(await prisma.auditLog.count({ where: { entidad: 'CLIENTE', entidadId: origen.clienteId } })).toBe(1);
+  expect(await merge({ clientePrincipal: destino.clienteId, clienteSecundario: origen.clienteId }))
+    .toMatchObject({ success: false, error: { code: 'CRM_HISTORY_MERGE_BLOCKED' } });
 });

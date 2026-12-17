@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(),
     cliente: { findFirst: vi.fn(), delete: vi.fn() },
-    historialPuntos: { findFirst: vi.fn() }, cuponUso: { findFirst: vi.fn() },
+    historialPuntos: { findFirst: vi.fn() }, cuponUso: { findFirst: vi.fn() }, auditLog: { findFirst: vi.fn() },
     cuentaPorCobrar: { findFirst: vi.fn(), updateMany: vi.fn() },
     venta: { updateMany: vi.fn() }, factura: { updateMany: vi.fn() },
     contrato: { updateMany: vi.fn() }, oferta: { updateMany: vi.fn() },
@@ -38,6 +38,7 @@ beforeEach(() => {
   state.tx.cuentaPorCobrar.findFirst.mockResolvedValue(null);
   state.tx.historialPuntos.findFirst.mockResolvedValue(null);
   state.tx.cuponUso.findFirst.mockResolvedValue(null);
+  state.tx.auditLog.findFirst.mockResolvedValue(null);
 });
 
 describe('fusión de clientes con evidencia contable de apertura', () => {
