@@ -17,13 +17,13 @@ La tendencia histórica de abandono no existe: `getChurnTrendAction` responde `F
 
 El feature `fidelizacion-dashboard` controla las acciones históricas del archivo `src/features/fidelizacion-dashboard/actions.ts`. No deben interpretarse como widgets activos, ni como una serie histórica verificada. No se habilita canje por la existencia de estos métodos.
 
-- `getFidelizacionKPIsAction`: sin parámetros de periodo. Devuelve repeatPurchaseRate, churnRate (inactividad), redemptionRate, breakage (puntos), clvPromedio, aovPromedio, totalClientes y clientesConLealtad; no se usa en la vista auditada.
+- `getFidelizacionKPIsAction`: sin parámetros de periodo. Devuelve repeatPurchaseRate, churnRate (inactividad), redemptionRate, breakage (diferencia histórica entre puntos acreditados y canjeados; no es saldo ni puntos expirados), clvPromedio, aovPromedio, totalClientes y clientesConLealtad; no se usa en la vista auditada.
 - `getRFMDistribucionAction`: usa la misma lectura validada RFM.
-- `getTierDistribucionAction`: consulta legacy, no fomenta ejecutar SQL desde la UI.
+- `getTierDistribucionAction`: agrupa niveles de perfiles del tenant; no se presenta en la vista auditada.
 - NPS, distribución de tiers y benchmarks de redención no son KPIs visibles del nuevo módulo.
 
 - `getCLVDistribucionAction`: mínimo, máximo, promedio y cantidad de estimaciones; no divide en buckets y no está expuesta aquí.
-- `getRedemptionTrendAction`: consulta legacy; no se anuncia redención histórica ni canje operativo.
+- `getRedemptionTrendAction`: consulta legacy de hasta seis meses calendario (UTC). Cuenta solo débitos de tipo CANJE y acreditaciones válidas; no trata reversos, expiraciones ni ajustes negativos como canjes. No habilita canje operativo ni se expone en esta vista.
 - `getChurnTrendAction`: deshabilitada por ausencia de snapshots históricos.
 
 ## Unidades y límites

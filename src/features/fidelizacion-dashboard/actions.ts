@@ -52,14 +52,14 @@ export const getTierDistribucionAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar distribución de tiers');
     const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ tier: string; count: number }>>`
-      SELECT tier_actual as tier, COUNT(*)::int as count
-      FROM cliente_lealtad
-      WHERE tenant_id = ${tenantId} AND tier_actual IS NOT NULL
-      GROUP BY tier_actual
-      ORDER BY count DESC
-    `;
-    return resultados;
+    const niveles = await prisma.clienteLealtad.groupBy({
+      by: ['tierActual'],
+      where: { tenantId, cliente: { tenantId }, programa: { tenantId }, tierActual: { not: null } },
+      _count: { tierActual: true },
+      orderBy: [{ _count: { tierActual: 'desc' } }, { tierActual: 'asc' }],
+    });
+    return niveles.flatMap(({ tierActual, _count }) =>
+      tierActual === null ? [] : [{ tier: tierActual, count: _count.tierActual }]);
   },
 );
 
@@ -114,17 +114,21 @@ export const getRedemptionTrendAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar tasa de redención');
     const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ mes: string; canjeados: number; ganados: number }>>`
+    const ahora = new Date();
+    const desde = new Date(Date.UTC(ahora.getUTCFullYear(), ahora.getUTCMonth() - 5, 1));
+    return prisma.$queryRaw<Array<{ mes: string; canjeados: number; ganados: number }>>`
       SELECT
-        TO_CHAR(created_at, 'YYYY-MM') as mes,
-        COALESCE(SUM(CASE WHEN puntos < 0 THEN ABS(puntos) ELSE 0 END))::int as canjeados,
-        COALESCE(SUM(CASE WHEN puntos > 0 THEN puntos ELSE 0 END))::int as ganados
-      FROM historial_puntos
-      WHERE tenant_id = ${tenantId}
-        AND created_at >= NOW() - INTERVAL '6 months'
-      GROUP BY TO_CHAR(created_at, 'YYYY-MM')
+        TO_CHAR(h."createdAt", 'YYYY-MM') AS mes,
+        COALESCE(SUM(-h.puntos::bigint) FILTER (WHERE h.tipo = 'CANJE' AND h.puntos < 0), 0)::float8 AS canjeados,
+        COALESCE(SUM(h.puntos) FILTER (WHERE h.puntos > 0
+          AND h.tipo IN ('COMPRA', 'CASHBACK', 'BONUS', 'CUMPLEANOS', 'REFERIDO', 'MISION', 'MANUAL')), 0)::float8 AS ganados
+      FROM "HistorialPuntos" h
+      JOIN "ProgramaLealtad" p ON p."programaId" = h."programaId" AND p."tenantId" = h."tenantId"
+      JOIN "Cliente" c ON c."clienteId" = h."clienteId" AND c."tenantId" = h."tenantId"
+      WHERE h."tenantId" = ${tenantId}
+        AND h."createdAt" >= ${desde} AND h."createdAt" <= ${ahora}
+      GROUP BY 1
       ORDER BY mes DESC
     `;
-    return resultados;
   },
 );
