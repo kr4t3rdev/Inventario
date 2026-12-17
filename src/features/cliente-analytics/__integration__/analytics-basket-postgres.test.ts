@@ -7,7 +7,9 @@ import { ejecutarJobAnalyticsManual } from '../jobs/analytics-manual-job';
 import { ejecutarJobAnalyticsNocturno } from '../jobs/analytics-nightly-job';
 
 assertDisposableDatabase(process.env);
-const tenants = Array.from({ length: 3 }, () => crypto.randomUUID());
+const cargaExtendida = process.env.CRM_ANALYTICS_VOLUME_TEST === '1';
+const tenants = Array.from({ length: cargaExtendida ? 4 : 3 }, () => crypto.randomUUID());
+const tenantsCreados = new Set<string>();
 const previousMode = process.env.TENANT_ISOLATION_MODE;
 let verified = false;
 const suffix = crypto.randomUUID().replaceAll('-', '');
@@ -16,6 +18,7 @@ const failTrigger = `basket_fail_${suffix}`;
 async function fixture(tenantId: string, nombres = ['A', 'B', 'C']) {
   return withTestTenant(tenantId, async () => {
     await prisma.tenant.create({ data: { tenantId, nombre: 'Basket test' } });
+    tenantsCreados.add(tenantId);
     const pv = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: 'Caja test' } });
     const categoria = await prisma.categoria.create({ data: { tenantId, nombre: 'Cat test' } });
     const almacen = await prisma.almacen.create({ data: { tenantId, nombre: 'Alm test' } });
@@ -52,15 +55,18 @@ describe('basket por empresa en PostgreSQL desechable', () => {
         await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${failTrigger}" ON "BasketAnalysis"`);
         await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS "${failTrigger}"()`);
         // Eliminar primero todas las ventas: el fixture incluye una referencia cruzada antigua.
-        for (const tenantId of tenants) await withTestTenant(tenantId, async () => {
+        for (const tenantId of tenantsCreados) await withTestTenant(tenantId, async () => {
           await prisma.basketAnalysis.deleteMany({ where: { tenantId } });
+          if (tenantId === tenants[3]) {
+            await prisma.ventaItem.deleteMany({ where: { venta: { tenantId } } });
+          }
           await prisma.venta.deleteMany({ where: { tenantId } });
           await prisma.clienteAnalytics.deleteMany({ where: { tenantId } });
           await prisma.cohorteAnalytics.deleteMany({ where: { tenantId } });
           await prisma.cliente.deleteMany({ where: { tenantId } });
           await prisma.auditLog.deleteMany({ where: { entidad: 'CRM_ANALYTICS_MANUAL', entidadId: tenantId } });
         });
-        for (const tenantId of tenants) await withTestTenant(tenantId, async () => {
+        for (const tenantId of tenantsCreados) await withTestTenant(tenantId, async () => {
           await prisma.producto.deleteMany({ where: { tenantId } });
           await prisma.categoria.deleteMany({ where: { tenantId } });
           await prisma.almacen.deleteMany({ where: { tenantId } });
@@ -73,7 +79,7 @@ describe('basket por empresa en PostgreSQL desechable', () => {
       else process.env.TENANT_ISOLATION_MODE = previousMode;
       await prisma.$disconnect();
     }
-  });
+  }, cargaExtendida ? 120_000 : 10_000);
 
   it('filtra ventas, conserva denominadores propios, revierte fallo y retira pares obsoletos', async () => {
     const [a, b] = await Promise.all(tenants.slice(0, 2).map(tenantId => fixture(tenantId)));
@@ -146,4 +152,54 @@ describe('basket por empresa en PostgreSQL desechable', () => {
     expect(await leer(tenantId)).toHaveLength(36);
     console.info(`[crm-analytics-volumen] 500 clientes, 3.000 ventas, 12.000 líneas: ${ms} ms`);
   }, 60_000);
+
+  it.runIf(cargaExtendida)('R10: mide primera ejecución y recálculo de una empresa de alto volumen', async () => {
+    const tenantId = tenants[3];
+    const numClientes = 5_000, compras = 6, grupos = 16, lineasPorVenta = 4;
+    const numVentas = numClientes * compras;
+    const f = await fixture(tenantId, Array.from({ length: grupos * lineasPorVenta }, (_, i) => `Producto ${i}`));
+    const createdAt = new Date(Date.now() - 86_400_000);
+    const clienteId = (i: number) => `${tenantId}-cliente-${i}`;
+    await withTestTenant(tenantId, async () => {
+      await prisma.cliente.createMany({ data: Array.from({ length: numClientes }, (_, i) => ({
+        tenantId, clienteId: clienteId(i), nombre: `Cliente ${i}`,
+      })) });
+      for (let offset = 0; offset < numVentas; offset += 500) {
+        const ventas = Array.from({ length: Math.min(500, numVentas - offset) }, (_, i) => ({
+          ventaId: `${tenantId}-venta-${offset + i}`,
+          tenantId, clienteId: clienteId(Math.floor((offset + i) / compras)),
+          puntoDeVentaId: f.pvId, cantidad: lineasPorVenta, estado: 'ENTREGADA' as const, total: 800, createdAt,
+        }));
+        expect((await prisma.venta.createMany({ data: ventas })).count).toBe(ventas.length);
+        const data = ventas.flatMap(({ ventaId }, i) => {
+          const inicio = ((offset + i) % grupos) * lineasPorVenta;
+          return f.productos.slice(inicio, inicio + lineasPorVenta).map(productoId =>
+            ({ ventaId, productoId, cantidad: 1, precioUnitario: 200, total: 200 }));
+        });
+        expect((await prisma.ventaItem.createMany({ data })).count).toBe(ventas.length * lineasPorVenta);
+      }
+    });
+
+    for (const fase of ['inicial', 'recálculo']) {
+      const inicio = performance.now();
+      const resultado = await ejecutar(tenantId);
+      const ms = Math.round(performance.now() - inicio);
+      console.info(`[crm-analytics-r10] ${fase}: ${numClientes} clientes, ${numVentas} ventas, ${numVentas * lineasPorVenta} líneas; ${ms} ms; ${resultado.estado}`);
+      expect(resultado).toMatchObject({
+        estado: 'exito', clientesActualizados: numClientes, churnClientesActualizados: numClientes,
+        basketParesActualizados: 96, cohortesActualizadas: 1, errores: [],
+        etapas: { historial: 'ok', rfm: 'ok', basket: 'ok', cohortes: 'ok', churn: 'ok' },
+      });
+      expect(ms).toBeLessThan(30_000);
+      const pares = await leer(tenantId);
+      expect(pares).toHaveLength(96);
+      expect([...new Set(pares.map(par => par.coocurrencias))]).toEqual([numVentas / grupos]);
+      const agregados = await withTestTenant(tenantId, async () => await prisma.clienteAnalytics.aggregate({
+        where: { tenantId }, _count: { _all: true }, _sum: { totalCompras: true, totalGastado: true },
+      }));
+      expect(agregados).toMatchObject({
+        _count: { _all: numClientes }, _sum: { totalCompras: numVentas, totalGastado: numVentas * 800 },
+      });
+    }
+  }, 180_000);
 });

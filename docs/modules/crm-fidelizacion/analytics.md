@@ -136,3 +136,21 @@ El registro guarda actor, empresa, estado y etapas, sin detalles internos ni dat
 Si el proceso se interrumpe antes de cerrar el registro, queda como iniciado, no como exitoso.
 El cron conserva su propia política. La consulta de cesta devuelve 20 pares por defecto, hasta 100.
 La prueba sintética cubre 500 clientes, 3.000 ventas y 12.000 líneas; no es una garantía para volúmenes mayores.
+
+### Prueba de volumen R10 (local, bajo demanda)
+
+Con las migraciones aplicadas en un PostgreSQL **desechable y local**, exporta
+`ALLOW_DISPOSABLE_TEST_DB=1` y `DATABASE_URL`, `DATABASE_URL_TEST` y `DIRECT_URL`
+con la misma URL de loopback y una base cuyo nombre empiece por `tcp_test_`.
+No uses credenciales ni bases de staging o producción. Ejecuta:
+
+```sh
+CRM_ANALYTICS_VOLUME_TEST=1 pnpm exec vitest run --config vitest.integration.config.mjs \
+  src/features/cliente-analytics/__integration__/analytics-basket-postgres.test.ts -t 'R10:'
+```
+
+Carga sintética: 5.000 clientes, 30.000 ventas, 120.000 líneas y 64 productos.
+La prueba mide el cálculo inicial y el recálculo de la misma empresa, sin
+contar la preparación ni la limpieza de datos. Exige menos de 30 s por
+ejecución, las cinco etapas correctas y volúmenes persistidos exactos.
+No activa el cron, no corre por defecto en CI y no establece un SLA.
