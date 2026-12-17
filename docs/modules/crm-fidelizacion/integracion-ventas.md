@@ -17,6 +17,12 @@ En `src/features/ventas/services/venta-mutation-service.ts`: `prepararVenta` cal
 
 La transacción crea venta, reserva cupón mediante `registrarUsoCupon`, actualiza inventario, documento/factura y cobro/contabilidad según modo. La reserva serializa la venta y el cupón con locks, comprueba límites y recalcula beneficio antes de registrar `CuponUso` e incrementar `vecesUsado`; nunca invocar una creación independiente de uso. Cashback conserva total/pago, reserva un snapshot de base por línea y parámetros bajo lock de programa, acredita ledger independiente y eventos dentro de la misma transacción.
 
+### Facturación y cobro inmediato
+
+Una factura positiva sin vencimiento y con cobro al contado usa `contra_pago`: exige una cuenta de caja o banco apropiada, activa y en CUP, y concilia una sola vez. El cobro a crédito exige un vencimiento válido (`fecha` o `plazo`) y la función de CxC; `plazo` aplica 30 días sin fecha manual. Cero queda pagado sin conciliación ni deuda; un pedido aún no factura ni cobra.
+
+La factura POS solo admite una cuenta de conciliación. No combina caja con banco hasta que contabilidad y replay modelen ese desglose. Antes de integrar, comprobar el manejo de estos errores y requisitos desde clientes iOS y Android; se verificaron los contratos de entrada del servidor.
+
 ## Compra confirmada y ledger
 
 `acumularPuntosPorCompraTx` y `registrarCompraEnPerfil` se llaman dentro de la transacción de venta o entrega confirmada, con tenant y venta persistida. CDP se registra con feature CRM o lealtad; puntos solamente con feature lealtad y programa activo. El saldo del cliente se serializa y la clave `COMPRA-{ventaId}` evita un segundo movimiento de compra. Se calcula floor(neto en centavos × puntosPorPeso / 100). Si no hay programa activo o se obtienen cero puntos, no se fabrica movimiento.

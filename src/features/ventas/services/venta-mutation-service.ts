@@ -190,13 +190,6 @@ async function prepararVenta({ input, user }: VentaRequest) {
     const tenantId = requireTenant(user);
     const hasFacturacion = user.planFeatures?.facturacion === true;
 
-    const requestedMaturity = parsed.tipoVencimiento
-      ?? (parsed.fechaVencimiento ? 'fecha' : null);
-    if (!parsed.modoPedido && parsed.clienteId && hasFacturacion && requestedMaturity &&
-      requestedMaturity !== 'contra_pago') {
-      requireFeature(user, 'cuentas-cobrar', 'crear facturas con saldo pendiente');
-    }
-
     if (parsed.clienteId && !hasFacturacion) {
       throw new ActionError(
         'Tu plan no incluye facturación. Para vincular clientes a ventas, actualiza tu plan.',
@@ -547,8 +540,13 @@ export const VentaMutationService = {
     const snapshot = cashback && cashbackContexto
       ? snapshotCashbackPos(cashbackContexto.programaId, cashback, itemsConId) : null;
 
-    const vencimiento = parsed.tipoVencimiento ?? (parsed.fechaVencimiento ? 'fecha' : null);
-    const facturaPendiente = Boolean(hasFacturacion && parsed.clienteId && vencimiento && vencimiento !== 'contra_pago');
+    const vencimiento = parsed.tipoVencimiento ?? (parsed.fechaVencimiento ? 'fecha' : 'contra_pago');
+    const facturaPositiva = Boolean(!esPedido && hasFacturacion && parsed.clienteId && totalVentaConCupon > 0);
+    const facturaPendiente = facturaPositiva && vencimiento !== 'contra_pago';
+    if (facturaPendiente) requireFeature(user, 'cuentas-cobrar', 'crear facturas con saldo pendiente');
+
+    const usaCaja = (parsed.montoEfectivo ?? 0) > 0;
+    const usaBanco = (parsed.montoTarjeta ?? 0) > 0 || (parsed.montoTransferencia ?? 0) > 0;
 
     if (!esPedido) {
       const metodos = {
@@ -568,11 +566,15 @@ export const VentaMutationService = {
       const recibido = parsed.montoRecibidoEfectivo ?? 0;
       const llevaCredito = metodo === 'CREDITO' || metodos.CREDITO > 0;
       const vencimientoIncompatible = (facturaPendiente && metodo != null && metodo !== 'CREDITO')
-        || (vencimiento === 'contra_pago' && llevaCredito);
+        || (totalVentaConCupon > 0 && llevaCredito && !facturaPendiente);
       if (!coincideTotal || vencimientoIncompatible || (llevaCredito && !parsed.clienteId)
         || recibido > 2147483647 || (recibido > 0 && metodos.EFECTIVO === 0 && !(metodo === 'EFECTIVO' && totalVentaConCupon === 0))) {
         throw new ActionError('El método o los importes del cobro no coinciden con el total de la venta.',
           parsed.cuponCodigo ? 'CUPON_TOTAL_INCONSISTENTE' : 'COBRO_INCONSISTENTE');
+      }
+      if (facturaPositiva && !facturaPendiente && usaCaja && usaBanco) {
+        throw new ActionError('La factura no admite combinar caja y banco en una sola conciliación.',
+          'COBRO_MIXTO_NO_CONFIGURADO');
       }
     }
 
@@ -581,9 +583,7 @@ export const VentaMutationService = {
     // de la transacción posterior).
     let creditoOverrideUsado = false;
     let montoCreditoRequerido = 0;
-    const montoCreditoSolicitado = parsed.montoCredito ?? 0;
-    const usaCredito = facturaPendiente || parsed.metodoPago === 'CREDITO' || montoCreditoSolicitado > 0;
-    if (usaCredito && parsed.modoPedido !== true && parsed.clienteId && clienteLimiteCredito != null) {
+    if (facturaPendiente && parsed.clienteId && clienteLimiteCredito != null) {
       const cuentasVivas = await prisma.cuentaPorCobrar.findMany({
         where: {
           tenantId,
@@ -599,9 +599,7 @@ export const VentaMutationService = {
           estado: c.estado,
         })),
       );
-      const requerido =
-        facturaPendiente ? totalVentaConCupon : montoCreditoSolicitado ||
-        (parsed.metodoPago === 'CREDITO' ? totalVentaConCupon : 0);
+      const requerido = totalVentaConCupon;
       montoCreditoRequerido = requerido;
       if (
         superaLimiteCredito({
@@ -639,7 +637,7 @@ export const VentaMutationService = {
       // pudo quedar obsoleto frente a otro crédito concurrente del mismo
       // cliente (venta de servicios, facturación, edición de deuda). El
       // resultado con lock es el que se audita como override.
-      if (usaCredito && parsed.modoPedido !== true && parsed.clienteId && montoCreditoRequerido > 0) {
+      if (facturaPendiente && parsed.clienteId && montoCreditoRequerido > 0) {
         await lockCreditoCliente(tx, tenantId, parsed.clienteId);
         const resCredito = await exigirLimiteCredito({
           client: tx,
@@ -833,12 +831,12 @@ export const VentaMutationService = {
             total: totalVentaConCupon,
             estado: totalVentaConCupon === 0 ? 'PAGADA' : 'PENDIENTE',
             creadoPor: user.userId || 'sistema',
-            fechaVencimiento: parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
+            fechaVencimiento: facturaPendiente && parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
             cuentaBancariaId: parsed.cuentaBancariaId || null,
           },
         });
 
-        if (totalVentaConCupon > 0 && (parsed.tipoVencimiento || parsed.fechaVencimiento)) {
+        if (facturaPositiva) {
           await applyFacturacionCobroWorkflow(tx, {
             ventaId: venta.ventaId,
             facturaId: factura.idFactura,
@@ -847,7 +845,8 @@ export const VentaMutationService = {
             usuarioId: user.userId || 'sistema',
             tenantId,
             observaciones: parsed.observaciones,
-            tipoVencimiento: parsed.tipoVencimiento || undefined,
+            tipoVencimiento: vencimiento,
+            claseTesoreria: facturaPendiente ? undefined : usaCaja ? 'caja' : 'banco',
             fechaVencimiento: parsed.fechaVencimiento || undefined,
             cuentaBancariaId: parsed.cuentaBancariaId || undefined,
             fechaEmision: factura.fechaEmision,

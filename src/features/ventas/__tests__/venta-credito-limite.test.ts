@@ -14,6 +14,7 @@ vi.mock('@/features/inventario/movimientos', () => ({
 vi.mock('@/lib/services/fifo-allocation', () => ({
 	allocateFifoForSale: vi.fn(),
 }));
+vi.mock('@/features/ventas/services/facturacion-workflow', () => ({ applyFacturacionCobroWorkflow: vi.fn() }));
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
 }));
@@ -79,7 +80,7 @@ const manager = {
 	isActive: true,
 	tenantId: 'tenant-1',
 	tenantRole: 'manager',
-	planFeatures: { facturacion: true, 'ventas-factura': true, 'ventas-pos': true },
+	planFeatures: { facturacion: true, 'ventas-factura': true, 'cuentas-cobrar': true, 'ventas-pos': true },
 } as unknown as AuthenticatedUser;
 
 function prepararEntorno(opts: { limiteCredito: number | null; saldoCxc: number }) {
@@ -121,6 +122,7 @@ const baseVentaACredito = {
 	clienteId: 'c-1',
 	items: [{ productoId: 'prod-1', cantidad: 1, precioUnitario: 1000 }],
 	metodoPago: 'CREDITO' as const,
+	tipoVencimiento: 'plazo' as const,
 	montoCredito: 1000,
 };
 

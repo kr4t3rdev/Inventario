@@ -556,10 +556,10 @@ describe('resolución server-side del cupón POS', () => {
   });
   it('reconcilia el monto del pago y factura con el total autorizado tras el cupón', async () => {
     await VentaMutationService.create({ input: {
-      ...input, metodoPago: 'MIXTO', montoEfectivo: 400, montoTarjeta: 500, montoRecibidoEfectivo: 450,
+      ...input, metodoPago: 'MIXTO', montoTarjeta: 500, montoTransferencia: 400,
     }, user: adminUser });
     expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ total: 900, descuento: 100, montoEfectivo: 400, montoTarjeta: 500, cambioDevuelto: 50 }),
+      data: expect.objectContaining({ total: 900, descuento: 100, montoTarjeta: 500, montoTransferencia: 400, cambioDevuelto: null }),
     }));
     expect(mockTx.factura.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ total: 900, descuento: 100 }),
@@ -702,10 +702,11 @@ describe('consistencia del cobro contra el neto confirmado', () => {
     }));
   });
 
-  it('mantiene crédito implícito con cliente y pedidos sin datos de pago', async () => {
-    await VentaMutationService.create({
+  it('rechaza crédito sin vencimiento y conserva pedidos sin datos de pago', async () => {
+    await expect(VentaMutationService.create({
       input: { ...base, clienteId: 'c-1', metodoPago: 'CREDITO' }, user: adminUser,
-    });
+    })).rejects.toMatchObject({ code: 'COBRO_INCONSISTENTE' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
     await VentaMutationService.create({ input: { ...base, modoPedido: true }, user: adminUser });
     expect(mockTx.venta.create).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ estado: 'PEDIDO', metodoPago: null }),
@@ -725,6 +726,13 @@ describe('una factura pendiente no registra un cobro al contado', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('no mezcla caja y banco para una factura con una sola cuenta de cobro', async () => {
+    await expect(VentaMutationService.create({ input: {
+      ...base, metodoPago: 'MIXTO', montoEfectivo: 500, montoTarjeta: 500,
+    }, user: adminUser })).rejects.toMatchObject({ code: 'COBRO_MIXTO_NO_CONFIGURADO' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('admite una factura pendiente explícita sin registrar dinero recibido', async () => {
     await VentaMutationService.create({
       input: { ...base, tipoVencimiento: 'plazo' }, user: adminUser,
@@ -737,12 +745,14 @@ describe('una factura pendiente no registra un cobro al contado', () => {
     }));
   });
 
-  it('emite una factura de neto cero sin invocar un cobro o deuda', async () => {
+  it('emite factura de neto cero sin cobro, deuda ni licencia CxC', async () => {
+    const user = { ...adminUser, role: 'regularUser', permissions: new Set(['ventas.venta.registrar']),
+      planFeatures: { ...adminUser.planFeatures, 'cuentas-cobrar': false } } as AuthenticatedUser;
     await VentaMutationService.create({
-      input: { ...base, tipoVencimiento: 'contra_pago', descuento: 1000 }, user: adminUser,
+      input: { ...base, tipoVencimiento: 'plazo', descuento: 1000 }, user,
     });
     expect(mockTx.factura.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ estado: 'PAGADA', total: 0 }),
+      data: expect.objectContaining({ estado: 'PAGADA', total: 0, fechaVencimiento: null }),
     }));
     expect(applyFacturacionCobroWorkflow).not.toHaveBeenCalled();
   });
