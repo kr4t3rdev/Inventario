@@ -2,13 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-const { cupon } = vi.hoisted(() => ({
+const { cupon, cuponUso } = vi.hoisted(() => ({
   cupon: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+  cuponUso: { findMany: vi.fn() },
 }));
-vi.mock('@/lib/prisma', () => ({ prisma: { cupon } }));
+vi.mock('@/lib/prisma', () => ({ prisma: { cupon, cuponUso } }));
 
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
-import { createCuponAction, updateCuponAction } from '../actions';
+import * as actions from '../actions';
+const { createCuponAction, updateCuponAction, getCuponesAction, getCuponUsosAction } = actions;
 
 const permiso = 'operaciones.cupones.gestionar';
 const usuario = (permissions: string[], licencia = true) =>
@@ -52,5 +54,38 @@ describe('administrar cupones requiere licencia y permiso propio', () => {
     expect(await editar()).toMatchObject({ success: true });
     expect(cupon.findFirst).toHaveBeenLastCalledWith({ where: { cuponId: 'c1', tenantId: 't1' } });
     expect(cupon.update).toHaveBeenCalledWith({ where: { cuponId: 'c1', tenantId: 't1' }, data: { valor: 15 } });
+  });
+});
+
+describe('lecturas administrativas de cupones', () => {
+  it.each([() => getCuponesAction(), () => getCuponUsosAction('c1')])(
+    'bloquea consulta sin permiso o sin licencia antes de leer',
+    async (consultar) => {
+      usuario(['ventas.venta.registrar']);
+      expect(await consultar()).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+      usuario([permiso], false);
+      expect(await consultar()).toMatchObject({ success: false, error: { code: 'FEATURE_NOT_AVAILABLE' } });
+      expect(cupon.findMany).not.toHaveBeenCalled();
+      expect(cupon.findFirst).not.toHaveBeenCalled();
+      expect(cuponUso.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('limita catálogo y usos administrativos al tenant activo', async () => {
+    usuario([permiso]);
+    cupon.findMany.mockResolvedValue([]);
+    cuponUso.findMany.mockResolvedValue([]);
+    expect(await getCuponesAction()).toMatchObject({ success: true });
+    expect(cupon.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: 't1', activo: true } }));
+    expect(await getCuponUsosAction('c1')).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+    expect(cuponUso.findMany).not.toHaveBeenCalled();
+    cupon.findFirst.mockResolvedValueOnce({ cuponId: 'c1' });
+    expect(await getCuponUsosAction('c1')).toMatchObject({ success: true });
+    expect(cupon.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: { cuponId: 'c1', tenantId: 't1' } }));
+    expect(cuponUso.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { cuponId: 'c1', tenantId: 't1' } }));
+  });
+
+  it('no expone la búsqueda legada de registros completos por código', () => {
+    expect(actions).not.toHaveProperty('getCuponByCodigoAction');
   });
 });

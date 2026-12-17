@@ -26,6 +26,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 export const getCuponesAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'cupones-promociones', 'consultar cupones');
+    requirePermission(user, 'operaciones.cupones.gestionar', 'consultar cupones');
     const tenantId = requireTenant(user);
     return prisma.cupon.findMany({
       where: { tenantId, activo: true },
@@ -126,23 +127,6 @@ export const updateCuponAction = withAction(
   },
 );
 
-/**
- * @description Obtiene un cupón por su código (para validación en checkout).
- * @param {string} codigo - Código del cupón.
- * @param {AuthenticatedUser} user - Usuario autenticado.
- * @returns {Promise<object>} Cupón encontrado.
- */
-export const getCuponByCodigoAction = withAction(
-  async (codigo: string, user: AuthenticatedUser) => {
-    const tenantId = requireTenant(user);
-    const cupon = await prisma.cupon.findFirst({
-      where: { tenantId, codigo: codigo.toUpperCase() },
-    });
-    if (!cupon) throw new ActionError('Cupón no encontrado', 'NOT_FOUND');
-    return cupon;
-  },
-);
-
 // ─── Aplicación en Checkout ────────────────────────────────────────────
 
 /**
@@ -198,6 +182,7 @@ export const aplicarCuponAction = withAction(
 export const getCuponUsosAction = withAction(
   async (cuponId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'cupones-promociones', 'consultar usos de cupones');
+    requirePermission(user, 'operaciones.cupones.gestionar', 'consultar usos de cupones');
     const tenantId = requireTenant(user);
 
     const cupon = await prisma.cupon.findFirst({

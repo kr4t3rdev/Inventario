@@ -15,10 +15,15 @@ const urls = (exp: Partial<SidebarAccessContext>) => items(exp).map(i => i.url);
 describe('navegación Fidelización', () => {
   it.each([
     ['crm-cdp', '/busy/fidelizacion/crm'], ['crm-segmentacion', '/busy/fidelizacion/crm'],
-    ['lealtad-programa', '/busy/fidelizacion/lealtad'], ['cupones-promociones', '/busy/fidelizacion/lealtad'],
+    ['lealtad-programa', '/busy/fidelizacion/lealtad'],
     ['cliente-analytics', '/busy/fidelizacion/analitica'],
   ])('lector con feature %s ve solo la ruta correspondiente', (feature, url) => {
     expect(urls({ planFeatures: { [feature]: true } })).toEqual([url]);
+  });
+  it('si solo hay licencia de cupones, la ruta requiere permiso de gestión', () => {
+    const planFeatures = { 'cupones-promociones': true };
+    expect(urls({ planFeatures, permissions: ['ventas.venta.registrar'] })).toEqual([]);
+    expect(urls({ planFeatures, permissions: ['operaciones.cupones.gestionar'] })).toEqual(['/busy/fidelizacion/lealtad']);
   });
   it.each(['automatizacion-webhooks', 'automatizacion-triggers'])('automatización requiere permiso exacto para %s', feature => {
     const planFeatures = { [feature]: true };

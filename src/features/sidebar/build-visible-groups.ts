@@ -48,11 +48,13 @@ function canSeeItem(
   if (fidelizacion) {
     if (!ctx.role || !ctx.tenantId) return false
     if (ctx.role === "admin") return true
-    if (!fidelizacion.features.some(feature => user.planFeatures?.[feature] === true)) return false
-    if (!fidelizacion.permission) return true
     const role = normalizeTenantRole(ctx.tenantRole)
     const permissions = ctx.permissions ?? (role ? [...getDefaultPermissionsForRole(role)] : [])
-    return permissions.includes(fidelizacion.permission)
+    if (fidelizacion.permission && !permissions.includes(fidelizacion.permission)) return false
+    return fidelizacion.features.some(feature => {
+      const permission = fidelizacion.featurePermissions?.[feature]
+      return user.planFeatures?.[feature] === true && (!permission || permissions.includes(permission))
+    })
   }
 
   if (user.role === "admin") {
