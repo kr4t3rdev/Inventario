@@ -547,16 +547,29 @@ export const VentaMutationService = {
     const snapshot = cashback && cashbackContexto
       ? snapshotCashbackPos(cashbackContexto.programaId, cashback, itemsConId) : null;
 
-    // El navegador no determina el importe a cobrar tras decidir el cupón.
-    if (parsed.cuponCodigo && !esPedido) {
-      const montos = [parsed.montoEfectivo, parsed.montoTarjeta, parsed.montoTransferencia, parsed.montoCredito];
-      const hayMontos = montos.some((monto) => monto != null);
-      const creditoImplicito = parsed.metodoPago === 'CREDITO' && !hayMontos;
-      if (!creditoImplicito && (parsed.metodoPago || hayMontos)) {
-        const suma = montos.reduce<number>((total, monto) => total + (monto ?? 0), 0);
-        if (suma !== totalVentaConCupon) {
-          throw new ActionError('El importe del cobro no coincide con el total de la venta', 'CUPON_TOTAL_INCONSISTENTE');
-        }
+    const vencimiento = parsed.tipoVencimiento ?? (parsed.fechaVencimiento ? 'fecha' : null);
+    const facturaPendiente = Boolean(hasFacturacion && parsed.clienteId && vencimiento && vencimiento !== 'contra_pago');
+
+    if (!esPedido) {
+      const metodos = {
+        EFECTIVO: parsed.montoEfectivo ?? 0,
+        TARJETA: parsed.montoTarjeta ?? 0,
+        TRANSFERENCIA: parsed.montoTransferencia ?? 0,
+        CREDITO: parsed.montoCredito ?? 0,
+      };
+      const suma = Object.values(metodos).reduce((total, monto) => total + monto, 0);
+      const metodo = parsed.metodoPago;
+      const sinDesglose = [parsed.montoEfectivo, parsed.montoTarjeta, parsed.montoTransferencia, parsed.montoCredito]
+        .every(monto => monto == null);
+      const creditoImplicito = metodo === 'CREDITO' && sinDesglose;
+      const coincideTotal = metodo == null
+        ? suma === 0 && (totalVentaConCupon === 0 || facturaPendiente)
+        : creditoImplicito || (suma === totalVentaConCupon && (metodo === 'MIXTO' || metodos[metodo] === suma));
+      const recibido = parsed.montoRecibidoEfectivo ?? 0;
+      if (!coincideTotal || ((metodo === 'CREDITO' || metodos.CREDITO > 0) && !parsed.clienteId)
+        || recibido > 2147483647 || (recibido > 0 && metodos.EFECTIVO === 0 && !(metodo === 'EFECTIVO' && totalVentaConCupon === 0))) {
+        throw new ActionError('El método o los importes del cobro no coinciden con el total de la venta.',
+          parsed.cuponCodigo ? 'CUPON_TOTAL_INCONSISTENTE' : 'COBRO_INCONSISTENTE');
       }
     }
 
@@ -566,7 +579,7 @@ export const VentaMutationService = {
     let creditoOverrideUsado = false;
     let montoCreditoRequerido = 0;
     const montoCreditoSolicitado = parsed.montoCredito ?? 0;
-    const usaCredito = parsed.metodoPago === 'CREDITO' || montoCreditoSolicitado > 0;
+    const usaCredito = facturaPendiente || parsed.metodoPago === 'CREDITO' || montoCreditoSolicitado > 0;
     if (usaCredito && parsed.modoPedido !== true && parsed.clienteId && clienteLimiteCredito != null) {
       const cuentasVivas = await prisma.cuentaPorCobrar.findMany({
         where: {
@@ -584,7 +597,7 @@ export const VentaMutationService = {
         })),
       );
       const requerido =
-        montoCreditoSolicitado ||
+        facturaPendiente ? totalVentaConCupon : montoCreditoSolicitado ||
         (parsed.metodoPago === 'CREDITO' ? totalVentaConCupon : 0);
       montoCreditoRequerido = requerido;
       if (
