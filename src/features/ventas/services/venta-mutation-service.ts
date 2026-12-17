@@ -413,7 +413,15 @@ async function prepararVenta({ input, user }: VentaRequest) {
 
     const subtotalVenta = itemsData.reduce((sum, item) => sum + item.total, 0);
     const cargoTransporte = parsed.cargoTransporte ?? 0;
-    const totalVenta = subtotalVenta - (parsed.descuento ?? 0) + cargoTransporte;
+    const descuentoManual = parsed.descuento ?? 0;
+    const maxMonto = 2147483647;
+    if (descuentoManual > subtotalVenta) {
+      throw new ActionError('El descuento no puede superar el subtotal de los productos.', 'VALIDATION_ERROR');
+    }
+    if (!Number.isSafeInteger(subtotalVenta) || subtotalVenta > maxMonto || cargoTransporte > maxMonto) {
+      throw new ActionError('El importe de la venta está fuera del rango permitido.', 'VALIDATION_ERROR');
+    }
+    const totalVenta = subtotalVenta - descuentoManual + cargoTransporte;
     const totalCantidad = itemsData.reduce((sum, item) => sum + item.cantidad, 0);
     const esPedido = parsed.modoPedido === true;
 
@@ -462,7 +470,7 @@ async function prepararVenta({ input, user }: VentaRequest) {
       });
       return {
         descuento: validacion.valido
-          ? Math.min(validacion.descuento ?? 0, Math.max(subtotalVenta - (parsed.descuento ?? 0), 0)) : 0,
+          ? Math.min(validacion.descuento ?? 0, subtotalVenta - descuentoManual) : 0,
         cashback: validacion.valido ? validacion.cashback : undefined,
       };
     };
@@ -499,7 +507,10 @@ async function prepararVenta({ input, user }: VentaRequest) {
     }
 
     // Recalcular total con descuento de cupón
-    const totalVentaConCupon = Math.max(totalVenta - cuponDescuento, 0);
+    const totalVentaConCupon = totalVenta - cuponDescuento;
+    if (!Number.isSafeInteger(totalVentaConCupon) || totalVentaConCupon < 0 || totalVentaConCupon > maxMonto) {
+      throw new ActionError('El total de la venta está fuera del rango permitido.', 'VALIDATION_ERROR');
+    }
 
     return {
       parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,

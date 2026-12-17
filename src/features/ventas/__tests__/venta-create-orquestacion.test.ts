@@ -638,3 +638,39 @@ describe('edición de venta protege marcador CDP', () => {
   });
 
 });
+
+describe('descuento manual sobre subtotal resuelto por el servidor', () => {
+  const base = { puntoDeVentaId: 'pv-1', turnoId: 'turno-1', items };
+
+  it.each([false, true])('rechaza descuento mayor que la mercancía aun con transporte (pedido=%s)', async modoPedido => {
+    await expect(VentaMutationService.create({
+      input: { ...base, descuento: 1001, cargoTransporte: 200, modoPedido },
+      user: adminUser,
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('cotizar tampoco admite un descuento manual fuera de rango', async () => {
+    await expect(VentaMutationService.cotizarCupon({
+      input: { ...base, descuento: 1001, cuponCodigo: 'VIP' }, user: adminUser,
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(prisma.cupon.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('un descuento igual al subtotal conserva el cargo de transporte', async () => {
+    await VentaMutationService.create({
+      input: { ...base, descuento: 1000, cargoTransporte: 200, metodoPago: 'EFECTIVO', montoEfectivo: 200 },
+      user: adminUser,
+    });
+    expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ total: 200, descuento: 1000 }),
+    }));
+  });
+
+  it('rechaza neto fuera del rango de persistencia sin abrir transacción', async () => {
+    await expect(VentaMutationService.create({
+      input: { ...base, cargoTransporte: 2147483647 }, user: adminUser,
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
