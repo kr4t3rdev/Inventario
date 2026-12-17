@@ -1,3 +1,4 @@
+import { ZodError } from 'zod';
 import { NextRequest } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { withAuthPost } from '@/lib/auth-middleware';
@@ -37,6 +38,9 @@ export const POST = withAuthPost(
       revalidatePath('/busy/sales');
       return successResponse(result);
     } catch (error) {
+      if (error instanceof ZodError) {
+        return errorResponse('Datos de venta inválidos', 400, 'VALIDATION_ERROR', error.flatten().fieldErrors);
+      }
       if (error instanceof ActionError) {
         return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);
       }
