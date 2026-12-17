@@ -10,6 +10,7 @@
 
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
+import { leerKPIsFidelizacion } from '@/features/fidelizacion-dashboard/services/kpis-fidelizacion';
 import { leerDistribucionRFM } from '@/features/cliente-analytics/services/rfm-read';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -23,64 +24,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 export const getFidelizacionKPIsAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar KPIs de fidelización');
-    const tenantId = requireTenant(user);
-
-    // Repeat Purchase Rate
-    const clientesConMultiplesCompras = await prisma.clienteAnalytics.count({
-      where: { tenantId, totalCompras: { gte: 2 } },
-    });
-    const totalClientes = await prisma.clienteAnalytics.count({
-      where: { tenantId, totalCompras: { gte: 1 } },
-    });
-    const repeatPurchaseRate = totalClientes > 0 ? clientesConMultiplesCompras / totalClientes : 0;
-
-    // Churn Rate
-    const clientesInactivos = await prisma.clienteAnalytics.count({
-      where: { tenantId, diasDesdeUltima: { gte: 90 } },
-    });
-    const clientesConAnalytics = await prisma.clienteAnalytics.count({
-      where: { tenantId, totalCompras: { gte: 1 } },
-    });
-    const churnRate = clientesConAnalytics > 0 ? clientesInactivos / clientesConAnalytics : 0;
-
-    // Redemption Rate
-    const puntosGanados = await prisma.clienteLealtad.aggregate({
-      where: { tenantId },
-      _sum: { puntosGanados: true },
-    });
-    const puntosCanjeados = await prisma.clienteLealtad.aggregate({
-      where: { tenantId },
-      _sum: { puntosCanjeados: true },
-    });
-    const redemptionRate = (puntosGanados._sum.puntosGanados || 0) > 0
-      ? (puntosCanjeados._sum.puntosCanjeados || 0) / (puntosGanados._sum.puntosGanados || 0)
-      : 0;
-
-    // Breakage
-    const breakage = (puntosGanados._sum.puntosGanados || 0) - (puntosCanjeados._sum.puntosCanjeados || 0);
-
-    // CLV promedio
-    const clvAvg = await prisma.clienteAnalytics.aggregate({
-      where: { tenantId, clv: { not: null } },
-      _avg: { clv: true },
-    });
-
-    // AOV promedio
-    const aovAvg = await prisma.clienteAnalytics.aggregate({
-      where: { tenantId, ticketPromedio: { not: null } },
-      _avg: { ticketPromedio: true },
-    });
-
-    return {
-      repeatPurchaseRate: Math.round(repeatPurchaseRate * 10000) / 10000,
-      churnRate: Math.round(churnRate * 10000) / 10000,
-      redemptionRate: Math.round(redemptionRate * 10000) / 10000,
-      breakage,
-      clvPromedio: clvAvg._avg.clv ?? null,
-      aovPromedio: aovAvg._avg.ticketPromedio ?? null,
-      totalClientes,
-      clientesConLealtad: await prisma.clienteLealtad.count({ where: { tenantId } }),
-    };
+    return leerKPIsFidelizacion(requireTenant(user));
   },
 );
 

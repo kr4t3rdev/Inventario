@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({
   clienteLealtad: { count: vi.fn(), aggregate: vi.fn() },
   basketAnalysis: { findMany: vi.fn() },
   $queryRaw: vi.fn(),
+  $transaction: vi.fn(),
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
@@ -16,14 +17,16 @@ import { getRFMDistribucionAction, getChurnTrendAction, getFidelizacionKPIsActio
 describe('lecturas de RFM y KPI netos', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    db.$transaction.mockImplementation(async (run) => run(db));
     vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'u', tenantId: 'a', role: 'manager', tenantRole: 'manager',
       isActive: true, planFeatures: { 'cliente-analytics': true, 'fidelizacion-dashboard': true, 'cliente-churn': true, 'cliente-basket': true }, permissions: new Set() } as never);
     db.clienteAnalytics.groupBy.mockResolvedValue([{ segmentoRfm: 'Loyal', _count: { segmentoRfm: 2 } }]);
-    db.clienteAnalytics.count.mockImplementation(async ({ where }) => where.totalCompras?.gte === 2 ? 1 : where.diasDesdeUltima ? 0 : 2);
+    db.clienteAnalytics.count.mockImplementation(async ({ where }) =>
+      where.totalCompras?.gte === 2 ? 1 : where.diasDesdeUltima ? (where.totalCompras?.gte === 1 ? 1 : 3) : 2);
     db.cliente.count.mockResolvedValue(99);
     db.clienteAnalytics.findMany.mockResolvedValue([]);
     db.clienteLealtad.count.mockResolvedValue(0);
-    db.clienteLealtad.aggregate.mockResolvedValue({ _sum: {} });
+    db.clienteLealtad.aggregate.mockResolvedValue({ _sum: { puntosGanados: 100, puntosCanjeados: 25 }, _count: { _all: 1 } });
     db.clienteAnalytics.aggregate.mockResolvedValue({ _avg: { clv: 70, ticketPromedio: 14000 } });
     db.$queryRaw.mockRejectedValue(new Error('relation cliente_analytics does not exist'));
   });
@@ -79,10 +82,16 @@ describe('lecturas de RFM y KPI netos', () => {
   });
 
   it('recompra usa el mismo universo neto de analytics, no los contadores CDP', async () => {
-    for (const action of [getFidelizacionKPIsAction, getDashboardKPIs]) {
-      expect(await action(undefined)).toMatchObject({ success: true, data: { totalClientes: 2, repeatPurchaseRate: 0.5 } });
-    }
+    const analytics = await getFidelizacionKPIsAction();
+    const dashboard = await getDashboardKPIs();
+    expect(analytics).toMatchObject({ success: true, data: { totalClientes: 2, repeatPurchaseRate: 0.5,
+      churnRate: 0.5, redemptionRate: 0.25, breakage: 75, clvPromedio: 70, clientesConLealtad: 1 } });
+    expect(dashboard).toEqual({ success: true, data: { ...(analytics.success && analytics.data), aovPromedio: 14000 } });
+    expect(db.clienteLealtad.aggregate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'a', cliente: { tenantId: 'a' }, programa: { tenantId: 'a' } },
+    }));
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead' });
     expect(db.cliente.count).not.toHaveBeenCalled();
-    expect(db.clienteAnalytics.count).toHaveBeenCalledWith({ where: { tenantId: 'a', totalCompras: { gte: 2 } } });
+    expect(db.clienteAnalytics.count).toHaveBeenCalledWith({ where: { tenantId: 'a', cliente: { tenantId: 'a' }, totalCompras: { gte: 2 } } });
   });
 });
