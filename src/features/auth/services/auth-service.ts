@@ -353,6 +353,31 @@ export const AuthService = {
   },
 
   /**
+   * @description Detecta cookies antiguas o desfasadas sin mezclar sesiones.
+   * @param {string} token - Acceso del navegador.
+   * @param {string} refreshToken - Renovación vinculada.
+   * @returns {Promise<boolean>} Indica si el acceso ha caducado.
+   */
+  async needsRenewal(token: string, refreshToken: string): Promise<boolean> {
+    const session = await prismaPlatform.session.findUnique({
+      where: { token, mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken) },
+      select: { accessExpiresAt: true },
+    });
+    return !!session && (!session.accessExpiresAt || session.accessExpiresAt <= new Date());
+  },
+
+  /**
+   * @description Revoca la sesión del navegador aunque haya caducado el acceso.
+   * @param {string} refreshToken - Credencial de renovación de la cookie HttpOnly.
+   * @returns {Promise<void>} Finaliza incluso si la sesión ya no existe.
+   */
+  async revokeRefresh(refreshToken: string): Promise<void> {
+    await prismaPlatform.session.deleteMany({
+      where: { mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken) },
+    });
+  },
+
+  /**
    * @description Refreshes auth tokens from an explicit refresh token.
    * @param {RefreshArgs} args - Refresh token and optional client context.
    * @returns {Promise<AuthTokens>} New token pair.
@@ -518,7 +543,7 @@ export const AuthService = {
     }
 
     const currentSession = await prismaPlatform.session.findUnique({
-      where: { token: sessionToken },
+      where: { token: sessionToken, accessExpiresAt: { gt: new Date() } },
       select: { id: true, userId: true, expiresAt: true, activeTenantId: true },
     });
     if (

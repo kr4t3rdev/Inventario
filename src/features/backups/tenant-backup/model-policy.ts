@@ -79,6 +79,7 @@ const EXCLUDED_MODELS = [
   'SalesAgentProfile', 'SalesAgentReferral', 'SalesAgentCommissionLedger', 'TenantLicensePayment',
   'SalesAgentBalance', 'SalesAgentPayout', 'AffiliatePerkGrant', 'ReferralPerkRequest',
   'Notification', 'SalesAgentEmailDelivery', 'UserActivityLog', 'UserSession',
+  'Account', 'Session', 'Verification',
   'PeriodoContableVersion',
   'AccountingPolicyRolloutRun', 'AccountingPolicyRolloutEntry', 'AccountingPolicyTenantApproval', 'AlertHistory',
   'AuditLog', 'ReportHistory', 'ScheduledReport', 'ScenarioSimulation',

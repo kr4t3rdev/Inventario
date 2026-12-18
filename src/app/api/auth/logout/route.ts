@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { AuthService } from '@/features/auth/services/auth-service';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { extractSessionToken } from '@/lib/auth/session-token';
@@ -37,6 +37,10 @@ export async function POST(request: Request) {
       if (sessionToken) {
         await AuthService.logout({ user: authResult.user, sessionToken });
       }
+    } else if (!request.headers.has('authorization')) {
+      const refresh = new NextRequest(request.url, { headers: request.headers })
+        .cookies.get('refreshToken')?.value;
+      if (refresh) await AuthService.revokeRefresh(refresh);
     }
   } catch (error) {
     console.error('Error en logout route:', error);

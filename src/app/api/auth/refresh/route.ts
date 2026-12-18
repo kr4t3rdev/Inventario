@@ -1,4 +1,5 @@
 import { refreshSessionAction } from '@/features/auth/actions';
+import { ActionError } from '@/lib/server-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,19 +9,16 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST() {
   try {
-    const result = await refreshSessionAction(undefined);
-
-    return Response.json({
-      success: true,
-      token: result.token,
-      refreshToken: result.refreshToken,
-    });
-  } catch (error: any) {
+    await refreshSessionAction(undefined);
+    return Response.json({ success: true });
+  } catch (error: unknown) {
     console.error('Error en refresh route:', error);
-    const code = error?.code as string | undefined;
-    const status = code === 'USER_INACTIVE' ? 403 : 401;
+    if (!(error instanceof ActionError)) {
+      return Response.json({ error: 'Error interno del servidor' }, { status: 500 });
+    }
+    const status = error.code === 'USER_INACTIVE' || error.code === 'FORBIDDEN' ? 403 : 401;
     return Response.json(
-      { error: error?.message ?? 'Sesión expirada' },
+      { error: error.message },
       { status },
     );
   }

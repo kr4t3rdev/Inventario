@@ -1,7 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { ACCESS_TTL_SECONDS, REFRESH_TTL_SECONDS } from '@/lib/auth/session-scope';
 
 const REFRESH_TOKEN_BYTES = 32;
-const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+/**
+ * @description Limita el acceso al menor plazo entre 15 minutos y la sesión.
+ * @param {Date} start - Instante de emisión.
+ * @param {Date} end - Límite de renovación.
+ * @returns {Date} Caducidad persistida del acceso.
+ */
+function accessExpiry(start: Date, end: Date): Date {
+  return new Date(Math.min(start.getTime() + ACCESS_TTL_SECONDS * 1000, end.getTime()));
+}
 
 interface SessionRecord {
   id: string;
@@ -16,6 +26,7 @@ interface SessionStore {
       id?: string;
       token?: string;
       mobileRefreshTokenHash?: string;
+      accessExpiresAt?: { gt: Date };
       expiresAt: { gt: Date };
     };
     data: {
@@ -24,6 +35,7 @@ interface SessionStore {
       activeTenantId?: string | null;
       expiresAt?: Date;
       updatedAt: Date;
+      accessExpiresAt: Date;
     };
   }): Promise<{ count: number }>;
 }
@@ -73,8 +85,9 @@ export function createMobileSessionBridge(
 
     const refreshToken = createToken();
     const updated = await store.updateMany({
-      where: { id: session.id, expiresAt: { gt: issuedAt } },
+      where: { id: session.id, token: sessionToken, expiresAt: { gt: issuedAt } },
       data: {
+        accessExpiresAt: accessExpiry(issuedAt, session.expiresAt),
         mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken),
         updatedAt: issuedAt,
         ...(activeTenantId !== undefined && { activeTenantId }),
@@ -86,7 +99,9 @@ export function createMobileSessionBridge(
 
     const expiresInSeconds = Math.floor((session.expiresAt.getTime() - issuedAt.getTime()) / 1000);
     return {
-      accessToken: { token: sessionToken, expiresInSeconds },
+      accessToken: {
+        token: sessionToken, expiresInSeconds: Math.min(ACCESS_TTL_SECONDS, expiresInSeconds),
+      },
       refreshToken: { token: refreshToken, expiresInSeconds },
     };
   }
@@ -103,7 +118,7 @@ export function createMobileSessionBridge(
     const refreshedAt = now();
     const accessToken = createToken();
     const nextRefreshToken = createToken();
-    const expiresAt = new Date(refreshedAt.getTime() + SESSION_TTL_SECONDS * 1000);
+    const expiresAt = new Date(refreshedAt.getTime() + REFRESH_TTL_SECONDS * 1000);
     const updated = await store.updateMany({
       where: {
         mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken),
@@ -111,6 +126,7 @@ export function createMobileSessionBridge(
       },
       data: {
         token: accessToken,
+        accessExpiresAt: accessExpiry(refreshedAt, expiresAt),
         mobileRefreshTokenHash: hashMobileRefreshToken(nextRefreshToken),
         expiresAt,
         updatedAt: refreshedAt,
@@ -122,8 +138,8 @@ export function createMobileSessionBridge(
     }
 
     return {
-      accessToken: { token: accessToken, expiresInSeconds: SESSION_TTL_SECONDS },
-      refreshToken: { token: nextRefreshToken, expiresInSeconds: SESSION_TTL_SECONDS },
+      accessToken: { token: accessToken, expiresInSeconds: ACCESS_TTL_SECONDS },
+      refreshToken: { token: nextRefreshToken, expiresInSeconds: REFRESH_TTL_SECONDS },
     };
   }
 
@@ -146,8 +162,12 @@ export function createMobileSessionBridge(
     const accessToken = createToken();
     const refreshToken = createToken();
     const updated = await store.updateMany({
-      where: { id: session.id, token: sessionToken, expiresAt: { gt: rotatedAt } },
+      where: {
+        id: session.id, token: sessionToken, expiresAt: { gt: rotatedAt },
+        accessExpiresAt: { gt: rotatedAt },
+      },
       data: {
+        accessExpiresAt: accessExpiry(rotatedAt, session.expiresAt),
         token: accessToken,
         mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken),
         activeTenantId,
@@ -160,7 +180,9 @@ export function createMobileSessionBridge(
 
     const expiresInSeconds = Math.floor((session.expiresAt.getTime() - rotatedAt.getTime()) / 1000);
     return {
-      accessToken: { token: accessToken, expiresInSeconds },
+      accessToken: {
+        token: accessToken, expiresInSeconds: Math.min(ACCESS_TTL_SECONDS, expiresInSeconds),
+      },
       refreshToken: { token: refreshToken, expiresInSeconds },
     };
   }

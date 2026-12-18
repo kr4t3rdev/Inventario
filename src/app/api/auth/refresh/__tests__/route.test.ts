@@ -9,7 +9,7 @@ import { POST } from '../route';
 beforeEach(() => vi.clearAllMocks());
 
 describe('auth refresh route', () => {
-  it('returns the rotated opaque token pair from the web refresh action', async () => {
+  it('does not expose rotated credentials in the response body', async () => {
     mockRefresh.mockResolvedValue({
       success: true,
       token: 'opaque-next-access',
@@ -19,11 +19,7 @@ describe('auth refresh route', () => {
     const response = await POST();
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      success: true,
-      token: 'opaque-next-access',
-      refreshToken: 'opaque-next-refresh',
-    });
+    expect(await response.json()).toEqual({ success: true });
     expect(mockRefresh).toHaveBeenCalledWith(undefined);
   });
 
@@ -42,5 +38,12 @@ describe('auth refresh route', () => {
     const response = await POST();
 
     expect(response.status).toBe(403);
+  });
+
+  it('returns a generic server error for unexpected failures', async () => {
+    mockRefresh.mockRejectedValue(new Error('database details'));
+    const response = await POST();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Error interno del servidor' });
   });
 });

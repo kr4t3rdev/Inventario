@@ -8,16 +8,17 @@ const mockCookieSet = vi.hoisted(() => vi.fn());
 const mockCookieDelete = vi.hoisted(() => vi.fn());
 const mockCookieGet = vi.hoisted(() => vi.fn());
 const mockLogin = vi.hoisted(() => vi.fn());
+const mockRefresh = vi.hoisted(() => vi.fn());
 
 vi.mock('next/headers', () => ({
   cookies: vi.fn(() => ({ set: mockCookieSet, delete: mockCookieDelete, get: mockCookieGet })),
 }));
 vi.mock('@/features/auth/services/auth-service', () => ({
-  AuthService: { login: mockLogin },
+  AuthService: { login: mockLogin, refresh: mockRefresh },
 }));
 
 import { ActionError } from '@/lib/server-actions';
-import { loginAction } from '../actions';
+import { loginAction, refreshSessionAction } from '../actions';
 
 const tokens = {
   accessToken: 'opaque-access-token',
@@ -36,6 +37,38 @@ const user = {
 beforeEach(() => {
   vi.clearAllMocks();
   mockLogin.mockResolvedValue({ user, tokens, redirectTo: '/admin' });
+});
+
+describe('refreshSessionAction', () => {
+  it('rotates HttpOnly cookies without returning credentials to the client', async () => {
+    mockCookieGet.mockReturnValue({ value: 'old-refresh' });
+    mockRefresh.mockResolvedValue(tokens);
+
+    const result = await refreshSessionAction(undefined);
+
+    expect(result).toEqual({ success: true });
+    expect(mockRefresh).toHaveBeenCalledWith({ refreshToken: 'old-refresh' });
+    expect(mockCookieSet).toHaveBeenCalledWith(
+      'auth_token', tokens.accessToken, expect.objectContaining({ httpOnly: true }),
+    );
+    expect(mockCookieSet).toHaveBeenCalledWith(
+      'refreshToken', tokens.refreshToken, expect.objectContaining({ httpOnly: true }),
+    );
+  });
+
+  it('does not clear cookies when a concurrent refresh loses the rotation race', async () => {
+    mockCookieGet.mockReturnValue({ value: 'old-refresh' });
+    mockRefresh.mockRejectedValue(new ActionError('Sesión expirada', 'SESSION_EXPIRED'));
+    await expect(refreshSessionAction(undefined)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    expect(mockCookieDelete).not.toHaveBeenCalled();
+  });
+
+  it('does not clear cookies on a temporary server failure', async () => {
+    mockCookieGet.mockReturnValue({ value: 'old-refresh' });
+    mockRefresh.mockRejectedValue(new Error('database unavailable'));
+    await expect(refreshSessionAction(undefined)).rejects.toThrow('database unavailable');
+    expect(mockCookieDelete).not.toHaveBeenCalled();
+  });
 });
 
 describe('loginAction', () => {

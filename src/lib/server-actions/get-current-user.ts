@@ -74,7 +74,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
 
     // Confirmar revocación y tenant actual contra la autoridad persistida.
     const session = await prismaPlatform.session.findUnique({
-      where: { token },
+      where: { token, accessExpiresAt: { gt: new Date() } },
       select: { userId: true, activeTenantId: true, expiresAt: true },
     });
     if (!session || session.expiresAt <= new Date() || session.activeTenantId === ONBOARDING_SESSION_TENANT) return null;

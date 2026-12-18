@@ -1,4 +1,7 @@
 import bcrypt from 'bcryptjs';
+import { NextRequest } from 'next/server';
+import { proxy } from '@/proxy';
+import { POST as webLogout } from '@/app/api/auth/logout/route';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { GET as getMobileMe } from '@/app/api/mobile/v1/auth/me/route';
@@ -154,6 +157,31 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
     if (safeDatabase) await prisma.user.deleteMany({ where: { userId: TEST_USER_ID } });
   });
 
+  it('recovers web cookies after access expires and revokes refresh on a late logout', async () => {
+    const session = await loginThroughSdk();
+    await prisma.session.update({
+      where: { token: session.accessToken.token },
+      data: { accessExpiresAt: new Date(0) },
+    });
+    const response = await proxy(new NextRequest('http://localhost:3000/busy/dashboard', {
+      headers: {
+        cookie: `auth_token=${session.accessToken.token}; refreshToken=${session.refreshToken.token}`,
+      },
+    }));
+    const access = response.cookies.get('auth_token')!;
+    const refresh = response.cookies.get('refreshToken')!;
+    expect(access.maxAge).toBe(900);
+    expect(refresh.maxAge).toBe(2_592_000);
+    expect((await getMobileMe(getRequest('/api/mobile/v1/auth/me', access.value))).status).toBe(200);
+    await webLogout(new NextRequest('http://localhost:3000/api/auth/logout', {
+      method: 'POST', headers: { cookie: `refreshToken=${refresh.value}` },
+    }));
+    const replay = await postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
+      refreshToken: refresh.value,
+    }));
+    expect(replay.status).toBe(401);
+  });
+
   it('rejects Mobile v1 access after the active tenant membership is deactivated', async () => {
     const tenant = await prisma.tenant.create({
       data: {
@@ -249,6 +277,16 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
       getRequest('/api/mobile/v1/auth/me', firstSession.accessToken.token),
     );
     expect(firstMe.status).toBe(200);
+    expect(firstSession.accessToken.expiresInSeconds).toBe(900);
+    expect(firstSession.refreshToken.expiresInSeconds).toBeGreaterThan(2_591_990);
+    await prisma.session.update({
+      where: { token: firstSession.accessToken.token },
+      data: { accessExpiresAt: new Date(Date.now() - 1_000) },
+    });
+    const expired = await getMobileMe(
+      getRequest('/api/mobile/v1/auth/me', firstSession.accessToken.token),
+    );
+    expect(expired.status).toBe(401);
 
     const concurrentRefreshes = await Promise.all([
       postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
@@ -270,6 +308,8 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
 
     const rotatedBody = await readJson(successfulRefresh!);
     const rotatedTokens = TokenPairFromJSON(rotatedBody) as MobileTokenPair;
+    expect(rotatedTokens.accessToken.expiresInSeconds).toBe(900);
+    expect(rotatedTokens.refreshToken.expiresInSeconds).toBe(2_592_000);
     expect(rotatedTokens.accessToken.token).not.toBe(firstSession.accessToken.token);
     expect(rotatedTokens.refreshToken.token).not.toBe(firstSession.refreshToken.token);
 

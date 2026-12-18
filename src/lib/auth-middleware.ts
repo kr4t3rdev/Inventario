@@ -207,7 +207,7 @@ export async function authenticateUser(
 
     // Releer sesión persistida para detectar revocación concurrente y el tenant activo.
     const persistedSession = await prisma.session.findUnique({
-      where: { token },
+      where: { token, accessExpiresAt: { gt: new Date() } },
       select: { userId: true, activeTenantId: true, expiresAt: true },
     })
     if (!persistedSession || persistedSession.expiresAt <= new Date() ||

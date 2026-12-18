@@ -6,7 +6,7 @@ import { prismaPlatform } from '@/lib/db/platform-prisma';
 import type { Prisma } from '@/generated/prisma';
 import { getJwtSecret } from '@/lib/secrets';
 
-const MOBILE_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+import { REFRESH_TTL_SECONDS } from '@/lib/auth/session-scope';
 
 /**
  * @description Autoridad Better Auth para sesiones y credenciales del servidor TCP.
@@ -29,7 +29,8 @@ export function createTransactionalAuth(client: Prisma.TransactionClient) {
     },
   },
   session: {
-    expiresIn: MOBILE_SESSION_TTL_SECONDS,
+    expiresIn: REFRESH_TTL_SECONDS,
+    disableSessionRefresh: true,
     additionalFields: {
       mobileRefreshTokenHash: {
         type: 'string',

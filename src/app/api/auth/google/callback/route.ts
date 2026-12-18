@@ -5,6 +5,7 @@ import { prismaPlatform as prisma } from '@/lib/db/platform-prisma'
 import { resolveTenantContext } from '@/lib/auth-middleware'
 import { createMobileSessionBridge } from '@/features/auth/services/mobile-session-bridge'
 import { withCredentialLock } from '@/features/auth/services/credential-lock'
+import { REFRESH_TTL_SECONDS } from '@/lib/auth/session-scope';
 import {
   ONBOARDING_TOKEN_COOKIE,
   ONBOARDING_TOKEN_COOKIE_PATH,
@@ -225,7 +226,7 @@ export async function GET(request: NextRequest) {
     }
 
     const token = randomBytes(32).toString('base64url')
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+    const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000)
     await tx.session.create({
       data: {
         id: randomUUID(),

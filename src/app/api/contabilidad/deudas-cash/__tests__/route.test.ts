@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { ActionError } from "@/lib/server-actions";
 
+vi.mock("@/lib/server-actions", () => import("@/lib/server-actions/types"));
+
 vi.mock("@/lib/auth-middleware", () => {
 	const mockUser = { userId: "user-test", tenantId: "tenant-1" };
 	return {

@@ -14,6 +14,25 @@ function hash(value: string): string {
 }
 
 describe('createMobileSessionBridge', () => {
+  it('caps access at 15 minutes independently of refresh on login, switch and refresh', async () => {
+    const expiresAt = new Date(now.getTime() + 2_592_000_000);
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const bridge = createMobileSessionBridge({
+      findUnique: vi.fn().mockResolvedValue({ ...session, expiresAt }),
+      updateMany,
+    }, { now: () => now });
+    for (const pair of [
+      await bridge.issue(session.token),
+      await bridge.rotateAccess(session.token, 'tenant-2'),
+      await bridge.refresh('refresh'),
+    ]) {
+      expect(pair.accessToken.expiresInSeconds).toBe(900);
+      expect(pair.refreshToken.expiresInSeconds).toBe(2_592_000);
+    }
+    for (const [update] of updateMany.mock.calls) {
+      expect(update.data.accessExpiresAt).toEqual(new Date(now.getTime() + 900_000));
+    }
+  });
   it('issues a refresh token hash without persisting the raw token', async () => {
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const bridge = createMobileSessionBridge(
@@ -31,8 +50,11 @@ describe('createMobileSessionBridge', () => {
       refreshToken: { token: 'refresh-secret', expiresInSeconds: 60 },
     });
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: session.id, expiresAt: { gt: now } },
-      data: { mobileRefreshTokenHash: hash('refresh-secret'), updatedAt: now },
+      where: { id: session.id, token: session.token, expiresAt: { gt: now } },
+      data: {
+        mobileRefreshTokenHash: hash('refresh-secret'), updatedAt: now,
+        accessExpiresAt: session.expiresAt,
+      },
     });
   });
 
@@ -53,6 +75,7 @@ describe('createMobileSessionBridge', () => {
       },
       data: {
         token: 'next-access',
+        accessExpiresAt: new Date(now.getTime() + 900_000),
         mobileRefreshTokenHash: hash('next-refresh'),
         expiresAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
         updatedAt: now,
@@ -80,8 +103,12 @@ describe('createMobileSessionBridge', () => {
       refreshToken: { token: 'next-refresh', expiresInSeconds: 60 },
     });
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: session.id, token: session.token, expiresAt: { gt: now } },
+      where: {
+        id: session.id, token: session.token, expiresAt: { gt: now },
+        accessExpiresAt: { gt: now },
+      },
       data: {
+        accessExpiresAt: session.expiresAt,
         token: 'next-access',
         mobileRefreshTokenHash: hash('next-refresh'),
         updatedAt: now,

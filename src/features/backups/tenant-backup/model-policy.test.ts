@@ -16,7 +16,10 @@ const schemaModelNames = [...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map((matc
 
 describe('tenant backup model policy contract', () => {
   it('classifies every current schema model exactly once and rejects unknown additions', () => {
-    expect(schemaModelNames).toHaveLength(200);
+    expect(schemaModelNames).toHaveLength(203);
+    for (const model of ['Account', 'Session', 'Verification']) {
+      expect(getModelPolicy(model)?.kind).toBe('excluded');
+    }
     expect(getModelPolicy('AperturaPeriodoSolicitud')?.kind).toBe('tenant-direct');
     const coverage = inspectPolicyCoverage(schemaModelNames.map((name) => ({ name })));
 
@@ -31,7 +34,7 @@ describe('tenant backup model policy contract', () => {
     expect(classificationCounts).toEqual({
       'tenant-direct': 135,
       'tenant-child': 17,
-      excluded: 37,
+      excluded: 40,
       'reference-only': 11,
     });
     expect(inspectPolicyCoverage(schemaModelNames.slice(1).map((name) => ({ name })))

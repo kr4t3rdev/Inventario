@@ -26,6 +26,8 @@ export default defineConfig({
       'mobile/**',
       'dist',
       '**/__integration__/**',
+      // La PoC tiene su propio cliente Prisma y requiere una base PostgreSQL exclusiva.
+      'openspec/changes/migrar-better-auth/poc/tests/auth-compatibility.test.ts',
       '**/*.spec.ts', // Exclude Playwright E2E tests
       '**/*.spec.tsx',
       '**/*.live.test.ts',

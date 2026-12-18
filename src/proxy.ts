@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import { recoverWebSession } from '@/lib/auth/web-renewal';
 
 /**
  * @description Proxy de Next.js que maneja la protección de rutas.
@@ -13,6 +14,8 @@ export async function proxy(request: NextRequest) {
   const url = new URL(request.url)
   const path = url.pathname
   const method = request.method
+  const renewed = await recoverWebSession(request);
+  if (renewed) return renewed;
 
   if (process.env.NODE_ENV === 'development') {
     console.log('[Proxy]', method, path)
@@ -91,6 +94,8 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     '/busy/:path*',
+    '/admin/:path*',
+    '/sales-agent/:path*',
     '/login',
     '/register',
     '/api/:path*',

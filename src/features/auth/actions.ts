@@ -125,12 +125,10 @@ export const meAction = withAction(
 /**
  * @description Refresca la sesión web usando refreshToken de cookie.
  * @param {void} _void - Sin input.
- * @returns {Promise<{ success: true; token: string; refreshToken: string }>} Nuevos tokens.
+ * @returns {Promise<{ success: true }>} Confirmación sin exponer credenciales.
  */
 export async function refreshSessionAction(_void: void): Promise<{
   success: true;
-  token: string;
-  refreshToken: string;
 }> {
   const cookieStore = await cookies();
   const refreshTokenCookie = cookieStore.get('refreshToken');
@@ -140,20 +138,15 @@ export async function refreshSessionAction(_void: void): Promise<{
     throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
   }
 
-  try {
-    const tokens = await AuthService.refresh({ refreshToken: refreshTokenCookie.value });
-    await setAuthCookies(
-      tokens.accessToken,
-      tokens.refreshToken,
-      tokens.accessTokenMaxAge,
-      tokens.refreshTokenMaxAge,
-    );
+  const tokens = await AuthService.refresh({ refreshToken: refreshTokenCookie.value });
+  await setAuthCookies(
+    tokens.accessToken,
+    tokens.refreshToken,
+    tokens.accessTokenMaxAge,
+    tokens.refreshTokenMaxAge,
+  );
 
-    return { success: true, token: tokens.accessToken, refreshToken: tokens.refreshToken };
-  } catch (error) {
-    await deleteAuthCookies();
-    throw error;
-  }
+  return { success: true };
 }
 
 /**
