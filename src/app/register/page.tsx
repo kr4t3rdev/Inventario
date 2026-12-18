@@ -81,10 +81,9 @@ export default function RegisterPage(): React.ReactElement {
 	return (
 		<AuthLayout>
 			<motion.div
-				initial={!mounted || reduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 30 }}
-				animate={{ opacity: 1, y: 0 }}
-				transition={SPRING_DEFAULT}
-				className="overflow-hidden rounded-[18px] border border-black/8 bg-white shadow-sm dark:border-white/10 dark:bg-[#272729]"
+				className="overflow-hidden rounded-[18px] border border-black/8 bg-white shadow-sm
+					dark:border-white/10 dark:bg-[#272729] motion-safe:animate-in
+					motion-safe:fade-in motion-safe:slide-in-from-bottom-3 duration-300 ease-out"
 			>
 				{/* Header */}
 				<div className="px-8 pb-6 pt-10 text-center">
