@@ -223,7 +223,7 @@ export type ProductInstanceResult =
  * @returns ProductInstanceResult indicating if new instance is needed and the data
  */
 export function determineProductInstanceNeed(params: ProductInstanceParams): ProductInstanceResult {
-  const { currentProduct, newCostPrice, newSellingPrice, forceNewInstance, forceSumStock } = params
+  const { currentProduct, newCostPrice, newSellingPrice, forceNewInstance } = params
   
   // If user explicitly selected new instance, respect that choice
   if (forceNewInstance) {
@@ -262,56 +262,8 @@ export function determineProductInstanceNeed(params: ProductInstanceParams): Pro
     }
   }
   
-  // If user explicitly selected sum stock, respect that choice
-  if (forceSumStock) {
-    return {
-      needsNewInstance: false
-    }
-  }
-  
-  // Original behavior: determine based on price changes
-  const costPriceChanged = newCostPrice !== undefined && newCostPrice !== currentProduct.precioCosto
-  const sellingPriceChanged = newSellingPrice !== undefined && newSellingPrice !== currentProduct.precioVenta
-  
-  // If no prices changed, no new instance needed
-  if (!costPriceChanged && !sellingPriceChanged) {
-    return {
-      needsNewInstance: false
-    }
-  }
-  
-  // Determine the reason for new instance
-  let reason: 'cost_price_changed' | 'selling_price_changed' | 'both_prices_changed'
-  if (costPriceChanged && sellingPriceChanged) {
-    reason = 'both_prices_changed'
-  } else if (costPriceChanged) {
-    reason = 'cost_price_changed'
-  } else {
-    reason = 'selling_price_changed'
-  }
-  
-  // Create new instance data with updated prices
-  const newInstanceData = {
-    nombre: currentProduct.nombre,
-    descripcion: currentProduct.descripcion,
-    codigoInterno: currentProduct.codigoInterno,
-    precioCosto: newCostPrice ?? currentProduct.precioCosto,
-    precioVenta: newSellingPrice ?? currentProduct.precioVenta,
-    stock: 0, // New instance starts with 0 stock, will be updated during restock
-    stockMinimo: currentProduct.stockMinimo,
-    fotos: currentProduct.fotos, // Inherit photos from original product
-    categoriaId: currentProduct.categoriaId,
-    unidadId: currentProduct.unidadId,
-    vendorId: currentProduct.vendorId,
-    almacenId: currentProduct.almacenId,
-    puntoDeVentaId: currentProduct.puntoDeVentaId,
-  }
-  
-  return {
-    needsNewInstance: true,
-    reason,
-    newInstanceData
-  }
+  // A price change is not a new sellable product.
+  return { needsNewInstance: false }
 }
 
 /**
