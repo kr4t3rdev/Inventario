@@ -4,6 +4,7 @@ import { google } from 'googleapis'
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma'
 import { resolveTenantContext } from '@/lib/auth-middleware'
 import { createMobileSessionBridge } from '@/features/auth/services/mobile-session-bridge'
+import { withCredentialLock } from '@/features/auth/services/credential-lock'
 import {
   ONBOARDING_TOKEN_COOKIE,
   ONBOARDING_TOKEN_COOKIE_PATH,
@@ -82,7 +83,6 @@ function clearOAuthStateCookie(response: NextResponse): void {
   response.cookies.set(GOOGLE_OAUTH_CODE_VERIFIER_COOKIE, '', cookieOptions)
 }
 
-const mobileSessionBridge = createMobileSessionBridge(prisma.session)
 /**
  * @description Callback de Google OAuth: inicia sesión o dirige al registro si no existe el usuario.
  * @param {NextRequest} request - Request de Next.js
@@ -134,7 +134,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Buscamos el usuario en BD
-    const user = await prisma.user.findUnique({
+    const initialUser = await prisma.user.findUnique({
        where: { email },
        select: {
          userId: true,
@@ -149,12 +149,20 @@ export async function GET(request: NextRequest) {
        },
      })
 
-    if (!user) {
+    if (!initialUser) {
       return redirectAfterOAuth(request, '/register', undefined, {
         email,
         ...(name ? { name } : {}),
       })
     }
+
+    return await withCredentialLock(initialUser.userId, async (tx) => {
+    const user = await prisma.user.findUnique({
+      where: { userId: initialUser.userId },
+      select: { userId: true, email: true, name: true, googleId: true, isActive: true,
+        expiresAt: true, onboardingStatus: true, emailVerifiedAt: true, role: true },
+    })
+    if (!user) return redirectAfterOAuth(request, '/login', 'user_inactive')
 
     const isMidOnboarding = isMidOAuthOnboarding(user.onboardingStatus)
     if (!isMidOnboarding && user.isActive === false) {
@@ -174,7 +182,7 @@ export async function GET(request: NextRequest) {
       return redirectAfterOAuth(request, '/login', 'google_account_mismatch')
     }
     if (!user.googleId) {
-      await prisma.user.update({
+      await tx.user.update({
         where: { userId: user.userId },
         data: { googleId: userInfo.data.id },
       })
@@ -183,7 +191,7 @@ export async function GET(request: NextRequest) {
     // Google ya verificó el correo: habilitar continuación de onboarding sin una sesión app.
     if (isMidOnboarding) {
       if (user.onboardingStatus === 'pending_email_verification') {
-        await prisma.user.update({
+        await tx.user.update({
           where: { userId: user.userId },
           data: {
             ...(user.emailVerifiedAt ? {} : { emailVerifiedAt: new Date() }),
@@ -218,7 +226,7 @@ export async function GET(request: NextRequest) {
 
     const token = randomBytes(32).toString('base64url')
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-    await prisma.session.create({
+    await tx.session.create({
       data: {
         id: randomUUID(),
         userId: user.userId,
@@ -231,11 +239,15 @@ export async function GET(request: NextRequest) {
 
     let tokenPair
     try {
-      tokenPair = await mobileSessionBridge.issue(token, tenantContext?.tenantId ?? null)
+      const transactionBridge = createMobileSessionBridge({
+        findUnique: (args) => tx.session.findUnique(args),
+        updateMany: (args) => tx.session.updateMany(args),
+      })
+      tokenPair = await transactionBridge.issue(token, tenantContext?.tenantId ?? null)
 
       const ipAddress = request.headers.get('x-forwarded-for') || null
       const userAgent = request.headers.get('user-agent') || null
-      await prisma.userActivityLog.create({
+      await tx.userActivityLog.create({
         data: {
           userId: user.userId,
           action: 'google_login',
@@ -246,7 +258,7 @@ export async function GET(request: NextRequest) {
         },
       })
     } catch (error) {
-      await prisma.session.deleteMany({ where: { token } })
+      await tx.session.deleteMany({ where: { token } })
       throw error
     }
     const accessToken = tokenPair.accessToken.token
@@ -276,6 +288,7 @@ export async function GET(request: NextRequest) {
     })
 
     return response
+    })
    } catch (error) {
      console.error(
        '[google-oauth] Callback failed',

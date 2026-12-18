@@ -8,6 +8,7 @@ import { getDefaultPermissionsForRole } from './auth/permission-registry'
 import { getRoutePermissionKey, getMobilePermissionKey } from './auth/route-permissions'
 import { hasPermission } from './services/tenant-scope'
 import { extractSessionToken } from './auth/session-token'
+import { ONBOARDING_SESSION_TENANT } from './auth/session-scope'
 
 export interface PlanLimits {
   maxUsuarios: number
@@ -209,7 +210,8 @@ export async function authenticateUser(
       where: { token },
       select: { userId: true, activeTenantId: true, expiresAt: true },
     })
-    if (!persistedSession || persistedSession.expiresAt <= new Date()) {
+    if (!persistedSession || persistedSession.expiresAt <= new Date() ||
+      persistedSession.activeTenantId === ONBOARDING_SESSION_TENANT) {
       return NextResponse.json(
         {
           error: 'Sesión no válida',

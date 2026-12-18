@@ -1,6 +1,7 @@
 import { isAPIError } from 'better-auth/api';
+import { withCredentialLock } from '@/features/auth/services/credential-lock';
 import { z } from 'zod';
-import { auth } from '@/lib/better-auth';
+import { createTransactionalAuth } from '@/lib/better-auth';
 import {
   createMobileSessionBridge,
   hashMobileRefreshToken,
@@ -11,6 +12,7 @@ import { ActionError } from '@/lib/server-actions';
 import { resolveTenantContext } from '@/lib/auth-middleware';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { signOnboardingToken } from '@/lib/auth/onboarding';
+import { ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
 import type {
   AuthClientContext,
   AuthServiceLoginResult,
@@ -151,7 +153,7 @@ export const AuthService = {
   async login({ input, client = {} }: LoginArgs): Promise<AuthServiceLoginResult> {
     const parsed = loginSchema.parse(input);
 
-    const user = await prisma.user.findUnique({
+    const initialUser = await prisma.user.findUnique({
       where: { email: parsed.email },
       select: {
         userId: true,
@@ -166,9 +168,17 @@ export const AuthService = {
       },
     });
 
-    if (!user) {
+    if (!initialUser) {
       throw new ActionError('Credenciales inválidas', 'INVALID_CREDENTIALS');
     }
+
+    return withCredentialLock(initialUser.userId, async (tx) => {
+    const user = await prisma.user.findUnique({
+      where: { userId: initialUser.userId },
+      select: { userId: true, name: true, email: true, role: true, isActive: true,
+        expiresAt: true, lockedUntil: true, loginAttempts: true, onboardingStatus: true },
+    });
+    if (!user) throw new ActionError('Credenciales inválidas', 'INVALID_CREDENTIALS');
 
     const rawMidOnboarding =
       user.role !== 'admin' && isMidOnboarding(user.onboardingStatus);
@@ -192,7 +202,7 @@ export const AuthService = {
       }
     }
 
-    if (!rawMidOnboarding && user.isActive === false) {
+    if (!midOnboarding && user.isActive === false) {
       throw new ActionError(
         'Su usuario está inactivo, por favor contacte con el administrador.',
         'USER_INACTIVE',
@@ -227,7 +237,7 @@ export const AuthService = {
 
     let authSession;
     try {
-      authSession = await auth.api.signInEmail({
+      authSession = await createTransactionalAuth(tx).api.signInEmail({
         body: { email: parsed.email, password: parsed.password },
         headers: signInHeaders,
       });
@@ -258,10 +268,9 @@ export const AuthService = {
     }
 
     try {
-      await updateUserAuthFields(user.userId, {
-        loginAttempts: 0,
-        lockedUntil: null,
-        lastFailedLogin: null,
+      await tx.user.updateMany({
+        where: { userId: user.userId },
+        data: { loginAttempts: 0, lockedUntil: null, lastFailedLogin: null },
       });
 
       let tenantContext: Awaited<ReturnType<typeof resolveTenantContext>> = null;
@@ -277,8 +286,9 @@ export const AuthService = {
         }
 
         if (tenantContext) {
-          await updateUserAuthFields(user.userId, {
-            expiresAt: tenantContext.licenseExpiresAt ?? null,
+          await tx.user.updateMany({
+            where: { userId: user.userId },
+            data: { expiresAt: tenantContext.licenseExpiresAt ?? null },
           });
         } else if (client.tenantId) {
           throw new ActionError(
@@ -290,11 +300,15 @@ export const AuthService = {
         }
       }
 
-      const pair = await mobileSessionBridge.issue(
+      const transactionBridge = createMobileSessionBridge({
+        findUnique: (args) => tx.session.findUnique(args),
+        updateMany: (args) => tx.session.updateMany(args),
+      });
+      const pair = await transactionBridge.issue(
         authSession.token,
-        tenantContext?.tenantId ?? null,
+        midOnboarding ? ONBOARDING_SESSION_TENANT : (tenantContext?.tenantId ?? null),
       );
-      await prisma.userActivityLog.create({
+      await tx.userActivityLog.create({
         data: {
           userId: user.userId,
           action: 'login',
@@ -329,12 +343,13 @@ export const AuthService = {
       };
     } catch (error) {
       try {
-        await prismaPlatform.session.deleteMany({ where: { token: authSession.token } });
+        await tx.session.deleteMany({ where: { token: authSession.token } });
       } catch (cleanupError) {
         console.error('[Auth] Failed to clean up rejected Better Auth session:', cleanupError);
       }
       throw error;
     }
+    });
   },
 
   /**
@@ -352,7 +367,7 @@ export const AuthService = {
       where: { mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken) },
       select: { id: true, userId: true, activeTenantId: true, expiresAt: true },
     });
-    if (!session || session.expiresAt <= now) {
+    if (!session || session.expiresAt <= now || session.activeTenantId === ONBOARDING_SESSION_TENANT) {
       throw new ActionError('Sesión expirada', 'SESSION_EXPIRED');
     }
 
@@ -504,10 +519,11 @@ export const AuthService = {
 
     const currentSession = await prismaPlatform.session.findUnique({
       where: { token: sessionToken },
-      select: { id: true, userId: true, expiresAt: true },
+      select: { id: true, userId: true, expiresAt: true, activeTenantId: true },
     });
     if (
       !currentSession ||
+      currentSession.activeTenantId === ONBOARDING_SESSION_TENANT ||
       currentSession.userId !== user.userId ||
       currentSession.expiresAt <= new Date()
     ) {

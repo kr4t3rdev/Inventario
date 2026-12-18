@@ -53,8 +53,13 @@ vi.mock('@/lib/db/platform-prisma', async () => {
   return { prismaPlatform: prisma, default: prisma };
 });
 
+vi.mock('@/features/auth/services/credential-lock', () => ({
+  withCredentialLock: vi.fn(async (_id, operation) => operation((await import('@/lib/prisma')).prisma)),
+}));
+
 vi.mock('@/lib/better-auth', () => ({
   auth: { api: { signInEmail: vi.fn() } },
+  createTransactionalAuth: vi.fn(() => ({ api: { signInEmail: vi.mocked(auth.api.signInEmail) } })),
 }));
 
 vi.mock('bcryptjs', () => ({
@@ -79,6 +84,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { AuthService } from '../auth-service';
+import { ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
 
 function createMockUser(overrides: Record<string, unknown> = {}) {
   return {
@@ -125,6 +131,17 @@ describe('AuthService.logout', () => {
 });
 
 describe('AuthService.refresh', () => {
+  it('rejects an onboarding-only refresh even with a tenant override after activation', async () => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.session.findFirst).mockResolvedValue({
+      id: 'onboarding-session', userId: 'user-1', activeTenantId: ONBOARDING_SESSION_TENANT,
+      expiresAt: new Date(Date.now() + 60_000),
+    } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(createMockUser() as never);
+    await expect(AuthService.refresh({ refreshToken: 'pending-refresh', client: { tenantId: 'tenant-1' } }))
+      .rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
+  });
   it('rotates a Better Auth session atomically and never touches legacy sessions', async () => {
     const refreshToken = 'one-time-refresh-token';
     const now = new Date();
@@ -368,6 +385,19 @@ describe('AuthService.login', () => {
 
     expect(result.redirectTo).toBe('/onboarding');
     expect(result.onboardingToken).toBe('onboarding-token');
+    expect(prisma.session.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ activeTenantId: ONBOARDING_SESSION_TENANT }),
+    }));
+  });
+
+  it('rejects an inactive user whose stale onboarding has an active membership', async () => {
+    const user = createMockUser({ isActive: false, onboardingStatus: 'awaiting_manager_approval' });
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(user as never);
+    vi.mocked(prisma.tenantMembership.findFirst).mockResolvedValue({ membershipId: 'm1' } as never);
+    vi.mocked(prisma.user.updateMany).mockResolvedValue({ count: 1 } as never);
+    await expect(AuthService.login({ input: { email: user.email, password: 'secret123' } }))
+      .rejects.toMatchObject({ code: 'USER_INACTIVE' });
+    expect(auth.api.signInEmail).not.toHaveBeenCalled();
   });
 
   it('sends an admin with a stale mid-onboarding status to /admin, not onboarding', async () => {

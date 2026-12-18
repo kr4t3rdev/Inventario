@@ -7,18 +7,19 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ─── Mocks ──────────────────────────────────────────────
 
-const sessionRevocationMock = vi.hoisted(() => vi.fn());
-
-vi.mock("@/features/auth/services/session-revocation-service", () => ({
-	revokeBetterAuthSessions: sessionRevocationMock,
-}));
+vi.mock("@/features/auth/services/credential-lock", async () => {
+  const { prisma } = await import("@/lib/prisma");
+  return { withCredentialLock: vi.fn(async (_id, operation) => operation(prisma)) };
+});
 
 vi.mock("@/lib/prisma", () => ({
 	prisma: {
 		user: {
 			findUnique: vi.fn(),
 			update: vi.fn(),
+            updateMany: vi.fn(async () => ({ count: 1 })),
 		},
+        session: { deleteMany: vi.fn() },
 		userSession: {
 			updateMany: vi.fn(),
 		},
@@ -68,7 +69,7 @@ vi.mock("@/features/sales-agent/public-url", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
-import { revokeBetterAuthSessions } from "@/features/auth/services/session-revocation-service";
+import { withCredentialLock } from "@/features/auth/services/credential-lock";
 import bcrypt from "bcryptjs";
 import { sendPasswordResetEmail } from "@/lib/email";
 import { getConfiguredPublicAppUrl } from "@/features/sales-agent/public-url";
@@ -185,7 +186,7 @@ describe("resetPasswordAction", () => {
 		const result = await resetPasswordAction({ token: validToken, password: "nueva123" });
 
 		expect(result.success).toBe(true);
-		expect(prisma.user.update).toHaveBeenCalledWith(
+		expect(prisma.user.updateMany).toHaveBeenCalledWith(
 			expect.objectContaining({
 				data: expect.objectContaining({
 					password: "hashed-new-password",
@@ -200,7 +201,18 @@ describe("resetPasswordAction", () => {
 				data: { isActive: false },
 			}),
 		);
-		expect(revokeBetterAuthSessions).toHaveBeenCalledWith("user-1");
+		expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: "user-1" } });
+	});
+
+	it("revoca las sesiones y cambia la contraseña dentro de la misma transacción", async () => {
+		vi.mocked(prisma.user.findUnique).mockResolvedValue(createMockUser({
+			resetPasswordToken: validToken,
+			resetPasswordExpiresAt: new Date(Date.now() + 60_000),
+		}) as any);
+		vi.mocked(bcrypt.hash).mockResolvedValue("hashed-new-password" as never);
+		await resetPasswordAction({ token: validToken, password: "nueva123" });
+		expect(withCredentialLock).toHaveBeenCalledWith("user-1", expect.any(Function));
+        expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: "user-1" } });
 	});
 
 	it("devuelve INVALID_TOKEN si el usuario no existe para ese token", async () => {

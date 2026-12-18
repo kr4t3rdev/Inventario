@@ -1,102 +1,32 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ServerActionError } from './errors'
-import { getAuthenticatedContext } from './client'
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getAuthenticatedContext } from './client';
+import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 
-// Mock next/headers
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(),
-}))
-
-// Mock jsonwebtoken (CommonJS module)
-vi.mock('jsonwebtoken', () => {
-  const verify = vi.fn()
-  return {
-    default: { verify },
-    verify,
-  }
-})
-
-import { cookies } from 'next/headers'
-import jwt from 'jsonwebtoken'
+vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }));
 
 describe('getAuthenticatedContext', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
+  beforeEach(() => vi.resetAllMocks());
 
-  it('should throw ServerActionError 401 when no refreshToken cookie', async () => {
-    vi.mocked(cookies).mockResolvedValue({
-      get: vi.fn().mockReturnValue(undefined),
-    } as any)
+  it('rejects a missing, expired, revoked or inactive session', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue(null);
+    await expect(getAuthenticatedContext()).rejects.toMatchObject({ status: 401 });
+  });
 
-    try {
-      await getAuthenticatedContext()
-      expect.unreachable('Should have thrown')
-    } catch (error) {
-      expect(error).toBeInstanceOf(ServerActionError)
-      expect((error as ServerActionError).status).toBe(401)
-    }
-  })
+  it('returns the validated current user and tenant context', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue({
+      userId: 'user-123', name: 'Test', email: 'test@example.test', role: 'admin',
+      isActive: true, tenantId: 'tenant-1', tenantRole: 'admin',
+    });
+    await expect(getAuthenticatedContext()).resolves.toEqual({
+      userId: 'user-123', tenantId: 'tenant-1', tenantRole: 'admin',
+    });
+  });
 
-  it('should throw ServerActionError when refreshToken JWT is invalid', async () => {
-    vi.mocked(cookies).mockResolvedValue({
-      get: vi.fn().mockReturnValue({ name: 'refreshToken', value: 'invalid-token' }),
-    } as any)
-    vi.mocked(jwt.verify).mockImplementation(() => {
-      throw new Error('jwt malformed')
-    })
-
-    try {
-      await getAuthenticatedContext()
-      expect.unreachable('Should have thrown')
-    } catch (error) {
-      expect(error).toBeInstanceOf(ServerActionError)
-      expect((error as ServerActionError).status).toBe(401)
-    }
-  })
-
-  it('should return userId from valid refreshToken', async () => {
-    vi.mocked(cookies).mockResolvedValue({
-      get: vi.fn().mockReturnValue({ name: 'refreshToken', value: 'valid-jwt' }),
-    } as any)
-    vi.mocked(jwt.verify).mockReturnValue({ userId: 'user-123', email: 'test@example.com' } as any)
-
-    const ctx = await getAuthenticatedContext()
-
-    expect(ctx.userId).toBe('user-123')
-    expect(ctx.tenantId).toBeUndefined()
-  })
-
-  it('should return tenantId when present in token', async () => {
-    vi.mocked(cookies).mockResolvedValue({
-      get: vi.fn().mockReturnValue({ name: 'refreshToken', value: 'valid-jwt' }),
-    } as any)
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-123',
-      email: 'test@example.com',
-      tenantId: 'tenant-1',
-      tenantRole: 'admin',
-      iat: 123456,
-    } as any)
-
-    const ctx = await getAuthenticatedContext()
-
-    expect(ctx.userId).toBe('user-123')
-    expect(ctx.tenantId).toBe('tenant-1')
-    expect(ctx.tenantRole).toBe('admin')
-  })
-
-  it('should omit tenantId when not in token', async () => {
-    vi.mocked(cookies).mockResolvedValue({
-      get: vi.fn().mockReturnValue({ name: 'refreshToken', value: 'valid-jwt' }),
-    } as any)
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-123',
-    } as any)
-
-    const ctx = await getAuthenticatedContext()
-
-    expect(ctx.userId).toBe('user-123')
-    expect(ctx.tenantId).toBeUndefined()
-  })
-})
+  it('does not invent a tenant when the current user has none', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue({
+      userId: 'user-123', name: 'Test', email: 'test@example.test', role: 'admin',
+      isActive: true,
+    });
+    await expect(getAuthenticatedContext()).resolves.toEqual({ userId: 'user-123' });
+  });
+});

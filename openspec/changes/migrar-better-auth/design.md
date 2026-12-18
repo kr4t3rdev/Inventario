@@ -47,4 +47,22 @@ El cliente móvil mantiene su interfaz existente; el servidor valida credenciale
 
 ## Puertas
 
+### Sesiones limitadas de onboarding
+
+Las sesiones creadas durante onboarding se identifican con el valor reservado
+`__tcp:onboarding-only__` en `Session.activeTenantId`. Los IDs de tenant se generan
+como CUID; una colisión con el valor reservado se rechaza por seguridad. Estas sesiones
+no autorizan operaciones normales, refresh ni cambios de empresa, incluso después de
+aprobar o reactivar el usuario y aunque se envíe `x-tenant-id`. Tras la aprobación se
+requiere iniciar sesión nuevamente. El contrato Mobile v1 conserva su respuesta actual:
+expone el estado del usuario y el par de tokens, pero no devuelve el token específico de
+onboarding; no se afirma compatibilidad completa del flujo móvil de onboarding.
+
+Las sesiones emitidas antes de incorporar el marcador no pueden distinguirse de las
+sesiones normales una vez aprobado el usuario. Antes de habilitar este candidato en un
+entorno con sesiones existentes, debe planificarse y autorizarse por separado una
+revocación de las sesiones Better Auth anteriores al corte y el reingreso de usuarios;
+no se ha ejecutado esta operación. El estado de usuario pendiente y el desactivado no
+tienen un discriminador independiente para restringir el token de onboarding.
+
 La autoridad de sesión ya fue elegida y la integración parcial está implementada en el worktree autorizado. No desplegar ni contraer compatibilidad legacy hasta cerrar impacto, contrato, seguridad y rollback ensayado; un flag por sí solo no constituye rollback.

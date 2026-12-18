@@ -8,7 +8,7 @@
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { revokeBetterAuthSessions } from '@/features/auth/services/session-revocation-service';
+import { withCredentialLock } from '@/features/auth/services/credential-lock';
 import { ActionError } from '@/lib/server-actions';
 import { getConfiguredPublicAppUrl } from '@/features/sales-agent/public-url';
 import { signOnboardingToken, verifyOnboardingToken } from '@/lib/auth/onboarding';
@@ -138,11 +138,13 @@ export async function resetPassword({
 
   const hashedPassword = await bcrypt.hash(parsed.password, 12);
 
-  await revokeBetterAuthSessions(user.userId);
-
-  await prisma.$transaction([
-    prisma.user.update({
-      where: { userId: user.userId },
+  await withCredentialLock(user.userId, async (tx) => {
+    const updated = await tx.user.updateMany({
+      where: {
+        userId: user.userId,
+        resetPasswordToken: parsed.token,
+        resetPasswordExpiresAt: { gt: new Date() },
+      },
       data: {
         password: hashedPassword,
         resetPasswordToken: null,
@@ -151,20 +153,24 @@ export async function resetPassword({
         lockedUntil: null,
         lastFailedLogin: null,
       },
-    }),
-    prisma.userSession.updateMany({
+    });
+    if (updated.count !== 1) {
+      throw new ActionError('El enlace no es válido o ya fue utilizado', 'INVALID_TOKEN');
+    }
+    await tx.session.deleteMany({ where: { userId: user.userId } });
+    await tx.userSession.updateMany({
       where: { userId: user.userId, isActive: true },
       data: { isActive: false },
-    }),
-    prisma.userActivityLog.create({
+    });
+    await tx.userActivityLog.create({
       data: {
         userId: user.userId,
         action: 'password_reset',
         details: JSON.stringify({ timestamp: new Date().toISOString() }),
         performedBy: user.userId,
       },
-    }),
-  ]);
+    });
+  });
 
   return { success: true };
 }

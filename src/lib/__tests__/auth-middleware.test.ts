@@ -2,13 +2,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { authenticateUser } from '../auth-middleware'
 import { prisma } from '../prisma'
-import jwt from 'jsonwebtoken'
+import { auth } from '@/lib/better-auth'
 
 vi.mock('../prisma', () => ({
   prisma: {
-    userSession: {
+    session: {
       findUnique: vi.fn(),
-      update: vi.fn(),
     },
     user: {
       findUnique: vi.fn(),
@@ -28,11 +27,14 @@ vi.mock('@/lib/db/platform-prisma', async () => {
   return { prismaPlatform: prisma, default: prisma }
 })
 
-vi.mock('jsonwebtoken')
+vi.mock('@/lib/better-auth', () => ({
+  auth: { api: { getSession: vi.fn() } },
+}))
 
 describe('authenticateUser', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    vi.mocked(auth.api.getSession).mockResolvedValue({ user: { id: 'user-1' } } as never)
   })
 
   it('should return error if no authorization header', async () => {
@@ -65,7 +67,8 @@ describe('authenticateUser', () => {
     }
   })
 
-  it('should return error if JWT format invalid', async () => {
+  it('should return error if session token is invalid', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(null as never)
     const mockRequest = new NextRequest(
       new Request('http://localhost/api/test', {
         headers: { authorization: 'Bearer invalid.token' },
@@ -98,13 +101,8 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-1',
-      email: 'test@example.com',
-    } as any)
-
-    vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-      isActive: true,
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      activeTenantId: null,
       expiresAt: new Date(Date.now() + 1000000),
       userId: 'user-1',
     } as any)
@@ -129,14 +127,8 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-1',
-      email: 'test@example.com',
-      tenantId: 'tenant-basic',
-    } as any)
-
-    vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-      isActive: true,
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      activeTenantId: 'tenant-basic',
       expiresAt: new Date(Date.now() + 1000000),
       userId: 'user-1',
     } as any)
@@ -202,14 +194,8 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-1',
-      email: 'test@example.com',
-      tenantId: 'tenant-basic',
-    } as any)
-
-    vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-      isActive: true,
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      activeTenantId: 'tenant-basic',
       expiresAt: new Date(Date.now() + 1000000),
       userId: 'user-1',
     } as any)
@@ -267,7 +253,7 @@ describe('authenticateUser', () => {
     )
   })
 
-  it('should return error if session is inactive', async () => {
+  it('should return error if session is revoked', async () => {
     const mockToken = 'valid.jwt.token'
 
     const mockRequest = new NextRequest(
@@ -276,16 +262,7 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-1',
-      email: 'test@example.com',
-    } as any)
-
-    vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-      isActive: false,
-      expiresAt: new Date(Date.now() + 1000000),
-      userId: 'user-1',
-    } as any)
+    vi.mocked(prisma.session.findUnique).mockResolvedValue(null)
 
     const result = await authenticateUser(mockRequest)
 
@@ -305,13 +282,8 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-1',
-      email: 'test@example.com',
-    } as any)
-
-    vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-      isActive: true,
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      activeTenantId: null,
       expiresAt: new Date(Date.now() - 1000), // Expired
       userId: 'user-1',
     } as any)
@@ -334,13 +306,8 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-1',
-      email: 'test@example.com',
-    } as any)
-
-    vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-      isActive: true,
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      activeTenantId: null,
       expiresAt: new Date(Date.now() + 1000000),
       userId: 'user-1',
     } as any)
@@ -365,13 +332,8 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockReturnValue({
-      userId: 'user-1',
-      email: 'test@example.com',
-    } as any)
-
-    vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-      isActive: true,
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      activeTenantId: null,
       expiresAt: new Date(Date.now() + 1000000),
       userId: 'user-1',
     } as any)
@@ -393,7 +355,7 @@ describe('authenticateUser', () => {
     }
   })
 
-  it('should handle JWT errors gracefully', async () => {
+  it('returns a server error when session verification fails unexpectedly', async () => {
     const mockToken = 'invalid.jwt.token'
 
     const mockRequest = new NextRequest(
@@ -402,17 +364,31 @@ describe('authenticateUser', () => {
       })
     )
 
-    vi.mocked(jwt.verify).mockImplementation(() => {
-      throw new jwt.JsonWebTokenError('Invalid token')
-    })
+    vi.mocked(auth.api.getSession).mockRejectedValue(new Error('Invalid token'))
 
     const result = await authenticateUser(mockRequest)
 
     if ('status' in result) {
-      expect(result.status).toBe(401)
+      expect(result.status).toBe(500)
     } else {
       throw new Error('Expected error response')
     }
+  })
+
+  it('rejects onboarding-only sessions even with a tenant header', async () => {
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      userId: 'user-1',
+      activeTenantId: '__tcp:onboarding-only__',
+      expiresAt: new Date(Date.now() + 1000000),
+    } as any)
+    const request = new NextRequest(new Request('http://localhost/api/test', {
+      headers: { authorization: 'Bearer onboarding-token', 'x-tenant-id': 'tenant-1' },
+    }))
+
+    const result = await authenticateUser(request)
+
+    expect('status' in result ? result.status : null).toBe(401)
+    expect(prisma.tenantMembership.findUnique).not.toHaveBeenCalled()
   })
 
   describe('tenant context resolution', () => {
@@ -435,12 +411,8 @@ describe('authenticateUser', () => {
     }
 
     beforeEach(() => {
-      vi.mocked(jwt.verify).mockReturnValue({
-        userId: 'user-1',
-        email: 'test@example.com',
-      } as any)
-      vi.mocked(prisma.userSession.findUnique).mockResolvedValue({
-        isActive: true,
+      vi.mocked(prisma.session.findUnique).mockResolvedValue({
+        activeTenantId: null,
         expiresAt: new Date(Date.now() + 1000000),
         userId: 'user-1',
       } as any)

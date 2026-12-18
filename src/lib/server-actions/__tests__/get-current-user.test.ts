@@ -48,6 +48,7 @@ vi.mock("@/lib/secrets", () => ({
 
 import { auth } from "@/lib/better-auth";
 import { getCurrentUser } from "../get-current-user";
+import { ONBOARDING_SESSION_TENANT } from "@/lib/auth/session-scope";
 
 function setValidBetterAuthSession(userId = "u1", activeTenantId: string | null = null) {
   const expiresAt = new Date(Date.now() + 60_000);
@@ -76,6 +77,12 @@ beforeEach(() => {
 });
 
 describe("getCurrentUser", () => {
+  it("rejects an onboarding session even after its user is activated", async () => {
+    mocks.cookieGet.mockReturnValue({ name: "auth_token", value: "opaque-session-token" });
+    setValidBetterAuthSession("u1", ONBOARDING_SESSION_TENANT);
+    mocks.prisma.user.findUnique.mockResolvedValue({ userId: "u1", name: "User", email: "u@test.com", role: "admin", isActive: true });
+    expect(await getCurrentUser()).toBeNull();
+  });
   it("accepts opaque Better Auth session tokens from httpOnly cookies", async () => {
     mocks.cookieGet.mockReturnValue({ name: "auth_token", value: "opaque-session-token" });
     vi.mocked(auth.api.getSession).mockResolvedValue({

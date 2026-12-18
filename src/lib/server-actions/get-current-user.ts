@@ -17,6 +17,7 @@ import { auth } from '@/lib/better-auth';
 import { normalizeUserRole } from '@/lib/auth/roles';
 import { prismaPlatform } from '@/lib/db/platform-prisma';
 import { resolveTenantContext } from '@/lib/auth-middleware';
+import { ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 /**
@@ -76,7 +77,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
       where: { token },
       select: { userId: true, activeTenantId: true, expiresAt: true },
     });
-    if (!session || session.expiresAt <= new Date()) return null;
+    if (!session || session.expiresAt <= new Date() || session.activeTenantId === ONBOARDING_SESSION_TENANT) return null;
 
     const user = await prismaPlatform.user.findUnique({
       where: { userId: session.userId },

@@ -1,3 +1,7 @@
+vi.mock('@/features/auth/services/credential-lock', () => ({
+  withCredentialLock: vi.fn(async (_userId, operation) => operation((await import('@/lib/db/platform-prisma')).prismaPlatform)),
+}));
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
@@ -162,7 +166,7 @@ describe('Google OAuth callback', () => {
   });
 
   it('rejects inactive existing users before creating a Better Auth session', async () => {
-    findUnique.mockResolvedValueOnce({
+    findUnique.mockResolvedValue({
       userId: 'user-1',
       email: 'nuevo@example.com',
       name: 'Usuario',
@@ -180,7 +184,7 @@ describe('Google OAuth callback', () => {
   });
 
   it('allows a verified Google user to continue a legitimate mid-onboarding flow', async () => {
-    findUnique.mockResolvedValueOnce({
+    findUnique.mockResolvedValue({
       userId: 'user-1',
       email: 'nuevo@example.com',
       name: 'Usuario',
@@ -207,7 +211,7 @@ describe('Google OAuth callback', () => {
   });
 
   it('rejects a linked account when the Google subject does not match', async () => {
-    findUnique.mockResolvedValueOnce({
+    findUnique.mockResolvedValue({
       userId: 'user-1',
       email: 'nuevo@example.com',
       name: 'Usuario',

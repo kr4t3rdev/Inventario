@@ -9,6 +9,7 @@
  */
 
 import { revalidatePath } from "next/cache";
+import { withCredentialLock } from "@/features/auth/services/credential-lock";
 import { Prisma } from "@/generated/prisma";
 import { ActionError } from "@/lib/server-actions";
 import { hasPermission } from "@/lib/services/tenant-scope";
@@ -173,7 +174,7 @@ export async function getAdminHealth(
       },
     },
   };
-  const [users, tenants, sessions, licenses, licensesActive, expiringSoon] =
+  const [users, tenants, legacySessions, currentSessions, licenses, licensesActive, expiringSoon] =
     await Promise.all([
       prisma.user.count({ where: realUserWhere }),
       prisma.tenant.count({ where: realTenantWhere }),
@@ -184,6 +185,7 @@ export async function getAdminHealth(
           user: realUserWhere,
         },
       }),
+      prisma.session.count({ where: { expiresAt: { gte: now }, user: realUserWhere } }),
       prisma.tenantLicense.count({ where: { isDemo: false } }),
       prisma.tenantLicense.count({ where: { activa: true, isDemo: false } }),
       prisma.tenantLicense.count({
@@ -197,6 +199,7 @@ export async function getAdminHealth(
         },
       }),
     ]);
+  const sessions = legacySessions + currentSessions;
   const usersByRole = await prisma.user.groupBy({
     by: ["role"],
     where: realUserWhere,
@@ -923,9 +926,14 @@ export async function getAdminUserDetail(
   });
   if (!detail) throw new ActionError("Usuario no encontrado", "NOT_FOUND");
 
-  const activeSessions = await prisma.userSession.count({
-    where: { userId: parsed.userId, isActive: true },
-  });
+  const [legacySessions, currentSessions] = await Promise.all([
+    prisma.userSession.count({
+      where: { userId: parsed.userId, isActive: true,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    }),
+    prisma.session.count({ where: { userId: parsed.userId, expiresAt: { gt: new Date() } } }),
+  ]);
+  const activeSessions = legacySessions + currentSessions;
 
   return { user: { ...detail, activeSessions } };
 }
@@ -1107,23 +1115,26 @@ export async function deactivateAdminUser(
     await assertNotLastPlatformAdmin(parsed.userId);
   }
 
-  const [revoked, deactivated] = await prisma.$transaction([
-    prisma.userSession.updateMany({
-      where: { userId: parsed.userId, isActive: true },
-      data: { isActive: false },
-    }),
-    prisma.user.update({
-      where: { userId: parsed.userId },
-      data: { isActive: false },
+  const { revoked, currentRevoked, deactivated } = await withCredentialLock(parsed.userId, async (tx) => {
+    const currentUser = await tx.user.findUnique({ where: { userId: parsed.userId }, select: { isActive: true } });
+    if (!currentUser) throw new ActionError("Usuario no encontrado", "NOT_FOUND");
+    if (!currentUser.isActive) throw new ActionError("El usuario ya está desactivado", "CONFLICT");
+    const revoked = await tx.userSession.updateMany({
+      where: { userId: parsed.userId, isActive: true }, data: { isActive: false },
+    });
+    const currentRevoked = await tx.session.deleteMany({ where: { userId: parsed.userId } });
+    const deactivated = await tx.user.update({
+      where: { userId: parsed.userId }, data: { isActive: false },
       select: { userId: true, isActive: true, lockedUntil: true },
-    }),
-  ]);
+    });
+    return { revoked, currentRevoked, deactivated };
+  });
 
   await logAdminUserAction({
     userId: parsed.userId,
     action: "admin.user.deactivate",
     performedBy: user.userId,
-    details: { revokedSessions: revoked.count },
+    details: { revokedSessions: revoked.count + currentRevoked.count },
   });
   revalidatePath("/admin");
   return {
@@ -1494,10 +1505,14 @@ export async function revokeAdminUserSessions(
   });
   if (!target) throw new ActionError("Usuario no encontrado", "NOT_FOUND");
 
-  const result = await prisma.userSession.updateMany({
-    where: { userId: parsed.userId, isActive: true },
-    data: { isActive: false },
+  const { legacy, current } = await withCredentialLock(parsed.userId, async (tx) => {
+    const legacy = await tx.userSession.updateMany({
+      where: { userId: parsed.userId, isActive: true }, data: { isActive: false },
+    });
+    const current = await tx.session.deleteMany({ where: { userId: parsed.userId } });
+    return { legacy, current };
   });
+  const result = { count: legacy.count + current.count };
 
   await logAdminUserAction({
     userId: parsed.userId,
@@ -2331,6 +2346,39 @@ export async function getAdminActivityLogs(
 }
 
 /**
+ * @description Combina sesiones sin exponer credenciales a la interfaz administrativa.
+ * @param {number} limit - Límite total de registros.
+ * @param {string} [userId] - Usuario opcional.
+ * @returns {Promise<Array<object>>} Sesiones normalizadas por fecha.
+ */
+async function listAdminSessions(limit: number, userId?: string) {
+  const select = {
+    id: true, userId: true, ipAddress: true, userAgent: true, expiresAt: true,
+    createdAt: true, user: { select: { name: true, email: true, role: true } },
+  } as const;
+  const where = userId ? { userId } : undefined;
+  const [legacy, current] = await Promise.all([
+    prisma.userSession.findMany({
+      where, orderBy: { createdAt: "desc" }, take: limit,
+      select: { ...select, isActive: true, lastActive: true },
+    }),
+    prisma.session.findMany({
+      where, orderBy: { createdAt: "desc" }, take: limit,
+      select: { ...select, updatedAt: true },
+    }),
+  ]);
+  const now = Date.now();
+  return [
+    ...legacy.map((session) => ({ ...session, isActive: session.isActive &&
+      (!session.expiresAt || session.expiresAt.getTime() > now) })),
+    ...current.map(({ updatedAt, ...session }) => ({
+      ...session, id: `better-auth:${session.id}`, lastActive: updatedAt,
+      isActive: session.expiresAt.getTime() > now,
+    })),
+  ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
+}
+
+/**
  * @description Obtiene el historial de sesiones (inicios de sesión) de un usuario.
  * @param {AdminLoginHistoryQueryInput} input - Usuario y límite opcional.
  * @param {AuthenticatedUser} user - Usuario autenticado (debe ser admin).
@@ -2343,12 +2391,7 @@ export async function getAdminUserLoginHistory(
   assertPlatformAdmin(user);
   const parsed = adminLoginHistoryQuerySchema.parse(input ?? {});
 
-  const sessions = await prisma.userSession.findMany({
-    where: { userId: parsed.userId },
-    orderBy: { createdAt: "desc" },
-    take: parsed.limit ?? 50,
-    include: { user: { select: { name: true, email: true } } },
-  });
+  const sessions = await listAdminSessions(parsed.limit ?? 50, parsed.userId);
 
   return { sessions, total: sessions.length, userId: parsed.userId };
 }
@@ -2365,11 +2408,7 @@ export async function getAdminSessions(
 ): Promise<Record<string, unknown>> {
   assertPlatformAdmin(user);
 
-  const sessions = await prisma.userSession.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { user: { select: { name: true, email: true, role: true } } },
-  });
+  const sessions = await listAdminSessions(100);
 
   return { sessions, total: sessions.length };
 }
@@ -2387,13 +2426,19 @@ export async function revokeAdminSession(
   assertPlatformAdmin(user);
   const parsed = adminRevokeSessionSchema.parse(input ?? {});
 
-  const session = await prisma.userSession.findUnique({
-    where: { id: parsed.sessionId },
-    select: { id: true, user: { select: { name: true } } },
-  });
+  const isCurrent = parsed.sessionId.startsWith("better-auth:");
+  const sessionId = isCurrent ? parsed.sessionId.slice("better-auth:".length) : parsed.sessionId;
+  const session = isCurrent
+    ? await prisma.session.findUnique({
+        where: { id: sessionId }, select: { id: true, user: { select: { name: true } } },
+      })
+    : await prisma.userSession.findUnique({
+        where: { id: sessionId }, select: { id: true, user: { select: { name: true } } },
+      });
   if (!session) throw new ActionError("Sesión no encontrada", "NOT_FOUND");
 
-  await prisma.userSession.delete({ where: { id: parsed.sessionId } });
+  if (isCurrent) await prisma.session.delete({ where: { id: sessionId } });
+  else await prisma.userSession.delete({ where: { id: sessionId } });
 
   revalidatePath("/admin");
   return {

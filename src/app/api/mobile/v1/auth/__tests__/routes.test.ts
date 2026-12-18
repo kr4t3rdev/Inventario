@@ -67,6 +67,25 @@ describe('mobile auth routes', () => {
     expect(response.headers.get('set-cookie')).toBeNull();
   });
 
+  it('retains the mobile response shape for an inactive onboarding user', async () => {
+    vi.mocked(AuthService.login).mockResolvedValue({
+      user: { ...mockUser, isActive: false, onboardingStatus: 'selecting_user_type' },
+      redirectTo: '/onboarding', onboardingToken: 'limited-onboarding-token',
+      tokens: { accessToken: 'limited-access', refreshToken: 'limited-refresh',
+        accessTokenMaxAge: 1800, refreshTokenMaxAge: 1800 },
+    } as never);
+    const response = await loginPOST(new NextRequest('http://localhost/api/mobile/v1/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'test@example.com', password: 'secret123' }),
+    }));
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.user).toMatchObject({ isActive: false, onboardingStatus: 'selecting_user_type' });
+    expect(data.accessToken.token).toBe('limited-access');
+    expect(data.refreshToken.token).toBe('limited-refresh');
+    expect(data.onboardingToken).toBeUndefined();
+  });
+
   it('refresh accepts refreshToken in JSON body', async () => {
     vi.mocked(AuthService.refresh).mockResolvedValue({
       accessToken: 'new-access',

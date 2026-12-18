@@ -3,6 +3,7 @@ import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { bearer } from 'better-auth/plugins';
 import bcrypt from 'bcryptjs';
 import { prismaPlatform } from '@/lib/db/platform-prisma';
+import type { Prisma } from '@/generated/prisma';
 import { getJwtSecret } from '@/lib/secrets';
 
 const MOBILE_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -10,8 +11,9 @@ const MOBILE_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 /**
  * @description Autoridad Better Auth para sesiones y credenciales del servidor TCP.
  */
-export const auth = betterAuth({
-  database: prismaAdapter(prismaPlatform, { provider: 'postgresql' }),
+export function createTransactionalAuth(client: Prisma.TransactionClient) {
+  return betterAuth({
+  database: prismaAdapter(client, { provider: 'postgresql' }),
   baseURL: process.env.BETTER_AUTH_URL ?? 'http://localhost:3000',
   secret: getJwtSecret(),
   user: {
@@ -55,4 +57,7 @@ export const auth = betterAuth({
     },
   },
   plugins: [bearer()],
-});
+  });
+}
+
+export const auth = createTransactionalAuth(prismaPlatform);

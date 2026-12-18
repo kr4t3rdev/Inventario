@@ -83,6 +83,9 @@ import { mergeAccountingFeatureOverrides } from "./license-feature-overrides";
 import {
 	approveAdminMembership,
 	getAdminHealth,
+	getAdminSessions,
+	getAdminUserLoginHistory,
+	revokeAdminSession,
 	getAdminPendingMemberships,
 	getAdminTenants,
 	getAdminUsers,
@@ -805,12 +808,8 @@ export const getUserLoginHistoryAction = withAction(
 	) => {
 		if (user.role !== "admin")
 			throw new ActionError("Acceso restringido", "FORBIDDEN");
-		return prisma.userSession.findMany({
-			where: { userId: input.userId },
-			orderBy: { createdAt: "desc" },
-			take: input.limit || 50,
-			include: { user: { select: { name: true, email: true } } },
-		});
+    const result = await getAdminUserLoginHistory(input, user);
+    return result.sessions;
 	},
 );
 
@@ -820,11 +819,8 @@ export const getSessionsAction = withAction(
 	async (_input: void, user: AuthenticatedUser) => {
 		if (user.role !== "admin")
 			throw new ActionError("Acceso restringido", "FORBIDDEN");
-		return prisma.userSession.findMany({
-			orderBy: { createdAt: "desc" },
-			take: 100,
-			include: { user: { select: { name: true, email: true, role: true } } },
-		});
+    const result = await getAdminSessions({}, user);
+    return result.sessions;
 	},
 );
 
@@ -832,11 +828,8 @@ export const deleteSessionAction = withAction(
 	async (sessionId: string, user: AuthenticatedUser) => {
 		if (user.role !== "admin")
 			throw new ActionError("Acceso restringido", "FORBIDDEN");
-		await prisma.userSession.delete({
-			where: { id: sessionId },
-		});
-		revalidatePath("/admin");
-		return { success: true };
+    await revokeAdminSession({ sessionId }, user);
+    return { success: true };
 	},
 );
 

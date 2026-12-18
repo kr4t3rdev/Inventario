@@ -54,7 +54,8 @@ vi.mock('@/lib/prisma', () => {
     salesAgentReferral: { create: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
     salesAgentProfile: { findUnique: vi.fn(), updateMany: vi.fn() },
     salesAgentBalance: { upsert: vi.fn() },
-    userSession: { count: vi.fn(), findMany: vi.fn(), delete: vi.fn() },
+    userSession: { count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), delete: vi.fn(), updateMany: vi.fn() },
+    session: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn(), findUnique: vi.fn(), delete: vi.fn(), deleteMany: vi.fn() },
     venta: { aggregate: vi.fn(), findMany: vi.fn() },
     ventaServicios: { aggregate: vi.fn(), findMany: vi.fn() },
     gastosDE: { aggregate: vi.fn() },
@@ -72,6 +73,7 @@ vi.mock('@/lib/prisma', () => {
       updateMany: vi.fn(),
     },
     auditLog: { create: vi.fn() },
+    userActivityLog: { create: vi.fn().mockResolvedValue({}) },
   };
 
   return {
@@ -85,6 +87,12 @@ vi.mock('@/lib/db/platform-prisma', async () => {
   return { prismaPlatform: prisma, default: prisma };
 });
 
+vi.mock('@/features/auth/services/credential-lock', async () => {
+  const { prisma } = await import('@/lib/prisma');
+  return { withCredentialLock: (_userId: string, operation: (tx: typeof prisma) => unknown) => operation(prisma) };
+});
+
+import { revokeAdminUserSessions, deactivateAdminUser } from '@/features/admin/server/admin-global-queries';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import {
   createSalesAgentEvent,
@@ -97,6 +105,7 @@ import { AuditLogService } from '@/lib/services/audit-log-service';
 import { provisionTenantAccountingPolicyInTransaction } from '@/features/contabilidad/services/tenant-accounting-policy-service';
 import {
   getUsersAction, createUserAction, updateUserAction, deleteUserAction,
+  getSessionsAction, deleteSessionAction,
   lockUserAction, unlockUserAction,
   getGlobalUsersAction,
   getAdminTenantsAction, getAdminSystemHealthAction, getAdminFinanceAction,
@@ -143,6 +152,47 @@ describe('Admin Server Actions', () => {
       result: 'CREATED',
       functionalCurrencyCode: 'CUP',
     } as any);
+  });
+
+  describe('Better Auth session administration', () => {
+    it('revokes current and legacy sessions when an administrator revokes or deactivates a user', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({ userId: 'u', isActive: true, role: 'regularUser' } as never);
+      vi.mocked(prisma.userSession.updateMany).mockResolvedValue({ count: 1 });
+      vi.mocked(prisma.session.deleteMany).mockResolvedValue({ count: 2 });
+      vi.mocked(prisma.user.update).mockResolvedValue({ userId: 'u', isActive: false } as never);
+      await expect(revokeAdminUserSessions({ userId: 'u' }, adminUser)).resolves.toMatchObject({ revoked: 3 });
+      await expect(deactivateAdminUser({ userId: 'u' }, adminUser)).resolves.toMatchObject({
+        user: { userId: 'u', isActive: false },
+      });
+      expect(prisma.session.deleteMany).toHaveBeenCalledTimes(2);
+      expect(prisma.userSession.updateMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('lists both session stores without exposing tokens and revokes the selected new session', async () => {
+      vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
+      const date = new Date('2026-01-01T00:00:00Z');
+      const future = new Date('2099-01-01T00:00:00Z');
+      vi.mocked(prisma.userSession.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.session.findMany).mockResolvedValue([{
+        id: 'new-session', userId: 'u', ipAddress: null, userAgent: null,
+        createdAt: date, updatedAt: date, expiresAt: future,
+        user: { name: 'Test', email: 'test@example.test', role: 'user' },
+      }] as never);
+      vi.mocked(prisma.session.findUnique).mockResolvedValue({
+        id: 'new-session', user: { name: 'Test' },
+      } as never);
+      vi.mocked(prisma.session.delete).mockResolvedValue({} as never);
+      const result = await getSessionsAction();
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual([expect.objectContaining({
+        id: 'better-auth:new-session', isActive: true, lastActive: date.toISOString(),
+      })]);
+      expect(JSON.stringify(result.data)).not.toContain('mobileRefreshTokenHash');
+      const removed = await deleteSessionAction('better-auth:new-session');
+      expect(removed.success).toBe(true);
+      expect(prisma.session.delete).toHaveBeenCalledWith({ where: { id: 'new-session' } });
+      expect(prisma.userSession.delete).not.toHaveBeenCalled();
+    });
   });
 
   describe('getGlobalUsersAction', () => {

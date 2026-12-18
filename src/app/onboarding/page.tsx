@@ -782,14 +782,13 @@ export default function OnboardingPage(): React.ReactNode {
 										Tu acceso fue aprobado
 									</h2>
 									<p className="mb-6 text-sm leading-relaxed text-[#7a7a7a] dark:text-[#cccccc]">
-										Ya puedes ingresar a tu espacio de trabajo y comenzar a
-										operar.
+										Inicia sesión nuevamente para acceder a tu espacio de trabajo.
 									</p>
 									<Link
-										href="/busy/dashboard"
+										href="/login"
 										className="inline-flex items-center gap-2 rounded-xl bg-[#0066cc] px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-[#0071e3]"
 									>
-										Ir a mi espacio
+										Iniciar sesión
 										<ArrowRightIcon className="h-4 w-4" />
 									</Link>
 								</motion.div>

@@ -11,7 +11,7 @@ import { AuthSessionFromJSON } from '../../../../sdks/mobile-v1/typescript/src/m
 import { TokenPairFromJSON } from '../../../../sdks/mobile-v1/typescript/src/models/TokenPair';
 import { revokeAdminUserSessions } from '@/features/admin/server/admin-global-queries';
 
-const TEST_DATABASE = 'tcp_test_better_auth_app_1794607235';
+const TEST_DATABASE_PATTERN = /^tcp_test_mobile_auth_[0-9]+$/;
 const TEST_USER_ID = 'mobile-v1-integration-user';
 const TEST_EMAIL = 'mobile-v1-integration@example.test';
 const TEST_PASSWORD = 'Synthetic-Mobile-V1-password-45';
@@ -113,6 +113,7 @@ async function loginThroughSdk(): Promise<MobileAuthSession> {
  * @returns {Promise<void>} Completa al probar rotación, replay y logout aislado.
  */
 describe('Mobile v1 Better Auth session lifecycle', () => {
+  let safeDatabase = false;
   beforeAll(async () => {
     const rows = await prisma.$queryRaw<
       Array<{ name: string; owner: string; port: number }>
@@ -121,7 +122,7 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
     `;
     const database = rows[0];
     if (
-      database?.name !== TEST_DATABASE ||
+      !TEST_DATABASE_PATTERN.test(database?.name ?? '') ||
       database.owner !== 'postgres' ||
       database.port !== 5433
     ) {
@@ -130,6 +131,7 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
         `(owner=${database?.owner}, port=${database?.port})`,
       );
     }
+    safeDatabase = true;
 
     await prisma.user.deleteMany({ where: { userId: TEST_USER_ID } });
     const passwordHash = await bcrypt.hash(TEST_PASSWORD, 4);
@@ -149,7 +151,7 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { userId: TEST_USER_ID } });
+    if (safeDatabase) await prisma.user.deleteMany({ where: { userId: TEST_USER_ID } });
   });
 
   it('rejects Mobile v1 access after the active tenant membership is deactivated', async () => {
