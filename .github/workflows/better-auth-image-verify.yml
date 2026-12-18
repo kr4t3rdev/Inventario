@@ -1,0 +1,27 @@
+name: Better Auth image verification
+on:
+  push:
+    branches: ['ci-validation/better-auth-70d856495']
+permissions:
+  contents: read
+jobs:
+  image-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Build exact candidate without publishing
+        shell: bash
+        run: |
+          sha=70d85649520e6ba09fd4fb13f0a18c8ab2e82dcf
+          tag=financemdm-better-auth:verify-70d856495
+          test "$(git show -s --format=%P "$GITHUB_SHA")" = "$sha"
+          git archive --format=tar "$sha" | docker build --progress=plain --label "org.opencontainers.image.revision=$sha" -t "$tag" -
+          test "$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$sha"
+          docker image inspect "$tag" --format '{{range .Config.Env}}{{println .}}{{end}}' | awk -F= '/^(DATABASE_URL|DIRECT_URL|JWT_SECRET|REFRESH_JWT_SECRET)=/ {print $1; bad=1} END {exit bad}'
+      - name: Migrate disposable PostgreSQL and smoke web and mobile auth
+        shell: bash
+        run: bash scripts/ci/better-auth-image-smoke.sh
