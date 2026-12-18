@@ -1,5 +1,19 @@
 # Handoff de cierre — Sesión F
 
+## Verificación final posterior a PR #354 — 2026-12-07
+
+- PR #354 quedó integrada en `main` como `466ce9f3`; su CI de `main`
+  (`47862317302`) terminó en verde. Railway deployment
+  `dec3a886-ddd3-4cdb-8b17-b1da4d54682a` terminó `SUCCESS` y `/api/health`
+  confirmó el mismo SHA saludable.
+- La revisión posterior en Safari, tenant Lolo, confirmó que la orden de compra
+  QA continúa en `BORRADOR` y la recepción en `0/1`; no se registró inventario.
+  La pantalla de cuentas muestra 99.899 CUP actuales, sin demostrar el saldo al
+  30/11/2026 ni reemplazar un extracto independiente y conciliación completa.
+- F-6 y F-7 requieren movimientos de producción que debe ejecutar el usuario;
+  F-9 quedó repetida y verificada. El cierre global sigue abierto hasta recibir
+  el respaldo bancario del corte y validar funcionalmente F-6 y F-7.
+
 ## Actualización de cierre y despliegues — 2026-12-07
 
 - PR #350 y PR #351 quedaron integradas en `main` (37 y 17 inserciones,
