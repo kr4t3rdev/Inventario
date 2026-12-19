@@ -4,7 +4,7 @@
  * consecutivo y compone el número. Única fuente de verdad para facturar
  * productos y servicios.
  */
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 type SerieTx = Pick<Prisma.TransactionClient, 'serieFacturacion'>;
 

@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 /**
  * @description Ejecuta un intento especulativo en el TransactionClient del writer.

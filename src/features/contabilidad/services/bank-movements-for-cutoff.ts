@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 import { readBankAdjustmentMovements } from './bank-adjustment-movements';
 import { readBankAdvanceMovements } from './bank-advance-movements';

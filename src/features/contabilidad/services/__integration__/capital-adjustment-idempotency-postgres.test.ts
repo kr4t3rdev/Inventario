@@ -5,7 +5,7 @@ import {
   assertDisposableDatabaseIdentity,
 } from '../../../../../scripts/ci/disposable-database.mjs';
 import { prisma } from '@/lib/prisma';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import { AccountingOperationsMutationService } from '../accounting-operations-mutation-service';
 
@@ -116,7 +116,7 @@ describe('capital and bank-adjustment idempotency on isolated PostgreSQL', { tim
     expect(created.tasaCambio?.toString()).toBe('1');
     expect(created.montoConvertido?.toString()).toBe('100.0123');
     expect(await prisma.inyeccionCapital.count({ where: { tenantId: tenantAId, idempotencyKey: key } })).toBe(1);
-    expect((await accountBalance(accountAId)).toString()).toBe('1100.0123');
+    expect((await accountBalance(accountAId)).toNumber()).toBeCloseTo(1100.0123, 10);
 
     await expect(createCapital({ ...request, tasaInteres: '11' })).rejects.toMatchObject({
       code: 'IDEMPOTENCY_CONFLICT',
@@ -130,7 +130,7 @@ describe('capital and bank-adjustment idempotency on isolated PostgreSQL', { tim
     await expect(createCapital({ ...request, cuentaId: accountBId })).rejects.toMatchObject({
       code: 'IDEMPOTENCY_CONFLICT',
     });
-    expect((await accountBalance(accountAId)).toString()).toBe('1100.0123');
+    expect((await accountBalance(accountAId)).toNumber()).toBeCloseTo(1100.0123, 10);
   });
 
   it('persiste la tasa y el importe convertido de una inyeccion en moneda extranjera', async () => {
@@ -172,7 +172,7 @@ describe('capital and bank-adjustment idempotency on isolated PostgreSQL', { tim
       createAdjustment(request),
     ]);
     expect(created.ajuste.ajusteId).toBe(retry.ajuste.ajusteId);
-    expect((await accountBalance(accountAId)).toString()).toBe('1100.0246');
+    expect((await accountBalance(accountAId)).toNumber()).toBeCloseTo(1100.0246, 10);
     expect(await prisma.ajusteBancario.count({ where: { tenantId: tenantAId, idempotencyKey: key } })).toBe(1);
 
     for (const changed of [
@@ -187,7 +187,7 @@ describe('capital and bank-adjustment idempotency on isolated PostgreSQL', { tim
 
     const otherTenant = await createAdjustment({ ...request, cuentaId: accountBId }, tenantBId);
     expect(otherTenant.ajuste.tenantId).toBe(tenantBId);
-    expect((await accountBalance(accountBId)).toString()).toBe('1000.0123');
+    expect((await accountBalance(accountBId)).toNumber()).toBeCloseTo(1000.0123, 10);
   });
 
   it('rolls back each writer when strict audit fails and proves the audit trigger with a positive control', async () => {

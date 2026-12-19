@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 import { allocateCashPaymentWithAnnualAndMoratoryInterest } from './cash-moratory-accrual';
 import { CashInterestAccrualError } from './cash-interest-accrual';
@@ -134,7 +134,7 @@ function asDate(value: string): Date {
 
 function decimal(value: unknown, field: string): Prisma.Decimal {
 	try {
-		const result = new Prisma.Decimal(value as Prisma.Decimal.Value);
+		const result = new Prisma.Decimal(value as string | number | Prisma.Decimal);
 		if (result.isFinite() && !result.isNegative()) return result;
 	} catch {
 		// Report the same fail-closed validation error for malformed persisted snapshots.

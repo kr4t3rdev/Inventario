@@ -11,7 +11,7 @@
  */
 import { gunzipSync } from 'zlib'
 import { Pool } from 'pg'
-import { PrismaClient } from '@/generated/prisma'
+import { PrismaClient } from '@/generated/prisma/client'
 import { prismaPlatform } from '@/lib/db/platform-prisma'
 import type { BackupStorage } from './storage/types'
 

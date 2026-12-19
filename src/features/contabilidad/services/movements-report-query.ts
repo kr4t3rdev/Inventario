@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { zonedMidnightToUtc } from '@/features/contabilidad/domain/reconciled-result-calculator';
 import { ACCOUNTING_TIME_ZONE } from '@/lib/services/fecha-operacion-registry';
 

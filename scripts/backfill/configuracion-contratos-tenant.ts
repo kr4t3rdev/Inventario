@@ -11,9 +11,9 @@
  *              Salida JSON: { tenantsTotales, filasCreadas, yaConfigurados,
  *              valorGlobal }.
  */
-import { PrismaClient } from "../../src/generated/prisma";
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const global = await prisma.configuracionSistema.findFirst({

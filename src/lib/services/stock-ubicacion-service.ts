@@ -427,7 +427,9 @@ export async function upsertStockUbicacion(
 	tx: any,
 	opts: UpsertStockOpts,
 ): Promise<void> {
-	if (typeof tx.$transaction === 'function') {
+	// Prisma 7 conserva `$transaction` en el TransactionClient. El cliente raíz
+	// conserva los métodos de ciclo de vida, que no están disponibles en la tx.
+	if (typeof tx.$connect === 'function' || typeof tx.$disconnect === 'function') {
 		await tx.$transaction((transaction: any) => upsertStockUbicacion(transaction, opts));
 		return;
 	}

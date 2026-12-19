@@ -15,7 +15,7 @@
  *   pnpm exec tsx scripts/ops/normalizar-stock-pv-duplicado.ts            # dry-run
  *   pnpm exec tsx scripts/ops/normalizar-stock-pv-duplicado.ts --apply    # aplica
  */
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import { pathToFileURL } from 'node:url';
 
 /** Decisión de normalización por producto. */
@@ -82,7 +82,7 @@ interface ProductoReporte {
 
 async function main(): Promise<void> {
   const apply = process.argv.includes('--apply');
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
 
   try {
     const productos = (await prisma.producto.findMany({

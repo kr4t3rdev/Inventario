@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { describe, expect, it } from 'vitest';
 
 import { allocateCashPaymentWaterfall } from '../lib/cash-payment-allocation';

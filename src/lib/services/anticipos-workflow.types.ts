@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma'
+import { Prisma } from '@/generated/prisma/client'
 
 export type AnticipoTipo = 'PAGO' | 'COBRO'
 export type AnticipoEstado = 'RESERVADO' | 'EJECUTADO' | 'ANULADO'

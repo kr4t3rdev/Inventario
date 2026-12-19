@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma'
+import { Prisma } from '@/generated/prisma/client'
 import { createHash } from 'node:crypto'
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider'
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service'

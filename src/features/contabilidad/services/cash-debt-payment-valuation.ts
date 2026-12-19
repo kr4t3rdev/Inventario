@@ -1,5 +1,5 @@
 import { ActionError } from '@/lib/server-actions';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 type DecimalInput = number | string | Prisma.Decimal;
 

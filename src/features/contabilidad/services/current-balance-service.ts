@@ -9,7 +9,7 @@ import {
 } from '@/features/contabilidad/domain/balance-calculator';
 import { getRequiredTenantAccountingPolicy } from './tenant-accounting-policy-service';
 import { prisma } from '@/lib/prisma';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { getAccountingYear } from '@/lib/services/fecha-operacion-registry';
 import { hashFinancialSnapshot } from '@/features/contabilidad/services/historical-financial-report-service';
 import { FX_EVIDENCE_SOURCE_TYPES } from './fx-evidence-service';

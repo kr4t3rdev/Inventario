@@ -4,7 +4,7 @@
  *              `Contrato.estado`. Sin Prisma: solo tipos y errores de dominio.
  * @module features/contratos/lib/estado-contrato-machine
  */
-import type { EstadoContrato } from '@/generated/prisma';
+import type { EstadoContrato } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions/types';
 
 /**

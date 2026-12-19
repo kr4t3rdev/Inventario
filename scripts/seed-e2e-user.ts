@@ -31,10 +31,10 @@ export async function run(): Promise<E2EFixtureOwnership> {
   assertDisposableDatabase(process.env);
   const password = process.env.E2E_TEST_PASSWORD;
   if (!password || password.length < 16) throw new Error('E2E_TEST_PASSWORD requiere 16 caracteres.');
-  const { PrismaClient } = await import('../src/generated/prisma');
+  const { createPrismaClient } = await import('../src/lib/db/create-prisma-client');
   const { default: bcrypt } = await import('bcryptjs');
   const { seedPlanContable, seedPlantillasGlobales } = await import('../src/features/contabilidad-formal/services/seed-plan-contable');
-  const client = new PrismaClient();
+  const client = createPrismaClient();
   const fixtureId = `e2e-${randomUUID()}`;
   const E2E_TENANT_ID = fixtureId;
   try {
@@ -639,8 +639,8 @@ export async function cleanup(ownership: E2EFixtureOwnership): Promise<void> {
   if (!ownership.tenantId.startsWith('e2e-') || !ownership.userId) {
     throw new Error('Manifiesto de fixtures E2E inválido.');
   }
-  const { PrismaClient } = await import('../src/generated/prisma');
-  const client = new PrismaClient();
+  const { createPrismaClient } = await import('../src/lib/db/create-prisma-client');
+  const client = createPrismaClient();
   try {
     await client.$executeRawUnsafe('DROP SCHEMA public CASCADE');
     await client.$executeRawUnsafe('CREATE SCHEMA public');

@@ -1,7 +1,7 @@
 import { getYearRangeInTimeZone } from '@/features/contabilidad/domain/reconciled-result-calculator';
 import type { CurrentBalanceResult } from '@/features/contabilidad/domain/balance-calculator';
 import { prisma } from '@/lib/prisma';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import {
   ACCOUNTING_TIME_ZONE,
   getAccountingYear,

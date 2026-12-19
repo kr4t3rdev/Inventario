@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { withAction } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 const lotesInputSchema = z.object({
 	search: z.string().trim().min(1).optional(),

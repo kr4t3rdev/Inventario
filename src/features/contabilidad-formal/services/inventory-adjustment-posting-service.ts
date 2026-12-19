@@ -1,6 +1,6 @@
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { buildFunctionalValuation } from '../lib/functional-valuation';
 import {
 	postEvento,

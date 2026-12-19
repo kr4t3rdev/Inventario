@@ -1,5 +1,5 @@
 import { ActionError } from '@/lib/server-actions'
-import type { Prisma } from '@/generated/prisma'
+import type { Prisma } from '@/generated/prisma/client'
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence'
 
 export interface LineaFacturaRecepcion {

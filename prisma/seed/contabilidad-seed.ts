@@ -1,6 +1,7 @@
-import { PrismaClient } from '../../src/generated/prisma'
+import { type PrismaClient } from '../../src/generated/prisma/client'
+import { createPrismaClient } from '@/lib/db/create-prisma-client'
 
-const prisma = new PrismaClient()
+const prisma = createPrismaClient()
 const DEMO_TENANT_ID = 'demo-tenant'
 
 export async function seedContabilidad(client: PrismaClient = prisma) {

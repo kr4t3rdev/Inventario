@@ -8,7 +8,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import type { PeriodoContable, Prisma } from "@/generated/prisma";
+import type { PeriodoContable, Prisma } from "@/generated/prisma/client";
 import {
 	acquireAccountingTenantLock,
 } from "@/features/contabilidad/services/accounting-tenant-lock-service";

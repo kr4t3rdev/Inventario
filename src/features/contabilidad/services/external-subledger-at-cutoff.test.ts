@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { readExternalSubledgerAtCutoff } from './external-subledger-at-cutoff';
 
 describe('readExternalSubledgerAtCutoff', () => {

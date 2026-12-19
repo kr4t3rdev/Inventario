@@ -20,7 +20,7 @@
  */
 import jwt from 'jsonwebtoken';
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import {
 	ACTIVE_PAYABLE_STATES,
 	ACTIVE_RECEIVABLE_STATES,

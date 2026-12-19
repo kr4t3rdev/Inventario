@@ -5,9 +5,9 @@
  * Ejecutar: npx tsx prisma/seed/plans-seed.ts
  */
 
-import { PrismaClient } from "../../src/generated/prisma";
+import { createPrismaClient } from "@/lib/db/create-prisma-client";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 /* ─── Plan 1: Básico — $30/mes (referido: $25/mes) ─── */
 

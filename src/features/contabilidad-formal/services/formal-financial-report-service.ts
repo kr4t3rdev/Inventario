@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { evaluateCoverageEvidence } from './financial-ledger-coverage';
 import { readCoverageEvidence } from './financial-ledger-coverage-reader';

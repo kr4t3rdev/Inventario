@@ -7,6 +7,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
+import { Prisma } from '@/generated/prisma/client';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
 import { hasFeature, requireFeature, requireTenant } from '@/lib/services/tenant-scope';
@@ -51,21 +52,30 @@ export const getComprasProductosAction = withAction(async (
   const limit = input.limit || 20;
   const skip = (page - 1) * limit;
 
-  const where: Record<string, any> = { tenantId, deletedAt: null };
-  if (input.tipoOperacion) where.tipoOperacion = input.tipoOperacion;
-  if (input.estado) where.estado = input.estado;
-  if (input.formaPago) where.formaPago = input.formaPago;
-  if (input.proveedorId) where.proveedorId = input.proveedorId;
-  if (input.fechaDesde || input.fechaHasta) {
-    where.fechaCompra = {};
-    if (input.fechaDesde) where.fechaCompra.gte = new Date(input.fechaDesde);
-    if (input.fechaHasta) where.fechaCompra.lte = new Date(input.fechaHasta);
-  }
-  if (input.montoMin !== undefined || input.montoMax !== undefined) {
-    where.total = {};
-    if (input.montoMin !== undefined) where.total.gte = input.montoMin;
-    if (input.montoMax !== undefined) where.total.lte = input.montoMax;
-  }
+  const where: Prisma.CompraDocumentoWhereInput = {
+    tenantId,
+    deletedAt: null,
+    ...(input.tipoOperacion ? { tipoOperacion: input.tipoOperacion } : {}),
+    ...(input.estado ? { estado: input.estado } : {}),
+    ...(input.formaPago ? { formaPago: input.formaPago } : {}),
+    ...(input.proveedorId ? { proveedorId: input.proveedorId } : {}),
+    ...(input.fechaDesde || input.fechaHasta
+      ? {
+          fechaCompra: {
+            ...(input.fechaDesde ? { gte: new Date(input.fechaDesde) } : {}),
+            ...(input.fechaHasta ? { lte: new Date(input.fechaHasta) } : {}),
+          },
+        }
+      : {}),
+    ...(input.montoMin !== undefined || input.montoMax !== undefined
+      ? {
+          total: {
+            ...(input.montoMin !== undefined ? { gte: input.montoMin } : {}),
+            ...(input.montoMax !== undefined ? { lte: input.montoMax } : {}),
+          },
+        }
+      : {}),
+  };
   if (input.search) {
     where.OR = [
       { numeroFactura: { contains: input.search, mode: 'insensitive' } },
@@ -691,7 +701,7 @@ export const updateCompraProductoAction = withAction(async (input: UpdateCompraP
   const { compraDocumentoId, ...data } = parsed;
   const tenantId = requireTenant(user);
 
-  const updateData: Record<string, any> = {};
+  const updateData: Prisma.CompraDocumentoUpdateInput = {};
   if (data.numeroFactura !== undefined) updateData.numeroFactura = data.numeroFactura;
   if (data.facturaUrl !== undefined) updateData.facturaUrl = data.facturaUrl;
   if (data.descripcion !== undefined) updateData.descripcion = data.descripcion;

@@ -10,7 +10,7 @@ vi.mock('@/features/contabilidad/services/accounting-period-version-lock', () =>
 	advanceAccountingPeriodVersion: vi.fn().mockResolvedValue(undefined),
 	lockAccountingPeriodVersion: vi.fn().mockResolvedValue(0),
 }));
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { withReplayPostingCapability } from '@/features/contabilidad-formal/services/replay-posting-capability';
 import { computeReplayPreflightDigest } from '@/features/contabilidad-formal/services/replay-preflight-digest';

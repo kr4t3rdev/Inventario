@@ -8,7 +8,7 @@ import { ActionError } from '@/lib/server-actions';
 import { hasPermission } from '@/lib/services/tenant-scope';
 import { saldoVivoCliente, superaLimiteCredito } from '@/features/crm/services/credito-calculo';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 export const PERMISO_CREDITO_OVERRIDE = 'ventas.venta.credito-override';
 

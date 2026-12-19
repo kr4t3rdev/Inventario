@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { reconcileReplaySnapshot, type ReplayLedgerEvidence } from '../replay-reconciliation';
 import type { ReplayPreflightDigestSnapshot } from '../replay-preflight-digest';
 import {

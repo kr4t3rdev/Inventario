@@ -31,7 +31,7 @@ import { resolverItemsOferta } from './lib/resolver-items-oferta';
 import { lockOferta } from './lib/oferta-lock';
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { AuditLogService } from '@/lib/services/audit-log-service';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 function serializeOferta(oferta: unknown): Oferta {
   return JSON.parse(JSON.stringify(oferta)) as Oferta;

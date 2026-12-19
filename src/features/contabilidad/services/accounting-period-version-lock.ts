@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 
 type PeriodVersionClient = Pick<Prisma.TransactionClient, '$executeRaw' | '$queryRaw'>;

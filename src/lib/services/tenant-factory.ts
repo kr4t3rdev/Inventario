@@ -5,7 +5,7 @@
  * @module lib/services/tenant-factory
  */
 
-import { Prisma } from '@/generated/prisma'
+import { Prisma } from '@/generated/prisma/client'
 import { addDays } from '@/lib/date-utils'
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma'
 import { ActionError } from '@/lib/server-actions'

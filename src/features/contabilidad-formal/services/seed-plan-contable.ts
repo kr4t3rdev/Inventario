@@ -14,7 +14,7 @@ import {
 	ROLES_CUENTA_DEFAULT,
 	padreDeCodigo,
 } from '@/features/contabilidad-formal/lib/plan-default';
-import { RolCuenta } from '@/generated/prisma';
+import { RolCuenta } from '@/generated/prisma/client';
 
 /** Argumentos mínimos de un upsert compatibles con Prisma. */
 export interface SeedUpsertArgs {
@@ -76,7 +76,9 @@ export async function seedPlanContable(
 	if (!tenantId || !tenantId.trim()) {
 		throw new Error('tenantId requerido para sembrar el plan de cuentas');
 	}
-	if ('$transaction' in tx) {
+	// Prisma 7 expone `$transaction` también en el cliente interactivo;
+	// `$connect` y `$disconnect` sí se excluyen de TransactionClient.
+	if ('$connect' in tx || '$disconnect' in tx) {
 		throw new Error('El seed requiere una transacción Prisma');
 	}
 

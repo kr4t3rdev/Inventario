@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { resolveCashDebtCurrencyAmounts } from '../cash-debt-payment-valuation';
 
-vi.mock('@/generated/prisma', () => {
+vi.mock('@/generated/prisma/client', () => {
   class Decimal {
     private readonly value: number;
 
