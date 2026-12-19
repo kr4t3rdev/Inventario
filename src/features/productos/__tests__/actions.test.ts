@@ -680,7 +680,7 @@ describe("Productos Server Actions", () => {
 
 		// ── 3.2: Restock simple (solo cantidad) ──
 
-		it("restock simple: incrementa stock y actualiza StockUbicacion", async () => {
+		it("restock simple: incrementa stock de forma atómica y actualiza StockUbicacion", async () => {
 			vi.mocked(prisma.producto.update).mockResolvedValue({
 				...mockProductoCompleto,
 				stock: 55,
@@ -721,7 +721,7 @@ describe("Productos Server Actions", () => {
 			expect(expectActionSuccess(result).data!.gastoCompra.cantidad).toBe(5);
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { stock: 55 },
+				data: { stock: { increment: 5 } },
 				include: expect.any(Object),
 			});
 			expect(upsertStockUbicacion).toHaveBeenCalledWith(
