@@ -102,6 +102,9 @@ vi.mock("@/lib/prisma", () => {
 vi.mock("@/lib/services/stock-ubicacion-service", () => ({
 	upsertStockUbicacion: vi.fn(),
 }));
+vi.mock("@/features/inventario/movimientos", () => ({
+	registrarMovimiento: vi.fn(),
+}));
 vi.mock("@/lib/product-business-code", () => ({
 	resolveTaxonomySegments: vi.fn(() => ({ idSeccionCodigo: "01", especificoCodigo: "001" })),
 	normalizeProveedorCodigo: vi.fn(() => "12"),
@@ -146,6 +149,7 @@ vi.mock("@/features/contabilidad-formal/services/settlement-posting-service", ()
 import { getCurrentUser } from "@/lib/server-actions/get-current-user";
 import { prisma } from "@/lib/prisma";
 import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
+import { registrarMovimiento } from "@/features/inventario/movimientos";
 import { acquireAccountingTenantLock } from "@/features/contabilidad/services/accounting-tenant-lock-service";
 import { executeProductInstanceCreationWorkflow } from "@/lib/restock-utils";
 import {
@@ -649,7 +653,7 @@ describe("Productos Server Actions", () => {
 		it("bloquea restock a crédito cuando Basic no puede crear nuevas CxP", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				permissions: new Set(["inventario.productos.restock"]),
 				planFeatures: { contabilidad: true, restock: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
@@ -744,6 +748,17 @@ describe("Productos Server Actions", () => {
 					valor: 55,
 				}),
 			);
+			expect(registrarMovimiento).toHaveBeenCalledWith(mockTx, {
+				tenantId: "tenant-test",
+				productoId: "prod-1",
+				tipoOrigen: "COMPRA",
+				origenId: "gasto-1",
+				tipoUbicacion: "almacen",
+				ubicacionId: "almacen-1",
+				cantidad: 5,
+				costoUnitario: 100,
+				creadoPorId: "user-test-1",
+			});
 		});
 
 		// ── 3.3: Restock con PAGO_COMPLETO ──

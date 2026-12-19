@@ -27,10 +27,12 @@ let tenantId = '';
 let productoId = '';
 let almacenId = '';
 let stockId = '';
+let actorUserId = '';
+let originalPeriodGuardEnabled: string | undefined;
 
 function currentUser(): AuthenticatedUser {
   return {
-    userId: `actor-${prefix}`,
+    userId: actorUserId,
     name: 'Restock integration actor',
     email: `${prefix}@test.local`,
     role: 'admin',
@@ -44,6 +46,7 @@ function currentUser(): AuthenticatedUser {
 
 describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
   beforeAll(async () => {
+    originalPeriodGuardEnabled = process.env.PERIODO_GUARD_ENABLED;
     process.env.PERIODO_GUARD_ENABLED = 'false';
     const [{ prisma: scopedPrisma }, actionModule, { PrismaClient }] = await Promise.all([
       import('@/lib/prisma'),
@@ -73,6 +76,14 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
       data: { nombre: prefix, slug: prefix },
     });
     tenantId = tenant.tenantId;
+    const actor = await prisma.user.create({
+      data: {
+        name: 'Restock integration actor',
+        email: `${prefix}@test.local`,
+        password: 'integration-only-placeholder',
+      },
+    });
+    actorUserId = actor.userId;
     const [categoria, almacen, vendor] = await Promise.all([
       prisma.categoria.create({ data: { nombre: prefix, tenantId } }),
       prisma.almacen.create({ data: { nombre: prefix, tenantId } }),
@@ -104,12 +115,32 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
       },
     });
     stockId = stock.id;
+    await prisma.stockMoveLine.create({
+      data: {
+        tenantId,
+        productoTenantId: tenantId,
+        productoId,
+        tipoOrigen: 'INVENTARIO_INICIAL',
+        origenId: `opening-${prefix}`,
+        tipoUbicacion: 'almacen',
+        ubicacionId: almacenId,
+        cantidad: 100,
+        costoUnitario: 100,
+        costoTotal: 10_000,
+        creadoPorId: actorUserId,
+      },
+    });
     vi.mocked(getCurrentUser).mockImplementation(async () => currentUser());
   });
 
   afterAll(async () => {
     // Las filas de kardex y auditoría son inmutables; se conservan en esta BD
     // desechable y se eliminan al recrearla, nunca mediante DELETE/TRUNCATE.
+    if (originalPeriodGuardEnabled === undefined) {
+      delete process.env.PERIODO_GUARD_ENABLED;
+    } else {
+      process.env.PERIODO_GUARD_ENABLED = originalPeriodGuardEnabled;
+    }
     await Promise.all([
       lockHolder?.$disconnect(),
       observer?.$disconnect(),
@@ -200,8 +231,9 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
       operacion: string;
       cantidadAntes: number;
       cantidadDespues: number;
+      transaccion: string;
     }>>`
-      SELECT "operacion", "cantidadAntes", "cantidadDespues"
+      SELECT "operacion", "cantidadAntes", "cantidadDespues", "transaccion"
       FROM "auditoria_escrituras_inventario"
       WHERE "tenantId" = ${tenantId} AND "stockId" = ${stockId}
         AND "operacion" = 'UPDATE'
@@ -215,22 +247,71 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
 
     const moves = await prisma.stockMoveLine.findMany({
       where: { tenantId, productoId },
-      orderBy: [{ cantidad: 'asc' }],
-      select: { tipoOrigen: true, origenId: true, cantidad: true, costoUnitario: true },
+      orderBy: [{ createdAt: 'asc' }, { cantidad: 'asc' }],
+      select: {
+        id: true,
+        tipoOrigen: true,
+        origenId: true,
+        cantidad: true,
+        costoUnitario: true,
+      },
     });
-    expect(moves).toEqual([
+    expect(moves).toHaveLength(3);
+    expect(moves.reduce((total, move) => total + move.cantidad, 0)).toBe(150);
+    expect(moves).toEqual(expect.arrayContaining([
       {
+        id: expect.any(String),
+        tipoOrigen: 'INVENTARIO_INICIAL',
+        origenId: `opening-${prefix}`,
+        cantidad: 100,
+        costoUnitario: 100,
+      },
+      {
+        id: expect.any(String),
         tipoOrigen: 'COMPRA',
         origenId: gasto20.gastoCompraId,
         cantidad: 20,
         costoUnitario: 100,
       },
       {
+        id: expect.any(String),
         tipoOrigen: 'COMPRA',
         origenId: gasto30.gastoCompraId,
         cantidad: 30,
         costoUnitario: 100,
       },
+    ]));
+
+    const movementAudit = await prisma.$queryRaw<Array<{
+      movimientoId: string;
+      transaccion: string;
+      cantidad: number;
+    }>>`
+      SELECT "movimientoId", "transaccion", "cantidad"
+      FROM "auditoria_movimientos_inventario"
+      WHERE "tenantId" = ${tenantId} AND "productoId" = ${productoId}
+      ORDER BY "cantidad"
+    `;
+    expect(movementAudit).toHaveLength(3);
+    const restockMovementAudit = movementAudit.filter((audit) =>
+      moves.some((move) => move.id === audit.movimientoId && move.tipoOrigen === 'COMPRA'),
+    );
+    expect(restockMovementAudit).toHaveLength(2);
+    expect(restockMovementAudit.map((audit) => ({
+      movimientoId: audit.movimientoId,
+      cantidad: audit.cantidad,
+    }))).toEqual([
+      {
+        movimientoId: expect.stringMatching(/^.+$/),
+        cantidad: 20,
+      },
+      {
+        movimientoId: expect.stringMatching(/^.+$/),
+        cantidad: 30,
+      },
     ]);
+    expect(new Set(restockMovementAudit.map((audit) => audit.transaccion))).toEqual(
+      new Set(auditRows.map((audit) => audit.transaccion)),
+    );
   });
 });

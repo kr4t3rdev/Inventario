@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireTenant, requirePermission, requireFeature } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
 import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
+import { registrarMovimiento } from "@/features/inventario/movimientos";
 import { executeProductInstanceCreationWorkflow } from "@/lib/restock-utils";
 import { recordCostChange, CostChangeReason } from "@/lib/cost-history-utils";
 import { buildPersistedAccountingAmount } from "@/features/contabilidad/services/accounting-reconciliation-service";
@@ -229,6 +230,17 @@ export const restockProductoAction = withAction(
 							modo: "set",
 							valor: targetProducto.stock,
 						});
+						await registrarMovimiento(tx, {
+							tenantId,
+							productoId: targetProducto.id,
+							tipoOrigen: "COMPRA",
+							origenId: gastoCompra.gastoCompraId,
+							tipoUbicacion: "almacen",
+							ubicacionId: targetProducto.almacenId!,
+							cantidad,
+							costoUnitario: costPrice,
+							creadoPorId: user.userId,
+						});
 
 						// ── Flujo de pagos para nueva instancia ──
 						const targetProductoFinal = targetProducto;
@@ -331,6 +343,17 @@ export const restockProductoAction = withAction(
 								numeroFactura: numeroFactura || undefined,
 								tenantId,
 							},
+						});
+						await registrarMovimiento(tx, {
+							tenantId,
+							productoId,
+							tipoOrigen: "COMPRA",
+							origenId: gastoCompra.gastoCompraId,
+							tipoUbicacion: "almacen",
+							ubicacionId: producto.almacenId!,
+							cantidad,
+							costoUnitario: costPrice,
+							creadoPorId: user.userId,
 						});
 
 						// CompraProducto
