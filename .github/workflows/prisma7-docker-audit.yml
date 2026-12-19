@@ -24,3 +24,54 @@ jobs:
           --tag tcp-prisma7-audit:ci .
       - name: Verificar configuración Prisma en la imagen
         run: docker run --rm --entrypoint sh tcp-prisma7-audit:ci -c 'test -f /app/prisma.config.ts && test -f /app/prisma/schema.prisma'
+      - name: Probar migraciones y arranque con PostgreSQL aislado
+        shell: bash
+        run: |
+          set -euo pipefail
+          network="prisma7-audit-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          postgres="prisma7-postgres-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          app="prisma7-app-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          db_url="postgresql://test:test@${postgres}:5432/tcp_test_ci"
+          cleanup() {
+            docker logs "$app" 2>/dev/null || true
+            docker rm -f "$app" "$postgres" 2>/dev/null || true
+            docker network rm "$network" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          docker network create "$network"
+          docker run -d --name "$postgres" --network "$network" \
+            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=tcp_test_ci \
+            postgres:17-alpine
+          ready=false
+          for attempt in {1..60}; do
+            if docker exec "$postgres" pg_isready -U test -d tcp_test_ci; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            docker logs "$postgres"
+            exit 1
+          fi
+          docker run --rm --network "$network" \
+            -e DATABASE_URL="$db_url" -e DIRECT_URL="$db_url" \
+            --entrypoint pnpm tcp-prisma7-audit:ci exec prisma migrate deploy
+          docker run --rm --network "$network" \
+            -e DATABASE_URL="$db_url" -e DIRECT_URL="$db_url" \
+            --entrypoint pnpm tcp-prisma7-audit:ci exec prisma migrate status
+          docker run -d --name "$app" --network "$network" -p 127.0.0.1::8080 \
+            -e DATABASE_URL="$db_url" -e DIRECT_URL="$db_url" \
+            tcp-prisma7-audit:ci
+          port="$(docker port "$app" 8080/tcp | head -n 1 | awk -F: '{print $NF}')"
+          for attempt in {1..60}; do
+            if curl --fail --silent "http://127.0.0.1:${port}/api/health" >/dev/null; then
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$app")" != true ]; then
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "El contenedor no respondió al health check."
+          exit 1
