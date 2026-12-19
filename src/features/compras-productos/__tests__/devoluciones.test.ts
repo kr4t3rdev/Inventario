@@ -9,6 +9,7 @@
  * - Anular revierte stock/kardex y restaura la CxP.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectActionFailure } from '@/test/action-response';
 
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -209,7 +210,7 @@ describe('F-2: crearDevolucionCompraAction', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('COMPRA_ANULADA');
+    expect(expectActionFailure(result).error.code).toBe('COMPRA_ANULADA');
     expect(mockTx.devolucionCompra.create).not.toHaveBeenCalled();
   });
 
@@ -229,7 +230,7 @@ describe('F-2: crearDevolucionCompraAction', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('STOCK_DEVUELTO_ASIGNADO');
+    expect(expectActionFailure(result).error.code).toBe('STOCK_DEVUELTO_ASIGNADO');
     expect(mockTx.devolucionCompra.create).not.toHaveBeenCalled();
   });
 
@@ -255,7 +256,7 @@ describe('F-2: crearDevolucionCompraAction', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('STOCK_DEVUELTO_ASIGNADO');
+    expect(expectActionFailure(result).error.code).toBe('STOCK_DEVUELTO_ASIGNADO');
     expect(mockTx.devolucionCompra.create).not.toHaveBeenCalled();
   });
 
@@ -287,7 +288,7 @@ describe('F-2: crearDevolucionCompraAction', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('NOT_FOUND');
+    expect(expectActionFailure(result).error.code).toBe('NOT_FOUND');
   });
 
   it('exige el permiso de gestión de compras a quien no sea admin', async () => {
@@ -304,7 +305,7 @@ describe('F-2: crearDevolucionCompraAction', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('FORBIDDEN');
+    expect(expectActionFailure(result).error.code).toBe('FORBIDDEN');
     expect(mockTx.compraDocumento.findFirst).not.toHaveBeenCalled();
   });
 });
@@ -365,7 +366,7 @@ describe('F-2: completarDevolucionCompraAction', () => {
     const result = await completarDevolucionCompraAction('dc-1');
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('STOCK_DEVUELTO_ASIGNADO');
+    expect(expectActionFailure(result).error.code).toBe('STOCK_DEVUELTO_ASIGNADO');
     expect(upsertStockUbicacion).not.toHaveBeenCalled();
     expect(registrarMovimiento).not.toHaveBeenCalled();
   });
@@ -394,7 +395,7 @@ describe('F-2: completarDevolucionCompraAction', () => {
     const result = await completarDevolucionCompraAction('dc-1');
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('STOCK_DEVUELTO_ASIGNADO');
+    expect(expectActionFailure(result).error.code).toBe('STOCK_DEVUELTO_ASIGNADO');
     expect(upsertStockUbicacion).not.toHaveBeenCalled();
     expect(registrarMovimiento).not.toHaveBeenCalled();
   });
@@ -484,7 +485,7 @@ describe('F-2: completarDevolucionCompraAction', () => {
     const result = await completarDevolucionCompraAction('dc-1');
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('SIN_CXP_PARA_IMPUTAR');
+    expect(expectActionFailure(result).error.code).toBe('SIN_CXP_PARA_IMPUTAR');
     expect(mockTx.devolucionCompra.update).not.toHaveBeenCalled();
   });
 
@@ -527,7 +528,7 @@ describe('F-2: completarDevolucionCompraAction', () => {
     const result = await completarDevolucionCompraAction('dc-1');
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('STOCK_INSUFICIENTE');
+    expect(expectActionFailure(result).error.code).toBe('STOCK_INSUFICIENTE');
     expect(upsertStockUbicacion).not.toHaveBeenCalled();
   });
 
@@ -677,7 +678,7 @@ describe('F-2: anularDevolucionCompraAction', () => {
     const result = await anularDevolucionCompraAction('dc-1');
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('DEVOLUCION_IMPUTACION_CONSUMIDA');
+    expect(expectActionFailure(result).error.code).toBe('DEVOLUCION_IMPUTACION_CONSUMIDA');
     expect(upsertStockUbicacion).not.toHaveBeenCalled();
     expect(mockTx.devolucionCompra.update).not.toHaveBeenCalled();
   });

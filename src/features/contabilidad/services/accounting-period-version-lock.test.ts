@@ -27,7 +27,10 @@ describe('bloqueo de versión de período contable', () => {
   });
 
   it('incrementa la versión bajo el advisory lock de la transacción', async () => {
-    const tx = { $executeRaw: vi.fn().mockResolvedValue(1) };
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([]),
+    };
 
     await expect(advanceAccountingPeriodVersion(tx, 'tenant-a')).resolves.toBeUndefined();
     expect(String(tx.$executeRaw.mock.calls[0]?.[0])).toContain('version" = "periodo_contable_versiones"."version" + 1');

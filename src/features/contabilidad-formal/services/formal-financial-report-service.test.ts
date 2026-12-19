@@ -92,6 +92,7 @@ describe('getFormalFinancialReport', () => {
 		const resolucion = await getFormalFinancialReport(PARAMETROS);
 
 		expect(resolucion.status).toBe('UNAVAILABLE');
+		if (resolucion.status !== 'UNAVAILABLE') throw new Error('El reporte debe quedar no disponible');
 		expect(resolucion.reason).toBe('COVERAGE_NOT_CREDIFIED');
 		expect(mocks.readFormalReportData).not.toHaveBeenCalled();
 	});
@@ -197,6 +198,7 @@ describe('getFormalFinancialReport', () => {
 		const resolucion = await getFormalFinancialReport(PARAMETROS);
 
 		expect(resolucion.status).toBe('UNAVAILABLE');
+		if (resolucion.status !== 'UNAVAILABLE') throw new Error('El reporte debe quedar no disponible');
 		expect(resolucion.reason).toBe('REVERSAL_INTEGRITY_FAILED');
 		expect(mocks.readFormalReportData).not.toHaveBeenCalled();
 	});
@@ -207,6 +209,7 @@ describe('getFormalFinancialReport', () => {
 		const resolucion = await getFormalFinancialReport(PARAMETROS);
 
 		expect(resolucion.status).toBe('UNAVAILABLE');
+		if (resolucion.status !== 'UNAVAILABLE') throw new Error('El reporte debe quedar no disponible');
 		expect(resolucion.reason).toBe('PERIODO_NO_ENCONTRADO');
 	});
 

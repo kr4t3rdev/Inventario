@@ -18,17 +18,17 @@ describe('configuración para desglose de pago', () => {
     expect(prisma.nominaConfig.findUnique).toHaveBeenCalledWith({ where: { tenantId: 't' }, select: { tarifaHoraExtra: true, horasMensualesEstandar: true, monedaPago: true } });
   });
   it('permite empleados sin la feature nómina con permiso de crear pago', async () => {
-    vi.mocked(getCurrentUser).mockResolvedValue({ ...user, role: 'user', planFeatures: { empleados: true, nomina: false }, permissions: new Set(['rrhh.salarios.crear']) });
+    vi.mocked(getCurrentUser).mockResolvedValue({ ...user, role: 'regularUser', planFeatures: { empleados: true, nomina: false }, permissions: new Set(['rrhh.salarios.crear']) });
     vi.mocked(prisma.nominaConfig.findUnique).mockResolvedValue(null);
     expect((await getConfigDesglosePagoAction()).success).toBe(true);
   });
   it('rechaza usuarios sin permiso de crear pago', async () => {
-    vi.mocked(getCurrentUser).mockResolvedValue({ ...user, role: 'user', planFeatures: { empleados: true }, permissions: new Set() });
+    vi.mocked(getCurrentUser).mockResolvedValue({ ...user, role: 'regularUser', planFeatures: { empleados: true }, permissions: new Set() });
     expect((await getConfigDesglosePagoAction()).success).toBe(false);
     expect(prisma.nominaConfig.findUnique).not.toHaveBeenCalled();
   });
   it('rechaza usuarios sin acceso a empleados aunque tengan nómina', async () => {
-    vi.mocked(getCurrentUser).mockResolvedValue({ ...user, role: 'user', planFeatures: { empleados: false, nomina: true } });
+    vi.mocked(getCurrentUser).mockResolvedValue({ ...user, role: 'regularUser', planFeatures: { empleados: false, nomina: true } });
     const result = await getConfigDesglosePagoAction();
     expect(result.success).toBe(false);
     expect(prisma.nominaConfig.findUnique).not.toHaveBeenCalled();

@@ -449,7 +449,7 @@ describe("API contabilidad/deudas-cash", () => {
 			"@/lib/services/validate-period-write"
 		);
 		const replay = { id: "deuda-race-winner" };
-		vi.mocked(extraerFechaDeBody).mockReturnValue(undefined);
+		vi.mocked(extraerFechaDeBody).mockReturnValue(null);
 		vi.mocked(validarEscrituraPeriodo).mockResolvedValue({
 			permitido: false,
 			error: { message: "Período cerrado", code: "PERIODO_CERRADO" },

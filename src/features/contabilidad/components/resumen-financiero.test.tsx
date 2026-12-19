@@ -28,7 +28,7 @@ function payloadBase() {
         ],
       },
       monedas: [{ codigo: 'CUP', esPrincipal: true }, { codigo: 'USD', esPrincipal: false }],
-      monedaPrincipal: { estado: 'CONFIGURADA', moneda: 'CUP' },
+      monedaPrincipal: { estado: 'CONFIGURADA', moneda: 'CUP' as string | null },
       prestamosStats: { montoPendienteCobro: { CUP: 500 } },
       resumenAnticipos: { resumen: { porMoneda: { CUP: { total: 200 } } } },
       conteos: { ventas: { pending: 0 }, servicios: { pending: 0 }, gastos: { pending: 0 } },

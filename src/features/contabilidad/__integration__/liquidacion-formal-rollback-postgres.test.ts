@@ -521,8 +521,10 @@ describe(
       const resultado = await createCompraProductoAction({
         proveedorId,
         numeroFactura: `F-${suffix}-PAGO`,
+        facturaUrl: '',
         formaPago: 'PAGO_COMPLETO',
         estado: 'PAGADA',
+        moneda: 'CUP',
         cuentaId: bancoId,
         tipoPagoId,
         items: [{ productoId, cantidad: 2, precioCosto: 100 }],
@@ -554,8 +556,10 @@ describe(
       const resultado = await createCompraProductoAction({
         proveedorId,
         numeroFactura: `F-${suffix}-PAGO-FAIL`,
+        facturaUrl: '',
         formaPago: 'PAGO_COMPLETO',
         estado: 'PAGADA',
+        moneda: 'CUP',
         cuentaId: bancoId,
         tipoPagoId,
         items: [{ productoId, cantidad: 3, precioCosto: 100 }],

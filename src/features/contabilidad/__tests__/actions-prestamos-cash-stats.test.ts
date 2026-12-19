@@ -44,7 +44,10 @@ describe('getPrestamosCashStatsAction tenant access', () => {
     const { getPrestamosCashStatsAction } = await import('../actions-prestamos-cash');
     const user = { userId: 'user-1', tenantId: 'tenant-1' } as never;
 
-    await getPrestamosCashStatsAction(undefined, user);
+    await (getPrestamosCashStatsAction as unknown as (
+      input: undefined,
+      user: { userId: string; tenantId: string },
+    ) => Promise<unknown>)(undefined, user);
 
     expect(mocks.requirePermission).toHaveBeenCalledWith(
       user, 'financiero.contabilidad.acceder', 'consultar estadísticas de préstamos cash',
@@ -65,7 +68,10 @@ describe('getPrestamosCashStatsAction tenant access', () => {
     const { getPrestamosCashStatsAction } = await import('../actions-prestamos-cash');
     const user = { userId: 'user-1', tenantId: 'tenant-1' } as never;
 
-    await expect(getPrestamosCashStatsAction(undefined, user)).rejects.toMatchObject({
+    await expect((getPrestamosCashStatsAction as unknown as (
+      input: undefined,
+      user: { userId: string; tenantId: string },
+    ) => Promise<unknown>)(undefined, user)).rejects.toMatchObject({
       code: 'FORBIDDEN',
     });
     expect(mocks.count).not.toHaveBeenCalled();

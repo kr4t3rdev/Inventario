@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { expectActionFailure } from '@/test/action-response'
 import { getCuentasPorPagarAction } from '@/features/contabilidad/actions-cuentas'
 
 const listPayablesMock = vi.hoisted(() => vi.fn())
@@ -49,7 +50,7 @@ describe('Cuentas por Pagar — lectura de deuda existente', () => {
     const result = await getCuentasPorPagarAction({})
 
     expect(result.success).toBe(false)
-    expect(result.error?.code).toBe('FORBIDDEN')
+    expect(expectActionFailure(result).error?.code).toBe('FORBIDDEN')
     expect(listPayablesMock).not.toHaveBeenCalled()
   })
 })

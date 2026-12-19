@@ -288,7 +288,7 @@ describe('period close service-cost evidence — PostgreSQL', { timeout: 90_000 
     const updateResult = firstResult.result ?? await updatePromise;
 
     expect(updateResult.success).toBe(false);
-    expect(updateResult.error?.code).toBe('PERIODO_CERRADO');
+    expect(expectActionFailure(updateResult).error?.code).toBe('PERIODO_CERRADO');
     expect(await prisma.ventaServicios.findUnique({ where: { ventaServicioId: sale.ventaServicioId } }))
       .toMatchObject({ cantidad: 1, total: 100 });
     expect((await prisma.cuentaPorCobrar.findUnique({ where: { ventaServicioId: sale.ventaServicioId } }))
@@ -342,7 +342,7 @@ describe('period close service-cost evidence — PostgreSQL', { timeout: 90_000 
     await closeTransaction;
     const updateResult = firstResult.result ?? await updatePromise;
     expect(updateResult.success).toBe(false);
-    expect(updateResult.error?.code).toBe('PERIODO_CERRADO');
+    expect(expectActionFailure(updateResult).error?.code).toBe('PERIODO_CERRADO');
     expect(await prisma.compraServicio.findUnique({
       where: { compraServicioId: received.compraServicioId },
     })).toMatchObject({ cantidad: 1, total: 100 });
@@ -384,7 +384,7 @@ describe('period close service-cost evidence — PostgreSQL', { timeout: 90_000 
     await closeTransaction;
     const result = firstResult.result ?? await reconciliationPromise;
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('PERIODO_CERRADO');
+    expect(expectActionFailure(result).error?.code).toBe('PERIODO_CERRADO');
   });
 
   it('revalidates the shared mobile sale reconciliation service after waiting for close', async () => {

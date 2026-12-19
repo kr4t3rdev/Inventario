@@ -35,6 +35,8 @@ const mockTipoPagoA = {
 const mockCuentaA = {
   cuentaId: 'cb-a',
   tenantId: 'tenant-a',
+  nombreCuenta: null,
+  cuentaContableInicialId: null,
   nombreBanco: 'Banco A',
   numeroCuenta: '123',
   tipoCuenta: 'AHORROS',

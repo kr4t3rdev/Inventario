@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
+import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }));
@@ -29,12 +30,12 @@ const manager = {
   userId: 'user-1',
   name: 'Manager',
   email: 'manager@test.com',
-  role: 'regularUser',
+  role: 'regularUser' as const,
   isActive: true,
   tenantId: 'tenant-1',
-  tenantRole: 'manager',
+  tenantRole: 'manager' as const,
   planFeatures: { 'ubicaciones-avanzadas': true },
-} as never;
+} as AuthenticatedUser;
 
 describe('getUbicacionesHijasAction', () => {
   beforeEach(() => {

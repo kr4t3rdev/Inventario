@@ -89,13 +89,13 @@ import {
 const userTenantA = {
   userId: 'user-a',
   tenantId: 'tenant-A',
-  role: 'user',
+  role: 'regularUser' as const,
   planFeatures: { contratos: true },
   permissions: new Set(['ventas.contratos.gestionar']),
   name: 'User A',
   email: 'a@test.com',
   isActive: true,
-} as never;
+};
 
 // Contrato que pertenece al tenant B
 const contratoTenantB = {
@@ -481,12 +481,14 @@ describe('CU-01 aislamiento tenant API contratos (RED)', () => {
   it('POST permite asignar tipo personalizado activo propio e ignora tenant recibido', async () => {
     vi.mocked(prisma.tipoContratoCustom.findFirst).mockResolvedValue({ tipoCustomId: 'custom-a' } as never);
     vi.mocked(prisma.cliente.findFirst).mockResolvedValue({ clienteId: 'cli-a' } as never);
-    vi.mocked(crearContratoConConsecutivo).mockImplementation(async ({ create }: never) =>
+    vi.mocked(crearContratoConConsecutivo).mockImplementation((async ({ create }: {
+      create: (payload: Record<string, unknown>) => Promise<unknown>;
+    }) =>
       (create as (payload: Record<string, unknown>) => Promise<unknown>)({
         tipo: 'custom-a',
         numeroContrato: 'CUS-0001',
         contratoId: 'ct-a',
-      }));
+      })) as never);
     vi.mocked(prisma.contrato.create).mockResolvedValue({ contratoId: 'ct-a', tipo: 'custom-a' } as never);
     vi.mocked(prisma.contratoVersion.create).mockResolvedValue({} as never);
 
@@ -513,12 +515,14 @@ describe('CU-01 aislamiento tenant API contratos (RED)', () => {
   it.each(['COMPRA_VENTA', 'SERVICIO', 'PROVEEDOR', 'ARRENDAMIENTO', 'OTRO'])(
     'POST acepta tipo integrado %s sin buscar tipo personalizado', async (tipo) => {
       vi.mocked(prisma.cliente.findFirst).mockResolvedValue({ clienteId: 'cli-a' } as never);
-      vi.mocked(crearContratoConConsecutivo).mockImplementation(async ({ create }: never) =>
+      vi.mocked(crearContratoConConsecutivo).mockImplementation((async ({ create }: {
+        create: (payload: Record<string, unknown>) => Promise<unknown>;
+      }) =>
         (create as (payload: Record<string, unknown>) => Promise<unknown>)({
           tipo,
           numeroContrato: 'CUS-0001',
           contratoId: 'ct-a',
-        }));
+        })) as never);
       vi.mocked(prisma.contrato.create).mockResolvedValue({ contratoId: 'ct-a', tipo } as never);
       vi.mocked(prisma.contratoVersion.create).mockResolvedValue({} as never);
 

@@ -101,7 +101,7 @@ describe('Contratos Server Actions', () => {
 
   describe('RBAC de escritura para contratos', () => {
     it.each(['create', 'update'])('permite %s a manager con feature y permiso', async (operation) => {
-      const manager = { ...mockUser, role: 'user', planFeatures: { contratos: true },
+      const manager: AuthenticatedUser = { ...mockUser, role: 'regularUser', planFeatures: { contratos: true },
         permissions: new Set(['ventas.contratos.gestionar']) };
       vi.mocked(getCurrentUser).mockResolvedValue(manager);
       if (operation === 'create') {
@@ -121,7 +121,7 @@ describe('Contratos Server Actions', () => {
     });
 
     it.each(['create', 'update'])('deniega %s si el plan no habilita contratos', async (operation) => {
-      const basic = { ...mockUser, role: 'user', planFeatures: { contratos: false },
+      const basic: AuthenticatedUser = { ...mockUser, role: 'regularUser', planFeatures: { contratos: false },
         permissions: new Set(['ventas.contratos.gestionar']) };
       vi.mocked(getCurrentUser).mockResolvedValue(basic);
       const result = operation === 'create'
@@ -134,7 +134,7 @@ describe('Contratos Server Actions', () => {
     });
 
     it.each(['create', 'update'])('deniega %s a manager sin permiso aunque el feature esté habilitado', async (operation) => {
-      const unauthorized = { ...mockUser, role: 'user', planFeatures: { contratos: true }, permissions: new Set<string>() };
+      const unauthorized: AuthenticatedUser = { ...mockUser, role: 'regularUser', planFeatures: { contratos: true }, permissions: new Set<string>() };
       vi.mocked(getCurrentUser).mockResolvedValue(unauthorized);
       const result = operation === 'create'
         ? await createContratoAction({ tipo: 'COMPRA_VENTA', fechaInicio: new Date().toISOString(), clienteId: 'c1' } as any)

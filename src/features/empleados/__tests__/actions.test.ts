@@ -219,11 +219,11 @@ describe('Empleados Server Actions', () => {
   describe('F-5: vinculación Empleado.userId', () => {
     it('vincula un usuario del tenant que está libre', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
-      vi.mocked(prisma.empleado.findFirst).mockImplementation(async (args: any) => {
+      vi.mocked(prisma.empleado.findFirst).mockImplementation((async (args: any) => {
         // Primera llamada: empleado existente; segunda: check de vinculado.
         if (args?.where?.userId) return null;
         return { empleadoId: 'emp-1', tenantId: 'tenant-test' };
-      });
+      }) as never);
       vi.mocked(prisma.user.findFirst).mockResolvedValue({ userId: 'user-2' } as any);
       vi.mocked(prisma.empleado.update).mockResolvedValue({} as any);
 
@@ -247,25 +247,25 @@ describe('Empleados Server Actions', () => {
 
     it('rechaza con EMPLEADO_USER_TOMADO si el usuario ya está vinculado a otro empleado', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
-      vi.mocked(prisma.empleado.findFirst).mockImplementation(async (args: any) => {
+      vi.mocked(prisma.empleado.findFirst).mockImplementation((async (args: any) => {
         if (args?.where?.userId) return { empleadoId: 'emp-otro' };
         return { empleadoId: 'emp-1', tenantId: 'tenant-test' };
-      });
+      }) as never);
       vi.mocked(prisma.user.findFirst).mockResolvedValue({ userId: 'user-2' } as any);
 
       const result = await updateEmpleadoAction({ empleadoId: 'emp-1', userId: 'user-2' });
 
       expect(result.success).toBe(false);
-      expect(result.error!.code).toBe('EMPLEADO_USER_TOMADO');
+      expect(expectActionFailure(result).error!.code).toBe('EMPLEADO_USER_TOMADO');
       expect(prisma.empleado.update).not.toHaveBeenCalled();
     });
 
     it('permite re-vincular al mismo empleado (idempotente)', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
-      vi.mocked(prisma.empleado.findFirst).mockImplementation(async (args: any) => {
+      vi.mocked(prisma.empleado.findFirst).mockImplementation((async (args: any) => {
         if (args?.where?.userId) return { empleadoId: 'emp-1' };
         return { empleadoId: 'emp-1', tenantId: 'tenant-test' };
-      });
+      }) as never);
       vi.mocked(prisma.user.findFirst).mockResolvedValue({ userId: 'user-2' } as any);
       vi.mocked(prisma.empleado.update).mockResolvedValue({} as any);
 
@@ -290,7 +290,7 @@ describe('Empleados Server Actions', () => {
       const result = await updateEmpleadoAction({ empleadoId: 'emp-1', userId: 'user-x' });
 
       expect(result.success).toBe(false);
-      expect(result.error!.code).toBe('NOT_FOUND');
+      expect(expectActionFailure(result).error!.code).toBe('NOT_FOUND');
       expect(prisma.empleado.update).not.toHaveBeenCalled();
     });
 

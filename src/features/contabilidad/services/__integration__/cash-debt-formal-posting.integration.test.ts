@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Prisma } from '@/generated/prisma';
+import { Prisma, RolCuenta } from '@/generated/prisma';
 import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -381,7 +381,7 @@ describe('cash debt payment formal posting on isolated PostgreSQL', () => {
   });
 
   it('revierte los cambios del seed cuando existe una colisión sin rol asignado', async () => {
-    const role = { tenantId, rol: 'INTERESES_MORATORIOS_GANADOS' };
+    const role = { tenantId, rol: RolCuenta.INTERESES_MORATORIOS_GANADOS };
     const diariesBefore = await prisma.diario.count({ where: { tenantId } });
     await expect(prisma.$transaction(async (tx) => {
       await tx.cuentaRolTenant.delete({ where: { tenantId_rol: role } });
@@ -399,7 +399,7 @@ describe('cash debt payment formal posting on isolated PostgreSQL', () => {
   it('preserva la asignación personalizada cuando el código predeterminado está ocupado', async () => {
     const rollback = new Error('rollback seed collision review');
     await expect(prisma.$transaction(async (tx) => {
-      const role = { tenantId, rol: 'INTERESES_MORATORIOS_GANADOS' };
+      const role = { tenantId, rol: RolCuenta.INTERESES_MORATORIOS_GANADOS };
       await tx.cuentaRolTenant.update({
         where: { tenantId_rol: role }, data: { cuentaId: fixture.moratoryExpenseAccountId },
       });
@@ -416,7 +416,7 @@ describe('cash debt payment formal posting on isolated PostgreSQL', () => {
   it('preserva la asignación y el nombre personalizados al resembrar', async () => {
     const rollback = new Error('rollback seed review');
     await expect(prisma.$transaction(async (tx) => {
-      const role = { tenantId, rol: 'INTERESES_MORATORIOS_GANADOS' };
+      const role = { tenantId, rol: RolCuenta.INTERESES_MORATORIOS_GANADOS };
       await tx.cuentaRolTenant.update({
         where: { tenantId_rol: role },
         data: { cuentaId: fixture.moratoryExpenseAccountId },

@@ -87,6 +87,21 @@ const mockCliente = {
   listaPrecioId: null,
   taxIdCliente: null,
   limiteCredito: null,
+  email: null,
+  emailSecondary: null,
+  telefonoSecondary: null,
+  fechaNacimiento: null,
+  genero: null,
+  preferenciasComunicacion: null,
+  consentimientos: null,
+  segmento: null,
+  tags: null,
+  canalPreferido: null,
+  ultimaCompra: null,
+  totalComprado: null,
+  cantidadCompras: null,
+  clv: null,
+  metadata: null,
 };
 
 describe('Ofertas Server Actions', () => {
@@ -308,7 +323,7 @@ describe('Ofertas Server Actions', () => {
 		it('bloquea facturar oferta a plazo cuando Básico no incluye CxC', async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: 'manager',
+				role: 'admin',
 				planFeatures: { ofertas: true, 'cuentas-cobrar': false },
 			} as AuthenticatedUser);
 
@@ -327,7 +342,7 @@ describe('Ofertas Server Actions', () => {
 		it('does not gate a workflow alias that normalizes to immediate payment', async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: 'manager',
+				role: 'admin',
 				planFeatures: { ofertas: true, 'cuentas-cobrar': false },
 			} as AuthenticatedUser);
 
@@ -344,7 +359,7 @@ describe('Ofertas Server Actions', () => {
 		it('blocks a blank maturity alias when a due date means the invoice is on credit', async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: 'manager',
+				role: 'admin',
 				planFeatures: { ofertas: true, 'cuentas-cobrar': false },
 			} as AuthenticatedUser);
 

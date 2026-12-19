@@ -12,7 +12,7 @@ describe('readBankAdjustmentMovements', () => {
       { ...adjustment, ajusteId: '1', tipo: 'ingreso' },
       { ...adjustment, ajusteId: '2', tipo: 'egreso' },
     ]);
-    await expect(readBankAdjustmentMovements({ ajusteBancario: { findMany } }, scope))
+    await expect(readBankAdjustmentMovements({ ajusteBancario: { findMany } } as never, scope))
       .resolves.toEqual([
         { id: 'ajuste:1', at: from, delta: '2.5', currency: 'USD' },
         { id: 'ajuste:2', at: from, delta: '-2.5', currency: 'USD' },
@@ -27,7 +27,7 @@ describe('readBankAdjustmentMovements', () => {
 
   it('rejects an unknown direction', async () => {
     const findMany = vi.fn().mockResolvedValue([{ ...adjustment, ajusteId: '1', tipo: 'otro' }]);
-    await expect(readBankAdjustmentMovements({ ajusteBancario: { findMany } }, scope))
+    await expect(readBankAdjustmentMovements({ ajusteBancario: { findMany } } as never, scope))
       .rejects.toThrow('Ajuste bancario no verificable');
   });
 });

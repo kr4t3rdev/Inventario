@@ -206,10 +206,10 @@ describe('backup cron route', () => {
       activeBackups--
       events.push('end')
     })
-    vi.mocked(prisma.user.findUnique).mockImplementation(async ({ where }: any) => ({
+    vi.mocked(prisma.user.findUnique).mockImplementation((async ({ where }: any) => ({
       role: where.userId === 'member-1' ? 'regularUser' : 'admin',
       isActive: true,
-    }) as never)
+    })) as never)
     resolveTenantContext.mockResolvedValue({
       tenantId: 'tenant-1',
       tenantRole: 'manager',

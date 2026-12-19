@@ -16,7 +16,7 @@ describe('bank cash movements', () => {
       { ...row, reconciliacionId: '4', tipoReconciliacion: 'DEUDA_CASH',
         moneda: 'CUP', monto: '3000', montoCuenta: '10', monedaCuenta: 'USD' },
     ]);
-    const result = await readBankCashMovements({ reconciliacionVenta: { findMany } }, scope);
+    const result = await readBankCashMovements({ reconciliacionVenta: { findMany } } as never, scope);
     expect(result.map(({ id, delta }) => [id, delta])).toEqual([
       ['reconciliacion-venta:1', '-10'], ['reconciliacion-venta:2', '10'],
       ['reconciliacion-venta:3', '10'], ['reconciliacion-venta:4', '-10'],
@@ -36,7 +36,7 @@ describe('bank cash movements', () => {
     const findMany = vi.fn().mockResolvedValue([
       { ...row, moneda: 'CUP', reconciliacionId: '1', tipoReconciliacion: 'DEUDA_CASH' },
     ]);
-    await expect(readBankCashMovements({ reconciliacionVenta: { findMany } }, scope))
+    await expect(readBankCashMovements({ reconciliacionVenta: { findMany } } as never, scope))
       .rejects.toThrow('Movimiento de préstamo o deuda no verificable');
   });
 });

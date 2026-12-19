@@ -26,7 +26,7 @@ export const ENV_MODO_EMISOR_NO_CASH = 'CONTABILIDAD_FORMAL_NO_CASH_MODE';
  * @param {NodeJS.ProcessEnv | undefined} env - Entorno a inspeccionar (inyectable en tests).
  * @returns {ModoEmisorNoCash} Modo configurado; `off` si no hay valor valido.
  */
-export function resolveModoEmisorNoCash(env?: NodeJS.ProcessEnv): ModoEmisorNoCash {
+export function resolveModoEmisorNoCash(env?: Partial<NodeJS.ProcessEnv>): ModoEmisorNoCash {
 	const valor = (env ?? process.env)[ENV_MODO_EMISOR_NO_CASH];
 	if (typeof valor !== 'string') return 'off';
 	const normalizado = valor.trim().toLowerCase();
@@ -39,6 +39,6 @@ export function resolveModoEmisorNoCash(env?: NodeJS.ProcessEnv): ModoEmisorNoCa
  * @param {NodeJS.ProcessEnv | undefined} env - Entorno a inspeccionar (inyectable en tests).
  * @returns {boolean} True si el modo es `shadow` o `enforce`.
  */
-export function emisorNoCashActivo(env?: NodeJS.ProcessEnv): boolean {
+export function emisorNoCashActivo(env?: Partial<NodeJS.ProcessEnv>): boolean {
 	return resolveModoEmisorNoCash(env) !== 'off';
 }

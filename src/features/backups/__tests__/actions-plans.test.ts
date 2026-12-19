@@ -115,9 +115,9 @@ describe('backup plan actions', () => {
   it('denies tenant users global and foreign plan creation', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(tenantUser)
 
-    const global = await createPlanAction({ type: 'full', schedule: 'hourly' })
+    const global = await createPlanAction({ type: 'full', schedule: 'hourly', retention: 30 })
     const foreign = await createPlanAction({
-      type: 'tenant', tenantId: 'tenant-2', schedule: 'hourly',
+      type: 'tenant', tenantId: 'tenant-2', schedule: 'hourly', retention: 30,
     })
 
     expect(global.success).toBe(false)
@@ -130,7 +130,7 @@ describe('backup plan actions', () => {
     vi.mocked(prisma.backupPlan.create).mockResolvedValue({ backupPlanId: 'plan-own' } as never)
 
     const result = await createPlanAction({
-      type: 'tenant', tenantId: 'tenant-1', schedule: 'hourly',
+      type: 'tenant', tenantId: 'tenant-1', schedule: 'hourly', retention: 30,
     })
 
     expect(result.success).toBe(true)

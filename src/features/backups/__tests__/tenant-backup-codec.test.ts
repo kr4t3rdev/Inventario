@@ -216,7 +216,7 @@ describe('tenant backup codec', () => {
       keyId: 'key-a', key, limits })).rejects.toThrow();
     for (const name of ['__proto__', 'constructor', 'prototype']) {
       const row = Object.fromEntries([[name, { type: 'string', value: 'x' }]]);
-      await expect(encodeTenantBackup({ context, payload: { tables: [{ model: 'Producto', rows: [row] }] },
+      await expect(encodeTenantBackup({ context, payload: { tables: [{ model: 'Producto', rows: [row] }] } as unknown as TenantPayload,
         keyId: 'key-a', key, limits })).rejects.toThrow();
     }
     await expect(encodeTenantBackup({ context, payload: null as unknown as TenantPayload,
@@ -226,7 +226,7 @@ describe('tenant backup codec', () => {
     await expect(encodeTenantBackup({ context, payload: { tables: [{ model: 'Producto', rows: [null] }] } as unknown as TenantPayload,
       keyId: 'key-a', key, limits })).rejects.toThrow();
     const row = Object.assign(new Date(), { id: { type: 'string', value: '1' } });
-    await expect(encodeTenantBackup({ context, payload: { tables: [{ model: 'Producto', rows: [row] }] },
+    await expect(encodeTenantBackup({ context, payload: { tables: [{ model: 'Producto', rows: [row] }] } as unknown as TenantPayload,
       keyId: 'key-a', key, limits })).rejects.toThrow();
   });
 

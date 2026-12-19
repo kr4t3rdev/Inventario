@@ -37,7 +37,7 @@ function actor(): AuthenticatedUser {
 		userId,
 		name: 'Manual opening integration approver',
 		email,
-		role: 'user',
+		role: 'regularUser',
 		isActive: true,
 		tenantId: activeTenantId,
 		tenantRole: 'manager',
@@ -186,8 +186,10 @@ describe('manual verified opening workflow — PostgreSQL', { timeout: 120_000 }
 				debitoFuncional: '20', tasaCambio: '2', monedaFuncional: 'CUP',
 				fxEvidence: { sourceType: 'MANUAL_OPENING_LINE', source: 'TasaCambio catalog', provenance: 'MANUAL_GOVERNED', fxCatalogRateId: rateId, evidenceVersion: 1 },
 			});
-			expect(detail.data.solicitud.lineasValuadas[0].fxEvidence.evidenceFingerprint).toMatch(/^[a-f0-9]{64}$/);
-			expect(detail.data.solicitud.lineasValuadas[0].fxEvidence.sourceId).toMatch(new RegExp(`^${requestId}:line-1:`));
+			const fxEvidence = detail.data.solicitud.lineasValuadas[0].fxEvidence;
+			if (!fxEvidence) throw new Error('La línea debe tener evidencia cambiaria');
+			expect(fxEvidence.evidenceFingerprint).toMatch(/^[a-f0-9]{64}$/);
+			expect(fxEvidence.sourceId).toMatch(new RegExp(`^${requestId}:line-1:`));
 		}
 
 		activeTenantId = otherTenantId;

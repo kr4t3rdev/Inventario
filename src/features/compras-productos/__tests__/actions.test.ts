@@ -182,10 +182,17 @@ const mockAnticipoMovimientoRow: AnticipoMovimiento = {
 	documentoDestinoId: "cd-1",
 	reconciliacionVentaId: null,
 	reconciliacionGastoId: null,
+	cuentaId: null,
+	tipoPagoId: null,
 	monto: new Prisma.Decimal(1),
 	moneda: "CUP",
 	tasaAplicada: null,
 	montoConvertido: null,
+	montoFuncional: null,
+	functionalCurrency: null,
+	fxEvidenceFingerprint: null,
+	valorAnticipoFuncional: null,
+	valorTesoreriaFuncional: null,
 	saldoAntes: new Prisma.Decimal(1),
 	saldoDespues: new Prisma.Decimal(0),
 	usuarioId: "user-1",
@@ -303,8 +310,11 @@ describe("ComprasProductos Server Actions", () => {
 
 			const result = await createCompraProductoAction({
 				proveedorId: "ven-1",
+				numeroFactura: "",
+				facturaUrl: "",
 				formaPago: "PAGO_COMPLETO",
 				estado: "PAGADA",
+				moneda: "CUP",
 				items: [{ productoId: "prod-1", precioCosto: 400, cantidad: 1 }],
 			});
 
@@ -319,6 +329,8 @@ describe("ComprasProductos Server Actions", () => {
 
 			const result = await createCompraProductoAction({
 				proveedorId: "ven-1",
+				numeroFactura: "",
+				facturaUrl: "",
 				formaPago: "PAGO_PARCIAL",
 				estado: "PENDIENTE",
 				moneda: "USD",
@@ -332,7 +344,7 @@ describe("ComprasProductos Server Actions", () => {
 		it("bloquea una compra a crédito cuando el plan no permite crear CxP", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				planFeatures: { contabilidad: true, compras: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 
@@ -352,7 +364,7 @@ describe("ComprasProductos Server Actions", () => {
 		it("replays an already-created partial purchase after plan downgrade", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				planFeatures: { contabilidad: true, compras: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			mockCompraDocumentoResponse({
@@ -424,7 +436,7 @@ describe("ComprasProductos Server Actions", () => {
 				}),
 			);
 			expect(vi.mocked(applyPagoGastoWorkflow).mock.invocationCallOrder[0]).toBeLessThan(
-				emitirReconocimientoCompra.mock.invocationCallOrder[0],
+				vi.mocked(emitirReconocimientoCompra).mock.invocationCallOrder[0],
 			);
 			// El stock se consulta dentro de la transacción (tx), no con el cliente global.
 			expect(getStockTotalProducto).toHaveBeenCalledWith(
@@ -700,7 +712,7 @@ describe("ComprasProductos Server Actions", () => {
 				expect.objectContaining({ compraDocumentoId: "cd-advance", monto: 800 }),
 			);
 			expect(vi.mocked(applyAnticipoAllocations).mock.invocationCallOrder[0]).toBeLessThan(
-				emitirReconocimientoCompra.mock.invocationCallOrder[0],
+				vi.mocked(emitirReconocimientoCompra).mock.invocationCallOrder[0],
 			);
 		});
 
@@ -1170,7 +1182,7 @@ describe("ComprasProductos Server Actions", () => {
 		it("blocks Basic from switching a purchase to partial payment and creating CxP", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				planFeatures: { contabilidad: true, compras: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			mockTx.compraDocumento.findFirst.mockResolvedValue({

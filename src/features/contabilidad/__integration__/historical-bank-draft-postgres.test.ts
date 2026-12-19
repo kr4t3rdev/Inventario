@@ -26,7 +26,7 @@ describe('borrador bancario histórico en PostgreSQL', { timeout: 30000 }, () =>
       const suffix = crypto.randomUUID();
       const tenant = await tx.tenant.create({ data: { nombre: suffix, slug: suffix, contabilidadTimezone: 'UTC' } });
       const other = await tx.tenant.create({ data: { nombre: `${suffix}-otro`, slug: `${suffix}-otro`, contabilidadTimezone: 'UTC' } });
-      const periodData = { tipo: 'MENSUAL' as const, estado: 'APROBADO',
+      const periodData = { tipo: 'MENSUAL' as const, estado: 'APROBADO' as const,
         fechaInicio: new Date('2026-01-01T00:00:00.000Z'), fechaFin: new Date('2026-01-31T23:59:59.999Z') };
       const period = await tx.periodoContable.create({ data: { ...periodData, tenantId: tenant.tenantId } });
       const otherPeriod = await tx.periodoContable.create({ data: { ...periodData, tenantId: other.tenantId } });
@@ -36,15 +36,17 @@ describe('borrador bancario histórico en PostgreSQL', { timeout: 30000 }, () =>
         nombreBanco: 'Banco prueba', tipoCuenta: 'CORRIENTE', moneda: 'CUP', cuentaContableInicialId: ledger.cuentaContableId,
         createdAt: new Date('2025-01-01T00:00:00.000Z') } });
       await tx.tenantAccountingPolicy.create({ data: { tenantId: tenant.tenantId, functionalCurrencyCode: 'CUP', updatedBy: 'test' } });
-      const user = { userId: 'actor', tenantId: tenant.tenantId, tenantRole: 'manager',
-        permissions: new Set(['financiero.apertura.aprobar']) } as never;
+      const user = { userId: 'actor', name: 'QA', email: 'qa@example.test',
+        role: 'regularUser' as const, isActive: true, tenantId: tenant.tenantId,
+        tenantRole: 'manager' as const,
+        permissions: new Set(['financiero.apertura.aprobar']) };
       const input = { periodId: period.periodoId, zone: 'UTC', reason: 'Reconstrucción histórica', evidence: {
         tenantId: tenant.tenantId, accountId: bank.cuentaId, cutoff: '2026-02-01T00:00:00.000Z',
         currency: 'CUP', amount: '123.45', sources: [{ name: 'Extracto', sha256: 'a'.repeat(64) }],
         limitation: 'Sin verificación bancaria independiente',
       } };
       await expect(createHistoricalBankDraft(user, { ...input, periodId: otherPeriod.periodoId })).rejects.toThrow();
-      await expect(createHistoricalBankDraft({ ...user, permissions: new Set() } as never, input)).rejects.toThrow();
+      await expect(createHistoricalBankDraft({ ...user, permissions: new Set<string>() }, input)).rejects.toThrow();
       const result = await createHistoricalBankDraft(user, input);
       const rows = await tx.$queryRaw<Array<{ tenantId: string; periodoOrigenId: string; estadoInicial: string; evidencia: any }>>`
         SELECT "tenantId", "periodoOrigenId", "estadoInicial", "evidencia"

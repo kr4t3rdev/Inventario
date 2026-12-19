@@ -39,7 +39,7 @@ describe('saldo inicial de cuenta bancaria en contabilidad formal', { timeout: 1
     await seedPlantillasGlobales(prisma);
     await prisma.tenantLicense.create({ data: { tenantId, activa: true, expiracion: new Date(Date.now() + 86_400_000), features: { 'contabilidad-formal': true } } });
     const actor: AuthenticatedUser = {
-      userId, email, name: 'QA saldo inicial', role: 'user', isActive: true, tenantId,
+      userId, email, name: 'QA saldo inicial', role: 'regularUser', isActive: true, tenantId,
       tenantRole: 'manager', planFeatures: { contabilidad: true }, permissions: new Set(),
     };
     vi.mocked(getCurrentUser).mockResolvedValue(actor);

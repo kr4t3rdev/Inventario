@@ -18,6 +18,7 @@
  * venta no se mueve a mano porque el allocator no lee StockUbicacion.
  */
 import { randomUUID } from 'node:crypto';
+import { expectActionSuccess } from '@/test/action-response';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
@@ -660,7 +661,10 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
 
     const first = await initialize(request);
     expect(first).toMatchObject({ success: true, data: { replayed: false } });
-    expect(first.data?.resultado?.inventario).toMatchObject({ count: 1, totalFuncional: '0.0000' });
+    expect(expectActionSuccess(first).data?.resultado?.inventario).toMatchObject({
+      count: 1,
+      totalFuncional: '0.0000',
+    });
     const replay = await initialize(request);
     expect(replay).toMatchObject({ success: true, data: { replayed: true } });
   });

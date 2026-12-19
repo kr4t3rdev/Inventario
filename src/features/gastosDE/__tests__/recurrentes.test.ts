@@ -8,6 +8,7 @@
  * - CRUD de plantillas con diaGeneracion 1-28 y gating por feature gastos.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectActionSuccess } from '@/test/action-response';
 
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -123,7 +124,7 @@ describe('F-4: generarGastosRecurrentesAction', () => {
 
     expect(result.success).toBe(true);
     expect(mockTx.gastosDE.create).not.toHaveBeenCalled();
-    const data = result.data as any;
+    const data = expectActionSuccess(result).data as any;
     expect(data.generados).toBe(0);
   });
 

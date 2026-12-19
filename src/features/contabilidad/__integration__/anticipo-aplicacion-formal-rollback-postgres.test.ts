@@ -232,8 +232,10 @@ async function crearCompraConAnticipo(
   const resultado = await createCompraProductoAction({
     proveedorId,
     numeroFactura: `F-${suffix}-${anticipoCounter}`,
+    facturaUrl: '',
     formaPago: 'ANTICIPO_PAGO',
     estado: 'PAGADA',
+    moneda: 'CUP',
     anticipoPagoId: anticipoId,
     idempotencyKey: `formal-compra-anticipo-${suffix}-${anticipoCounter}`,
     items: [{ productoId, cantidad: 2, precioCosto: 150 }],

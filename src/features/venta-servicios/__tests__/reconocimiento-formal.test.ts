@@ -74,11 +74,13 @@ describe('reconocimiento formal de la venta de servicios (S4(e))', () => {
     vi.mocked(prisma.servicios.findMany).mockResolvedValue([
       { servicioId: 'sv-1', moneda: 'CUP', precio: 5000, costo: 1200 },
     ] as never);
-    mockTx.ventaServicios.create.mockImplementation(async ({ data }: never) => ({
+    mockTx.ventaServicios.create.mockImplementation((async ({ data }: {
+      data: { total: number; moneda: string };
+    }) => ({
       ventaServicioId: 'vs-1',
       total: data.total,
       moneda: data.moneda,
-    })) as never;
+    })) as never);
 
     const result = await createVentaServicioAction({
       condicionPago: 'CONTADO',
@@ -105,14 +107,16 @@ describe('reconocimiento formal de la venta de servicios (S4(e))', () => {
       { servicioId: 'sv-2', moneda: 'USD', precio: 100, costo: 40 },
     ] as never);
     let secuencia = 0;
-    mockTx.ventaServicios.create.mockImplementation(async ({ data }: never) => {
+    mockTx.ventaServicios.create.mockImplementation((async ({ data }: {
+      data: { total: number; moneda: string };
+    }) => {
       secuencia += 1;
       return {
         ventaServicioId: `vs-${secuencia}`,
         total: data.total,
         moneda: data.moneda,
       };
-    }) as never;
+    }) as never);
 
     const result = await createVentaServicioAction({
       condicionPago: 'CONTADO',
@@ -135,11 +139,13 @@ describe('reconocimiento formal de la venta de servicios (S4(e))', () => {
     vi.mocked(prisma.servicios.findMany).mockResolvedValue([
       { servicioId: 'sv-1', moneda: 'CUP', precio: 5000, costo: 1200 },
     ] as never);
-    mockTx.ventaServicios.create.mockImplementation(async ({ data }: never) => ({
+    mockTx.ventaServicios.create.mockImplementation((async ({ data }: {
+      data: { total: number; moneda: string };
+    }) => ({
       ventaServicioId: 'vs-1',
       total: data.total,
       moneda: data.moneda,
-    })) as never;
+    })) as never);
 
     const input = {
       condicionPago: 'CONTADO' as const,

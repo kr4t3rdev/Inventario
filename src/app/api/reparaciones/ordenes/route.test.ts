@@ -74,8 +74,12 @@ describe('POST /api/reparaciones/ordenes tenant references', () => {
   ])('rejects %s before creating an order or receipt', async (_name, invalidateReference) => {
     invalidateReference()
 
-    const response = await POST(
-      makeRequest({ ...validOrderData, tecnicoId: 'e1' }) as any,
+    const response = await (POST as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: typeof tenantUser,
+    ) => Promise<Response>)(
+      makeRequest({ ...validOrderData, tecnicoId: 'e1' }),
       {},
       tenantUser,
     )
@@ -105,7 +109,11 @@ describe('POST /api/reparaciones/ordenes tenant references', () => {
     }
     vi.mocked(prisma.$transaction).mockImplementation(async (callback: any) => callback(tx))
 
-    const response = await POST(makeRequest(validOrderData) as any, {}, tenantUser)
+    const response = await (POST as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: typeof tenantUser,
+    ) => Promise<Response>)(makeRequest(validOrderData), {}, tenantUser)
     const body = await response.json()
 
     expect(response.status).toBe(200)

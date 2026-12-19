@@ -13,7 +13,7 @@ describe('bank advance movements', () => {
     const db = { anticipoMovimiento: { findMany }, asiento: {
       findMany: vi.fn().mockResolvedValue([entry]),
     } };
-    await expect(readBankAdvanceMovements(db, scope)).resolves.toEqual([
+    await expect(readBankAdvanceMovements(db as never, scope)).resolves.toEqual([
       { id: 'anticipo:advance', at: from, delta: '-40', currency: 'CUP' },
     ]);
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -21,14 +21,14 @@ describe('bank advance movements', () => {
         tipoMovimiento: { in: ['RECEPCION', 'ENTREGA', 'DEVOLUCION', 'REINTEGRO'] } },
     }));
     db.asiento.findMany.mockResolvedValue([{ ...entry, fecha: until }]);
-    await expect(readBankAdvanceMovements(db, scope)).resolves.toEqual([]);
+    await expect(readBankAdvanceMovements(db as never, scope)).resolves.toEqual([]);
   });
 
   it('rejects a row without a verified original posting date', async () => {
     const db = { anticipoMovimiento: { findMany: vi.fn().mockResolvedValue([row]) },
       asiento: { findMany: vi.fn().mockResolvedValue([]) } };
-    await expect(readBankAdvanceMovements(db, scope)).rejects.toThrow('Fecha efectiva');
+    await expect(readBankAdvanceMovements(db as never, scope)).rejects.toThrow('Fecha efectiva');
     db.asiento.findMany.mockResolvedValue([{ ...entry, replayRunId: 'replay' }]);
-    await expect(readBankAdvanceMovements(db, scope)).rejects.toThrow('Fecha efectiva');
+    await expect(readBankAdvanceMovements(db as never, scope)).rejects.toThrow('Fecha efectiva');
   });
 });

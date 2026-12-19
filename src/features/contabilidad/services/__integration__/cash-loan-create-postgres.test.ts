@@ -77,6 +77,10 @@ function createLoan(overrides: CreateOverrides) {
   const tenantId = overrides.tenantId ?? tenantAId;
   const user = {
     userId: overrides.userId ?? userAId,
+    name: 'Integration actor',
+    email: 'cash-loan-actor@example.test',
+    role: 'regularUser',
+    isActive: true,
     tenantId,
     tenantRole: 'manager',
     planFeatures: { 'prestamos-cash': true },
@@ -108,6 +112,10 @@ function createDebt(overrides: DebtCreateOverrides) {
   const tenantId = overrides.tenantId ?? tenantAId;
   const user = {
     userId: overrides.userId ?? userDebtId,
+    name: 'Integration actor',
+    email: 'cash-debt-actor@example.test',
+    role: 'regularUser',
+    isActive: true,
     tenantId,
     tenantRole: 'manager',
     planFeatures: { 'deudas-cash': true },

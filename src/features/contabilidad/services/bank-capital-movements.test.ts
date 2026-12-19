@@ -16,7 +16,7 @@ describe('bank capital movements', () => {
     ]);
     const result = await readBankCapitalMovements({
       inyeccionCapital: { findMany: injections }, pagoDeuda: { findMany: payments },
-    }, scope);
+    } as never, scope);
     expect(result.map(({ id, delta }) => [id, delta])).toEqual([
       ['inyeccion:1', '100'], ['inyeccion:2', '40'], ['pago-deuda-externa:3', '-20'],
     ]);
@@ -34,6 +34,6 @@ describe('bank capital movements', () => {
       pagoDeuda: { findMany: vi.fn().mockResolvedValue([
         { id: 'legacy', fechaPago: from, montoPagado: '20', inyeccion: { moneda: 'USD' } },
       ]) },
-    }, scope)).rejects.toThrow('Movimiento de capital o deuda externa no verificable');
+    } as never, scope)).rejects.toThrow('Movimiento de capital o deuda externa no verificable');
   });
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Prisma, type RolCuenta } from '@/generated/prisma';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
 import { seedPlanContable, seedPlantillasGlobales } from '@/features/contabilidad-formal/services/seed-plan-contable';
@@ -57,7 +58,7 @@ async function seedRate(tasa: string, fechaVigencia: Date) {
   return row;
 }
 
-async function roleAccountId(tenantId: string, rol: string) {
+async function roleAccountId(tenantId: string, rol: RolCuenta) {
   return (await prisma.cuentaRolTenant.findUniqueOrThrow({
     where: { tenantId_rol: { tenantId, rol } },
   })).cuentaId;
@@ -70,7 +71,7 @@ async function settlementAsiento(tenantId: string, origenTipo: string) {
   });
 }
 
-function lineSummary(lineas: Array<{ cuentaId: string; debe: unknown; haber: unknown }>) {
+function lineSummary(lineas: Array<{ cuentaId: string; debe: Prisma.Decimal; haber: Prisma.Decimal }>) {
   return lineas.map((line) => ({
     cuentaId: line.cuentaId,
     debe: line.debe.toString(),

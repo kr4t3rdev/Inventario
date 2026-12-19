@@ -127,7 +127,7 @@ describe('financial control balances at cutoff', () => {
     expect(balances.find(({ role }) => role === 'RESULTADOS_ACUMULADOS')?.amount).toBe('10');
     expect(tx.asientoLinea.aggregate).toHaveBeenCalledTimes(definitions.length);
 
-    const roles = await tx.cuentaRolTenant.findMany();
+    const roles = await tx.cuentaRolTenant.findMany() as Array<{ rol: string; cuentaId: string }>;
     tx.cuentaRolTenant.findMany.mockResolvedValue(roles.map((role) =>
       role.rol === 'PRESTAMOS_OTORGADOS' ? { ...role, cuentaId: 'CXC_CLIENTES' } : role,
     ));

@@ -13,7 +13,7 @@ const prismaMock = vi.hoisted(() => ({
   },
 }))
 
-const user = {
+const tenantUser = {
   userId: 'user-1',
   tenantId: 'tenant-1',
   name: 'Usuario',
@@ -51,7 +51,11 @@ describe('GET /api/contabilidad/exchange/tasas', () => {
 
     const { GET } = await import('../route')
     const request = new NextRequest('http://localhost/api/contabilidad/exchange/tasas')
-    const response = await GET(request, {}, user)
+    const response = await (GET as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: typeof tenantUser,
+    ) => Promise<Response>)(request, {}, tenantUser)
     const body = await response.json()
 
     expect(response.status).toBe(200)
@@ -69,7 +73,11 @@ describe('GET /api/contabilidad/exchange/tasas', () => {
 
     const { GET } = await import('../route')
     const request = new NextRequest('http://localhost/api/contabilidad/exchange/tasas')
-    const response = await GET(request, {}, user)
+    const response = await (GET as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: typeof tenantUser,
+    ) => Promise<Response>)(request, {}, tenantUser)
     const body = await response.json()
 
     expect(response.status).toBe(200)

@@ -154,7 +154,7 @@ describe("ComprasServicios Server Actions", () => {
 		it("bloquea crear un costo pendiente como nueva CxP en plan Básico", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "manager",
+				role: "admin",
 				planFeatures: { servicios: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			vi.mocked(prisma.servicios.findFirst).mockResolvedValue(mockServicio as never);
@@ -168,7 +168,7 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			expect(result.success).toBe(false);
-			expect(result.error?.code).toBe("FEATURE_NOT_AVAILABLE");
+			expect(expectActionFailure(result).error?.code).toBe("FEATURE_NOT_AVAILABLE");
 			expect(prisma.$transaction).not.toHaveBeenCalled();
 		});
 
@@ -259,7 +259,7 @@ describe("ComprasServicios Server Actions", () => {
 
 			expect(result.success).toBe(true);
 			expect(emitirReconocimientoCompraServicio).toHaveBeenCalledTimes(1);
-			expect(emitirReconocimientoCompraServicio.mock.invocationCallOrder[0]).toBeLessThan(
+			expect(vi.mocked(emitirReconocimientoCompraServicio).mock.invocationCallOrder[0]).toBeLessThan(
 				vi.mocked(applyAnticipoAllocations).mock.invocationCallOrder[0],
 			);
 		});
@@ -427,7 +427,7 @@ describe("ComprasServicios Server Actions", () => {
 				where: { compraServicioId: "cs-1", tenantId: "tenant-test" },
 				data: { estado: "PARCIAL" },
 			});
-			expect(result.data?.compraServicio.estado).toBe("PARCIAL");
+			expect(expectActionSuccess(result).data?.compraServicio.estado).toBe("PARCIAL");
 		});
 
 		it("valora el servicio extranjero con la tasa de su fecha de operación", async () => {
@@ -471,7 +471,7 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			expect(result.success).toBe(true);
-			expect(result.data?.compraServicio.estado).toBe("PAGADA");
+			expect(expectActionSuccess(result).data?.compraServicio.estado).toBe("PAGADA");
 			expect(mockTx.reconciliacionGasto.create).toHaveBeenCalledWith(
 				expect.objectContaining({
 					data: expect.objectContaining({ estado: "PAGADA", montoConvertido: 2000 }),
@@ -535,7 +535,7 @@ describe("ComprasServicios Server Actions", () => {
 		it("bloquea convertir una compra existente en saldo pendiente en Básico", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "manager",
+				role: "admin",
 				planFeatures: { servicios: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 
@@ -546,14 +546,14 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			expect(result.success).toBe(false);
-			expect(result.error?.code).toBe("FEATURE_NOT_AVAILABLE");
+			expect(expectActionFailure(result).error?.code).toBe("FEATURE_NOT_AVAILABLE");
 			expect(prisma.compraServicio.findFirst).not.toHaveBeenCalled();
 		});
 
 		it("blocks increasing a legacy pending purchase amount without changing its payment fields", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "manager",
+				role: "admin",
 				planFeatures: { servicios: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			vi.mocked(prisma.compraServicio.findFirst).mockResolvedValue({
@@ -568,14 +568,14 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			expect(result.success).toBe(false);
-			expect(result.error?.code).toBe("FEATURE_NOT_AVAILABLE");
+			expect(expectActionFailure(result).error?.code).toBe("FEATURE_NOT_AVAILABLE");
 			expect(mockTx.compraServicio.update).not.toHaveBeenCalled();
 		});
 
 		it("blocks increasing an inherited partial advance liability in Basic", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "manager",
+				role: "admin",
 				planFeatures: { servicios: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			vi.mocked(prisma.compraServicio.findFirst).mockResolvedValue({
@@ -590,14 +590,14 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			expect(result.success).toBe(false);
-			expect(result.error?.code).toBe("FEATURE_NOT_AVAILABLE");
+			expect(expectActionFailure(result).error?.code).toBe("FEATURE_NOT_AVAILABLE");
 			expect(mockTx.compraServicio.update).not.toHaveBeenCalled();
 		});
 
 		it("rechecks liability state under lock before increasing a purchase", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "manager",
+				role: "admin",
 				planFeatures: { servicios: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			vi.mocked(prisma.compraServicio.findFirst).mockResolvedValue(mockCompraRow as never);
@@ -613,9 +613,9 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			expect(result.success).toBe(false);
-			expect(result.error?.code).toBe("FEATURE_NOT_AVAILABLE");
+			expect(expectActionFailure(result).error?.code).toBe("FEATURE_NOT_AVAILABLE");
 			expect(mockTx.compraServicio.update).not.toHaveBeenCalled();
-			expect(guardAccountingWriteInTransaction.mock.invocationCallOrder[0])
+			expect(vi.mocked(guardAccountingWriteInTransaction).mock.invocationCallOrder[0])
 				.toBeLessThan(mockTx.$queryRaw.mock.invocationCallOrder[0]);
 		});
 

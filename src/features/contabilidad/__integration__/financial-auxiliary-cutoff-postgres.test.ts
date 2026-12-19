@@ -4,6 +4,7 @@ import { seedPlantillasGlobales } from
   '@/features/contabilidad-formal/services/seed-plan-contable';
 import { recolectarCandidatos } from '@/features/contabilidad-formal/services/replay-source-collector';
 import { Prisma } from '@/generated/prisma';
+import { ModoContable } from '@/lib/services/periodo-contable-types';
 import { writeFileSync } from 'node:fs';
 import { insertarAsientoConNumeracion } from
   '@/features/contabilidad-formal/services/posting-engine';
@@ -191,7 +192,7 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
       data: { ...location, tenantId: tenant.tenantId, cantidad: 10, cantidadDisponible: 10 },
     });
     await tx.stockMoveLine.create({
-      data: { tenantId: tenant.tenantId, productoTenantId: tenant.tenantId, productoId,
+      data: { tenantId: tenant.tenantId, productoTenantId: tenant.tenantId,
         tipoOrigen: 'INVENTARIO_INICIAL', origenId: `qa-opening-${suffix}`, ...location,
         cantidad: 10, costoUnitario: 25, costoTotal: 250, createdAt: inventoryOpeningAt },
     });
@@ -304,7 +305,7 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
     await insertarAsientoConNumeracion(tx, { tenantId: tenant.tenantId, userId: 'QA' }, { diarioId: journal.diarioId,
         periodoId: postingPeriod.periodoId, origenTipo: 'ajuste_bancario',
         origenId: adjustment.ajusteId, fecha: adjustment.fechaOperacion,
-        descripcion: adjustment.descripcion, createdBy: 'QA', hash: `${suffix}-movement`,
+        descripcion: adjustment.descripcion, createdBy: 'QA',
         lineas: [
           { cuentaId: ledger.cuentaContableId, orden: 1, debe: 30,
             monedaOriginal: 'CUP', montoOriginal: 30 },
@@ -315,14 +316,14 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
     const postCutoffAt = boundary.cutoff;
     await tx.stockUbicacion.update({ where: { id: stock.id }, data: { cantidad: 7 } });
     await tx.stockMoveLine.create({
-      data: { tenantId: tenant.tenantId, productoTenantId: tenant.tenantId, productoId,
+      data: { tenantId: tenant.tenantId, productoTenantId: tenant.tenantId,
         tipoOrigen: 'VENTA', origenId: `qa-sale-${suffix}`, ...location,
         cantidad: -3, costoUnitario: 25, costoTotal: -75, createdAt: postCutoffAt },
     });
     await insertarAsientoConNumeracion(tx, { tenantId: tenant.tenantId, userId: 'QA' }, { diarioId: journal.diarioId,
         periodoId: postingPeriod.periodoId, origenTipo: 'venta_costo',
         origenId: `qa-sale-${suffix}`, fecha: postCutoffAt,
-        descripcion: 'Costo posterior al corte', createdBy: 'QA', hash: `${suffix}-cost`,
+        descripcion: 'Costo posterior al corte', createdBy: 'QA',
         lineas: [
           { cuentaId: inventoryLedger.cuentaContableId, orden: 1, haber: 75,
             monedaOriginal: 'CUP', montoOriginal: 75 },
@@ -342,7 +343,7 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
     await insertarAsientoConNumeracion(tx, { tenantId: tenant.tenantId, userId: 'QA' }, { diarioId: journal.diarioId,
         periodoId: postingPeriod.periodoId, origenTipo: 'ajuste_bancario',
         origenId: settlement.ajusteId, fecha: postCutoffAt,
-        descripcion: settlement.descripcion, createdBy: 'QA', hash: `${suffix}-settlement`,
+        descripcion: settlement.descripcion, createdBy: 'QA',
         lineas: [
           { cuentaId: ledger.cuentaContableId, orden: 1, debe: 5,
             monedaOriginal: 'CUP', montoOriginal: 5 },
@@ -470,7 +471,10 @@ it.each([10, -10])('cierra y abre idempotentemente con resultado de %i CUP', asy
     success: true,
     data: { periodo: { periodoId: nextPeriod.periodoId } },
   });
-  const conflict = await abrirPeriodoAction({ ...openingInput, modoContable: 'DEVENGO' });
+  const conflict = await abrirPeriodoAction({
+    ...openingInput,
+    modoContable: ModoContable.DEVENGO,
+  });
   expect(conflict).toMatchObject({
     success: false,
     error: { code: 'PERIODO_SOLAPADO' },

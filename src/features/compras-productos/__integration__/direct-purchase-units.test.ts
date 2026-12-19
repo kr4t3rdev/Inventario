@@ -86,8 +86,10 @@ async function submitPurchase(input: PurchaseInput) {
   return createCompraProductoAction({
     proveedorId: vendorId,
     numeroFactura: input.invoice,
+    facturaUrl: '',
     formaPago: 'PAGO_COMPLETO',
     estado: 'PAGADA',
+    moneda: 'CUP',
     cuentaId: cuentaPagoId,
     tipoPagoId,
     items: [{

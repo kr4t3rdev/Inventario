@@ -253,6 +253,16 @@ describe('inicialización de CxC/CxP externas — PostgreSQL', { timeout: 120_00
     expect(prestamo.clienteId).toBe(clientId);
     expect(prestamo.montoCapital.toString()).toBe('100');
     expect(prestamo.moneda).toBe('USD');
+    if (
+      prestamo.cashInterestGrantDate === null ||
+      prestamo.cashInterestAccruedThroughDate === null ||
+      prestamo.cashInterestPrincipalRemaining === null ||
+      prestamo.cashInterestOrdinaryCarry === null ||
+      prestamo.cashInterestMoratoryCarry === null ||
+      prestamo.tasaInteres === null
+    ) {
+      throw new Error('La configuración de interés del préstamo debe estar materializada');
+    }
     expect(prestamo.tasaInteres.toString()).toBe('12');
     expect(prestamo.fechaOtorgamiento.toISOString()).toBe('2026-11-01T00:00:00.000Z');
     expect(prestamo.fechaVencimiento?.toISOString()).toBe('2027-06-01T00:00:00.000Z');

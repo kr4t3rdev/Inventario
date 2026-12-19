@@ -35,7 +35,11 @@ describe('API contabilidad/deudas-cash/stats', () => {
     const { GET } = await import('../stats/route')
     const request = new NextRequest('http://localhost/api/contabilidad/deudas-cash/stats')
 
-    const response = await GET(request, {}, { tenantId: 'tenant-1' } as never)
+    const response = await (GET as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: { tenantId: string },
+    ) => Promise<Response>)(request, {}, { tenantId: 'tenant-1' })
 
     expect(response.status).toBe(403)
     const prisma = (await import('@/lib/prisma')).default as any
@@ -47,7 +51,11 @@ describe('API contabilidad/deudas-cash/stats', () => {
 
     const { GET } = await import('../stats/route')
     const request = new NextRequest('http://localhost/api/contabilidad/deudas-cash/stats')
-    const response = await GET(request, {}, { tenantId: 'tenant-1' } as never)
+    const response = await (GET as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: { tenantId: string },
+    ) => Promise<Response>)(request, {}, { tenantId: 'tenant-1' })
     const body = await response.json()
 
     expect(response.status).toBe(404)
@@ -74,7 +82,11 @@ describe('API contabilidad/deudas-cash/stats', () => {
 
     const { GET } = await import('../stats/route')
     const request = new NextRequest('http://localhost/api/contabilidad/deudas-cash/stats')
-    const response = await GET(request, {}, { tenantId: 'tenant-1' } as never)
+    const response = await (GET as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: { tenantId: string },
+    ) => Promise<Response>)(request, {}, { tenantId: 'tenant-1' })
     const body = await response.json()
 
     expect(response.status).toBe(200)
@@ -103,7 +115,11 @@ describe('API contabilidad/deudas-cash/stats', () => {
 
     const { GET } = await import('../stats/route')
     const request = new NextRequest('http://localhost/api/contabilidad/deudas-cash/stats')
-    const response = await GET(request, {}, { tenantId: 'tenant-1' } as never)
+    const response = await (GET as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: { tenantId: string },
+    ) => Promise<Response>)(request, {}, { tenantId: 'tenant-1' })
     const body = await response.json()
 
     expect(response.status).toBe(200)
@@ -123,7 +139,11 @@ describe('API contabilidad/deudas-cash/stats', () => {
 
     const { GET } = await import('../stats/route')
     const request = new NextRequest('http://localhost/api/contabilidad/deudas-cash/stats')
-    await GET(request, {}, { tenantId: 'tenant-1' } as never)
+    await (GET as unknown as (
+      request: NextRequest,
+      context: Record<string, never>,
+      user: { tenantId: string },
+    ) => Promise<Response>)(request, {}, { tenantId: 'tenant-1' })
 
     // Verifica que los counts aplican deletedAt: null
     expect(prisma.deudaCash.count).toHaveBeenCalledWith(

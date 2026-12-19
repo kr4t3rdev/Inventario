@@ -61,7 +61,7 @@ function actor(): AuthenticatedUser {
 		userId: activeUserId,
 		name: 'Apertura formal integration actor',
 		email,
-		role: 'user',
+		role: 'regularUser',
 		isActive: true,
 		tenantId,
 		tenantRole: 'manager',

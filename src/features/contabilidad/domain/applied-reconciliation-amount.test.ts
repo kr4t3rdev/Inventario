@@ -62,9 +62,7 @@ describe('resolveAppliedReconciliationAmount', () => {
 			monto: 0.01,
 			montoConvertido: 0.01,
 			moneda: 'CUP',
-			functionalCurrency: 'CUP',
 			tasaCambio: null,
-			rateEffectiveAt: null,
 			...buildAppliedFxEvidence({
 				originalAmount: 0.01,
 				originalCurrency: 'CUP',

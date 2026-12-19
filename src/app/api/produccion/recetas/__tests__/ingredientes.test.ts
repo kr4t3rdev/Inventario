@@ -505,7 +505,11 @@ describe('POST /api/produccion/recetas/[id]/ingredientes - Agregar Ingredientes'
       RecetaIngrediente: [],
     } as any)
 
-    const response = await setIngredientesHandler(createIngredientesRequest(recetaId, [{
+    const response = await (setIngredientesHandler as unknown as (
+      request: NextRequest,
+      context: { params: Promise<{ id: string }> },
+      user: Record<string, unknown>,
+    ) => Promise<Response>)(createIngredientesRequest(recetaId, [{
       productoId,
       cantidad: 2,
       unidadSimbolo: 'caja',
@@ -540,7 +544,11 @@ describe('POST /api/produccion/recetas/[id]/ingredientes - Agregar Ingredientes'
       }],
     } as any])
 
-    const response = await setIngredientesHandler(createIngredientesRequest('receta-123', [{
+    const response = await (setIngredientesHandler as unknown as (
+      request: NextRequest,
+      context: { params: Promise<{ id: string }> },
+      user: Record<string, unknown>,
+    ) => Promise<Response>)(createIngredientesRequest('receta-123', [{
       productoId: 'prod-cereal',
       cantidad: 1,
       unidadSimbolo: 'caja',

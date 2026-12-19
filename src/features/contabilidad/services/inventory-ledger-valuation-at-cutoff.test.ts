@@ -15,7 +15,7 @@ describe('inventory ledger valuation at cutoff', () => {
       cuentaRolTenant: { findUnique: vi.fn().mockResolvedValue(role) },
       asientoLinea: { aggregate },
     };
-    await expect(readInventoryLedgerValuationAtCutoff(db, scope))
+    await expect(readInventoryLedgerValuationAtCutoff(db as never, scope))
       .resolves.toEqual({ accountId: 'inventory', currency: 'CUP', amount: '175' });
     expect(aggregate).toHaveBeenCalledWith(expect.objectContaining({
       where: {
@@ -33,8 +33,8 @@ describe('inventory ledger valuation at cutoff', () => {
       cuentaRolTenant: { findUnique },
       asientoLinea: { aggregate: vi.fn().mockResolvedValue({ _sum: { debe: '0', haber: '75' } }) },
     };
-    await expect(readInventoryLedgerValuationAtCutoff(db, scope)).rejects.toThrow('Valor del inventario');
+    await expect(readInventoryLedgerValuationAtCutoff(db as never, scope)).rejects.toThrow('Valor del inventario');
     findUnique.mockResolvedValue(role);
-    await expect(readInventoryLedgerValuationAtCutoff(db, scope)).rejects.toThrow('Valor del inventario');
+    await expect(readInventoryLedgerValuationAtCutoff(db as never, scope)).rejects.toThrow('Valor del inventario');
   });
 });

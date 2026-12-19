@@ -101,7 +101,7 @@ describe('acceso a la inicialización contable', () => {
     [{ deudaCash: true }, 'deudas-cash'],
     [{ prestamoCash: true }, 'prestamos-cash'],
     [{ multiMoneda: true }, 'multi-moneda'],
-  ] as const)('requiere la feature %s', (section) => {
+  ] as const)('requiere la feature %s', (section, _feature) => {
     expect(() => assertInitializationPlanFeatures(user(), section))
       .toThrowError(expect.objectContaining({ code: 'FEATURE_NOT_AVAILABLE' }));
   });

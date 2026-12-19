@@ -12,7 +12,7 @@ const REPORTE = {
 	],
 	result: { income: '80', costs: '0', expenses: '20', net: '60' },
 	coverage: {
-		estado: 'CUBIERTA',
+		estado: 'CUBIERTA' as const,
 		periodoId: 'periodo-1',
 		replayRunId: 'run-1',
 		fuentesEsperadas: 3,

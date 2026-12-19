@@ -2,6 +2,7 @@
  * @description Tests unitarios para Server Actions de clientes.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { Cliente } from '@/generated/prisma';
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 
 vi.mock('@/lib/server-actions/get-current-user');
@@ -39,7 +40,7 @@ const mockUser: AuthenticatedUser = {
   tenantRole: 'manager',
 };
 
-const mockClienteRow = {
+const mockClienteRow: Cliente = {
   clienteId: 'cli-1',
   tenantId: 'tenant-test',
   nombre: 'Cliente Test',
@@ -52,6 +53,21 @@ const mockClienteRow = {
   listaPrecioId: null,
   taxIdCliente: null,
   limiteCredito: null,
+  email: null,
+  emailSecondary: null,
+  telefonoSecondary: null,
+  fechaNacimiento: null,
+  genero: null,
+  preferenciasComunicacion: null,
+  consentimientos: null,
+  segmento: null,
+  tags: null,
+  canalPreferido: null,
+  ultimaCompra: null,
+  totalComprado: null,
+  cantidadCompras: null,
+  clv: null,
+  metadata: null,
   createdAt: new Date('2025-01-01'),
   updatedAt: new Date('2025-01-01'),
 };
