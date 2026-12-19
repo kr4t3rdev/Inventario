@@ -1,6 +1,5 @@
 # Builder
 FROM node:22 AS builder
-ARG DATABASE_URL
 WORKDIR /app
 
 # Instalar dependencias del sistema necesarias para Prisma y compilación
@@ -27,17 +26,17 @@ RUN pnpm install --frozen-lockfile --prefer-offline || \
 # Copiar código fuente
 COPY . .
 
-# Railway inyecta variables de servicio solo si se declaran con ARG en el Dockerfile
-ARG DATABASE_URL
-ENV DATABASE_URL=$DATABASE_URL
-
-# Generar cliente Prisma (output: src/generated/prisma según schema)
-RUN pnpm prisma generate
+# El builder no recibe credenciales de servicio. La URL local solo permite generar el cliente.
+RUN DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci pnpm prisma generate
 
 # Build con variables de entorno para estabilidad
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS="--max-http-header-size=80000 --dns-result-order=ipv4first"
-RUN pnpm build
+# Las credenciales de servicio se inyectan únicamente al arrancar el contenedor.
+RUN DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci \
+    JWT_SECRET="$(openssl rand -hex 32)" \
+    REFRESH_JWT_SECRET="$(openssl rand -hex 32)" \
+    pnpm build
 
 # Runtime
 FROM node:22-slim
