@@ -1,5 +1,5 @@
-import { PrismaClient } from '../src/generated/prisma'
-const prisma = new PrismaClient()
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
+const prisma = createPrismaClient()
 
 async function main() {
   const tenant = await prisma.tenant.findFirst()

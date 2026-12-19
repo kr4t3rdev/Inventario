@@ -6,7 +6,7 @@
  */
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
-import type { Prisma } from '@/generated/prisma'
+import type { Prisma } from '@/generated/prisma/client'
 import { AuditLogService } from '@/lib/services/audit-log-service'
 import { requireTenant } from '@/lib/services/tenant-scope'
 import { ActionError } from '@/lib/server-actions'

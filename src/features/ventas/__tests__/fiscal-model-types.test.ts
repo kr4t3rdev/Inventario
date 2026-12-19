@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 describe('Capa fiscal — modelos (FE-T1)', () => {
 	it('el enum EstadoFiscalDocumento expone los cinco estados', async () => {
-		const { EstadoFiscalDocumento } = await import('@/generated/prisma');
+		const { EstadoFiscalDocumento } = await import('@/generated/prisma/client');
 		expect(Object.values(EstadoFiscalDocumento).sort()).toEqual([
 			'CANCELADA',
 			'PENDIENTE',
@@ -19,12 +19,13 @@ describe('Capa fiscal — modelos (FE-T1)', () => {
 	});
 
 	it('Venta sigue intacta y el FiscalDocument apunta a Factura', async () => {
-		const { Prisma } = await import('@/generated/prisma');
-		const models = Prisma.dmmf.datamodel.models;
-		const doc = models.find((m) => m.name === 'FiscalDocument');
+		const { getPrismaSchemaModel } = await import('@/lib/db/__tests__/prisma-schema');
+		const doc = getPrismaSchemaModel('FiscalDocument');
 		expect(doc).toBeTruthy();
-		expect(doc?.fields.find((f) => f.name === 'facturaId')?.isUnique).toBe(true);
-		expect(doc?.fields.find((f) => f.name === 'factura')).toBeTruthy();
+		expect(
+			doc?.fields.find((field) => field.name === 'facturaId')?.attributes,
+		).toContain('@unique');
+		expect(doc?.fields.find((field) => field.name === 'factura')).toBeTruthy();
 	});
 
 	it('la migración crea las tablas fiscales y los campos de Tenant/Cliente', () => {

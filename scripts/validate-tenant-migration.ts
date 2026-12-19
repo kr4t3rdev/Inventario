@@ -11,9 +11,9 @@
  * Exit code: 0 si todo OK, 1 si hay errores.
  */
 
-import { PrismaClient } from '../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 interface ValidationResult {
   ok: boolean;

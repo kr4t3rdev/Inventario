@@ -11,7 +11,7 @@ import { getCantidadAsignadaAVentas } from '@/lib/services/fifo-allocation';
 import { getStockTotalProducto } from '@/lib/services/stock-ubicacion-queries';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { emitirDevolucionCompra } from '@/features/contabilidad-formal/services/supplier-return-posting-service';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
 import type { PostingTx } from '@/features/contabilidad-formal/services/posting-engine';

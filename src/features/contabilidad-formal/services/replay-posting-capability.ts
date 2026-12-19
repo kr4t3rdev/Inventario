@@ -1,5 +1,5 @@
 /** Runtime authority for the historical period-guard bypass; no public token constructor. */
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { getDefaultPermissionsForRole } from '@/lib/auth/permission-registry';
 import { normalizeTenantRole } from '@/lib/auth/roles';

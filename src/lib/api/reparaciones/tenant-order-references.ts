@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@/generated/prisma'
+import type { PrismaClient } from '@/generated/prisma/client'
 
 type ReferencePrisma = Pick<PrismaClient, 'cliente' | 'equipoReparacion' | 'empleado'>
 

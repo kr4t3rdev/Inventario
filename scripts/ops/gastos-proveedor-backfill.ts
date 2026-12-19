@@ -9,11 +9,11 @@
  *   pnpm exec tsx scripts/ops/gastos-proveedor-backfill.ts          # dry-run
  *   pnpm exec tsx scripts/ops/gastos-proveedor-backfill.ts --apply  # aplica
  */
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
 const APPLY = process.argv.includes('--apply');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const gastos = await prisma.gastosDE.findMany({

@@ -8,9 +8,9 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { Prisma, type Prisma as PrismaTypes } from "@/generated/prisma";
+import { Prisma, type Prisma as PrismaTypes } from "@/generated/prisma/client";
 import { PeriodoError, TipoPeriodo } from "./periodo-contable-types";
-import type { AperturaPeriodo } from "@/generated/prisma";
+import type { AperturaPeriodo } from "@/generated/prisma/client";
 import { collectFinancialAuxiliaryEvidence } from "@/features/contabilidad/services/financial-auxiliary-checkpoint-service";
 import { BankCutoffEvidenceError } from "@/features/contabilidad/services/verified-bank-balance-at-cutoff";
 import { InventoryCutoffEvidenceError } from "@/features/contabilidad/services/verified-inventory-quantities-at-cutoff";

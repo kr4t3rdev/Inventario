@@ -7,7 +7,7 @@
  * Each batch is immediately written to the output buffer.
  */
 import { gzipSync, gunzipSync } from 'zlib'
-import { PrismaClient } from '@/generated/prisma'
+import { PrismaClient } from '@/generated/prisma/client'
 import { prismaPlatform } from '@/lib/db/platform-prisma'
 import type { BackupStorage } from './storage/types'
 import { SchemaReader } from './schema-reader'

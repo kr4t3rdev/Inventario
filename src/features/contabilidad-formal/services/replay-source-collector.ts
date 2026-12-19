@@ -24,7 +24,7 @@
  *
  * @module src/features/contabilidad-formal/services/replay-source-collector
  */
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { FORMA_PAGO_ANTICIPO_PAGO } from '@/lib/constants/anticipos';
 import { resolveAppliedReconciliationAmount } from '@/features/contabilidad/domain/applied-reconciliation-amount';

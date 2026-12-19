@@ -47,7 +47,7 @@ vi.mock("@/lib/prisma", () => {
 	return { prisma, default: prisma };
 });
 
-vi.mock("@/generated/prisma", () => ({ Prisma: {} }));
+vi.mock("@/generated/prisma/client", () => ({ Prisma: {} }));
 vi.mock(
 	"@/features/contabilidad/services/accounting-reconciliation-service",
 	() => ({

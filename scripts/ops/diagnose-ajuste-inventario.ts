@@ -7,7 +7,7 @@
  * Uso:
  *   railway run pnpm exec tsx scripts/ops/diagnose-ajuste-inventario.ts <email> [productoId]
  */
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
 const datasourceUrl =
   process.env.DATABASE_PUBLIC_URL ?? process.env.DATABASE_URL;
@@ -18,7 +18,7 @@ if (!datasourceUrl) {
   );
 }
 
-const prisma = new PrismaClient({ datasources: { db: { url: datasourceUrl } } });
+const prisma = createPrismaClient({ connectionString: datasourceUrl });
 
 const email = process.argv[2] ?? 'migadevv@gmail.com';
 const productoIdFiltro = process.argv[3];

@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 /**
  * @description Valida un importe funcional sin redondear ni perder precisión.

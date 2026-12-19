@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../src/generated/prisma'
+import type { PrismaClient } from '../src/generated/prisma/client'
 
 export const E2E_TENANT_ID = 'e2e-tenant'
 

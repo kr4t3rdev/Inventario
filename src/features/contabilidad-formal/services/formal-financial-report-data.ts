@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { calculateLedgerBalance } from './financial-ledger-balance';
 import { calculateLedgerResult } from './financial-ledger-result';
 import { readFinancialLedger } from './financial-ledger-reader';

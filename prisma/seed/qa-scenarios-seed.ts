@@ -1,7 +1,7 @@
-import { PrismaClient } from '../../src/generated/prisma'
+import { createPrismaClient } from "@/lib/db/create-prisma-client";
 import { seedImplementationData } from './implementation-seed'
 
-const prisma = new PrismaClient()
+const prisma = createPrismaClient()
 
 /**
  * @description Retorna un objeto con fechas utilitarias para escenarios QA.

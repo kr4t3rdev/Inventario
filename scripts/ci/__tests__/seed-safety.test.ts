@@ -16,7 +16,7 @@ describe('production smoke isolation', () => {
     const seed = read('scripts/seed-e2e-user.ts');
     expect(seed).not.toMatch(/import \{ PrismaClient \}|E2ETest123|user\.upsert/);
     expect(seed.indexOf('assertDisposableDatabase(process.env)')).toBeGreaterThan(-1);
-    expect(seed.indexOf("await import('../src/generated/prisma')"))
+    expect(seed.indexOf("await import('../src/lib/db/create-prisma-client')"))
       .toBeGreaterThan(seed.indexOf('assertDisposableDatabase(process.env)'));
     expect(seed).not.toContain('${E2E_USER.password}');
   });

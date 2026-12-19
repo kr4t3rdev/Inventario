@@ -14,7 +14,7 @@
  */
 
 import { prisma } from '@/lib/prisma';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { seedBaseDemoData } from '../../../prisma/seed/demo/base-seed';
 import { seedProfessionalExtras } from '../../../prisma/seed/demo/professional-seed';
 import { seedEnterpriseExtras } from '../../../prisma/seed/demo/enterprise-seed';

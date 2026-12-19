@@ -12,7 +12,7 @@ import { requireFeature, requireTenant, requirePermission } from "@/lib/services
 import { pagoSalarioSchema, pagoSalarioUpdateSchema } from "./schemas";
 import type { PagoSalarioInput, PagoSalarioUpdateInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
-import { Prisma } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { reversePayrollReconciliations } from "@/features/empleados/payroll-reversal";
 import { calcularMontoHorasExtras } from "@/lib/payroll-formulas";
 

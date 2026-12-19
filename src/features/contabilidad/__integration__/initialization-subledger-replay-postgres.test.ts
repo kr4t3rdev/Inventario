@@ -2,7 +2,7 @@ import { readExternalSettlementLedgerAtCutoff } from '../services/external-settl
 import { readExternalSubledgerAtCutoff } from '../services/external-subledger-at-cutoff';
 import { readVerifiedBankBalanceAtCutoff } from '../services/verified-bank-balance-at-cutoff';
 import { readVerifiedInventoryQuantitiesAtCutoff } from '../services/verified-inventory-quantities-at-cutoff';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';

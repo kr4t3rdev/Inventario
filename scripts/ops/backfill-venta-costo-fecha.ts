@@ -18,7 +18,7 @@
  *   pnpm exec tsx scripts/ops/backfill-venta-costo-fecha.ts          # simulación
  *   pnpm exec tsx scripts/ops/backfill-venta-costo-fecha.ts --apply  # aplica
  */
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from '../../src/lib/db/create-prisma-client';
 import {
 	aplicarBackfillVentaCostoFecha,
 	type ResumenBackfillVentaCostoFecha,
@@ -26,7 +26,7 @@ import {
 
 const APPLY = process.argv.includes('--apply');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 /**
  * @description Imprime el resumen del backfill por tenant.

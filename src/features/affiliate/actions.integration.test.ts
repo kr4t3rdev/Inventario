@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Prisma as PrismaNamespace } from '@/generated/prisma';
+import type { Prisma as PrismaNamespace } from '@/generated/prisma/client';
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }));

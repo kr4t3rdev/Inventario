@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { sendEmail } from '@/lib/email';
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import { getConfiguredPublicAppUrl } from '../public-url';

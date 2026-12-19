@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 /**
  * @description Proyección del lote y de su documento de origen para la trazabilidad.

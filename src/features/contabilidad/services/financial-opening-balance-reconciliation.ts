@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 import type { FinancialAuxiliaryCheckpointPayloadV3 } from './financial-auxiliary-checkpoint-service';
 

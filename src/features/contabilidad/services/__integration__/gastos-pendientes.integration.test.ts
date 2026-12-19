@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { PrismaClient, type Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import {
   assertDisposableDatabase,
   assertDisposableDatabaseIdentity,
@@ -27,7 +28,7 @@ assertDisposableDatabase(process.env);
 
 describe('gastos pendientes en PostgreSQL', () => {
   it('filtra cuentas activas, fechas y empresa en gastos y compras', async () => {
-    const client = new PrismaClient();
+    const client = createPrismaClient();
     const tenantId = `recon-test-${randomUUID()}`;
     const rollback = new Error('rollback fixture');
     try {

@@ -1,7 +1,7 @@
 'use server';
 
 import { z } from 'zod';
-import { Decimal } from '@/generated/prisma/runtime/library';
+import { Prisma } from '@/generated/prisma/client';
 
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import { ActionError, withAction } from '@/lib/server-actions';
@@ -28,7 +28,7 @@ const profileSchema = z.object({}).strict();
 
 const MAX_PAYOUT_USD = 9_999_999_999.99;
 const MAX_EXCHANGE_RATE = 99_999_999.9999;
-const MAX_PAYOUT_CUP = new Decimal('999999999999.99');
+const MAX_PAYOUT_CUP = new Prisma.Decimal('999999999999.99');
 
 const payoutBaseSchema = z.object({
   userId: z.string().min(1),
@@ -42,7 +42,7 @@ const validateDerivedCup = (
   value: { amountUsd: number; exchangeRateCupPerUsd: number },
   context: z.RefinementCtx,
 ) => {
-  const amountCup = new Decimal(value.amountUsd).mul(value.exchangeRateCupPerUsd);
+  const amountCup = new Prisma.Decimal(value.amountUsd).mul(value.exchangeRateCupPerUsd);
   if (amountCup.gt(MAX_PAYOUT_CUP)) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -396,8 +396,8 @@ export const getSalesAgentDashboardAction = withAction(
         },
       };
     });
-    const availableUsd = balance?.availableUsd ?? new Decimal(0);
-    const paidUsd = balance?.paidUsd ?? new Decimal(0);
+    const availableUsd = balance?.availableUsd ?? new Prisma.Decimal(0);
+    const paidUsd = balance?.paidUsd ?? new Prisma.Decimal(0);
 
     return {
       salesAgentUserId: targetUserId,

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 
 import bcrypt from 'bcryptjs';
 
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from '../../src/lib/db/create-prisma-client';
 import {
 	assertDisposableDatabase,
 	assertDisposableDatabaseIdentity,
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
 		throw new Error('DATABASE_URL no apunta a la base CT-1 aprobada para esta siembra.');
 	}
 
-	const prisma = new PrismaClient();
+	const prisma = createPrismaClient({ connectionString: databaseUrl });
 	const credentials: Array<{ email: string; password: string; role: string }> = [];
 	try {
 		const identity = await prisma.$queryRaw<Array<{

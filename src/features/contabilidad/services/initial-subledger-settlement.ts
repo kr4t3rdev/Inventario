@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 export interface InitialSubledgerSettlementInput {
   role: 'receivable' | 'payable';

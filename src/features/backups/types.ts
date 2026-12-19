@@ -1,7 +1,7 @@
 /**
  * @description Shared types for the backup feature.
  */
-import type { BackupType, BackupStatus } from '@/generated/prisma'
+import type { BackupType, BackupStatus } from '@/generated/prisma/client'
 
 export interface BackupOptions {
   type: BackupType

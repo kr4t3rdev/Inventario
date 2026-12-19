@@ -111,4 +111,4 @@ export class ExchangeServiceError extends Error {
     this.code = code;
   }
 }
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';

@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
-import { Decimal } from "@/generated/prisma/runtime/library"
+import { Prisma } from '@/generated/prisma/client'
 import { requirePermission, requireTenant, requireFeature } from "@/lib/services/tenant-scope"
 import type { AuthenticatedUser } from "@/lib/auth-middleware"
 
@@ -55,11 +55,11 @@ async function handleManualAttendanceUpdate(body: any, user: AuthenticatedUser) 
       }
     });
 
-    totalHours = new Decimal(hoursWorked);
+    totalHours = new Prisma.Decimal(hoursWorked);
     if (workSchedule) {
       const scheduledHours = Number(workSchedule.scheduledHours);
       if (hoursWorked > scheduledHours) {
-        overtimeHours = new Decimal(hoursWorked - scheduledHours);
+        overtimeHours = new Prisma.Decimal(hoursWorked - scheduledHours);
       }
     }
   }
@@ -69,8 +69,8 @@ async function handleManualAttendanceUpdate(body: any, user: AuthenticatedUser) 
     data: {
       manualCheckIn: manualCheckIn ? new Date(manualCheckIn) : undefined,
       manualCheckOut: manualCheckOut ? new Date(manualCheckOut) : undefined,
-      totalHours: totalHours ? new Decimal(totalHours) : undefined,
-      overtimeHours: overtimeHours ? new Decimal(overtimeHours) : undefined,
+      totalHours: totalHours ? new Prisma.Decimal(totalHours) : undefined,
+      overtimeHours: overtimeHours ? new Prisma.Decimal(overtimeHours) : undefined,
       notes,
       isManualEntry: true,
       approvedBy,

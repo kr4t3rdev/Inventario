@@ -9,8 +9,8 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { Prisma } from "@/generated/prisma";
-import type { SaldoSnapshot, SnapshotPeriodo } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
+import type { SaldoSnapshot, SnapshotPeriodo } from "@/generated/prisma/client";
 import { SnapshotTotales } from "./periodo-contable-types";
 import { ENTIDADES_CAJA, ENTIDADES_DEVENGO } from "./fecha-operacion-registry";
 

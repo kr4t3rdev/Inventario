@@ -17,6 +17,25 @@ const txMock = {
 describe("upsertStockUbicacion", () => {
 	beforeEach(() => vi.clearAllMocks());
 
+	it("no anida una transacción cuando recibe un TransactionClient de Prisma 7", async () => {
+		const transactionClient = {
+			...txMock,
+			$transaction: vi.fn(),
+		};
+		transactionClient.stockUbicacion.upsert.mockResolvedValue({ id: "su-1" });
+
+		await upsertStockUbicacion(transactionClient as any, {
+			productoId: "prod-1",
+			tipoUbicacion: "punto_venta",
+			ubicacionId: "pv-1",
+			modo: "increment",
+			delta: 5,
+		});
+
+		expect(transactionClient.$transaction).not.toHaveBeenCalled();
+		expect(transactionClient.stockUbicacion.upsert).toHaveBeenCalled();
+	});
+
 	it("llama a upsert con increment cuando modo es increment", async () => {
 		txMock.stockUbicacion.upsert.mockResolvedValue({ id: "su-1" });
 
