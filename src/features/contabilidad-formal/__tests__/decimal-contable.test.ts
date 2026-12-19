@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { decimalFuncional, serializarDecimalContable } from '@/features/contabilidad-formal/services/decimal-contable';
 
 describe('precisión funcional exacta', () => {

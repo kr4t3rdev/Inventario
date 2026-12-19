@@ -1,5 +1,5 @@
 import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';

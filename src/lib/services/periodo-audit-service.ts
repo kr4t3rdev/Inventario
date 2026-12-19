@@ -6,7 +6,7 @@
  */
 
 import { prisma } from '@/lib/prisma';
-import type { AuditoriaPeriodo } from '@/generated/prisma';
+import type { AuditoriaPeriodo } from '@/generated/prisma/client';
 
 /**
  * @description Servicio de auditoría de períodos contables.

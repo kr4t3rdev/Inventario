@@ -3,8 +3,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Prisma } from '@/generated/prisma';
-import { PrismaClient } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { expectActionFailure } from '@/test/action-response';
 import { prisma } from '@/lib/prisma';
@@ -141,7 +141,7 @@ let foreignCategoryId = '';
 let foreignWarehouseId = '';
 let actor: AuthenticatedUser;
 let updateUnidadAction!: typeof import('@/features/unidades/actions').updateUnidadAction;
-const observer = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+const observer = createPrismaClient({ connectionString: process.env.DATABASE_URL });
 
 /**
  * @description Creates a tenant-owned unit with an explicit dimension.

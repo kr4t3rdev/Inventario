@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { requireTenant } from '@/lib/services/tenant-scope';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts';
 import { emitirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service';
@@ -818,7 +818,7 @@ export const AccountingReconciliationService = {
     page?: number;
     limit?: number;
   }) {
-    const whereDE: Record<string, any> = { tenantId: params.tenantId };
+    const whereDE: Prisma.GastosDEWhereInput = { tenantId: params.tenantId };
     if (params.soloNoReconciliados) whereDE.reconciliaciones = { none: {} };
     if (params.fechaDesde || params.fechaHasta) {
       whereDE.createdAt = {};
@@ -826,7 +826,7 @@ export const AccountingReconciliationService = {
       if (params.fechaHasta) whereDE.createdAt.lte = new Date(params.fechaHasta);
     }
 
-    const whereGC: Record<string, any> = { tenantId: params.tenantId, deletedAt: null };
+    const whereGC: Prisma.GastoCompraWhereInput = { tenantId: params.tenantId, deletedAt: null };
     if (params.soloNoReconciliados) whereGC.reconciliaciones = { none: {} };
     if (params.fechaDesde || params.fechaHasta) {
       whereGC.fechaCompra = {};
@@ -834,7 +834,7 @@ export const AccountingReconciliationService = {
       if (params.fechaHasta) whereGC.fechaCompra.lte = new Date(params.fechaHasta);
     }
 
-    const wherePS: Record<string, any> = { tenantId: params.tenantId };
+    const wherePS: Prisma.PagosalarioWhereInput = { tenantId: params.tenantId };
     if (params.soloNoReconciliados) wherePS.ReconciliacionGasto = { none: {} };
     if (params.fechaDesde || params.fechaHasta) {
       wherePS.createdAt = {};
@@ -842,14 +842,14 @@ export const AccountingReconciliationService = {
       if (params.fechaHasta) wherePS.createdAt.lte = new Date(params.fechaHasta);
     }
 
-    const whereCS: Record<string, any> = { tenantId: params.tenantId };
+    const whereCS: Prisma.CompraServicioWhereInput = { tenantId: params.tenantId };
     if (params.fechaDesde || params.fechaHasta) {
       whereCS.fechaServicio = {};
       if (params.fechaDesde) whereCS.fechaServicio.gte = new Date(params.fechaDesde);
       if (params.fechaHasta) whereCS.fechaServicio.lte = new Date(params.fechaHasta);
     }
 
-    const whereVS: Record<string, any> = { tenantId: params.tenantId, costo: { gt: 0 } };
+    const whereVS: Prisma.VentaServiciosWhereInput = { tenantId: params.tenantId, costo: { gt: 0 } };
     if (params.fechaDesde || params.fechaHasta) {
       whereVS.createdAt = {};
       if (params.fechaDesde) whereVS.createdAt.gte = new Date(params.fechaDesde);
@@ -1050,7 +1050,7 @@ export const AccountingReconciliationService = {
     page?: number;
     limit?: number;
   }) {
-    const whereClause: Record<string, any> = { tenantId: params.tenantId };
+    const whereClause: Prisma.ReconciliacionGastoWhereInput = { tenantId: params.tenantId };
     if (params.tipoGasto) whereClause.tipoGasto = params.tipoGasto;
     if (params.cuentaId) whereClause.cuentaId = params.cuentaId;
     if (params.periodo) whereClause.periodo = params.periodo;

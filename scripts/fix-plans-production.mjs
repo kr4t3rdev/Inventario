@@ -1,10 +1,10 @@
 /**
  * @description Corrige los planes en BD usando la URL pública de Railway.
- * Uso: node scripts/fix-plans-production.mjs
+ * Uso: pnpm exec tsx scripts/fix-plans-production.mjs
  */
-import { PrismaClient } from "../src/generated/prisma/index.js";
+import prismaClientModule from "../src/lib/db/create-prisma-client.ts";
 
-const prisma = new PrismaClient();
+const { createPrismaClient } = prismaClientModule;
 
 // Leer DATABASE_URL del entorno o usar la pública de Railway
 // railway variables -s Postgres --json | jq -r '.DATABASE_PUBLIC_URL'
@@ -110,7 +110,7 @@ if (!PUBLIC_URL) {
 	throw new Error("DATABASE_URL o DATABASE_PUBLIC_URL es requerida");
 }
 
-process.env.DATABASE_URL = PUBLIC_URL;
+const prisma = createPrismaClient({ connectionString: PUBLIC_URL });
 
 const now = new Date();
 const planes = [

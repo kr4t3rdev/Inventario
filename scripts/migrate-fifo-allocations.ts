@@ -13,9 +13,9 @@
  * @module scripts/migrate-fifo-allocations
  */
 
-import { PrismaClient } from "@/generated/prisma";
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const BATCH_SIZE = 500;
 const args = process.argv.slice(2);

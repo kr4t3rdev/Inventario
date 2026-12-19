@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { Prisma, EstadoCuentaPorPagar } from "@/generated/prisma"
+import { Prisma, EstadoCuentaPorPagar } from "@/generated/prisma/client"
 import { z } from "zod"
 import { VacationAccrualService } from "@/lib/vacation-accrual-service"
 import { calculatePayrollFormulas, getPayrollConfig, calcularMontoHorasExtras, STANDARD_MONTHLY_HOURS } from "@/lib/payroll-formulas"

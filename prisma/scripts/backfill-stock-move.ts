@@ -5,7 +5,7 @@
  *
  * Ejecutar: DATABASE_URL=... npx tsx prisma/scripts/backfill-stock-move.ts [tenantId]
  */
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from "@/lib/db/create-prisma-client";
 import {
 	registrarMovimiento,
 	type TipoMovimientoInventario,
@@ -17,7 +17,7 @@ import {
 	calcularUnidadesMovidas,
 } from '../../src/features/transferencias/lib/stock-pv';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 interface ResumenBackfill {
 	ventas: number;

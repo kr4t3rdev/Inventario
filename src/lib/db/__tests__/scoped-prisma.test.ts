@@ -5,7 +5,7 @@
  * @module src/lib/db/__tests__/scoped-prisma.test
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { PrismaClient } from '@/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import {
   getTenantContext,
   runWithTenantContext,
@@ -403,7 +403,7 @@ describe('AS-02 interceptOperation (modos + contexto)', () => {
 
 describe('AS-02 buildScopedClient', () => {
   it('construye el cliente extendido con los mismos delegados', () => {
-    const base = new PrismaClient();
+    const base = createPrismaClient();
     const scoped = buildScopedClient(base);
     expect(typeof scoped.$transaction).toBe('function');
     expect(scoped.categoria).toBeDefined();

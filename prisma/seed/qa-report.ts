@@ -1,6 +1,6 @@
-import { PrismaClient } from '../../src/generated/prisma'
+import { createPrismaClient } from "@/lib/db/create-prisma-client";
 
-const prisma = new PrismaClient()
+const prisma = createPrismaClient()
 
 /**
  * @description Resume de alertas detectadas para QA con formato de reporte visual.

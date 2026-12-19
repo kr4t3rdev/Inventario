@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import type { FinancialAccountBalance } from './financial-ledger-balance';
 
 const LedgerDecimal = Prisma.Decimal.clone({ precision: 50 });

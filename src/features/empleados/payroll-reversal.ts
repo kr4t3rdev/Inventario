@@ -1,4 +1,4 @@
-import { Prisma, EstadoCuentaPorPagar } from '@/generated/prisma';
+import { Prisma, EstadoCuentaPorPagar } from '@/generated/prisma/client';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
 import { ActionError } from '@/lib/server-actions';
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 import { createAccountingPolicyPrismaMock } from './__tests__/fixtures/accounting-policy-evidence';
 

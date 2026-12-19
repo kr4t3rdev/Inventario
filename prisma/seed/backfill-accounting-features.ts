@@ -5,14 +5,15 @@
  *   pnpm tsx prisma/seed/backfill-accounting-features.ts
  */
 
-import { Prisma, PrismaClient } from '../../src/generated/prisma';
+import { Prisma } from '../../src/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import {
   PLAN_BASICO_FEATURES,
   PLAN_EMPRESARIAL_FEATURES,
   PLAN_PROFESIONAL_FEATURES,
 } from './plans-seed';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const ACCOUNTING_FEATURE_KEYS = [
   'gastos',

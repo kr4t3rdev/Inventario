@@ -16,7 +16,7 @@
  * @module contabilidad/utils/venta-costo
  */
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 export interface AllocationParaCosto {
   id: string;

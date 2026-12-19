@@ -7,7 +7,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware'
 import { requireFichaCostoFeature } from './lib/require-feature'
 import { validateInput, paginationShape, dateFiltersShape } from './lib/input-validation'
 import { z } from 'zod'
-import { Prisma } from '@/generated/prisma'
+import { Prisma } from '@/generated/prisma/client'
 import type {
   VentasProductoData,
   VentaProductoItem,

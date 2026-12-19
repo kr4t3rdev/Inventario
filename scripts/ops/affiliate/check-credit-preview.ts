@@ -1,6 +1,6 @@
-import { PrismaClient } from '../../../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const referrerCode = process.argv[2] || process.env.REFERRER_CODE;
 
 if (!referrerCode) {

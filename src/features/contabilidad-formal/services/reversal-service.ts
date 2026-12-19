@@ -16,7 +16,7 @@
  *
  * @module src/features/contabilidad-formal/services/reversal-service
  */
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { PeriodoContableService } from '@/lib/services/periodo-contable-service';
 import { PeriodoGuard } from '@/lib/services/periodo-contable-guard';

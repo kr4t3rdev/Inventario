@@ -26,7 +26,7 @@ vi.mock('@/lib/services/periodo-contable-service', () => ({
 	PeriodoContableService: { resolverPeriodoActivo: vi.fn() },
 }));
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { PeriodoContableService } from '@/lib/services/periodo-contable-service';
 import { PeriodoGuard } from '@/lib/services/periodo-contable-guard';
 import { insertarAsientoConNumeracion } from '../posting-engine';

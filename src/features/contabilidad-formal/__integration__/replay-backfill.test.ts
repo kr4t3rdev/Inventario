@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '@/lib/prisma';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';

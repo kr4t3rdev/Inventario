@@ -11,7 +11,7 @@ vi.mock('@/features/turnos-pos', () => ({ getOrCreateTurnoActivo: vi.fn(async ()
 })) }));
 
 let db!: typeof import('@/lib/prisma').prisma;
-let observer!: InstanceType<typeof import('@/generated/prisma').PrismaClient>;
+let observer!: InstanceType<typeof import('@/generated/prisma/client').PrismaClient>;
 let tenantId = '';
 let clientId = '';
 let productId = '';
@@ -72,8 +72,8 @@ async function offer(expires: Date | null = null) {
 describe('offers concurrency — PostgreSQL', () => {
   beforeAll(async () => {
     db = (await import('@/lib/prisma')).prisma;
-    const { PrismaClient } = await import('@/generated/prisma');
-    observer = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    const { createPrismaClient } = await import('@/lib/db/create-prisma-client');
+    observer = createPrismaClient({ connectionString: process.env.DATABASE_URL });
     const [identity] = await db.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`
       SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"
     `;

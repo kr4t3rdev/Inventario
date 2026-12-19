@@ -2,10 +2,10 @@
  * @description Script para verificar si los planes están seedeados en BD.
  * Uso: railway run npx tsx scripts/check-plans-seed.ts
  */
-import { PrismaClient } from "../src/generated/prisma";
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
 async function main() {
-	const prisma = new PrismaClient();
+	const prisma = createPrismaClient();
 	try {
 		const count = await prisma.plan.count();
 		console.log(`📊 Planes en BD: ${count}`);

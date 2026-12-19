@@ -12,7 +12,7 @@ process.env.TENANT_ISOLATION_MODE = 'enforce';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { prisma } from '@/lib/prisma';
 import { prismaPlatform } from '@/lib/db/platform-prisma';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import {
   TenantContextRequiredError,

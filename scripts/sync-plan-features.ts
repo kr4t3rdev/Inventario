@@ -9,14 +9,14 @@
  * Ejecutar: npx tsx scripts/sync-plan-features.ts
  */
 
-import { PrismaClient } from '../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import {
   PLAN_BASICO_FEATURES,
   PLAN_EMPRESARIAL_FEATURES,
   PLAN_PROFESIONAL_FEATURES,
 } from '../prisma/seed/plans-seed';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const FEATURES_BY_PLAN_NAME: Record<string, Record<string, boolean>> = {
   'Básico': PLAN_BASICO_FEATURES,

@@ -6,7 +6,7 @@
  * defecto: sin la variable de entorno, ningún override altera el modo.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import {
 	ENV_MODO_POR_TENANT,
 	modoActual,

@@ -1,10 +1,10 @@
-import { Decimal } from '@/generated/prisma/runtime/library';
+import { Prisma } from '@/generated/prisma/client';
 
-type DecimalInput = Decimal.Value;
-const MAX_COMMISSION_RATE = new Decimal('0.10');
-const MAX_PAYOUT_USD = new Decimal('9999999999.99');
-const MAX_EXCHANGE_RATE = new Decimal('99999999.9999');
-const MAX_PAYOUT_CUP = new Decimal('999999999999.99');
+type DecimalInput = string | number | Prisma.Decimal;
+const MAX_COMMISSION_RATE = new Prisma.Decimal('0.10');
+const MAX_PAYOUT_USD = new Prisma.Decimal('9999999999.99');
+const MAX_EXCHANGE_RATE = new Prisma.Decimal('99999999.9999');
+const MAX_PAYOUT_CUP = new Prisma.Decimal('999999999999.99');
 
 interface RecurringCommissionInput {
   /** Explicit commission base for new callers; this is the license list price. */
@@ -15,9 +15,9 @@ interface RecurringCommissionInput {
 }
 
 interface RecurringCommissionSnapshot {
-  commissionBaseUsd: Decimal;
-  commissionRate: Decimal;
-  commissionAmountUsd: Decimal;
+  commissionBaseUsd: Prisma.Decimal;
+  commissionRate: Prisma.Decimal;
+  commissionAmountUsd: Prisma.Decimal;
 }
 
 interface SalesAgentPayoutInput {
@@ -27,10 +27,10 @@ interface SalesAgentPayoutInput {
 }
 
 interface SalesAgentPayoutSnapshot {
-  amountUsd: Decimal;
-  exchangeRateCupPerUsd: Decimal;
-  amountCup: Decimal;
-  remainingBalanceUsd: Decimal;
+  amountUsd: Prisma.Decimal;
+  exchangeRateCupPerUsd: Prisma.Decimal;
+  amountCup: Prisma.Decimal;
+  remainingBalanceUsd: Prisma.Decimal;
 }
 
 /**
@@ -45,8 +45,8 @@ export function calculateRecurringCommission(
   if (commissionBaseInput === undefined) {
     throw new RangeError('Commission base in USD is required');
   }
-  const commissionBaseUsd = new Decimal(commissionBaseInput);
-  const commissionRate = new Decimal(input.commissionRate);
+  const commissionBaseUsd = new Prisma.Decimal(commissionBaseInput);
+  const commissionRate = new Prisma.Decimal(input.commissionRate);
 
   assertPositive(commissionBaseUsd, 'Commission base in USD must be greater than zero');
   assertPositive(commissionRate, 'Commission rate must be greater than zero');
@@ -76,9 +76,9 @@ export function calculateRecurringCommission(
 export function calculateSalesAgentPayout(
   input: SalesAgentPayoutInput,
 ): SalesAgentPayoutSnapshot {
-  const amountUsd = new Decimal(input.amountUsd);
-  const availableBalanceUsd = new Decimal(input.availableBalanceUsd);
-  const exchangeRateCupPerUsd = new Decimal(input.exchangeRateCupPerUsd);
+  const amountUsd = new Prisma.Decimal(input.amountUsd);
+  const availableBalanceUsd = new Prisma.Decimal(input.availableBalanceUsd);
+  const exchangeRateCupPerUsd = new Prisma.Decimal(input.exchangeRateCupPerUsd);
 
   assertPositive(amountUsd, 'Payout amount in USD must be greater than zero');
   assertPositive(exchangeRateCupPerUsd, 'Exchange rate must be greater than zero');
@@ -106,24 +106,24 @@ export function calculateSalesAgentPayout(
 
 /**
  * @description Ensures a monetary or rate value is strictly positive.
- * @param {Decimal} value - Decimal value to validate.
+ * @param {Prisma.Decimal} value - Prisma.Decimal value to validate.
  * @param {string} message - Domain error message.
  * @returns {void}
  */
-function assertPositive(value: Decimal, message: string): void {
+function assertPositive(value: Prisma.Decimal, message: string): void {
   if (!value.gt(0)) {
     throw new RangeError(message);
   }
 }
 
 /**
- * @description Ensures a Decimal value fits its persisted upper bound.
- * @param {Decimal} value - Decimal value to validate.
- * @param {Decimal} maximum - Inclusive database-compatible maximum.
+ * @description Ensures a Prisma.Decimal value fits its persisted upper bound.
+ * @param {Prisma.Decimal} value - Prisma.Decimal value to validate.
+ * @param {Prisma.Decimal} maximum - Inclusive database-compatible maximum.
  * @param {string} message - Domain error message.
  * @returns {void}
  */
-function assertMaximum(value: Decimal, maximum: Decimal, message: string): void {
+function assertMaximum(value: Prisma.Decimal, maximum: Prisma.Decimal, message: string): void {
   if (!value.isFinite() || value.gt(maximum)) {
     throw new RangeError(message);
   }

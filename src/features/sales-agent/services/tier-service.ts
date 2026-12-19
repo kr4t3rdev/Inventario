@@ -1,18 +1,18 @@
-import { Decimal } from '@/generated/prisma/runtime/library';
+import { Prisma } from '@/generated/prisma/client';
 
-const ZERO_RATE = new Decimal(0);
-const ENTRY_RATE = new Decimal('0.05');
-const GROWTH_RATE = new Decimal('0.07');
-const TOP_RATE = new Decimal('0.10');
+const ZERO_RATE = new Prisma.Decimal(0);
+const ENTRY_RATE = new Prisma.Decimal('0.05');
+const GROWTH_RATE = new Prisma.Decimal('0.07');
+const TOP_RATE = new Prisma.Decimal('0.10');
 
 /**
  * @description Calculates the current sales-agent rate from active referred tenants with a valid license.
  * @param {number} activeReferredTenants - Current count of eligible referred tenants.
- * @returns {Decimal} Dynamic commission rate for the current count.
+ * @returns {Prisma.Decimal} Dynamic commission rate for the current count.
  */
 export function getSalesAgentCommissionRate(
   activeReferredTenants: number,
-): Decimal {
+): Prisma.Decimal {
   const normalizedCount = Math.max(0, Math.floor(activeReferredTenants));
 
   if (normalizedCount === 0) {
@@ -43,7 +43,7 @@ interface ReferredTenantSnapshot {
 
 interface SalesAgentTierSnapshot {
   activeReferredTenants: number;
-  commissionRate: Decimal;
+  commissionRate: Prisma.Decimal;
 }
 
 /**

@@ -1,6 +1,6 @@
-import { PrismaClient } from '../../src/generated/prisma'
+import { createPrismaClient } from "@/lib/db/create-prisma-client";
 
-const prisma = new PrismaClient()
+const prisma = createPrismaClient()
 
 export async function seedHistoricalData() {
   console.log('🌱 Seeding historical data from 2 years ago...')

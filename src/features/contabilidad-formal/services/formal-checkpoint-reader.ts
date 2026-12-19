@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { calcularLedgerHash, hashCanonical } from './formal-checkpoint-hash';
 import type { FormalAccountBalance, FormalPeriodResult } from './formal-financial-report-contract';

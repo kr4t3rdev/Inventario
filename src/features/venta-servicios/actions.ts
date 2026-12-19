@@ -32,7 +32,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { buildPersistedAccountingAmount, lockDocumentoServicio } from '@/features/contabilidad/services/accounting-reconciliation-service';
 import { guardAccountingWriteInTransaction } from '@/features/contabilidad/services/period-close-write-guard';
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 type IdempotencyTx = Prisma.TransactionClient;
 type IdempotencyRow = {

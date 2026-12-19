@@ -8,7 +8,7 @@ import { expectActionFailure, expectActionSuccess } from "@/test/action-response
 // Mockeamos dependencias ANTES de importar el módulo
 vi.mock("@/lib/server-actions/get-current-user");
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/generated/prisma", () => {
+vi.mock("@/generated/prisma/client", () => {
 	class MockPrismaClientKnownRequestError extends Error {
 		code: string;
 		constructor(

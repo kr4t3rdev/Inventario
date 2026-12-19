@@ -1,0 +1,26 @@
+name: Prisma 7 Docker audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/prisma7-docker-audit
+
+permissions:
+  contents: read
+
+jobs:
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Construir imagen sin secretos
+        run: >-
+          docker build
+          --build-arg DATABASE_URL=postgresql://test:test@127.0.0.1:5432/tcp_test_ci
+          --tag tcp-prisma7-audit:ci .
+      - name: Verificar configuración Prisma en la imagen
+        run: docker run --rm --entrypoint sh tcp-prisma7-audit:ci -c 'test -f /app/prisma.config.ts && test -f /app/prisma/schema.prisma'

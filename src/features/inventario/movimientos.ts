@@ -1,5 +1,5 @@
 import { ActionError } from '@/lib/server-actions/types';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 export const MOTIVOS_AJUSTE_DEFAULT = 'PERDIDA' as const;
 

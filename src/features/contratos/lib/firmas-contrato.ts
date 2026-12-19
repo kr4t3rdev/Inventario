@@ -5,7 +5,7 @@
  *              asigna el servidor.
  * @module features/contratos/lib/firmas-contrato
  */
-import type { EstadoContrato, TipoFirma } from '@/generated/prisma';
+import type { EstadoContrato, TipoFirma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { assertTransicionValida } from './estado-contrato-machine';
 

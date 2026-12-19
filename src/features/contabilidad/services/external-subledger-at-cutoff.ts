@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { readExternalSettlementLedgerAtCutoff } from './external-settlement-ledger-at-cutoff';
 import { reconcileInitialSubledgerSettlements } from './initial-subledger-settlement-reconciliation';
 

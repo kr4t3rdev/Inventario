@@ -25,7 +25,7 @@
 
 import { createHash } from 'node:crypto';
 import { assertReplayPostingCapability } from '@/features/contabilidad-formal/services/replay-posting-capability';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { resolveEffectivePlanFeatures, sanitizeFeatureFlags } from '@/lib/plan-features';
 import {
 	modoActual,

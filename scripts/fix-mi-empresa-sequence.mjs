@@ -4,14 +4,14 @@
  *   de @default(1) a @default(autoincrement()).
  *
  * Uso:
- *   railway run node scripts/fix-mi-empresa-sequence.mjs
+ *   railway run pnpm exec tsx scripts/fix-mi-empresa-sequence.mjs
  *
  * Railway ya tiene DATABASE_URL en entorno, el script la usa directo.
  */
 
-import { PrismaClient } from '../src/generated/prisma/index.js';
+import { createPrismaClient } from '../src/lib/db/create-prisma-client.ts';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   console.log('[fix-mi-empresa-sequence] Iniciando...\n');

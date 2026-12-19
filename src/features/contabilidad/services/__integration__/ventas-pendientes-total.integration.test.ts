@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Prisma, PrismaClient } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 
 const db = vi.hoisted(() => ({
@@ -95,7 +96,7 @@ async function insertReconciliation(
 async function withPostgresSnapshot<T>(
 	run: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
-	const client = new PrismaClient();
+	const client = createPrismaClient();
 	try {
 		return await client.$transaction(async (tx) => {
 			db.current = tx;

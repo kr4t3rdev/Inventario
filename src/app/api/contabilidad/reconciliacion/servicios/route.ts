@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { z } from 'zod'
-import type { Prisma } from '@/generated/prisma'
+import type { Prisma } from '@/generated/prisma/client'
 import { authenticateUser } from "@/lib/auth-middleware"
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope'
 import { AuditLogService } from "@/lib/services/audit-log-service"
