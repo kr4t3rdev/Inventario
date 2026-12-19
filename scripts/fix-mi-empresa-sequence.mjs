@@ -9,7 +9,9 @@
  * Railway ya tiene DATABASE_URL en entorno, el script la usa directo.
  */
 
-import { createPrismaClient } from '../src/lib/db/create-prisma-client.ts';
+import prismaClientModule from '../src/lib/db/create-prisma-client.ts';
+
+const { createPrismaClient } = prismaClientModule;
 
 const prisma = createPrismaClient();
 

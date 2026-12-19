@@ -31,4 +31,18 @@ describe('contrato de Prisma 7 en runtime', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('DATABASE_URL o DATABASE_PUBLIC_URL es requerida');
   });
+
+  it('carga el script de secuencia sin fallar por el import ESM', () => {
+    const result = spawnSync('pnpm', ['exec', 'tsx', 'scripts/fix-mi-empresa-sequence.mjs'], {
+      env: {
+        ...process.env,
+        DATABASE_URL: 'postgresql://test:test@127.0.0.1:5114/tcp_test_ci',
+        DIRECT_URL: 'postgresql://test:test@127.0.0.1:5114/tcp_test_ci',
+      },
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(result.stdout).toContain('[fix-mi-empresa-sequence] Iniciando');
+    expect(result.stderr).not.toContain('does not provide an export');
+  });
 });
