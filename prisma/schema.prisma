@@ -333,6 +333,7 @@ model Tenant {
   aperturaPeriodos               AperturaPeriodo[]
   aperturaPeriodoSolicitudes    AperturaPeriodoSolicitud[]
   inicializacionesContables     InicializacionContable[]
+  restockIdempotencias           RestockIdempotencia[]
   periodoContableVersion        PeriodoContableVersion?
   arqueosCaja                    ArqueoCaja[]
   auditoriaPeriodos              AuditoriaPeriodo[]
@@ -4381,6 +4382,21 @@ model InicializacionContable {
   @@unique([tenantId, inicializacionId])
   @@index([tenantId, estado, createdAt])
   @@map("inicializaciones_contables")
+}
+
+/// Resultado idempotente de una operación de reposición por empresa.
+model RestockIdempotencia {
+  id              String   @id @default(cuid())
+  tenantId        String
+  idempotencyKey  String
+  payloadHash     String
+  resultado       Json
+  createdAt       DateTime @default(now())
+  tenant          Tenant   @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, createdAt])
+  @@map("restock_idempotencias")
 }
 
 /// Fuente de costo declarada en la apertura y consumible por el asignador FIFO.

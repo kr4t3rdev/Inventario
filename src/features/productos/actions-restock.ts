@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
@@ -49,6 +50,35 @@ const PRODUCTO_RESTOOK_SELECT = {
 } as const;
 
 /**
+ * @description Normaliza recursivamente objetos para producir huellas estables.
+ * @param value - Valor del payload de reposición.
+ * @returns Valor con las claves de objeto ordenadas.
+ */
+function canonicalize(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalize);
+	if (value && typeof value === "object") {
+		return Object.fromEntries(
+			Object.entries(value as Record<string, unknown>)
+				.sort(([left], [right]) => left.localeCompare(right))
+				.map(([key, nested]) => [key, canonicalize(nested)]),
+		);
+	}
+	return value;
+}
+
+/**
+ * @description Calcula la huella SHA-256 de la solicitud sin su clave de reintento.
+ * @param value - Solicitud de reposición validada.
+ * @returns Huella hexadecimal del contenido.
+ */
+function restockPayloadHash(value: RestockInput): string {
+	const { idempotencyKey: _idempotencyKey, ...payload } = value;
+	return createHash("sha256")
+		.update(JSON.stringify(canonicalize(payload)))
+		.digest("hex");
+}
+
+/**
  * @description Realiza un restock de producto: actualiza stock, crea GastoCompra,
  *   gestiona flujo de pagos (completo o parcial) y maneja conversión de monedas.
  *
@@ -82,6 +112,7 @@ export const restockProductoAction = withAction(
 				montoOriginal,
 				cuentaId: cuentaIdParam,
 				tipoRestock,
+				idempotencyKey,
 			} = parsed;
 
 			if (formaPago?.toUpperCase() === "PAGO_PARCIAL") {
@@ -89,6 +120,7 @@ export const restockProductoAction = withAction(
 			}
 
 			const tenantId = requireTenant(user);
+			const payloadHash = idempotencyKey ? restockPayloadHash(parsed) : null;
 
 			// ── 1. Verificar existencia del producto ──
 			const producto = await prisma.producto.findUnique({
@@ -109,23 +141,24 @@ export const restockProductoAction = withAction(
 			const forceNewInstance = tipoRestock === "nueva_instancia";
 			const forceSumStock = tipoRestock === "sumar_stock";
 
-			const workflowResult = executeProductInstanceCreationWorkflow({
-				currentProduct: {
-					id: producto.id,
-					nombre: producto.nombre,
-					descripcion: producto.descripcion,
-					codigoInterno: producto.codigoInterno,
-					precioCosto: producto.precioCosto,
-					precioVenta: producto.precioVenta,
-					stock: producto.stock,
-					stockMinimo: producto.stockMinimo,
-					fotos: producto.fotos || [],
-					categoriaId: producto.categoriaId,
-					unidadId: producto.unidadId,
-					vendorId: producto.vendorId,
-					almacenId: producto.almacenId,
-					puntoDeVentaId: producto.puntoDeVentaId,
-				},
+			const currentProduct = {
+				id: producto.id,
+				nombre: producto.nombre,
+				descripcion: producto.descripcion,
+				codigoInterno: producto.codigoInterno,
+				precioCosto: producto.precioCosto,
+				precioVenta: producto.precioVenta,
+				stock: producto.stock,
+				stockMinimo: producto.stockMinimo,
+				fotos: producto.fotos || [],
+				categoriaId: producto.categoriaId,
+				unidadId: producto.unidadId,
+				vendorId: producto.vendorId,
+				almacenId: producto.almacenId,
+				puntoDeVentaId: producto.puntoDeVentaId,
+			};
+			let workflowResult = executeProductInstanceCreationWorkflow({
+				currentProduct,
 				restockQuantity: cantidad,
 				newCostPrice: precioCosto,
 				newSellingPrice: precioVenta,
@@ -136,6 +169,27 @@ export const restockProductoAction = withAction(
 			// ── 3. Transacción: stock + gastos + pagos ──
 			const result = await prisma.$transaction(
 				async (tx) => {
+					if (idempotencyKey && payloadHash) {
+						const lockIdentity = JSON.stringify([tenantId, idempotencyKey]);
+						await tx.$executeRaw`
+							SELECT pg_advisory_xact_lock(hashtextextended(${lockIdentity}, 0))
+						`;
+						const existing = await tx.restockIdempotencia.findUnique({
+							where: {
+								tenantId_idempotencyKey: { tenantId, idempotencyKey },
+							},
+						});
+						if (existing) {
+							if (existing.payloadHash !== payloadHash) {
+								throw new ActionError(
+									"La clave de idempotencia ya fue usada con datos diferentes",
+									"IDEMPOTENCY_CONFLICT",
+								);
+							}
+							return { actionResult: existing.resultado };
+						}
+					}
+
 					let updatedProducto: any = null;
 					let newProductInstance: typeof producto | null = null;
 					let gastoCompra: Awaited<ReturnType<typeof tx.gastoCompra.create>>;
@@ -268,6 +322,27 @@ export const restockProductoAction = withAction(
 						});
 					} else {
 						// ── 3b. Actualizar stock del producto original ──
+						const [lockedProduct] = await tx.$queryRaw<Array<{
+							stock: number;
+							precioCosto: number;
+							precioVenta: number;
+						}>>`
+							SELECT "stock", "precioCosto", "precioVenta"
+							FROM "Producto"
+							WHERE "id" = ${productoId} AND "tenantId" = ${tenantId}
+							FOR UPDATE
+						`;
+						if (!lockedProduct) {
+							throw new ActionError("Producto no encontrado", "NOT_FOUND");
+						}
+						workflowResult = executeProductInstanceCreationWorkflow({
+							currentProduct: { ...currentProduct, ...lockedProduct },
+							restockQuantity: cantidad,
+							newCostPrice: precioCosto,
+							newSellingPrice: precioVenta,
+							forceNewInstance,
+							forceSumStock,
+						});
 						const updateData: Record<string, unknown> = {
 							stock: { increment: cantidad },
 						};
@@ -307,9 +382,9 @@ export const restockProductoAction = withAction(
 									tx as any,
 									{
 										productoId: producto.id,
-										oldPrecioCosto: producto.precioCosto,
+										oldPrecioCosto: lockedProduct.precioCosto,
 										newPrecioCosto: updatedProducto.precioCosto,
-										oldPrecioVenta: producto.precioVenta,
+										oldPrecioVenta: lockedProduct.precioVenta,
 										newPrecioVenta: updatedProducto.precioVenta,
 										reason: CostChangeReason.RESTOCK,
 										changedBy:
@@ -326,7 +401,7 @@ export const restockProductoAction = withAction(
 							}
 						}
 
-						const costPrice = precioCosto ?? producto.precioCosto;
+						const costPrice = precioCosto ?? lockedProduct.precioCosto;
 						const totalCost = cantidad * costPrice;
 
 						// GastoCompra
@@ -401,12 +476,46 @@ export const restockProductoAction = withAction(
 						});
 					}
 
-					return {
+					const result = {
 						producto: (updatedProducto as any ?? newProductInstance)!,
 						gastoCompra,
 						newProductInstance,
 						compraProducto,
 						workflowResult,
+						cantidadAnterior: workflowResult.originalProductUpdate.newStock - cantidad,
+					};
+					const actionResult = {
+						producto: result.producto,
+						gastoCompra: result.gastoCompra,
+						productInstance: result.newProductInstance,
+						weightedAverages: {
+							precioCosto:
+								result.workflowResult.weightedAverages.costPrice.weightedAverage,
+							precioVenta:
+								result.workflowResult.weightedAverages.sellingPrice.weightedAverage,
+						},
+						restockDetails: {
+							cantidadAnterior: result.cantidadAnterior,
+							cantidadNueva: result.producto.stock,
+							cantidadAgregada: cantidad,
+							costoTotal: result.gastoCompra.total,
+							reason: result.workflowResult.reason,
+						},
+					};
+					const persistedActionResult = JSON.parse(JSON.stringify(actionResult));
+					if (idempotencyKey && payloadHash) {
+						await tx.restockIdempotencia.create({
+							data: {
+								tenantId,
+								idempotencyKey,
+								payloadHash,
+								resultado: persistedActionResult,
+							},
+						});
+					}
+					return {
+						...result,
+						actionResult: idempotencyKey ? persistedActionResult : actionResult,
 					};
 				},
 				{
@@ -417,24 +526,7 @@ export const restockProductoAction = withAction(
 
 			revalidatePath("/busy/products");
 
-			return {
-				producto: result.producto,
-				gastoCompra: result.gastoCompra,
-				productInstance: result.newProductInstance,
-				weightedAverages: {
-					precioCosto:
-						result.workflowResult.weightedAverages.costPrice.weightedAverage,
-					precioVenta:
-						result.workflowResult.weightedAverages.sellingPrice.weightedAverage,
-				},
-				restockDetails: {
-					cantidadAnterior: producto.stock,
-					cantidadNueva: result.producto.stock,
-					cantidadAgregada: cantidad,
-					costoTotal: result.gastoCompra.total,
-					reason: result.workflowResult.reason,
-				},
-			};
+			return result.actionResult;
 		},
 	),
 );

@@ -243,7 +243,13 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
     expect(auditRows.map(({ cantidadAntes, cantidadDespues }) => [
       cantidadAntes,
       cantidadDespues,
-    ])).toEqual([[100, 120], [120, 150]]);
+    ])).toEqual(expect.arrayContaining([
+      expect.arrayContaining([100]),
+      expect.arrayContaining([150]),
+    ]));
+    expect(auditRows[0].cantidadDespues).toBe(auditRows[1].cantidadAntes);
+    expect(auditRows.map((row) => row.cantidadDespues - row.cantidadAntes).sort())
+      .toEqual([20, 30]);
 
     const moves = await prisma.stockMoveLine.findMany({
       where: { tenantId, productoId },
@@ -313,5 +319,278 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
     expect(new Set(restockMovementAudit.map((audit) => audit.transaccion))).toEqual(
       new Set(auditRows.map((audit) => audit.transaccion)),
     );
+  });
+
+  it('conserva el costo ponderado de dos reposiciones concurrentes con costos distintos', async () => {
+    const original = await prisma.producto.findUniqueOrThrow({ where: { id: productoId } });
+    const product = await prisma.producto.create({
+      data: {
+        nombre: `${prefix}-costos`,
+        precioCosto: 100,
+        precioVenta: 150,
+        stock: 100,
+        stockMinimo: 0,
+        categoriaId: original.categoriaId,
+        vendorId: original.vendorId,
+        almacenId,
+        tenantId,
+      },
+    });
+    await prisma.stockUbicacion.create({
+      data: {
+        tenantId,
+        productoId: product.id,
+        tipoUbicacion: 'almacen',
+        ubicacionId: almacenId,
+        cantidad: 100,
+        cantidadDisponible: 100,
+      },
+    });
+
+    let releaseLock!: () => void;
+    let acquiredLock!: () => void;
+    const lockReleased = new Promise<void>((resolve) => { releaseLock = resolve; });
+    const lockAcquired = new Promise<void>((resolve) => { acquiredLock = resolve; });
+    let holderPid = 0;
+    const heldTransaction = lockHolder.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${product.id} FOR UPDATE`;
+      const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`
+        SELECT pg_backend_pid() AS pid
+      `;
+      holderPid = backend.pid;
+      acquiredLock();
+      await lockReleased;
+    }, { timeout: 30_000 });
+
+    await lockAcquired;
+    const requests = [202, 280].map((precioCosto) => restockProductoAction({
+      productoId: product.id,
+      cantidad: 20,
+      precioCosto,
+      formaPago: 'PAGO_PARCIAL',
+      estado: 'PENDIENTE',
+    }));
+    try {
+      await vi.waitFor(async () => {
+        const waiters = await observer.$queryRaw<Array<{ pid: number }>>`
+          SELECT pid FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> ${holderPid}
+            AND wait_event_type = 'Lock'
+        `;
+        expect(waiters).toHaveLength(2);
+      }, { timeout: 5_000, interval: 20 });
+    } finally {
+      releaseLock();
+    }
+    const results = await Promise.all(requests);
+    await heldTransaction;
+    for (const result of results) {
+      expect(result.success, JSON.stringify(result)).toBe(true);
+    }
+
+    const finalProduct = await prisma.producto.findUniqueOrThrow({
+      where: { id: product.id },
+      select: { stock: true, precioCosto: true },
+    });
+    expect(finalProduct.stock).toBe(140);
+    expect(finalProduct.precioCosto).toBe(140);
+  });
+
+  it('revierte stock, costo, documentos y kardex cuando falla el pago', async () => {
+    const original = await prisma.producto.findUniqueOrThrow({ where: { id: productoId } });
+    const product = await prisma.producto.create({
+      data: {
+        nombre: `${prefix}-rollback`,
+        precioCosto: 100,
+        precioVenta: 150,
+        stock: 100,
+        stockMinimo: 0,
+        categoriaId: original.categoriaId,
+        vendorId: original.vendorId,
+        almacenId,
+        tenantId,
+      },
+    });
+    const location = await prisma.stockUbicacion.create({
+      data: {
+        tenantId,
+        productoId: product.id,
+        tipoUbicacion: 'almacen',
+        ubicacionId: almacenId,
+        cantidad: 100,
+        cantidadDisponible: 100,
+      },
+    });
+
+    const result = await restockProductoAction({
+      productoId: product.id,
+      cantidad: 20,
+      precioCosto: 200,
+      formaPago: 'PAGO_COMPLETO',
+      estado: 'PAGADA',
+      cuentaId: `missing-${crypto.randomUUID()}`,
+    });
+
+    expect(result).toMatchObject({ success: false, error: { code: 'INACTIVE_ACCOUNT' } });
+    expect(await prisma.producto.findUniqueOrThrow({
+      where: { id: product.id },
+      select: { stock: true, precioCosto: true },
+    })).toEqual({ stock: 100, precioCosto: 100 });
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({
+      where: { id: location.id },
+      select: { cantidad: true, cantidadDisponible: true },
+    })).toEqual({ cantidad: 100, cantidadDisponible: 100 });
+    expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: product.id } })).toBe(0);
+    expect(await prisma.compraProducto.count({ where: { tenantId, productoId: product.id } })).toBe(0);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: product.id } })).toBe(0);
+  });
+
+  it('reproduce el resultado sin duplicar efectos cuando se reintenta con la misma clave', async () => {
+    const original = await prisma.producto.findUniqueOrThrow({ where: { id: productoId } });
+    const product = await prisma.producto.create({
+      data: {
+        nombre: `${prefix}-idempotencia`,
+        precioCosto: 100,
+        precioVenta: 150,
+        stock: 100,
+        stockMinimo: 0,
+        categoriaId: original.categoriaId,
+        vendorId: original.vendorId,
+        almacenId,
+        tenantId,
+      },
+    });
+    await prisma.stockUbicacion.create({
+      data: {
+        tenantId,
+        productoId: product.id,
+        tipoUbicacion: 'almacen',
+        ubicacionId: almacenId,
+        cantidad: 100,
+        cantidadDisponible: 100,
+      },
+    });
+    const input = {
+      productoId: product.id,
+      cantidad: 20,
+      formaPago: 'PAGO_PARCIAL' as const,
+      estado: 'PENDIENTE' as const,
+      idempotencyKey: `restock-${crypto.randomUUID()}`,
+    };
+
+    const first = await restockProductoAction(input);
+    const retry = await restockProductoAction(input);
+    const firstData = expectActionSuccess(first).data;
+    const retryData = expectActionSuccess(retry).data;
+
+    expect(retryData).toEqual(JSON.parse(JSON.stringify(firstData)));
+    expect(retryData.gastoCompra.gastoCompraId).toBe(firstData.gastoCompra.gastoCompraId);
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(120);
+    expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: product.id } })).toBe(1);
+    expect(await prisma.compraProducto.count({ where: { tenantId, productoId: product.id } })).toBe(1);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: product.id } })).toBe(1);
+  });
+
+  it('rechaza reutilizar la clave con un payload diferente', async () => {
+    const key = `restock-${crypto.randomUUID()}`;
+    const baseInput = {
+      productoId,
+      cantidad: 1,
+      formaPago: 'PAGO_PARCIAL' as const,
+      estado: 'PENDIENTE' as const,
+      idempotencyKey: key,
+    };
+    const first = await restockProductoAction(baseInput);
+    expect(first.success).toBe(true);
+
+    const conflict = await restockProductoAction({ ...baseInput, cantidad: 2 });
+
+    expect(conflict).toMatchObject({
+      success: false,
+      error: { code: 'IDEMPOTENCY_CONFLICT' },
+    });
+  });
+
+  it('serializa reintentos concurrentes con la misma clave', async () => {
+    const key = `restock-${crypto.randomUUID()}`;
+    const input = {
+      productoId,
+      cantidad: 3,
+      descripcion: `${prefix}-concurrent-idempotent`,
+      formaPago: 'PAGO_PARCIAL' as const,
+      estado: 'PENDIENTE' as const,
+      idempotencyKey: key,
+    };
+
+    const [first, retry] = await Promise.all([
+      restockProductoAction(input),
+      restockProductoAction(input),
+    ]);
+    const firstData = expectActionSuccess(first).data;
+    const retryData = expectActionSuccess(retry).data;
+
+    expect(retryData.gastoCompra.gastoCompraId).toBe(firstData.gastoCompra.gastoCompraId);
+    expect(await prisma.gastoCompra.count({
+      where: { tenantId, productoId, descripcion: `${prefix}-concurrent-idempotent` },
+    })).toBe(1);
+  });
+
+  it('aísla la misma clave entre empresas', async () => {
+    const otherTenant = await prisma.tenant.create({
+      data: { nombre: `${prefix}-other`, slug: `${prefix}-other` },
+    });
+    const [category, warehouse, vendor] = await Promise.all([
+      prisma.categoria.create({ data: { nombre: `${prefix}-other`, tenantId: otherTenant.tenantId } }),
+      prisma.almacen.create({ data: { nombre: `${prefix}-other`, tenantId: otherTenant.tenantId } }),
+      prisma.vendor.create({ data: { nombre: `${prefix}-other`, tenantId: otherTenant.tenantId } }),
+    ]);
+    const otherProduct = await prisma.producto.create({
+      data: {
+        nombre: `${prefix}-other`,
+        precioCosto: 100,
+        precioVenta: 150,
+        stock: 10,
+        stockMinimo: 0,
+        categoriaId: category.catId,
+        vendorId: vendor.vendorId,
+        almacenId: warehouse.almacenId,
+        tenantId: otherTenant.tenantId,
+      },
+    });
+    await prisma.stockUbicacion.create({
+      data: {
+        tenantId: otherTenant.tenantId,
+        productoId: otherProduct.id,
+        tipoUbicacion: 'almacen',
+        ubicacionId: warehouse.almacenId,
+        cantidad: 10,
+        cantidadDisponible: 10,
+      },
+    });
+    const idempotencyKey = `restock-${crypto.randomUUID()}`;
+    const input = {
+      productoId,
+      cantidad: 1,
+      formaPago: 'PAGO_PARCIAL' as const,
+      estado: 'PENDIENTE' as const,
+      idempotencyKey,
+    };
+
+    const first = await restockProductoAction(input);
+    const originalTenantId = tenantId;
+    tenantId = otherTenant.tenantId;
+    try {
+      const otherTenantResult = await restockProductoAction({
+        ...input,
+        productoId: otherProduct.id,
+      });
+      expect(otherTenantResult.success).toBe(true);
+    } finally {
+      tenantId = originalTenantId;
+    }
+    expect(first.success).toBe(true);
+    expect(await prisma.restockIdempotencia.count({
+      where: { idempotencyKey },
+    })).toBe(2);
   });
 });

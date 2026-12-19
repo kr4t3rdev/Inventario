@@ -119,6 +119,7 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
   // Estado para el diálogo de selección de tipo de restock
   const [showTipoRestockDialog, setShowTipoRestockDialog] = useState(false)
   const preciosCambiados = useRef(false)
+  const restockIdempotency = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const { monedas: monedasData } = useMonedas()
   const {
@@ -267,12 +268,19 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
         }),
       }
 
+      const fingerprint = JSON.stringify(restockRequest)
+      if (restockIdempotency.current?.fingerprint !== fingerprint) {
+        restockIdempotency.current = { fingerprint, key: crypto.randomUUID() }
+      }
+      restockRequest.idempotencyKey = restockIdempotency.current.key
+
       const result = await restockProductoAction(restockRequest)
       if (!result.success) {
         throw new Error(result.error?.message || 'Error al realizar el restock del producto.')
       }
 
       sileo.success({ title: `Restock exitoso: ${data.cantidad} ${producto.unidad?.simbolo || "unidades"} agregadas a ${producto.nombre}` })
+      restockIdempotency.current = null
 
       if (onSuccess) {
         onSuccess()

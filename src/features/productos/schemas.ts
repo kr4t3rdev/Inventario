@@ -116,6 +116,7 @@ export const stockUbicacionQuerySchema = z.object({
  */
 export const restockSchema = z.object({
   productoId: z.string().min(1, 'El ID del producto es requerido'),
+  idempotencyKey: z.string().min(1).max(200).optional(),
   cantidad: z.coerce.number().int('Debe ser entero').min(1, 'Debe ser mayor a 0'),
 
   precioCosto: z.coerce.number().int().min(0).optional(),

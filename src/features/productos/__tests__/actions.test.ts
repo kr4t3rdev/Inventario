@@ -561,17 +561,17 @@ describe("Productos Server Actions", () => {
 		};
 
 		// Mock de transacción que simula el callback ejecutándose y retornando lo esperado
-		function mockTransaction(result: unknown) {
+		function mockTransaction(_expectedResult: unknown) {
 			vi.mocked(prisma.$transaction).mockImplementation(
 				async (cb: Function, _options?: any) => {
-					await cb(mockTx);
-					return result;
+					return cb(mockTx);
 				},
 			);
 		}
 
 		// Cliente de transacción mockeado con todas las operaciones necesarias
 		const mockTx = {
+			$queryRaw: vi.fn(),
 			producto: {
 				findUnique: vi.fn(),
 				update: vi.fn(),
@@ -612,6 +612,11 @@ describe("Productos Server Actions", () => {
 			vi.mocked(prisma.producto.findUnique).mockResolvedValue(
 				mockProductoCompleto,
 			);
+			mockTx.$queryRaw.mockResolvedValue([{
+				stock: mockProductoCompleto.stock,
+				precioCosto: mockProductoCompleto.precioCosto,
+				precioVenta: mockProductoCompleto.precioVenta,
+			}]);
 			vi.mocked(executeProductInstanceCreationWorkflow).mockReturnValue(
 				mockWorkflowResult,
 			);
