@@ -225,45 +225,42 @@ export type ProductInstanceResult =
 export function determineProductInstanceNeed(params: ProductInstanceParams): ProductInstanceResult {
   const { currentProduct, newCostPrice, newSellingPrice, forceNewInstance } = params
   
-  // If user explicitly selected new instance, respect that choice
-  if (forceNewInstance) {
-    // Determine the reason
-    const costPriceChanged = newCostPrice !== undefined && newCostPrice !== currentProduct.precioCosto
-    const sellingPriceChanged = newSellingPrice !== undefined && newSellingPrice !== currentProduct.precioVenta
-    
-    let reason: 'cost_price_changed' | 'selling_price_changed' | 'both_prices_changed' = 'cost_price_changed'
-    if (costPriceChanged && sellingPriceChanged) {
-      reason = 'both_prices_changed'
-    } else if (sellingPriceChanged) {
-      reason = 'selling_price_changed'
-    }
-    
-    // Create new instance data with updated prices
-    const newInstanceData = {
-      nombre: currentProduct.nombre,
-      descripcion: currentProduct.descripcion,
-      codigoInterno: currentProduct.codigoInterno,
-      precioCosto: newCostPrice ?? currentProduct.precioCosto,
-      precioVenta: newSellingPrice ?? currentProduct.precioVenta,
-      stock: 0,
-      stockMinimo: currentProduct.stockMinimo,
-      fotos: currentProduct.fotos,
-      categoriaId: currentProduct.categoriaId,
-      unidadId: currentProduct.unidadId,
-      vendorId: currentProduct.vendorId,
-      almacenId: currentProduct.almacenId,
-      puntoDeVentaId: currentProduct.puntoDeVentaId,
-    }
-    
-    return {
-      needsNewInstance: true,
-      reason,
-      newInstanceData
-    }
+  // Economic changes alone never split a sellable product.
+  if (!forceNewInstance) return { needsNewInstance: false }
+
+  // Determine the reason
+  const costPriceChanged = newCostPrice !== undefined && newCostPrice !== currentProduct.precioCosto
+  const sellingPriceChanged = newSellingPrice !== undefined && newSellingPrice !== currentProduct.precioVenta
+
+  let reason: 'cost_price_changed' | 'selling_price_changed' | 'both_prices_changed' = 'cost_price_changed'
+  if (costPriceChanged && sellingPriceChanged) {
+    reason = 'both_prices_changed'
+  } else if (sellingPriceChanged) {
+    reason = 'selling_price_changed'
   }
-  
-  // A price change is not a new sellable product.
-  return { needsNewInstance: false }
+
+  // Create new instance data with updated prices
+  const newInstanceData = {
+    nombre: currentProduct.nombre,
+    descripcion: currentProduct.descripcion,
+    codigoInterno: currentProduct.codigoInterno,
+    precioCosto: newCostPrice ?? currentProduct.precioCosto,
+    precioVenta: newSellingPrice ?? currentProduct.precioVenta,
+    stock: 0,
+    stockMinimo: currentProduct.stockMinimo,
+    fotos: currentProduct.fotos,
+    categoriaId: currentProduct.categoriaId,
+    unidadId: currentProduct.unidadId,
+    vendorId: currentProduct.vendorId,
+    almacenId: currentProduct.almacenId,
+    puntoDeVentaId: currentProduct.puntoDeVentaId,
+  }
+
+  return {
+    needsNewInstance: true,
+    reason,
+    newInstanceData
+  }
 }
 
 /**
