@@ -50,19 +50,10 @@ export async function verify_token(request: NextRequest) {
         role: true,
         avatar: true,
         isActive: true,
-        expiresAt: true,
       },
     })
 
     if (!user || !user.isActive) {
-      return null
-    }
-
-    if (user.expiresAt && new Date() > user.expiresAt) {
-      await prisma.user.update({
-        where: { userId: user.userId },
-        data: { isActive: false },
-      })
       return null
     }
 

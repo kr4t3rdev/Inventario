@@ -68,13 +68,18 @@ function isMidOnboarding(onboardingStatus: string | null): boolean {
   return ONBOARDING_MID_FLOW.has(onboardingStatus);
 }
 
+function hasActiveTenantLicense(
+  tenantContext: Awaited<ReturnType<typeof resolveTenantContext>>,
+): boolean {
+  return !!tenantContext?.licenseExpiresAt && tenantContext.licenseExpiresAt > new Date();
+}
+
 async function updateUserAuthFields(
   userId: string,
   data: {
     loginAttempts?: number;
     lastFailedLogin?: Date | null;
     lockedUntil?: Date | null;
-    expiresAt?: Date | null;
     isActive?: boolean;
   },
 ): Promise<void> {
@@ -91,7 +96,6 @@ function toPublicUser(
     email: string;
     role: string;
     isActive: boolean;
-    expiresAt?: Date | null;
     lockedUntil?: Date | null;
     loginAttempts?: number | null;
     onboardingStatus?: string | null;
@@ -104,7 +108,7 @@ function toPublicUser(
     email: user.email,
     role: user.role,
     isActive: user.isActive,
-    expiresAt: user.expiresAt ?? null,
+    expiresAt: tenantContext?.licenseExpiresAt ?? null,
     lockedUntil: user.lockedUntil ?? null,
     loginAttempts: user.loginAttempts ?? 0,
     onboardingStatus: user.onboardingStatus ?? null,
@@ -161,7 +165,6 @@ export const AuthService = {
         email: true,
         role: true,
         isActive: true,
-        expiresAt: true,
         lockedUntil: true,
         loginAttempts: true,
         onboardingStatus: true,
@@ -176,7 +179,7 @@ export const AuthService = {
     const user = await prisma.user.findUnique({
       where: { userId: initialUser.userId },
       select: { userId: true, name: true, email: true, role: true, isActive: true,
-        expiresAt: true, lockedUntil: true, loginAttempts: true, onboardingStatus: true },
+        lockedUntil: true, loginAttempts: true, onboardingStatus: true },
     });
     if (!user) throw new ActionError('Credenciales inválidas', 'INVALID_CREDENTIALS');
 
@@ -207,15 +210,6 @@ export const AuthService = {
         'Su usuario está inactivo, por favor contacte con el administrador.',
         'USER_INACTIVE',
       );
-    }
-
-    if (
-      !midOnboarding &&
-      user.expiresAt &&
-      new Date(user.expiresAt) < new Date() &&
-      user.role !== 'admin'
-    ) {
-      throw new ActionError('Licencia expirada o no válida', 'LICENSE_EXPIRED');
     }
 
     if (user.lockedUntil && new Date(user.lockedUntil) > new Date()) {
@@ -285,18 +279,18 @@ export const AuthService = {
           tenantContext = await resolveTenantContext(user.userId, client.tenantId ?? null);
         }
 
-        if (tenantContext) {
-          await tx.user.updateMany({
-            where: { userId: user.userId },
-            data: { expiresAt: tenantContext.licenseExpiresAt ?? null },
-          });
-        } else if (client.tenantId) {
-          throw new ActionError(
-            'El tenant solicitado no existe, no está activo o no pertenece a tu usuario.',
-            'FORBIDDEN',
-          );
-        } else if (user.role !== 'admin' && user.role !== 'salesAgent') {
-          throw new ActionError('No tienes una empresa activa para iniciar sesión.', 'NO_TENANT');
+        if (!tenantContext) {
+          if (client.tenantId) {
+            throw new ActionError(
+              'El tenant solicitado no existe, no está activo o no pertenece a tu usuario.',
+              'FORBIDDEN',
+            );
+          }
+          if (user.role !== 'admin' && user.role !== 'salesAgent') {
+            throw new ActionError('No tienes una empresa activa para iniciar sesión.', 'NO_TENANT');
+          }
+        } else if (!hasActiveTenantLicense(tenantContext)) {
+          throw new ActionError('La licencia de esta empresa expiró o no está activa.', 'LICENSE_EXPIRED');
         }
       }
 
@@ -398,17 +392,11 @@ export const AuthService = {
 
     const user = await prismaPlatform.user.findUnique({
       where: { userId: session.userId },
-      select: { userId: true, isActive: true, expiresAt: true },
+      select: { userId: true, isActive: true },
     });
     if (!user || !user.isActive) {
       await prismaPlatform.session.deleteMany({ where: { id: session.id } });
       throw new ActionError('Usuario inactivo', 'USER_INACTIVE');
-    }
-
-    if (user.expiresAt && user.expiresAt < now) {
-      await updateUserAuthFields(user.userId, { isActive: false });
-      await prismaPlatform.session.deleteMany({ where: { id: session.id } });
-      throw new ActionError('Licencia expirada', 'USER_INACTIVE');
     }
 
     const requestedTenantId = client.tenantId ?? session.activeTenantId;
@@ -418,6 +406,9 @@ export const AuthService = {
         'El tenant solicitado no existe, no está activo o no pertenece a tu usuario.',
         'FORBIDDEN',
       );
+    }
+    if (tenantContext && !hasActiveTenantLicense(tenantContext)) {
+      throw new ActionError('La licencia de esta empresa expiró o no está activa.', 'LICENSE_EXPIRED');
     }
 
     let pair;

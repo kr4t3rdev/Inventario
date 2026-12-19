@@ -493,7 +493,16 @@ describe('authenticateUser', () => {
 
     it('resolves tenant from x-tenant-id header when provided', async () => {
       vi.mocked(prisma.tenantMembership.findUnique).mockResolvedValue(mockMembership as any)
-      vi.mocked(prisma.tenantLicense.findFirst).mockResolvedValue(null)
+      vi.mocked(prisma.tenantLicense.findFirst).mockResolvedValue({
+        expiracion: new Date(Date.now() + 86_400_000),
+        features: {},
+        featureOverrides: {},
+        maxUsuarios: 10,
+        maxAlmacenes: 5,
+        maxProductos: 100,
+        maxClientes: 100,
+        plan: { nombre: 'Pro', features: {} },
+      } as any)
 
       const request = new NextRequest(
         new Request('http://localhost/api/test', {
@@ -515,6 +524,24 @@ describe('authenticateUser', () => {
         where: { tenantId_userId: { tenantId: 'tenant-1', userId: 'user-1' } },
       })
       expect(result.user.tenantId).toBe('tenant-1')
+    })
+
+    it('rejects a tenant without a current license while keeping the global user active', async () => {
+      vi.mocked(prisma.tenantMembership.findUnique).mockResolvedValue(mockMembership as any)
+      vi.mocked(prisma.tenantLicense.findFirst).mockResolvedValue(null)
+
+      const request = new NextRequest(
+        new Request('http://localhost/api/test', {
+          headers: {
+            authorization: `Bearer ${mockToken}`,
+            'x-tenant-id': 'tenant-1',
+          },
+        })
+      )
+
+      const result = await authenticateUser(request)
+
+      expect('status' in result ? result.status : null).toBe(403)
     })
 
     it('does not attach tenant context when no membership exists', async () => {

@@ -182,6 +182,27 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
     expect(replay.status).toBe(401);
   });
 
+  it('does not deactivate a global user for an expired legacy tenant-license date', async () => {
+    const session = await loginThroughSdk();
+    await prisma.user.update({
+      where: { userId: TEST_USER_ID },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+
+    const response = await postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
+      refreshToken: session.refreshToken.token,
+    }));
+
+    expect(response.status).toBe(200);
+    await expect(prisma.user.findUnique({
+      where: { userId: TEST_USER_ID },
+      select: { isActive: true, expiresAt: true },
+    })).resolves.toMatchObject({
+      isActive: true,
+      expiresAt: expect.any(Date),
+    });
+  });
+
   it('rejects Mobile v1 access after the active tenant membership is deactivated', async () => {
     const tenant = await prisma.tenant.create({
       data: {
@@ -197,6 +218,14 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
           userId: TEST_USER_ID,
           tenantRole: 'manager',
           isActive: true,
+        },
+      });
+      await prisma.tenantLicense.create({
+        data: {
+          tenantId: tenant.tenantId,
+          activa: true,
+          expiracion: new Date(Date.now() + 86_400_000),
+          features: {},
         },
       });
       const session = await loginThroughSdk();

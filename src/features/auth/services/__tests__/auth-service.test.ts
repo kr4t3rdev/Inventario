@@ -131,6 +131,63 @@ describe('AuthService.logout', () => {
 });
 
 describe('AuthService.refresh', () => {
+  it('rejects refresh for an expired tenant license without deactivating the global user', async () => {
+    vi.mocked(prisma.session.findFirst).mockResolvedValue({
+      id: 'expired-tenant-session',
+      userId: 'user-1',
+      activeTenantId: 'tenant-expired',
+      expiresAt: new Date(Date.now() + 60_000),
+    } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(createMockUser() as never);
+    vi.mocked(prisma.tenantMembership.findUnique).mockResolvedValue({
+      tenantId: 'tenant-expired',
+      userId: 'user-1',
+      tenantRole: 'manager',
+      isActive: true,
+    } as never);
+    vi.mocked(prisma.tenantLicense.findFirst).mockResolvedValue(null);
+
+    await expect(AuthService.refresh({ refreshToken: 'expired-tenant-refresh' }))
+      .rejects.toMatchObject({ code: 'LICENSE_EXPIRED' });
+    expect(prisma.user.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isActive: false }),
+      }),
+    );
+  });
+
+  it('refreshes a session when a stale expiry belongs to another tenant license', async () => {
+    const refreshToken = 'tenant-2-refresh';
+    vi.mocked(prisma.session.findFirst).mockResolvedValue({
+      id: 'tenant-2-session',
+      userId: 'user-1',
+      activeTenantId: 'tenant-2',
+      expiresAt: new Date(Date.now() + 60_000),
+    } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(createMockUser({
+      expiresAt: new Date(Date.now() - 60_000),
+    }) as never);
+    vi.mocked(prisma.tenantMembership.findUnique).mockResolvedValue({
+      tenantId: 'tenant-2',
+      userId: 'user-1',
+      tenantRole: 'manager',
+      isActive: true,
+    } as never);
+    vi.mocked(prisma.tenantLicense.findFirst).mockResolvedValue({
+      maxUsuarios: 10,
+      maxAlmacenes: 5,
+      maxProductos: 500,
+      expiracion: new Date(Date.now() + 86_400_000),
+      features: {},
+    } as never);
+    vi.mocked(prisma.session.updateMany).mockResolvedValue({ count: 1 } as never);
+
+    await expect(AuthService.refresh({ refreshToken })).resolves.toMatchObject({
+      accessTokenMaxAge: 900,
+      refreshTokenMaxAge: 2_592_000,
+    });
+  });
+
   it('rejects an onboarding-only refresh even with a tenant override after activation', async () => {
     vi.clearAllMocks();
     vi.mocked(prisma.session.findFirst).mockResolvedValue({
@@ -175,6 +232,68 @@ describe('AuthService.refresh', () => {
 });
 
 describe('AuthService.login', () => {
+  it('rejects login to an expired tenant without mutating the global user expiry', async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(
+      createMockUser({ role: 'regularUser' }) as never,
+    );
+    vi.mocked(bcrypt.compare).mockResolvedValue(true as never);
+    vi.mocked(prisma.user.updateMany).mockResolvedValue({ count: 1 } as never);
+    vi.mocked(prisma.tenantMembership.findFirst).mockResolvedValue({
+      tenantId: 'tenant-expired',
+      tenantRole: 'manager',
+      isActive: true,
+    } as never);
+    vi.mocked(prisma.tenantLicense.findFirst).mockResolvedValue(null);
+    vi.mocked(auth.api.signInEmail).mockResolvedValue({
+      token: 'better-auth-token',
+    } as never);
+
+    await expect(AuthService.login({
+      input: { email: 'test@example.com', password: 'secret123' },
+    })).rejects.toMatchObject({ code: 'LICENSE_EXPIRED' });
+    expect(prisma.user.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ expiresAt: expect.anything() }),
+      }),
+    );
+  });
+
+  it('does not treat one tenant license expiry as a global user expiry', async () => {
+    const user = createMockUser({
+      expiresAt: new Date(Date.now() - 60_000),
+      role: 'regularUser',
+    });
+    const tenantLicenseExpiresAt = new Date(Date.now() + 86_400_000);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(user as never);
+    vi.mocked(bcrypt.compare).mockResolvedValue(true as never);
+    vi.mocked(prisma.user.updateMany).mockResolvedValue({ count: 1 } as never);
+    vi.mocked(prisma.tenantMembership.findFirst).mockResolvedValue({
+      tenantId: 'tenant-2',
+      tenantRole: 'manager',
+      isActive: true,
+    } as never);
+    vi.mocked(prisma.tenantLicense.findFirst).mockResolvedValue({
+      maxUsuarios: 10,
+      maxAlmacenes: 5,
+      maxProductos: 500,
+      expiracion: tenantLicenseExpiresAt,
+      features: { productos: true },
+    } as never);
+    vi.mocked(prisma.userActivityLog.create).mockResolvedValue({} as never);
+
+    const result = await AuthService.login({
+      input: { email: 'test@example.com', password: 'secret123' },
+    });
+
+    expect(result.user.tenantId).toBe('tenant-2');
+    expect(result.user.expiresAt).toEqual(tenantLicenseExpiresAt);
+    expect(prisma.user.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ expiresAt: expect.anything() }),
+      }),
+    );
+  });
+
   it('uses a Better Auth session as access token and persists only a refresh hash', async () => {
     const user = createMockUser({ role: 'admin' });
     const expiresAt = new Date(Date.now() + 60_000);

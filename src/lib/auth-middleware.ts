@@ -272,6 +272,18 @@ export async function authenticateUser(
         { status: 403 }
       )
     }
+    if (
+      requestedTenantId &&
+      (!tenantContext?.licenseExpiresAt || tenantContext.licenseExpiresAt <= new Date())
+    ) {
+      return NextResponse.json(
+        {
+          error: 'Licencia expirada',
+          message: 'La empresa no tiene una licencia vigente.',
+        },
+        { status: 403 }
+      )
+    }
 
     const authenticatedUser: AuthenticatedUser = {
       ...user,
