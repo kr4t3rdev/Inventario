@@ -157,7 +157,10 @@ export async function registrarMovimiento(
     );
   }
 
-  if (!Number.isSafeInteger(input.costoUnitario) || input.costoUnitario < 0) {
+  const centavos = Math.round(input.costoUnitario * 100);
+  const totalCentavos = input.cantidad * centavos;
+  if (centavos < 0 || centavos / 100 !== input.costoUnitario ||
+      !Number.isSafeInteger(totalCentavos)) {
     throw new ActionError(
       'El costo unitario del movimiento no es válido',
       'COSTO_MOVIMIENTO_INVALIDO',
@@ -205,7 +208,7 @@ export async function registrarMovimiento(
       ubicacionHijaKey: ubicacionHijaId ?? '',
       cantidad: input.cantidad,
       costoUnitario: input.costoUnitario,
-      costoTotal: input.cantidad * input.costoUnitario,
+      costoTotal: totalCentavos / 100,
       secuencia,
       creadoPorId: input.creadoPorId,
       ...(input.createdAt ? { createdAt: input.createdAt } : {}),

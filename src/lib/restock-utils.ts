@@ -51,7 +51,21 @@ export function calculateWeightedAverage(input: WeightedAverageInput): WeightedA
     }
   }
   
-  // Calculate weighted average
+  // Para importes monetarios, dividir en centavos evita perder medio centavo
+  // por la representación binaria (por ejemplo, 1 y 1.01 deben dar 1.01).
+  const currentCents = Math.round(currentPrice * 100)
+  const newCents = Math.round(newPrice * 100)
+  const totalCents = currentStock * currentCents + restockQuantity * newCents
+  if (currentCents / 100 === currentPrice && newCents / 100 === newPrice &&
+      Number.isSafeInteger(totalCents)) {
+    return {
+      weightedAverage: Math.round(totalCents / totalQuantity) / 100,
+      totalQuantity,
+      totalValue: totalCents / 100,
+    }
+  }
+
+  // Conservar la precisión original para entradas con más de dos decimales.
   const weightedAverage = totalValue / totalQuantity
   
   return {

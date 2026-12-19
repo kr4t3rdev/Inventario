@@ -363,7 +363,7 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
     }, { timeout: 30_000 });
 
     await lockAcquired;
-    const requests = [202, 280].map((precioCosto) => restockProductoAction({
+    const requests = [200, 280].map((precioCosto) => restockProductoAction({
       productoId: product.id,
       cantidad: 20,
       precioCosto,
@@ -394,6 +394,81 @@ describe('restock concurrente — PostgreSQL', { timeout: 90_000 }, () => {
     });
     expect(finalProduct.stock).toBe(140);
     expect(finalProduct.precioCosto).toBe(140);
+  });
+
+  it('conserva centavos en el promedio, historial y siguiente compra sin precio', async () => {
+    const original = await prisma.producto.findUniqueOrThrow({ where: { id: productoId } });
+    const { id } = await prisma.producto.create({
+      data: {
+        nombre: `${prefix}-precision`, precioCosto: 100, precioVenta: 150, stock: 1,
+        stockMinimo: 0, categoriaId: original.categoriaId, vendorId: original.vendorId,
+        almacenId, tenantId,
+      },
+    });
+    await prisma.stockUbicacion.create({
+      data: { tenantId, productoId: id, tipoUbicacion: 'almacen', ubicacionId: almacenId,
+        cantidad: 1, cantidadDisponible: 1 },
+    });
+    const input = { productoId: id, cantidad: 1, formaPago: 'PAGO_PARCIAL',
+      estado: 'PENDIENTE', tipoRestock: 'sumar_stock' } as const;
+    expectActionSuccess(await restockProductoAction({ ...input, precioCosto: 101 }));
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).precioCosto).toBe(100.5);
+    expect(await prisma.productoCostHistory.findFirst({ where: { productoId: id } }))
+      .toMatchObject({ oldPrecioCosto: 100, newPrecioCosto: 100.5 });
+    const { gastoCompra } = expectActionSuccess(await restockProductoAction({
+      ...input, cantidad: 3,
+    })).data;
+    expect(gastoCompra.total).toBe(301.5);
+    expect(await prisma.stockMoveLine.findFirst({
+      where: { tenantId, origenId: gastoCompra.gastoCompraId },
+    })).toMatchObject({ costoUnitario: 100.5, costoTotal: 301.5 });
+    expect(await prisma.compraProducto.findUnique({
+      where: { gastoCompraId: gastoCompra.gastoCompraId },
+    })).toMatchObject({ precioUnitario: 100.5, total: 301.5 });
+    const next = expectActionSuccess(await restockProductoAction({
+      ...input, cantidad: 5, precioCosto: 100.51,
+    })).data;
+    expect(next.producto.precioCosto).toBe(100.51);
+  });
+
+  it('revierte el débito y la conciliación si falla el registro contable', async () => {
+    const posting = await import('@/features/contabilidad-formal/services/settlement-posting-service');
+    const { cuentaId } = await prisma.cuentaBancaria.create({
+      data: { tenantId, nombreBanco: prefix, numeroCuenta: prefix, tipoCuenta: 'BANCO', saldo: 5000 },
+    });
+    await prisma.tipoPago.create({ data: { tenantId, nombre: prefix, cuentaDefecto: cuentaId } });
+    const where = { tenantId, productoId };
+    const snapshot = async () => Promise.all([
+      prisma.producto.findUniqueOrThrow({ where: { id: productoId } }),
+      prisma.stockUbicacion.findMany({ where }),
+      prisma.gastoCompra.count({ where }), prisma.compraProducto.count({ where }),
+      prisma.stockMoveLine.count({ where }), prisma.productoCostHistory.count({ where: { productoId } }),
+      prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId } }),
+      prisma.reconciliacionGasto.count({ where: { tenantId, cuentaId } }),
+    ]);
+    const before = await snapshot();
+    const idempotencyKey = crypto.randomUUID();
+    let saldo: number | undefined;
+    let conciliaciones = 0;
+    const spy = vi.spyOn(posting, 'emitirEventoLiquidacion').mockImplementationOnce(async (tx) => {
+      const db = tx as import('@/generated/prisma').Prisma.TransactionClient;
+      saldo = (await db.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId } })).saldo;
+      conciliaciones = await db.reconciliacionGasto.count({ where: { tenantId, cuentaId } });
+      throw new Error('Fallo contable simulado después del débito');
+    });
+    try {
+      const result = await restockProductoAction({
+        productoId, cantidad: 2, precioCosto: 200, tipoRestock: 'sumar_stock',
+        formaPago: 'PAGO_COMPLETO', estado: 'PAGADA', cuentaId, idempotencyKey,
+      });
+      expect(saldo, JSON.stringify(result)).toBe(4600);
+      expect(conciliaciones).toBe(1);
+      expect(result.success).toBe(false);
+      expect(await snapshot()).toEqual(before);
+      expect(await prisma.restockIdempotencia.count({ where: { tenantId, idempotencyKey } })).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('revierte stock, costo, documentos y kardex cuando falla el pago', async () => {

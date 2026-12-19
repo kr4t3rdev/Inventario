@@ -234,7 +234,7 @@ export const restockProductoAction = withAction(
 
 						const targetProducto = newProductInstance;
 						const costPrice = precioCosto ?? targetProducto.precioCosto;
-						const totalCost = cantidad * costPrice;
+						const totalCost = cantidad * Math.round(costPrice * 100) / 100;
 
 						// GastoCompra asociado a la nueva instancia
 						gastoCompra = await tx.gastoCompra.create({
@@ -402,7 +402,7 @@ export const restockProductoAction = withAction(
 						}
 
 						const costPrice = precioCosto ?? lockedProduct.precioCosto;
-						const totalCost = cantidad * costPrice;
+						const totalCost = cantidad * Math.round(costPrice * 100) / 100;
 
 						// GastoCompra
 						gastoCompra = await tx.gastoCompra.create({
