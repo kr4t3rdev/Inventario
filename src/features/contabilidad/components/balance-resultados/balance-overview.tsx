@@ -87,7 +87,7 @@ function BalanceSignal({ label, value, source, currency }: BalanceSignalProps): 
     <div className="rounded-xl border border-border/70 bg-card/70 p-3 shadow-sm">
       <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label}</p>
       <p className="mt-2 font-mono text-sm font-semibold tabular-nums">{formatMoney(value, currency)}</p>
-      <p className="mt-1 truncate text-[11px] text-muted-foreground" title={source}>Fuente: {source}</p>
+      <p className="mt-1 text-xs text-slate-700 dark:text-slate-300">Fuente: {source}</p>
     </div>
   );
 }
@@ -112,14 +112,14 @@ function EquationPanel({ balance, currency }: EquationProps): JSX.Element {
   const isBalanced = equation.status === 'CUADRADO' && equation.difference === 0;
 
   return (
-    <Card className="border-slate-800 bg-slate-950 text-white shadow-[0_20px_50px_-30px_rgba(7,21,37,0.9)] dark:border-slate-700">
-      <CardHeader className="border-b border-white/10 pb-4">
+    <Card className="border-border/80 bg-card text-card-foreground shadow-sm">
+      <CardHeader className="border-b border-border/70 pb-4">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <CardDescription className="text-cyan-300">Prueba de consistencia</CardDescription>
-            <CardTitle className="mt-2 text-xl tracking-[-0.03em] text-white">Activos = Pasivos + Patrimonio</CardTitle>
+            <CardDescription>Prueba de consistencia</CardDescription>
+            <CardTitle className="mt-2 text-xl tracking-[-0.03em]">Activos = Pasivos + Patrimonio</CardTitle>
           </div>
-          <Scale className="h-6 w-6 text-cyan-300" aria-hidden="true" />
+          <Scale className="h-6 w-6 text-cyan-800 dark:text-cyan-300" aria-hidden="true" />
         </div>
       </CardHeader>
       <CardContent className="pt-5">
@@ -128,13 +128,27 @@ function EquationPanel({ balance, currency }: EquationProps): JSX.Element {
           <span className="hidden text-2xl text-slate-500 sm:block" aria-hidden="true">=</span>
           <EquationValue label="Pasivos + Patrimonio" value={equation.liabilitiesAndEquity} currency={currency} />
         </div>
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-sm">
-          <span className="text-slate-400">Diferencia detectada</span>
-          <span className={cn('font-mono font-semibold', isBalanced ? 'text-emerald-300' : 'text-amber-300')}>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4 text-sm">
+          <span className="text-muted-foreground">Diferencia detectada</span>
+          <span
+            className={cn(
+              'font-mono font-semibold',
+              isBalanced
+                ? 'text-emerald-700 dark:text-emerald-300'
+                : 'text-amber-800 dark:text-amber-300',
+            )}
+          >
             {formatMoney(equation.difference, currency)}
           </span>
         </div>
-        <div className={cn('mt-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]', isBalanced ? 'text-emerald-300' : 'text-amber-300')}>
+        <div
+          className={cn(
+            'mt-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em]',
+            isBalanced
+              ? 'text-emerald-700 dark:text-emerald-300'
+              : 'text-amber-800 dark:text-amber-300',
+          )}
+        >
           {isBalanced ? <ArrowUpRight className="h-4 w-4" aria-hidden="true" /> : <ArrowDownRight className="h-4 w-4" aria-hidden="true" />}
           Estado: {isBalanced ? 'cuadrado' : equation.status.toLowerCase()}
         </div>
@@ -156,9 +170,9 @@ interface EquationValueProps {
  */
 function EquationValue({ label, value, currency }: EquationValueProps): JSX.Element {
   return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">{label}</p>
-      <p className="mt-2 font-mono text-xl font-semibold tracking-[-0.03em] text-white">{formatMoney(value, currency)}</p>
+    <div className="rounded-xl border border-border/70 bg-muted/40 p-4">
+      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label}</p>
+      <p className="mt-2 font-mono text-xl font-semibold tracking-[-0.03em]">{formatMoney(value, currency)}</p>
     </div>
   );
 }
@@ -226,7 +240,9 @@ export function BalanceOverview({ balance }: BalanceOverviewProps): JSX.Element 
                       <TableCell className="pl-5 font-medium">{row.label}</TableCell>
                     <TableCell className="text-muted-foreground">
                       <span>{row.category}</span>
-                      <span className="mt-1 block text-[11px] text-muted-foreground/75">Fuente: {row.source} · {quality}</span>
+                      <span className="mt-1 block text-xs text-slate-700 dark:text-slate-300">
+                        Fuente: {row.source} · {quality}
+                      </span>
                     </TableCell>
                       <TableCell className="pr-5 text-right font-mono tabular-nums">{formatMoney(row.value, currency)}</TableCell>
                     </TableRow>
