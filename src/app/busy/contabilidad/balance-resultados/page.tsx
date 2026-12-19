@@ -89,7 +89,9 @@ export default function BalanceResultadosPage(): JSX.Element | null {
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(String(currentYear));
   const [data, setData] = useState<FinancialData | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [availablePeriods, setAvailablePeriods] = useState<FinancialPeriod[]>([]);
+  const [periodsUnavailable, setPeriodsUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reportError, setReportError] = useState<ReportError | null>(null);
@@ -120,20 +122,16 @@ export default function BalanceResultadosPage(): JSX.Element | null {
       setErrorMsg(null);
       setReportError(null);
       setData(null);
+      setLastUpdatedAt(null);
+      setPeriodsUnavailable(false);
 
       try {
-        const [reportResponse, periodsResponse] = await Promise.all([
-          fetch(`/api/contabilidad/balance-financiero?year=${encodeURIComponent(year)}`, { signal: controller.signal }),
-          fetch('/api/contabilidad/balance-financiero/periodos', { signal: controller.signal }),
-        ]);
+        const reportResponse = await fetch(
+          `/api/contabilidad/balance-financiero?year=${encodeURIComponent(year)}`,
+          { signal: controller.signal },
+        );
 
         if (requestId !== latestRequestId.current) return;
-
-        if (periodsResponse.ok) {
-          const periodsPayload = await periodsResponse.json() as { periodos?: FinancialPeriod[] };
-          if (requestId !== latestRequestId.current) return;
-          setAvailablePeriods(periodsPayload.periodos ?? []);
-        }
 
         if (!reportResponse.ok) {
           const body = await reportResponse.json().catch(() => ({}));
@@ -147,6 +145,7 @@ export default function BalanceResultadosPage(): JSX.Element | null {
         const report = await reportResponse.json() as FinancialData;
         if (requestId !== latestRequestId.current) return;
         setData(report);
+        setLastUpdatedAt(new Date().toISOString());
       } catch (error) {
         if (controller.signal.aborted || requestId !== latestRequestId.current) return;
         setErrorMsg('Error de red al conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.');
@@ -155,7 +154,27 @@ export default function BalanceResultadosPage(): JSX.Element | null {
       }
     };
 
+    const fetchPeriods = async (): Promise<void> => {
+      try {
+        const response = await fetch('/api/contabilidad/balance-financiero/periodos', {
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('No se pudieron consultar los períodos');
+        const payload = await response.json() as { periodos?: FinancialPeriod[] };
+        if (!controller.signal.aborted && requestId === latestRequestId.current) {
+          setAvailablePeriods(payload.periodos ?? []);
+          setPeriodsUnavailable(false);
+        }
+      } catch {
+        if (!controller.signal.aborted && requestId === latestRequestId.current) {
+          setAvailablePeriods([]);
+          setPeriodsUnavailable(true);
+        }
+      }
+    };
+
     void fetchData();
+    void fetchPeriods();
     return () => controller.abort();
   }, [authLoading, hasAuthenticatedUser, isBlocked, retryKey, year]);
 
@@ -163,16 +182,18 @@ export default function BalanceResultadosPage(): JSX.Element | null {
 
   const yearOptions = Array.from(new Set([
     currentYear,
+    Number(year),
     ...availablePeriods.map((period) => period.year),
   ])).sort((left, right) => right - left);
 
   const handleRetry = (): void => setRetryKey((key) => key + 1);
 
   return (
-    <main className="min-h-full bg-background px-4 py-5 sm:px-6 sm:py-7 lg:px-8" aria-busy={loading}>
+    <main className="min-h-full bg-background px-4 py-5 [--muted-foreground:oklch(0.42_0.018_254)] dark:[--muted-foreground:oklch(0.72_0.008_260)] sm:px-6 sm:py-7 lg:px-8" aria-busy={loading}>
       <div className="mx-auto max-w-[1440px] space-y-6">
         <BalanceResultsHeader
           data={data}
+          lastUpdatedAt={lastUpdatedAt}
           activeView={activeView}
           year={year}
           yearOptions={yearOptions}
@@ -182,6 +203,12 @@ export default function BalanceResultadosPage(): JSX.Element | null {
           onRetry={handleRetry}
         />
 
+        {periodsUnavailable && (
+          <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+            No se pudieron cargar los períodos históricos. Puedes actualizar el reporte para intentarlo de nuevo.
+          </p>
+        )}
+
         {loading && !data ? (
           <ReportLoadingState label={`Cargando el período ${year}`} />
         ) : data ? (
@@ -190,7 +217,7 @@ export default function BalanceResultadosPage(): JSX.Element | null {
               <ReportStatusBand data={data} />
               <EmptyReportState currency={getFunctionalCurrency(data.balance.monedaFuncional)} />
               <p className="text-center text-xs text-muted-foreground">
-                Última consulta: {formatAccountingDate(data.reporte.fechaCorte, true)}
+                Fecha de corte: {formatAccountingDate(data.reporte.fechaCorte, true)}
               </p>
             </div>
           ) : (

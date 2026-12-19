@@ -60,14 +60,35 @@ export function IncomeStatement({ statement, currency: rawCurrency, isVisible = 
                 <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={240}>
                   <BarChart data={statement.mensual} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" opacity={0.25} vertical={false} />
-                    <XAxis dataKey="monthName" tickLine={false} axisLine={false} tick={{ fontSize: 12 }} />
-                    <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11 }} tickFormatter={(value) => `${Number(value) / 1000}k`} />
+                    <XAxis
+                      dataKey="monthName"
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
+                    />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
+                      tickFormatter={(value) => `${Number(value) / 1000}k`}
+                    />
                     <Tooltip
                       cursor={{ fill: 'var(--cyan-accent-border)' }}
                       formatter={(value, name) => [formatMoney(Number(value), currency), String(name)]}
-                      contentStyle={{ borderRadius: '12px' }}
+                      contentStyle={{
+                        borderRadius: '12px',
+                        backgroundColor: 'var(--popover)',
+                        color: 'var(--popover-foreground)',
+                        borderColor: 'var(--border)',
+                      }}
                     />
-                    <Legend wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                    <Legend
+                      wrapperStyle={{
+                        fontSize: 12,
+                        paddingTop: 12,
+                        color: 'var(--muted-foreground)',
+                      }}
+                    />
                     <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeDasharray="3 3" strokeOpacity={0.5} />
                     <Bar dataKey="totalIngresos" name="Ingresos" fill="var(--chart-2)" radius={[5, 5, 0, 0]} />
                     <Bar dataKey="totalGastos" name="Gastos" fill="var(--danger)" radius={[5, 5, 0, 0]} />
@@ -124,7 +145,15 @@ function ResultMetric({ label, value, detail, tone, currency, icon: Icon }: Resu
             {formatMoney(value, currency)}
           </CardTitle>
         </div>
-        <Icon className={cn('h-5 w-5', positive ? 'text-emerald-600' : 'text-rose-600')} aria-hidden="true" />
+          <Icon
+            className={cn(
+              'h-5 w-5',
+              positive
+                ? 'text-emerald-700 dark:text-emerald-300'
+                : 'text-rose-700 dark:text-rose-300',
+            )}
+            aria-hidden="true"
+          />
       </CardHeader>
       <CardContent>
         <p className="text-xs leading-5 text-muted-foreground">{detail}</p>

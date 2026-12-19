@@ -152,6 +152,20 @@ describe('/busy/contabilidad/balance-resultados page', () => {
     expect(screen.queryByText('Total de activos')).not.toBeInTheDocument();
   });
 
+  it('muestra el reporte aunque falle la consulta de períodos', async () => {
+    useAuthMock.mockReturnValue({ user: { role: 'admin' }, loading: false });
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/periodos')) throw new Error('Red no disponible');
+      return { ok: true, json: async () => populatedPayload };
+    });
+
+    render(<BalanceResultadosPage />);
+
+    expect(await screen.findByText('Activos = Pasivos + Patrimonio')).toBeInTheDocument();
+    expect(screen.queryByText(/Error de red al conectar/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No se pudieron cargar los períodos históricos/)).toBeInTheDocument();
+  });
+
   it('expone la ecuación y la revisión de pendientes cuando la cobertura es parcial', async () => {
     useAuthMock.mockReturnValue({
       user: { role: 'admin', planFeatures: { contabilidad: true } },
