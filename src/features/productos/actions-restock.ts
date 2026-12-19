@@ -257,7 +257,7 @@ export const restockProductoAction = withAction(
 					} else {
 						// ── 3b. Actualizar stock del producto original ──
 						const updateData: Record<string, unknown> = {
-							stock: workflowResult.originalProductUpdate.newStock,
+							stock: { increment: cantidad },
 						};
 						if (precioCosto !== undefined) {
 							updateData.precioCosto =
