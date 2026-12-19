@@ -5,20 +5,23 @@
  * Uso: pnpm exec tsx scripts/audit/model-classification.ts [--json]
  * @module scripts/audit/model-classification
  */
-import { Prisma } from '../../src/generated/prisma';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parsePrismaSchemaModels } from '../../src/lib/db/prisma-schema-parser';
 import {
   MODEL_CLASSIFICATION,
   listModelsByScope,
 } from '../../src/lib/db/model-classification';
 
 const asJson = process.argv.includes('--json');
-const models = Prisma.dmmf.datamodel.models;
+const schema = readFileSync(resolve(process.cwd(), 'prisma/schema.prisma'), 'utf8');
+const models = parsePrismaSchemaModels(schema);
 const byName = new Map(models.map((m) => [m.name, m]));
 
 const missing = models.map((m) => m.name).filter((m) => !(m in MODEL_CLASSIFICATION));
 const stale = Object.keys(MODEL_CLASSIFICATION).filter((m) => !byName.has(m));
 const scopedWithoutColumn = listModelsByScope('scoped').filter(
-  (m) => !byName.get(m)?.fields.some((f) => f.name === 'tenantId'),
+  (m) => !byName.get(m)?.fields.some((field) => field.name === 'tenantId'),
 );
 
 if (asJson) {

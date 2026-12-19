@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 const Decimal = Prisma.Decimal.clone({ precision: 80 });
 

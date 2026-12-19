@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { EvidenciaCobertura, EvidenciaReplay } from './financial-ledger-coverage';
 import { verifyCurrentSources, verifySnapshotCoverage } from './snapshot-coverage-integrity';

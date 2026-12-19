@@ -5,10 +5,10 @@
  * @returns {void}
  */
 
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from '../../src/lib/db/create-prisma-client';
 import bcrypt from 'bcryptjs';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 // Patrones de ventas por hora (peso relativo de ventas por hora del día)
 // Simula un negocio con horas pico de 8-12 y 14-18

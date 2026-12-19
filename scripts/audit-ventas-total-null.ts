@@ -10,9 +10,9 @@
  *     pnpm tsx scripts/audit-ventas-total-null.ts
  */
 
-import { PrismaClient } from "../src/generated/prisma";
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   console.log("=".repeat(70));

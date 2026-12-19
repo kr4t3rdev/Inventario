@@ -8,7 +8,7 @@
  *
  * @module src/features/contabilidad-formal/services/replay-reconciliation
  */
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import type { ReplayPreflightDigestSnapshot } from './replay-preflight-digest';
 
 /** Evidencia del libro inspeccionada dentro de la transaccion del replay. */

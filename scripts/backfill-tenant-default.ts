@@ -7,9 +7,9 @@
  * Este script es IDEMPOTENTE: si ya existe un tenant default, no lo duplica.
  */
 
-import { PrismaClient } from '../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main(): Promise<void> {
   console.log('[backfill-tenant-default] Iniciando...\n');

@@ -28,7 +28,7 @@ import type {
   GetBackupsInput,
   ImportBackupInput,
 } from './schemas'
-import type { Prisma } from '@/generated/prisma'
+import type { Prisma } from '@/generated/prisma/client'
 import type { AuthenticatedUser } from '@/lib/auth-middleware'
 
 // ─── Backup Execution ───────────────────────────────────────

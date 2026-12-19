@@ -6,7 +6,7 @@
  * fuera de la allowlist.
  * @module src/lib/db/platform-prisma
  */
-import type { PrismaClient } from '../../generated/prisma';
+import type { PrismaClient } from '../../generated/prisma/client';
 import { basePrisma } from './base-prisma';
 
 /**

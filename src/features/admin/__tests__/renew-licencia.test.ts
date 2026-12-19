@@ -2,7 +2,7 @@
  * @description Tests unitarios para renewLicenciaAction.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 
 vi.mock('@/lib/server-actions/get-current-user');

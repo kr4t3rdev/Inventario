@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Prisma, PrismaClient, type Prisma as PrismaTypes } from '@/generated/prisma';
+import { Prisma, type Prisma as PrismaTypes } from '@/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
 assertDisposableDatabase(process.env);
@@ -9,7 +10,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 import { createHistoricalBankDraft } from '../services/historical-bank-draft-service';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 describe('borrador bancario histórico en PostgreSQL', { timeout: 30000 }, () => {
   beforeAll(async () => {

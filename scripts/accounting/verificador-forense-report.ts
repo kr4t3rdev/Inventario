@@ -12,7 +12,7 @@
  */
 import { writeFile } from 'node:fs/promises';
 import { resolve as resolverRuta } from 'node:path';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import {
 	verificarTenant,

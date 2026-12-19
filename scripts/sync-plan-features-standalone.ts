@@ -7,9 +7,9 @@
  * Ejecutar: npx tsx scripts/sync-plan-features-standalone.ts
  */
 
-import { PrismaClient } from '../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const PLAN_BASICO_FEATURES: Record<string, boolean> = {
   productos: true,

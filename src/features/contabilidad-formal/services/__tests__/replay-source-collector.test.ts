@@ -23,7 +23,7 @@ vi.mock('@/features/contabilidad-formal/lib/functional-valuation-resolver', () =
 }));
 vi.mock('@/lib/services/fifo-allocation', () => ({ getCostoFifoVentaValorado }));
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { buildFunctionalValuation } from '@/features/contabilidad-formal/lib/functional-valuation';
 import { cashPaymentAllocationFingerprint } from '../../lib/cash-payment-allocation-fingerprint';

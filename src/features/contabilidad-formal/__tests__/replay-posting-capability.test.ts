@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import type { EventoContableInput } from '@/features/contabilidad-formal/services/posting-engine';
 import { computeReplayPreflightDigest } from '@/features/contabilidad-formal/services/replay-preflight-digest';
 import {

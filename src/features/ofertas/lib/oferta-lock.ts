@@ -6,7 +6,7 @@
  * venta/factura coincida siempre con el contenido persistido y ninguna
  * edición intermedia quede reflejada a medias en los documentos generados.
  */
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 /** Cliente transaccional capaz de tomar advisory locks de PostgreSQL. */
 export type ClienteBloqueoOferta = Pick<Prisma.TransactionClient, '$executeRaw'>;

@@ -23,7 +23,7 @@
  *
  * @module src/features/contabilidad-formal/services/replay-backfill-service
  */
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { replayEvento } from './posting-engine';
 import { reconcileReplaySnapshot } from './replay-reconciliation';

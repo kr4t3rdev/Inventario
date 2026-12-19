@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
@@ -16,7 +16,7 @@ export interface ConfirmSalesAgentTenantPaymentInput {
   tenantId: string;
   tenantLicenseId: string;
   idempotencyKey: string;
-  amountPaidUsd?: Prisma.Decimal.Value;
+  amountPaidUsd?: string | number | Prisma.Decimal;
   confirmedByAdminId: string;
 }
 

@@ -12,7 +12,7 @@ import { hasPermission, requireFeature, requireTenant, requirePermission } from 
 import { empleadoSchema, empleadoUpdateSchema } from "./schemas";
 import type { EmpleadoInput, EmpleadoUpdateInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
-import { Decimal } from "@prisma/client/runtime/library";
+import { Prisma } from '@/generated/prisma/client';
 import { z } from "zod";
 import {
 	calcularMontoHorasExtras,
@@ -371,7 +371,7 @@ export const registerAsistenciaAction = withAction(
 
 			const checkInTime = asistencia.checkIn.getTime();
 			const hoursWorked = (now.getTime() - checkInTime) / (1000 * 60 * 60);
-			const totalHours = new Decimal(hoursWorked);
+			const totalHours = new Prisma.Decimal(hoursWorked);
 
 			asistencia = await prisma.attendance.update({
 				where: { attendanceId: asistencia.attendanceId },
@@ -427,7 +427,7 @@ export const updateAsistenciaAction = withAction(
 			const checkInTime = new Date(parsed.manualCheckIn).getTime();
 			const checkOutTime = new Date(parsed.manualCheckOut).getTime();
 			const hoursWorked = (checkOutTime - checkInTime) / (1000 * 60 * 60);
-			totalHours = new Decimal(hoursWorked);
+			totalHours = new Prisma.Decimal(hoursWorked);
 
 			const dayOfWeek = new Date(existing.date).getDay();
 			const workSchedule = await prisma.employeeWorkSchedule.findFirst({
@@ -440,7 +440,7 @@ export const updateAsistenciaAction = withAction(
 			if (workSchedule) {
 				const scheduledHours = Number(workSchedule.scheduledHours);
 				if (hoursWorked > scheduledHours) {
-					overtimeHours = new Decimal(hoursWorked - scheduledHours);
+					overtimeHours = new Prisma.Decimal(hoursWorked - scheduledHours);
 				}
 			}
 		}

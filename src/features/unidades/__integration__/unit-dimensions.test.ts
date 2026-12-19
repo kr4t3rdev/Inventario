@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { expectActionFailure } from '@/test/action-response';
 import { prisma } from '@/lib/prisma';
-import { PrismaClient } from '@/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import {
   assertDisposableDatabase,
   assertDisposableDatabaseIdentity,
@@ -59,7 +59,7 @@ let updateUnidadAction!: typeof import('@/features/unidades/actions').updateUnid
 const lockKey = Math.floor(Math.random() * 1_000_000_000) + 1_000_000_000;
 const triggerName = `unit_dimension_gate_${randomUUID().replaceAll('-', '')}`;
 const functionName = `${triggerName}_fn`;
-const observer = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+const observer = createPrismaClient({ connectionString: process.env.DATABASE_URL });
 
 /**
  * @description Creates one unit with tenant-local unique names.

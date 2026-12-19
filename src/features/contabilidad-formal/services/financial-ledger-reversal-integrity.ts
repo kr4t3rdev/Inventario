@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ORIGEN_REVERSO_ASIENTO } from './financial-ledger-closing-scope';
 

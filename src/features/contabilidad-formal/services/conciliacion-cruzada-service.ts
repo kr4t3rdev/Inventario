@@ -7,7 +7,7 @@
  * @module src/features/contabilidad-formal/services/conciliacion-cruzada-service
  */
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { prisma } from '@/lib/prisma';
 

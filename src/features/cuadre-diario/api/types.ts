@@ -1,4 +1,4 @@
-import type { Venta, VentaServicios, GastosDE, GastoCompra, Pagosalario } from "@/generated/prisma"
+import type { Venta, VentaServicios, GastosDE, GastoCompra, Pagosalario } from "@/generated/prisma/client"
 
 export type VentaConRelaciones = Venta & {
   producto: { nombre: string | null; precioVenta: number | null } | null

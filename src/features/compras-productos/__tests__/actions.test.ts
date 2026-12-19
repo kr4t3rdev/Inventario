@@ -88,8 +88,8 @@ import {
 } from "@/features/compras-productos/actions";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import type { CreateCompraProductoInput } from "@/features/compras-productos/schemas";
-import { Prisma } from "@/generated/prisma";
-import type { AnticipoMovimiento, CompraDocumento, Producto, Vendor } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
+import type { AnticipoMovimiento, CompraDocumento, Producto, Vendor } from "@/generated/prisma/client";
 
 const mockUser: AuthenticatedUser = {
 	userId: "user-1",

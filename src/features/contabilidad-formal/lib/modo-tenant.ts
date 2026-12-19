@@ -20,7 +20,7 @@
  *
  * @module src/features/contabilidad-formal/lib/modo-tenant
  */
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { sanitizeFeatureFlags } from '@/lib/plan-features';
 
 /** Modos operativos del motor contable formal. */

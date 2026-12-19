@@ -14,14 +14,14 @@
  *              Salida JSON: { contratosEvaluados, alertasCandidatas,
  *              omitidasDuplicadas, alertasCreadas }.
  */
-import { PrismaClient } from "../src/generated/prisma";
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import {
   calcularAlertasVencimiento,
   dedupeAlertasExistentes,
   type AlertaExistente,
 } from "../src/features/contratos/lib/alertas-vencimiento";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const hoy = new Date();

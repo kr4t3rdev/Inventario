@@ -12,14 +12,14 @@ assertDisposableDatabase(process.env);
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('@/lib/db/base-prisma', async () => {
-  const { PrismaClient } = await import('@/generated/prisma');
-  return { basePrisma: new PrismaClient({
-    datasourceUrl: `${process.env.DATABASE_URL}?connection_limit=3`,
+  const { createPrismaClient } = await import('@/lib/db/create-prisma-client');
+  return { basePrisma: createPrismaClient({
+    connectionString: `${process.env.DATABASE_URL}?connection_limit=3`,
   }) };
 });
 
 let prisma!: typeof import('@/lib/prisma').prisma;
-let observer!: InstanceType<typeof import('@/generated/prisma').PrismaClient>;
+let observer!: InstanceType<typeof import('@/generated/prisma/client').PrismaClient>;
 let createVentaServicioAction!: typeof import('@/features/venta-servicios/actions').createVentaServicioAction;
 let tenantId = '';
 let planId = '';
@@ -56,9 +56,9 @@ describe('service document concurrency — PostgreSQL', { timeout: 90_000 }, () 
       import('@/features/venta-servicios/actions'),
     ]);
     prisma = prismaModule.prisma;
-    const { PrismaClient } = await import('@/generated/prisma');
+    const { createPrismaClient } = await import('@/lib/db/create-prisma-client');
     // A dedicated observer cannot be starved by the holder and two waiters.
-    observer = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    observer = createPrismaClient({ connectionString: process.env.DATABASE_URL });
     createVentaServicioAction = actionModule.createVentaServicioAction;
 
     const identity = await prisma.$queryRaw<Array<{

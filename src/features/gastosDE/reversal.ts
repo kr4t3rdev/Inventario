@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
 import { ActionError } from '@/lib/server-actions';
 import { reverseAnticipo } from '@/lib/services/anticipos-workflow';

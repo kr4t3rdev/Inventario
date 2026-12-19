@@ -1,8 +1,8 @@
 import bcrypt from 'bcryptjs';
-import { PrismaClient } from '../../../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import { resolveLicensePricing } from '../../../src/lib/services/plan-pricing';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const suffix = `hostflow-${Date.now()}`;

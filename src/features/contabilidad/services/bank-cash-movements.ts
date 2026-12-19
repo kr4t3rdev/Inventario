@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 const CASH_TYPES = [
   'PRESTAMO_CASH_DESEMBOLSO', 'PRESTAMO_CASH', 'DEUDA_CASH_DESEMBOLSO', 'DEUDA_CASH',

@@ -26,7 +26,7 @@ vi.mock('@/lib/prisma', () => ({
     deudaCash: { findFirst: mocks.debtFindRoot, update: mocks.debtUpdateRoot },
   },
 }));
-vi.mock('@/generated/prisma', () => ({
+vi.mock('@/generated/prisma/client', () => ({
   Prisma: {
     Decimal: class Decimal {
       readonly d: number[];

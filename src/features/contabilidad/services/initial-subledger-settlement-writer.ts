@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 import { buildFunctionalValuation } from '@/features/contabilidad-formal/lib/functional-valuation';
 import { emitirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service';

@@ -6,10 +6,11 @@
  *   pnpm tsx prisma/seed/backfill-license-feature-overrides.ts
  */
 
-import { Prisma, PrismaClient } from '../../src/generated/prisma';
+import { Prisma } from '../../src/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import { diffPlanFeaturesToOverrides } from '../../src/lib/plan-features';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 export function buildLicenseOverrideBackfill(input: {
   planFeatures?: Record<string, boolean> | null;

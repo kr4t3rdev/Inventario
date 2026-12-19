@@ -178,7 +178,7 @@ import {
 	generarLabelPeriodo,
 } from "@/lib/services/periodo-contable-types";
 import { PeriodoContableService } from "@/lib/services/periodo-contable-service";
-import { Prisma } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { buildAppliedFxEvidence } from "@/features/contabilidad/domain/fx-evidence";
 import { hashImmutableFinancialEvidence } from "@/features/contabilidad/services/immutable-financial-evidence";
 import type { ActionResponse } from "@/lib/server-actions/types";

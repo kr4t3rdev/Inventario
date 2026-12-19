@@ -46,7 +46,7 @@ import {
   type InitialLoanDetail,
   type OpeningAsientoRef,
 } from './services/initialization-coordinator';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 // ─── Types ─────────────────────────────────────────────────

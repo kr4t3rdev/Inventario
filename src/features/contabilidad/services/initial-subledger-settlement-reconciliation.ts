@@ -50,7 +50,7 @@ export interface SettlementReconciliationResult {
 	saldosAlCorte?: Array<{ cuentaId: string; original: string; funcional: string }>;
 }
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { verifyAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { calculateInitialSubledgerSettlement } from './initial-subledger-settlement';
 

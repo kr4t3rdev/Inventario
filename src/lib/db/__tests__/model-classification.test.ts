@@ -5,7 +5,7 @@
  * @module src/lib/db/__tests__/model-classification.test
  */
 import { describe, expect, it } from 'vitest';
-import { Prisma } from '@/generated/prisma';
+import { PRISMA_SCHEMA_MODELS } from '@/lib/db/__tests__/prisma-schema';
 import {
   MODEL_CLASSIFICATION,
   MODEL_SCOPE_KINDS,
@@ -15,11 +15,11 @@ import {
 
 describe('AS-01 contrato de clasificación de modelos', () => {
   it('todo modelo del schema está clasificado (sin faltantes ni sobrantes)', () => {
-    const dmmfModels = Prisma.dmmf.datamodel.models.map((m) => m.name).sort();
+    const schemaModels = PRISMA_SCHEMA_MODELS.map((model) => model.name).sort();
     const classified = Object.keys(MODEL_CLASSIFICATION).sort();
 
-    const missing = dmmfModels.filter((m) => !(m in MODEL_CLASSIFICATION));
-    const stale = classified.filter((m) => !dmmfModels.includes(m));
+    const missing = schemaModels.filter((model) => !(model in MODEL_CLASSIFICATION));
+    const stale = classified.filter((model) => !schemaModels.includes(model));
 
     expect(
       missing,
@@ -40,12 +40,12 @@ describe('AS-01 contrato de clasificación de modelos', () => {
   });
 
   it('los modelos scoped tienen columna tenantId real en el DMMF', () => {
-    const byName = new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, m]));
+    const byName = new Map(PRISMA_SCHEMA_MODELS.map((model) => [model.name, model]));
     const offenders: string[] = [];
     for (const [model, entry] of Object.entries(MODEL_CLASSIFICATION)) {
       if (entry.scope !== 'scoped') continue;
       const dmmf = byName.get(model);
-      const hasTenantId = dmmf?.fields.some((f) => f.name === 'tenantId') ?? false;
+      const hasTenantId = dmmf?.fields.some((field) => field.name === 'tenantId') ?? false;
       if (!hasTenantId) offenders.push(model);
     }
     expect(offenders, `Marcados scoped sin columna tenantId:\n${offenders.join('\n')}`).toEqual([]);
@@ -59,7 +59,7 @@ describe('AS-01 contrato de clasificación de modelos', () => {
   });
 
   it('clasifica las conversiones de unidad como datos scoped del tenant', () => {
-    const conversion = Prisma.dmmf.datamodel.models.find(
+    const conversion = PRISMA_SCHEMA_MODELS.find(
       (model) => model.name === 'UnidadConversion',
     );
 
@@ -67,9 +67,11 @@ describe('AS-01 contrato de clasificación de modelos', () => {
       expect.arrayContaining(['tenantId', 'productoId', 'baseUnidadId', 'unidadId']),
     );
     const relationFields = Object.fromEntries(
-      conversion?.fields
-        .filter((field) => field.kind === 'object')
-        .map((field) => [field.name, field.relationFromFields]) ?? [],
+      conversion?.fields.flatMap((field) => {
+        const match = field.attributes.match(/@relation\(fields:\s*\[([^\]]+)\]/);
+        if (!match) return [];
+        return [[field.name, match[1].split(',').map((name) => name.trim())]];
+      }) ?? [],
     );
 
     expect(relationFields.producto).toEqual(['tenantId', 'productoId', 'baseUnidadId']);

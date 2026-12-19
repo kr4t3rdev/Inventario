@@ -4,11 +4,11 @@
  * Ejecutar: pnpm tsx prisma/seed/referral-perks-seed.ts
  */
 
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from "@/lib/db/create-prisma-client";
 
 import { REFERRAL_PERK_CATALOG } from '../../src/features/affiliate/referral-perk-catalog';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 export async function seedReferralPerkCatalog(): Promise<void> {
   for (const perk of REFERRAL_PERK_CATALOG) {

@@ -7,9 +7,9 @@
  *
  * Uso: npx tsx prisma/seed/backfill-tipos-pago-tenant.ts
  */
-import { PrismaClient } from '../../src/generated/prisma';
+import { createPrismaClient } from "@/lib/db/create-prisma-client";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 type TipoPagoLegacy = {
   tipoId: string;
