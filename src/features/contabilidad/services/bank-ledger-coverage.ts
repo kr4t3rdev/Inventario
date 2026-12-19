@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 const origins: ReadonlyMap<string, string> = new Map([
   ['reconciliacion_venta', 'reconciliacion-venta'],

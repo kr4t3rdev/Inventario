@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { cashCreatePayloadHash } from '@/lib/services/cash-create-idempotency';
 
 type AllocationFingerprintInput = Pick<Prisma.CashPaymentInterestAllocationGetPayload<object>,

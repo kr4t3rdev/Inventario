@@ -85,11 +85,24 @@ function crearTxMock(): {
 }
 
 describe('seedPlanContable', () => {
-	it('rechaza un cliente Prisma fuera de una transacción antes de escribir', async () => {
+	it('rechaza un cliente Prisma raíz antes de escribir', async () => {
 		const { tx, llamadasDiarios } = crearTxMock();
-		await expect(seedPlanContable(Object.assign(tx, { $transaction: () => {} }), TENANT_ID))
-			.rejects.toThrow('transacción');
+		const rootClient = Object.assign(tx, {
+			$connect: () => {},
+			$disconnect: () => {},
+			$transaction: () => {},
+		});
+
+		await expect(seedPlanContable(rootClient, TENANT_ID)).rejects.toThrow('transacción');
 		expect(llamadasDiarios).toHaveLength(0);
+	});
+
+	it('acepta un cliente de transacción Prisma 7 que conserva $transaction', async () => {
+		const { tx, llamadasDiarios } = crearTxMock();
+		const prisma7TransactionClient = Object.assign(tx, { $transaction: () => {} });
+
+		await expect(seedPlanContable(prisma7TransactionClient, TENANT_ID)).resolves.toBeDefined();
+		expect(llamadasDiarios).toHaveLength(DIARIOS_DEFAULT.length);
 	});
 
 	it('permite una cuenta predeterminada incompatible si el rol ya está asignado', async () => {

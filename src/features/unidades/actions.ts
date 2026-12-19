@@ -11,7 +11,7 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import type { Prisma, UnidadDimension } from '@/generated/prisma';
+import type { Prisma, UnidadDimension } from '@/generated/prisma/client';
 import { requireTenant } from '@/lib/services/tenant-scope';
 import { unidadSchema, unidadUpdateSchema } from './schemas';
 import { checkUnidadUniqueness } from './validators';

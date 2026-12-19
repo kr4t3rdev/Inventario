@@ -10,7 +10,7 @@
  */
 
 import type { DecimalInput } from '../services/posting-engine';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 export type SettlementDecimalInput = DecimalInput;
 

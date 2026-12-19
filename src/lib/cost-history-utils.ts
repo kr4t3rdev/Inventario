@@ -1,4 +1,4 @@
-import { PrismaClient, CostChangeReason } from '@/generated/prisma'
+import { PrismaClient, CostChangeReason } from '@/generated/prisma/client'
 
 /**
  * @description Enum para razones de cambio de costo — debe coincidir con Prisma schema

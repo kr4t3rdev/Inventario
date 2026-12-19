@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { z } from 'zod';
 import { buildFunctionalValuation } from '@/features/contabilidad-formal/lib/functional-valuation';

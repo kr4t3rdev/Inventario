@@ -1,11 +1,11 @@
 import { hashInitialInventoryEvidence } from './initial-inventory-evidence';
 import { verifyAppliedFxEvidence } from '../domain/fx-evidence';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { insertarAsientoConNumeracion } from '@/features/contabilidad-formal/services/posting-engine';
 import { PeriodoError } from '@/lib/services/periodo-contable-types';
-import type { RolCuenta } from '@/generated/prisma';
+import type { RolCuenta } from '@/generated/prisma/client';
 import type { OpeningEntryLine } from './initialization-opening-lines';
 
 export type PostedOpeningLine = OpeningEntryLine & {

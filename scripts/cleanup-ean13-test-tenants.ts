@@ -20,9 +20,9 @@
  *                - Si FK de tabla no tiene CASCADE, la query falla
  *                  y la saltamos (luego se borra manual).
  */
-import { PrismaClient } from '../src/generated/prisma'
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient()
+const prisma = createPrismaClient()
 
 const EAN13_TENANT_NAME_PREFIX = 'Tenant EAN13'
 const CONFIRM_REQUIRED = process.env.CONFIRM_DELETE === '1'

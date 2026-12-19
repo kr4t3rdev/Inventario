@@ -18,7 +18,7 @@ import {
   type VentaParaCosto,
 } from '@/features/contabilidad/utils/venta-costo';
 import { prisma } from '@/lib/prisma';
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { ACCOUNTING_TIME_ZONE } from '@/lib/services/fecha-operacion-registry';
 import { isStrictFxReader } from '@/features/contabilidad/config/fx-strict-readers';
 import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts';

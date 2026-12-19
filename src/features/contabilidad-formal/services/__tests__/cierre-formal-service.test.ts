@@ -14,7 +14,7 @@ vi.mock('../../lib/modo-tenant', () => ({
 	resolverModoTenant: vi.fn(),
 }));
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { insertarAsientoConNumeracion } from '../posting-engine';
 import { resolverModoTenant } from '../../lib/modo-tenant';
 import { generarAsientoCierre } from '../cierre-formal-service';

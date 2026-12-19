@@ -1,4 +1,4 @@
-import { Prisma, type TipoPeriodo as PrismaTipoPeriodo } from '@/generated/prisma';
+import { Prisma, type TipoPeriodo as PrismaTipoPeriodo } from '@/generated/prisma/client';
 import { PeriodoContableService } from '@/lib/services/periodo-contable-service';
 import { EstadoPeriodo, PeriodoError, TipoPeriodo } from '@/lib/services/periodo-contable-types';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';

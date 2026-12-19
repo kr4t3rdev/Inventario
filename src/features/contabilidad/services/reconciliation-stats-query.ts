@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 /**
  * @description Builds the tenant-scoped sales count used by reconciliation statistics.

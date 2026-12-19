@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma'
+import { Prisma } from '@/generated/prisma/client'
 import { ActionError } from '@/lib/server-actions'
 import { buildPersistedAccountingAmount } from '@/features/contabilidad/services/accounting-reconciliation-service'
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider'

@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
-import { PrismaClient } from '../../../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const email = process.env.ADMIN_EMAIL || `railway-auth-${Date.now()}@test.local`;

@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 /** Lee el importe aplicado por liquidación externa contabilizada antes del corte. */
 export async function readExternalSettlementLedgerAtCutoff(

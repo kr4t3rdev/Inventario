@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '@/lib/prisma';
-import { Decimal } from '@/generated/prisma/runtime/library';
+import { Prisma } from '@/generated/prisma/client';
 import {
   createSalesAgentEvent,
   deliverSalesAgentEmails,
@@ -269,7 +269,7 @@ describe('confirmSalesAgentTenantPayment', () => {
   });
 
   it('creates an additional event when the authoritative commission tier changes', async () => {
-    ledgerFindFirst.mockResolvedValue({ commissionRate: new Decimal('0.07') });
+    ledgerFindFirst.mockResolvedValue({ commissionRate: new Prisma.Decimal('0.07') });
     vi.mocked(createSalesAgentEvent)
       .mockResolvedValueOnce('delivery-commission')
       .mockResolvedValueOnce('delivery-tier');

@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma'
+import type { Prisma } from '@/generated/prisma/client'
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { normalizeAccountingAmount } from '@/features/contabilidad/domain/accounting-amount'
 import { emitirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service'

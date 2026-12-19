@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from '@/generated/prisma';
+import { Prisma, type PrismaClient } from '@/generated/prisma/client';
 import { prisma as defaultPrisma } from '@/lib/prisma';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { getRequiredTenantAccountingPolicy } from './tenant-accounting-policy-service';

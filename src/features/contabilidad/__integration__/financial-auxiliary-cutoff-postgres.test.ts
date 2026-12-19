@@ -3,7 +3,7 @@ import { settleInitialPayableAction, settleInitialReceivableAction } from
 import { seedPlantillasGlobales } from
   '@/features/contabilidad-formal/services/seed-plan-contable';
 import { recolectarCandidatos } from '@/features/contabilidad-formal/services/replay-source-collector';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { writeFileSync } from 'node:fs';
 import { insertarAsientoConNumeracion } from
   '@/features/contabilidad-formal/services/posting-engine';

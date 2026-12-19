@@ -13,7 +13,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import { ZodError, z } from 'zod';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 // Mockeamos getCurrentUser ANTES de importar withAction
 vi.mock('@/lib/server-actions/get-current-user');

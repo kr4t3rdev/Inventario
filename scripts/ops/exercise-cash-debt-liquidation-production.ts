@@ -21,7 +21,7 @@
  */
 import jwt from 'jsonwebtoken';
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { validateHashChain } from '@/features/contabilidad-formal/services/hash-chain-integrity';
 import { construirHashAsientoV2 } from '@/features/contabilidad-formal/services/posting-engine';
 

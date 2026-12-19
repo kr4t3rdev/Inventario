@@ -1,7 +1,7 @@
-import { PrismaClient } from '../src/generated/prisma';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import { calculateEan13CheckDigit } from '../src/lib/ean13-utils';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 interface LegacyProductoRow {
   id: string;

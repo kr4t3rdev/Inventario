@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { Prisma } from '@/generated/prisma';
+import { Prisma, type InyeccionCapital } from '@/generated/prisma/client';
 import { createHash } from 'node:crypto';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
@@ -119,8 +119,8 @@ function sameIdempotencyDecimal(
   const rightValue = right == null ? defaultValue : right;
   if (leftValue == null || rightValue == null) return leftValue == null && rightValue == null;
   try {
-    return new Prisma.Decimal(leftValue as Prisma.Decimal.Value).eq(
-      new Prisma.Decimal(rightValue as Prisma.Decimal.Value),
+    return new Prisma.Decimal(leftValue as string | number | Prisma.Decimal).eq(
+      new Prisma.Decimal(rightValue as string | number | Prisma.Decimal),
     );
   } catch {
     return canonicalIdempotencyValue(leftValue) === canonicalIdempotencyValue(rightValue);
@@ -217,12 +217,12 @@ function capitalInjectionPayloadFingerprint(
 
 /**
  * @description Checks whether a legacy keyed row exactly represents the supplied capital request.
- * @param {Record<string, unknown>} existing - Existing injection.
+ * @param {InyeccionCapital} existing - Existing injection.
  * @param {z.infer<typeof createCapitalInjectionSchema>} parsed - Validated retry.
  * @returns {boolean} Whether persisted values prove an exact replay.
  */
 function matchesLegacyCapitalInjection(
-  existing: Record<string, unknown>,
+  existing: InyeccionCapital,
   parsed: z.infer<typeof createCapitalInjectionSchema>,
 ): boolean {
   const isDebt = parsed.tipo === 'DEUDA_EXTERNA';
@@ -278,13 +278,13 @@ function isCapitalIdempotencyUniqueViolation(error: unknown): boolean {
 
 /**
  * @description Ensures a persisted keyed capital operation matches the normalized retry payload.
- * @param {Record<string, unknown>} existing - Existing capital operation.
+ * @param {InyeccionCapital} existing - Existing capital operation.
  * @param {z.infer<typeof createCapitalInjectionSchema>} parsed - Normalized retry.
  * @param {string} fingerprint - Current request fingerprint.
  * @returns {void} Throws when the original payload cannot be proven equal.
  */
 function assertCapitalInjectionReplayMatches(
-  existing: Record<string, unknown>,
+  existing: InyeccionCapital,
   parsed: z.infer<typeof createCapitalInjectionSchema>,
   fingerprint: string,
 ): void {
@@ -713,7 +713,7 @@ export const AccountingOperationsMutationService = {
       });
       if (existing) {
         assertCapitalInjectionReplayMatches(
-          existing as Record<string, unknown>,
+          existing,
           parsed,
           payloadFingerprint,
         );
@@ -836,7 +836,7 @@ export const AccountingOperationsMutationService = {
       });
       if (!existing) throw error;
       assertCapitalInjectionReplayMatches(
-        existing as unknown as Record<string, unknown>,
+        existing,
         parsed,
         payloadFingerprint,
       );
@@ -868,7 +868,7 @@ export const AccountingOperationsMutationService = {
     });
     if (!existing) return null;
     assertCapitalInjectionReplayMatches(
-      existing as unknown as Record<string, unknown>,
+      existing,
       parsed,
       fingerprint,
     );

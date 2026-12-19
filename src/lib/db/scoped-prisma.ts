@@ -7,7 +7,7 @@
  * cableado $extends se verifica en __integration__.
  * @module src/lib/db/scoped-prisma
  */
-import type { PrismaClient } from '@/generated/prisma';
+import type { PrismaClient } from '@/generated/prisma/client';
 import { recordShadowViolation } from './shadow-violation-store';
 import { getModelScope } from './model-classification';
 import { getTenantContext } from './tenant-context';

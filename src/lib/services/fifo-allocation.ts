@@ -8,7 +8,7 @@
  * @module lib/services/fifo-allocation
  */
 
-import { Prisma } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { isInitialInventoryEvidenceValid } from "@/features/contabilidad/services/initial-inventory-evidence";
 import { exchangeRateProvider } from "@/features/contabilidad/services/exchange-rate-provider";
 import { buildAppliedFxEvidence } from "@/features/contabilidad/domain/fx-evidence";

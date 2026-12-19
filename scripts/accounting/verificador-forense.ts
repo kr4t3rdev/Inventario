@@ -23,7 +23,7 @@
  *
  * @module scripts/accounting/verificador-forense
  */
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import {
 	construirHashAsiento,
 	construirHashAsientoV2,

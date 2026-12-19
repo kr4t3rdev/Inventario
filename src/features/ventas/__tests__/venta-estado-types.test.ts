@@ -8,7 +8,7 @@ import { join } from 'node:path';
  */
 describe('Venta.estado — ciclo de vida (PVE-T1)', () => {
 	it('expone los cuatro estados del ciclo', async () => {
-		const { EstadoVenta } = await import('@/generated/prisma');
+		const { EstadoVenta } = await import('@/generated/prisma/client');
 		expect(Object.values(EstadoVenta).sort()).toEqual([
 			'ANULADA',
 			'ENTREGADA',
@@ -18,10 +18,10 @@ describe('Venta.estado — ciclo de vida (PVE-T1)', () => {
 	});
 
 	it('el default de Venta.estado es ENTREGADA según el datamodel', async () => {
-		const { Prisma } = await import('@/generated/prisma');
-		const model = Prisma.dmmf.datamodel.models.find((m) => m.name === 'Venta');
-		const field = model?.fields.find((f) => f.name === 'estado');
-		expect(field?.default).toBe('ENTREGADA');
+		const { getPrismaSchemaModel } = await import('@/lib/db/__tests__/prisma-schema');
+		const model = getPrismaSchemaModel('Venta');
+		const field = model?.fields.find((candidate) => candidate.name === 'estado');
+		expect(field?.attributes).toContain('@default(ENTREGADA)');
 	});
 
 	it('la migración aplica el backfill: ANULADA ← deletedAt, FACTURADA ← factura', () => {

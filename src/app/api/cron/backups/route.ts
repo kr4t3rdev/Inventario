@@ -21,7 +21,7 @@ import { createStorage } from '@/features/backups/storage'
 import { pruneBackups } from '@/features/backups/prune'
 import { calculateNextRun } from '@/features/backups/cron-utils'
 import { resolveTenantContext } from '@/lib/auth-middleware'
-import type { BackupType } from '@/generated/prisma'
+import type { BackupType } from '@/generated/prisma/client'
 
 type AuthorizedPruneScope =
   | { kind: 'tenant'; tenantId: string }

@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { getGuardConfigExtended } from '@/lib/services/periodo-contable-guard';
 import { PeriodoContableService } from '@/lib/services/periodo-contable-service';

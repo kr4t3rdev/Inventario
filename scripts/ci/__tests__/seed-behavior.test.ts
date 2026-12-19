@@ -8,12 +8,15 @@ const state = vi.hoisted(() => ({
   commitFailure: false,
   deleted: [] as string[],
 }));
-vi.mock('../../../src/generated/prisma', () => ({
+vi.mock('../../../src/generated/prisma/client', () => ({
   RolCuenta: {
     INTERESES_MORATORIOS_GANADOS: 'INTERESES_MORATORIOS_GANADOS',
     GASTOS_MORATORIOS: 'GASTOS_MORATORIOS',
   },
-  PrismaClient: class {
+}));
+
+vi.mock('../../../src/lib/db/create-prisma-client', () => ({
+  createPrismaClient: () => new (class {
     constructor() { state.construct(); }
     $disconnect = state.disconnect;
     $executeRawUnsafe = vi.fn(() => { state.deleted.push('schema'); return 0; });
@@ -49,7 +52,7 @@ vi.mock('../../../src/generated/prisma', () => ({
       if (state.commitFailure) throw new Error('commit failed');
       return result;
     };
-  },
+  })(),
 }));
 vi.mock('bcryptjs', () => ({ default: { hash: vi.fn().mockResolvedValue('hash') } }));
 

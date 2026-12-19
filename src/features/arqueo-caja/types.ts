@@ -4,7 +4,7 @@
 import type {
   ArqueoCaja as PrismaArqueoCaja,
   TurnoPuntoVenta as PrismaTurnoPuntoVenta,
-} from '@/generated/prisma';
+} from '@/generated/prisma/client';
 
 export type ArqueoCaja = PrismaArqueoCaja;
 

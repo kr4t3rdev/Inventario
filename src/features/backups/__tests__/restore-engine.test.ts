@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { RestoreEngine } from '../restore-engine'
 import type { BackupStorage } from '../storage/types'
-import type { PrismaClient } from '@/generated/prisma'
+import type { PrismaClient } from '@/generated/prisma/client'
 import type { Pool } from 'pg'
 
 vi.mock('@/lib/db/platform-prisma', () => ({ prismaPlatform: {} }))

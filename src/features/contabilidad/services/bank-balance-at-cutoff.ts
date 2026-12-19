@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 const Decimal = Prisma.Decimal.clone({ precision: 80 });
 const BANK_AMOUNT = /^-?\d{1,30}(?:\.\d{1,4})?$/;

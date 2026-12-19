@@ -4,7 +4,7 @@
 import type {
   TurnoPuntoVenta as PrismaTurnoPuntoVenta,
   EstadoTurno as PrismaEstadoTurno,
-} from '@/generated/prisma';
+} from '@/generated/prisma/client';
 
 export type TurnoPuntoVenta = PrismaTurnoPuntoVenta;
 export type EstadoTurno = PrismaEstadoTurno;

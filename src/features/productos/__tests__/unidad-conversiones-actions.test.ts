@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/db/platform-prisma', () => ({ prismaPlatform: {}, default: {} }));
-vi.mock('@/generated/prisma', () => ({ Prisma: {}, PrismaClient: class {} }));
+vi.mock('@/generated/prisma/client', () => ({ Prisma: {}, PrismaClient: class {} }));
 const txMock = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   producto: { findFirst: vi.fn() },

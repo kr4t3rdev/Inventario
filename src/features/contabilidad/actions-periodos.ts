@@ -30,7 +30,7 @@ import {
 import { getAccountingYear } from "@/lib/services/fecha-operacion-registry";
 import { isTenantAdminRole } from "@/lib/auth/roles";
 import { prisma } from "@/lib/prisma";
-import { Prisma, type Prisma as PrismaTypes } from "@/generated/prisma";
+import { Prisma, type Prisma as PrismaTypes } from "@/generated/prisma/client";
 import { getCurrentBalance } from "@/features/contabilidad/services/current-balance-service";
 import { getReconciledResultForYear } from "@/features/contabilidad/services/reconciled-result-service";
 import {

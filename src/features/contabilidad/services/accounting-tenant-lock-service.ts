@@ -1,4 +1,4 @@
-import type { Prisma } from '@/generated/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 type AccountingLockClient = Pick<Prisma.TransactionClient, '$executeRaw'>;
 type AccountingTryLockClient = Pick<Prisma.TransactionClient, '$queryRaw'>;

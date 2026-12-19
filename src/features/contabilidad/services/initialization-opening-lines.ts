@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import type { InitializationData } from './initialization-contract';
 import type { ValuedOpeningAccount } from './initialization-valuation';
 

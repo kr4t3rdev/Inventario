@@ -1,5 +1,5 @@
 import { buildFunctionalValuation } from '../lib/functional-valuation';
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import {
   postEvento,
   type ContextoPosting,

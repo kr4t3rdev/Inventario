@@ -10,7 +10,8 @@
  * Disposiciones: same_currency | already_complete | uniquely_provable | ambiguous |
  * missing_evidence | invalid_row
  */
-import { PrismaClient } from '../../src/generated/prisma';
+import type { PrismaClient } from '../../src/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 import {
   classifyBackfillRow,
   type BackfillDisposition,
@@ -147,7 +148,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   try {
     const rates = await prisma.tasaCambio.findMany({
       where: { monedaDestino: args.functional },

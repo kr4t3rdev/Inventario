@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 
 /**
  * @description Calcula un hash estable para evidencia JSON plana sin depender

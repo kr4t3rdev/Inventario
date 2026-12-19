@@ -20,7 +20,7 @@
  *
  * @module src/features/contabilidad-formal/services/cierre-formal-service
  */
-import { Prisma } from '@/generated/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { decimalFuncional } from '@/features/contabilidad-formal/services/decimal-contable';
 import {

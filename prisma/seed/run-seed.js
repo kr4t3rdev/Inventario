@@ -1,8 +1,10 @@
-import { PrismaClient } from '../../src/generated/prisma/index.js'
-import fs from 'fs'
-import path from 'path'
+import { createPrismaClient } from '../../src/lib/db/create-prisma-client.ts'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const prisma = new PrismaClient()
+const prisma = createPrismaClient()
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 async function runSeed() {
   console.log('🌱 Ejecutando seed de datos históricos...')

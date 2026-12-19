@@ -7,9 +7,10 @@
  * @module prisma/seed/tenant-licenses-seed
  */
 
-import { Prisma, PrismaClient } from "../../src/generated/prisma";
+import { Prisma } from '../../src/generated/prisma/client';
+import { createPrismaClient } from '@/lib/db/create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 interface DefaultPlanSeed {
   planId: string;

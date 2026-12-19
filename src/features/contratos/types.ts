@@ -1,1 +1,1 @@
-export type { Contrato } from '@/generated/prisma'
+export type { Contrato } from '@/generated/prisma/client'

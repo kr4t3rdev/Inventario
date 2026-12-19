@@ -8,7 +8,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { Prisma } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { addDays } from "@/lib/date-utils";
 import { createTenantForUser } from "@/lib/services/tenant-factory";

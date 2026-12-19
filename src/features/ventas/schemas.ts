@@ -2,7 +2,7 @@
  * @description Schemas Zod compartidos para validación de ventas.
  */
 import { z } from 'zod';
-import { MetodoPagoVenta } from '@/generated/prisma';
+import { MetodoPagoVenta } from '@/generated/prisma/client';
 
 /** Schema para una línea de venta */
 export const ventaItemSchema = z.object({
