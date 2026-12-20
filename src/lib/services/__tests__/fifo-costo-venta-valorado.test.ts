@@ -106,11 +106,12 @@ function asignacionConCapa(params: { estado: string; deletedAt: Date | null }) {
  */
 function txCon(asignacion: object) {
 	return {
+		ventaItem: { findMany: vi.fn().mockResolvedValue([{ id: 'vi-1', cantidad: 1, devoluciones: [] }]) },
 		tenantAccountingPolicy: {
 			findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: 'CUP' }),
 		},
 		purchaseAllocation: {
-			findMany: vi.fn().mockResolvedValue([asignacion]),
+			findMany: vi.fn().mockResolvedValue([{ ...asignacion, ventaItemId: 'vi-1' }]),
 		},
 	};
 }
@@ -143,12 +144,13 @@ describe('getCostoFifoVentaValorado', () => {
 		expect(valoracion?.fuentesSinTasa).toContain('PROCEDENCIA_FIFO_NO_VERIFICABLE');
 	});
 
-	it('devuelve null cuando la venta no tiene asignaciones FIFO', async () => {
+	it('devuelve null cuando no hay artículos ni asignaciones FIFO', async () => {
 		const tx = {
 			tenantAccountingPolicy: {
 				findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: 'CUP' }),
 			},
 			purchaseAllocation: { findMany: vi.fn().mockResolvedValue([]) },
+			ventaItem: { findMany: vi.fn().mockResolvedValue([]) },
 		};
 
 		expect(await getCostoFifoVentaValorado(tx as never, TENANT, 'venta-1')).toBeNull();

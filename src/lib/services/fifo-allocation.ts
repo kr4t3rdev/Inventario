@@ -719,12 +719,18 @@ export async function allocateFifoForVentaItem(
 		if (orderId && receiptOrderProducts.has(`${orderId}:${productoId}`)) continue;
 		sources.push({ kind: "purchase", date: item.createdAt ?? new Date(0), item });
 	}
-	for (const [orderItemId, sourceLots] of receiptLotsByOrderItem) {
-		const date = sourceLots.reduce(
-			(earliest, entry) => entry.fechaRecepcion < earliest ? entry.fechaRecepcion : earliest,
-			sourceLots[0].fechaRecepcion,
-		);
-		sources.push({ kind: "receipt", date, receiptLots: sourceLots });
+	// Los lotes de una misma línea conservan FEFO, pero cada lote disponible
+	// compite por su propia fecha contra las demás fuentes. Un lote agotado
+	// no puede adelantar ni retrasar al siguiente.
+	for (const sourceLots of receiptLotsByOrderItem.values()) {
+		let fechaElegible = -Infinity;
+		for (const entry of sourceLots) {
+			if (entry.cantidadDisponible <= (allocatedByReceiptItem.get(entry.recepcionItemId) ?? 0) ||
+				entry.lot.cantidadDisponible <= (allocatedByLot.get(entry.lot.id) ?? 0)) continue;
+			// Una fecha anterior no debe saltar por encima de un lote FEFO previo.
+			fechaElegible = Math.max(fechaElegible, entry.fechaRecepcion.getTime());
+			sources.push({ kind: "receipt", date: new Date(fechaElegible), receiptLots: [entry] });
+		}
 	}
 	sources.sort((a, b) => {
 		const byDate = a.date.getTime() - b.date.getTime();
@@ -1078,8 +1084,8 @@ export async function allocateFifoForSale(
  * @param {Prisma.TransactionClient} tx - Cliente transaccional del writer.
  * @param {string} tenantId - Tenant propietario de la venta y sus compras.
  * @param {string} ventaId - Venta cuyo costo FIFO se valora.
- * @returns {Promise<CostoFifoValorado | null>} Costo valorado, o null si la
- * venta no tiene asignaciones FIFO.
+ * @returns {Promise<CostoFifoValorado | null>} Costo valorado, o null si no hay
+ * artículos ni asignaciones. Una cobertura incompleta no se valora.
  */
 export async function getCostoFifoVentaValorado(
 	tx: Prisma.TransactionClient,
@@ -1087,9 +1093,10 @@ export async function getCostoFifoVentaValorado(
 	ventaId: string,
 ): Promise<CostoFifoValorado | null> {
 	const asignaciones = await tx.purchaseAllocation.findMany({
-		where: { tenantId, ventaItem: { ventaId } },
+		where: { tenantId, ventaItem: { ventaId, venta: { tenantId } } },
 		select: {
 			tenantId: true,
+			ventaItemId: true,
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1159,8 +1166,36 @@ export async function getCostoFifoVentaValorado(
 			},
 		},
 	});
-	if (asignaciones.length === 0) return null;
+	const items = await tx.ventaItem.findMany({
+		where: { ventaId, venta: { tenantId } },
+		select: {
+			id: true,
+			cantidad: true,
+			devoluciones: {
+				where: { devolucion: { tenantId, ventaId, estado: "REGISTRADA" } },
+				select: { cantidad: true },
+			},
+		},
+	});
+	// Las devoluciones confirmadas reducen tanto la cobertura requerida como
+	// las asignaciones vigentes. No descontar devoluciones anuladas.
+	const pendientePorItem = new Map(items.map((item) => [
+		item.id,
+		item.cantidad - item.devoluciones.reduce((total, devolucion) => total + devolucion.cantidad, 0),
+	]));
+	const cantidadEsperada = [...pendientePorItem.values()].reduce((total, pendiente) => total + pendiente, 0);
+	if (asignaciones.length === 0 && [...pendientePorItem.values()].every((pendiente) => pendiente === 0)) return null;
 	const monedaFuncional = await monedaFuncionalDelTenant(tx, tenantId);
+	for (const { ventaItemId, cantidad } of asignaciones) {
+		const pendiente = pendientePorItem.get(ventaItemId);
+		pendientePorItem.set(ventaItemId, (pendiente ?? 0) - cantidad);
+	}
+	if ([...pendientePorItem.values()].some((pendiente) => pendiente !== 0)) {
+		return {
+			montoFuncional: null, monedaFuncional, cantidad: cantidadEsperada,
+			fuentesSinTasa: ["COBERTURA_FIFO_INCOMPLETA"],
+		};
+	}
 
 	// Solo las filas legacy sin snapshot completo consultan la tasa histórica al leer.
 	const fuentes = new Map<string, FuenteCostoFifo>();

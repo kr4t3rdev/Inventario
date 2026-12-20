@@ -883,12 +883,25 @@ export const deleteCompraProductoAction = withAction(async (id: string, user: Au
     );
   }
 
+  const activePurchase = { compraDocumentoId: id, tenantId, deletedAt: null };
   const deleted = await prisma.compraDocumento.updateMany({
-    where: { compraDocumentoId: id, tenantId, deletedAt: null },
+    where: {
+      ...activePurchase,
+      // No invalidar la procedencia de ventas ya contabilizadas o revertibles.
+      items: { none: { OR: [
+        { allocations: { some: { tenantId } } },
+        { receiptInvoiceAllocations: { some: { tenantId, purchaseAllocations: { some: { tenantId } } } } },
+      ] } },
+    },
     data: { deletedAt: new Date() },
   });
 
   if (deleted.count !== 1) {
+    if (await prisma.compraDocumento.findFirst({
+      where: activePurchase, select: { compraDocumentoId: true },
+    })) {
+      throw new ActionError('No se puede eliminar una compra que respalda la procedencia FIFO de una venta.', 'HAS_FIFO_HISTORY');
+    }
     throw new ActionError('La compra ya fue eliminada', 'VALIDATION_ERROR');
   }
 

@@ -314,6 +314,36 @@ describe("allocateFifoForVentaItem", () => {
 		});
 	});
 
+	it.each([
+		{ caso: "primera recepción agotada", primera: 0, vencePrimera: null, venceUltima: null, esperado: ["directa", "ri-3"] },
+		{ caso: "compra directa entre dos recepciones", primera: 1, vencePrimera: null, venceUltima: null, esperado: ["ri-1", "directa", "ri-3"] },
+		{ caso: "FEFO dentro de la orden", primera: 1, vencePrimera: 10, venceUltima: 8, esperado: ["directa", "ri-3", "ri-1"] },
+	])("ordena las fuentes por el lote disponible: $caso", async ({
+		primera, vencePrimera, venceUltima, esperado,
+	}) => {
+		const fecha = (dia: number) => new Date(Date.UTC(2026, 0, dia));
+		const recepcion = (dia: number, disponible: number, vence: number | null) => ({
+			id: `ri-${dia}`, cantidad: 1, ordenItemId: "oi", recepcion: { fecha: fecha(dia) },
+			ordenItem: { ordenId: "oc", precioUnitario: 100 },
+			lotes: [{ id: `lote-${dia}`, cantidadDisponible: disponible,
+				fechaVencimiento: vence === null ? null : fecha(vence), createdAt: fecha(dia) }],
+		});
+		tx.compraDocumentoItem.findMany.mockResolvedValue([{
+			compraDocumentoItemId: "directa", cantidad: 1, precioUnitario: 100, createdAt: fecha(2),
+			compraDocumento: { ordenCompraId: null, moneda: "CUP", fechaCompra: fecha(2) },
+		}]);
+		tx.recepcionItem.findMany.mockResolvedValue([
+			recepcion(1, primera, vencePrimera), recepcion(3, 1, venceUltima),
+		]);
+		tx.purchaseAllocation.groupBy.mockResolvedValue([]);
+		await allocateFifoForVentaItem(tx as any, {
+			tenantId: "t1", ventaItemId: "v1", productoId: "p1", cantidad: esperado.length,
+		});
+		const [{ data }] = tx.purchaseAllocation.createMany.mock.calls[0];
+		expect(data.map((row: { recepcionItemId?: string; compraDocumentoItemId?: string }) =>
+			row.recepcionItemId ?? row.compraDocumentoItemId)).toEqual(esperado);
+	});
+
 	it("consume lotes de una recepción sin factura vinculada con el costo estimado de la orden", async () => {
 		tx.compraDocumentoItem.findMany.mockResolvedValue([]);
 		tx.recepcionItem.findMany.mockResolvedValue([
