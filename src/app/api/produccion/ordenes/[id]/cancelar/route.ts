@@ -1,11 +1,10 @@
-import { getMovimientosDeOrigen, revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import { NextRequest, NextResponse } from 'next/server';
 import { withAuthPost } from '@/lib/auth-middleware';
 import { reclamarTransicionProduccion } from "@/features/produccion/services/orden-transicion";
 import { prisma } from '@/lib/prisma';
 import { PRODUCTION_STATES } from '@/lib/constants/production';
-import { calcularCantidadRequeridaMaterial } from '@/lib/utils/produccion';
-import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { CONSUMO_PRODUCCION_NO_VERIFICABLE, revertirConsumosOrden } from '@/features/produccion/services/revertir-consumos-orden';
+import { ActionError } from '@/lib/server-actions/types';
 
 /**
  * @description Cancela una orden de producción, liberando los materiales reservados.
@@ -23,17 +22,7 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
     const ordenActualizada = await prisma.$transaction(async (tx) => {
       const orden = await tx.ordenProduccion.findUnique({
         where: { ordenProduccionId: id, tenantId },
-        include: {
-          Receta: {
-            include: {
-              RecetaIngrediente: {
-                include: {
-                  Producto: { select: { id: true, almacenId: true } },
-                },
-              },
-            },
-          },
-        },
+        select: { estado: true, cantidadSalidaAprobada: true },
       });
 
       if (!orden) {
@@ -47,40 +36,7 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
       }
 
       if (estadoOrden === PRODUCTION_STATES.EN_PROCESO) {
-        const origen = { tenantId, tipoOrigen: 'PRODUCCION' as const, origenId: id };
-        const consumos = (await getMovimientosDeOrigen(tx, origen)).filter(mov => mov.secuencia.startsWith('ING-'));
-        for (const mov of consumos) {
-          await upsertStockUbicacion(tx, {
-            productoId: mov.productoId, tipoUbicacion: mov.tipoUbicacion as 'almacen',
-            ubicacionId: mov.ubicacionId, modo: 'increment', delta: -mov.cantidad,
-          });
-        }
-        if (consumos.length) {
-          await revertirMovimientosDeOrigen(tx, { ...origen, creadoPorId: userId });
-        } else if (orden.cantidadSalidaAprobada == null) {
-          for (const ingrediente of orden.Receta.RecetaIngrediente) {
-            const cantidadReservada = calcularCantidadRequeridaMaterial(ingrediente, orden.cantidad);
-
-            await tx.producto.update({
-              where: { id: ingrediente.productoId },
-              data: {
-                stock: {
-                  increment: cantidadReservada,
-                },
-              },
-            });
-
-            if (ingrediente.Producto?.almacenId) {
-              await upsertStockUbicacion(tx, {
-                productoId: ingrediente.productoId,
-                tipoUbicacion: 'almacen',
-                ubicacionId: ingrediente.Producto.almacenId,
-                modo: 'increment',
-                delta: cantidadReservada,
-              });
-            }
-          }
-        }
+        await revertirConsumosOrden(tx, { tenantId, id, userId, cantidadSalidaAprobada: orden.cantidadSalidaAprobada });
       }
 
       const ordenActualizadaInterna = await tx.ordenProduccion.update({
@@ -117,7 +73,7 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
       await tx.ordenProduccionHistorial.create({
         data: {
           ordenProduccionId: id,
-          tenantId: orden.tenantId,
+          tenantId,
           estadoAnterior: orden.estado,
           estadoNuevo: PRODUCTION_STATES.CANCELADA,
           observaciones: body.observaciones || 'Orden cancelada',
@@ -134,6 +90,9 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
 
     return NextResponse.json(ordenActualizada);
   } catch (error) {
+    if (error instanceof ActionError && error.code === CONSUMO_PRODUCCION_NO_VERIFICABLE) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
     if (error instanceof Error && error.message === 'La orden ya no puede ser cancelada.') {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }

@@ -436,6 +436,45 @@ describe(
       return resultados;
     }
 
+    it.each([true, false])('#12: sin consumo verificable no repone material ni cancela (HTTP: %s)', async (http) => {
+      auth.user = userFor(userId);
+      const id = await crearOrdenEnProceso();
+      const antes = await saldo(ingredientProductoId);
+      const legadoAntes = (await prisma.producto.findUniqueOrThrow({ where: { id: ingredientProductoId } })).stock;
+
+      if (http) {
+        const response = await cancelarHttp(peticion(), params(id));
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ code: 'CONSUMO_PRODUCCION_NO_VERIFICABLE' });
+      } else {
+        const response = await cancelarOrdenProduccionAction(id);
+        expect(response).toMatchObject({ success: false, error: { code: 'CONSUMO_PRODUCCION_NO_VERIFICABLE' } });
+      }
+
+      const orden = await prisma.ordenProduccion.findUniqueOrThrow({ where: { ordenProduccionId: id } });
+      expect(orden.estado).toBe('EN_PROCESO');
+      expect(await saldo(ingredientProductoId)).toBe(antes);
+      expect((await prisma.producto.findUniqueOrThrow({ where: { id: ingredientProductoId } })).stock).toBe(legadoAntes);
+      expect(await prisma.stockMoveLine.count({ where: { tenantId, tipoOrigen: 'PRODUCCION', origenId: id } })).toBe(0);
+    });
+
+    it.each([true, false])('#12: repone solo lo consumido y no escribe stock legado (HTTP: %s)', async (http) => {
+      auth.user = userFor(userId);
+      const id = await pendiente(1, 3);
+      const antes = await saldo(ingredientProductoId);
+      const legadoAntes = (await prisma.producto.findUniqueOrThrow({ where: { id: ingredientProductoId } })).stock;
+      expect((await aprobarHttp(peticion(), params(id))).status).toBe(200);
+      expect(await saldo(ingredientProductoId)).toBe(antes - 2);
+      if (http) expect((await cancelarHttp(peticion(), params(id))).status).toBe(200);
+      else expect(await cancelarOrdenProduccionAction(id)).toMatchObject({ success: true });
+      expect(await saldo(ingredientProductoId)).toBe(antes);
+      expect((await prisma.producto.findUniqueOrThrow({ where: { id: ingredientProductoId } })).stock).toBe(legadoAntes);
+      expect(await prisma.stockMoveLine.findMany({
+        where: { tenantId, tipoOrigen: 'PRODUCCION', origenId: id },
+        select: { secuencia: true, cantidad: true }, orderBy: { secuencia: 'asc' },
+      })).toEqual([{ secuencia: 'ING-0', cantidad: -2 }, { secuencia: 'REV-ING-0', cantidad: 2 }]);
+    });
+
     it.each([true, false])('#19: dos cierres concurrentes, segundo HTTP: %s', async (segundoHttp) => {
       auth.user = userFor(userId);
       const id = await pendiente(2, 3);
