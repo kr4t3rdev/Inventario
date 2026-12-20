@@ -614,6 +614,7 @@ describe("Productos Server Actions", () => {
 		};
 
 		const validRestockInput = {
+			idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 			productoId: "prod-1",
 			cantidad: 5,
 		};
@@ -630,6 +631,10 @@ describe("Productos Server Actions", () => {
 		// Cliente de transacción mockeado con todas las operaciones necesarias
 		const mockTx = {
 			$queryRaw: vi.fn(),
+			restockIdempotencia: {
+				createMany: vi.fn().mockResolvedValue({ count: 1 }),
+				update: vi.fn(),
+			},
 			stockMoveLine: { upsert: vi.fn() },
 			producto: {
 				findUnique: vi.fn(),
@@ -679,6 +684,7 @@ describe("Productos Server Actions", () => {
 
 		it("retorna VALIDATION_ERROR si productoId está vacío", async () => {
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "",
 				cantidad: 5,
 			});
@@ -689,6 +695,7 @@ describe("Productos Server Actions", () => {
 
 		it("retorna VALIDATION_ERROR si cantidad es 0", async () => {
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 0,
 			});
@@ -699,6 +706,7 @@ describe("Productos Server Actions", () => {
 
 		it("retorna VALIDATION_ERROR con tipoRestock inválido", async () => {
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 1,
 				tipoRestock: "modo_invalido" as any,
@@ -850,6 +858,7 @@ describe("Productos Server Actions", () => {
 			});
 
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 10,
 				precioCosto: 100,
@@ -914,6 +923,7 @@ describe("Productos Server Actions", () => {
 			});
 
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 10,
 				precioCosto: 50,
@@ -979,6 +989,7 @@ describe("Productos Server Actions", () => {
 			});
 
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 5,
 				precioCosto: 50,
@@ -1043,6 +1054,7 @@ describe("Productos Server Actions", () => {
 			mockTransaction({});
 
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 5,
 				precioCosto: 50,
@@ -1088,6 +1100,7 @@ describe("Productos Server Actions", () => {
 			mockTransaction({});
 
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 5,
 				precioCosto: 100,
@@ -1208,6 +1221,7 @@ describe("Productos Server Actions", () => {
 			});
 
 			const result = await restockProductoAction({
+				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 5,
 				precioCosto: 120,

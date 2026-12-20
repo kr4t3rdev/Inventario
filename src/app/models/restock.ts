@@ -2,6 +2,7 @@ import type { Producto } from './productos';
 import type { GastosCompra } from './economicos';
 
 export interface RestockRequest {
+	idempotencyKey: string;
 	productoId: string;
 	cantidad: number;
 	precioCosto?: number;

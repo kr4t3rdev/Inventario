@@ -49,7 +49,7 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
   }
 
   const request = (productoId: string, cantidad: number) => ({
-    productoId, cantidad, formaPago: 'PAGO_PARCIAL' as const, estado: 'PENDIENTE' as const,
+    productoId, cantidad, idempotencyKey: randomUUID(), formaPago: 'PAGO_PARCIAL' as const, estado: 'PENDIENTE' as const,
   });
 
   it('conserva el SKU en reposición automática con cambio de precios', async () => {
@@ -93,5 +93,40 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
       await Promise.allSettled(calls);
       await observer.end();
     }
+  });
+
+  it('reusa el recibo tras perder la respuesta, sin duplicar saldo, gasto ni Kardex', async () => {
+    const id = await fixture();
+    const input = { ...request(id, 20), idempotencyKey: randomUUID() };
+    const first = expectActionSuccess(await restockProductoAction(input)).data;
+    const retry = expectActionSuccess(await restockProductoAction(input)).data;
+    expect(retry).toEqual(first);
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).stock).toBe(120);
+    expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: id } })).toBe(1);
+    expect(await prisma.compraProducto.count({ where: { tenantId, productoId: id } })).toBe(1);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: id } })).toBe(1);
+    const conflict = await restockProductoAction({ ...input, cantidad: 21 });
+    expect(conflict).toMatchObject({ success: false, error: { code: "IDEMPOTENCIA_CONFLICTO" } });
+  });
+
+  it('rechaza una reposición sin clave antes de escribir', async () => {
+    const id = await fixture();
+    const { idempotencyKey: _, ...missingKey } = request(id, 20);
+    // @ts-expect-error Simula un cliente que incumple el contrato.
+    const result = await restockProductoAction(missingKey);
+    expect(result).toMatchObject({ success: false, error: { code: "VALIDATION_ERROR" } });
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).stock).toBe(100);
+    expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: id } })).toBe(0);
+  });
+
+  it('dos solicitudes simultáneas con la misma clave obtienen un único resultado', async () => {
+    const id = await fixture();
+    const input = { ...request(id, 20), idempotencyKey: randomUUID() };
+    const [a, b] = (await Promise.all([restockProductoAction(input), restockProductoAction(input)]))
+      .map(r => expectActionSuccess(r).data);
+    expect(b).toEqual(a);
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).stock).toBe(120);
+    expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: id } })).toBe(1);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: id } })).toBe(1);
   });
 });
