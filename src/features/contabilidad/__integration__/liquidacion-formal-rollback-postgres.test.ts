@@ -302,6 +302,15 @@ describe(
         data: { nombre: `Proveedor ${suffix}`, tenantId },
       });
       proveedorId = proveedor.vendorId;
+      // Respaldo FIFO de las 20 unidades del fixture: estas pruebas ejercitan el
+      // cobro y su rollback, no una venta con stock sin procedencia.
+      await prisma.compraDocumento.create({
+        data: {
+          tenantId, proveedorId, formaPago: 'EFECTIVO', estado: 'RECIBIDA', moneda: 'CUP',
+          total: 2000,
+          items: { create: { tenantId, productoId, cantidad: 20, precioUnitario: 100, totalLinea: 2000 } },
+        },
+      });
       const servicio = await prisma.servicios.create({
         data: {
           tenantId,

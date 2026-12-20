@@ -317,7 +317,16 @@ describe("anularCompraProductoAction (B-02.2)", () => {
 
 		expect(result.success).toBe(true);
 		expect(prisma.compraDocumento.updateMany).toHaveBeenCalledWith({
-			where: { compraDocumentoId: "cd-1", tenantId: "tenant-test", deletedAt: null },
+			where: {
+				compraDocumentoId: "cd-1", tenantId: "tenant-test", deletedAt: null,
+				items: { none: { OR: [
+					{ allocations: { some: { tenantId: "tenant-test" } } },
+					{ receiptInvoiceAllocations: { some: {
+						tenantId: "tenant-test",
+						purchaseAllocations: { some: { tenantId: "tenant-test" } },
+					} } },
+				] } },
+			},
 			data: { deletedAt: expect.any(Date) },
 		});
 	});
