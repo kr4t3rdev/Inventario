@@ -16,6 +16,7 @@ const { prismaMock, transactionClientMock } = vi.hoisted(() => {
     findUnique: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
     count: vi.fn(),
   }
 
@@ -64,6 +65,9 @@ const { prismaMock, transactionClientMock } = vi.hoisted(() => {
     stockUbicacion,
     reconciliacionGasto,
     ordenProduccionHistorial,
+    cuentaBancaria: { findFirst: vi.fn().mockResolvedValue({ cuentaId: 'cuenta-1' }) },
+    tipoPago: { findFirst: vi.fn().mockResolvedValue({ tipoId: 'efectivo' }) },
+    stockMoveLine: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn() },
   }
 
   const prismaMock = {
@@ -117,6 +121,7 @@ import { GET as getVales, POST as createVale } from '../vales/route'
 describe('Production Module API Routes', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    transactionClientMock.ordenProduccion.updateMany.mockResolvedValue({ count: 1 })
     vi.stubEnv('PERIODO_GUARD_ENABLED', 'false')
   })
 

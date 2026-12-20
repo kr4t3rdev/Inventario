@@ -1,5 +1,7 @@
+import { getMovimientosDeOrigen, revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import { NextRequest, NextResponse } from 'next/server';
 import { withAuthPost } from '@/lib/auth-middleware';
+import { reclamarTransicionProduccion } from "@/features/produccion/services/orden-transicion";
 import { prisma } from '@/lib/prisma';
 import { PRODUCTION_STATES } from '@/lib/constants/production';
 import { calcularCantidadRequeridaMaterial } from '@/lib/utils/produccion';
@@ -15,11 +17,12 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
   try {
     const { id } = await params;
     const body = await request.json();
-    const userId = body.userId || user?.userId || 'system';
+    if (!user?.tenantId) return NextResponse.json({ error: 'Empresa no seleccionada.' }, { status: 403 });
+    const { tenantId, userId } = user;
 
     const ordenActualizada = await prisma.$transaction(async (tx) => {
       const orden = await tx.ordenProduccion.findUnique({
-        where: { ordenProduccionId: id },
+        where: { ordenProduccionId: id, tenantId },
         include: {
           Receta: {
             include: {
@@ -37,32 +40,45 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
         return null;
       }
 
-      const estadoOrden = String(orden.estado);
-      if (estadoOrden === PRODUCTION_STATES.COMPLETADA || estadoOrden === PRODUCTION_STATES.CANCELADA) {
+      const estadoOrden = orden.estado;
+      if (estadoOrden === PRODUCTION_STATES.COMPLETADA || estadoOrden === PRODUCTION_STATES.CANCELADA ||
+        !await reclamarTransicionProduccion(tx, id, tenantId, estadoOrden, 'CANCELADA')) {
         throw new Error('La orden ya no puede ser cancelada.');
       }
 
       if (estadoOrden === PRODUCTION_STATES.EN_PROCESO) {
-        for (const ingrediente of orden.Receta.RecetaIngrediente) {
-          const cantidadReservada = calcularCantidadRequeridaMaterial(ingrediente, orden.cantidad);
-
-          await tx.producto.update({
-            where: { id: ingrediente.productoId },
-            data: {
-              stock: {
-                increment: cantidadReservada,
-              },
-            },
+        const origen = { tenantId, tipoOrigen: 'PRODUCCION' as const, origenId: id };
+        const consumos = (await getMovimientosDeOrigen(tx, origen)).filter(mov => mov.secuencia.startsWith('ING-'));
+        for (const mov of consumos) {
+          await upsertStockUbicacion(tx, {
+            productoId: mov.productoId, tipoUbicacion: mov.tipoUbicacion as 'almacen',
+            ubicacionId: mov.ubicacionId, modo: 'increment', delta: -mov.cantidad,
           });
+        }
+        if (consumos.length) {
+          await revertirMovimientosDeOrigen(tx, { ...origen, creadoPorId: userId });
+        } else if (orden.cantidadSalidaAprobada == null) {
+          for (const ingrediente of orden.Receta.RecetaIngrediente) {
+            const cantidadReservada = calcularCantidadRequeridaMaterial(ingrediente, orden.cantidad);
 
-          if (ingrediente.Producto?.almacenId) {
-            await upsertStockUbicacion(tx, {
-              productoId: ingrediente.productoId,
-              tipoUbicacion: 'almacen',
-              ubicacionId: ingrediente.Producto.almacenId,
-              modo: 'increment',
-              delta: cantidadReservada,
+            await tx.producto.update({
+              where: { id: ingrediente.productoId },
+              data: {
+                stock: {
+                  increment: cantidadReservada,
+                },
+              },
             });
+
+            if (ingrediente.Producto?.almacenId) {
+              await upsertStockUbicacion(tx, {
+                productoId: ingrediente.productoId,
+                tipoUbicacion: 'almacen',
+                ubicacionId: ingrediente.Producto.almacenId,
+                modo: 'increment',
+                delta: cantidadReservada,
+              });
+            }
           }
         }
       }

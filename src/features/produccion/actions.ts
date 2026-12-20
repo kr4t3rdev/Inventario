@@ -20,6 +20,7 @@ import { normalizeRecipeIngredientsToStock } from "@/features/produccion/service
 import { planificarNecesidades } from "@/features/produccion/services/mrp";
 import { convertToBase } from "@/lib/utils/unit-converter";
 import { emitirProduccionInventario } from "@/features/contabilidad-formal/services/inventory-adjustment-posting-service";
+import { reclamarTransicionProduccion } from "@/features/produccion/services/orden-transicion";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
 /**
@@ -549,7 +550,7 @@ export const aprobarOrdenProduccionAction = withAction(
 		const result = await prisma.$transaction(async (tx) => {
 			// Leer orden con receta e ingredientes
 			const orden = await tx.ordenProduccion.findUnique({
-				where: { ordenProduccionId: id },
+				where: { ordenProduccionId: id, tenantId },
 				include: {
 					Receta: {
 						include: { RecetaIngrediente: true },
@@ -563,6 +564,11 @@ export const aprobarOrdenProduccionAction = withAction(
 					"La orden no está en estado pendiente",
 					"VALIDATION_ERROR",
 				);
+			}
+
+			if (!await reclamarTransicionProduccion(tx, id, tenantId, 'PENDIENTE', 'EN_PROCESO',
+				orden.cantidad * orden.Receta.rendimiento)) {
+				throw new ActionError("La orden no está en estado pendiente", "VALIDATION_ERROR");
 			}
 
 			const recetasAnidadas = await tx.receta.findMany({
@@ -835,7 +841,7 @@ export const completarOrdenProduccionAction = withAction(
 		const result = await prisma.$transaction(async (tx) => {
 			// Leer orden con receta completa
 			const orden = await tx.ordenProduccion.findUnique({
-				where: { ordenProduccionId: id },
+				where: { ordenProduccionId: id, tenantId },
 				include: {
 					Receta: {
 						include: {
@@ -852,6 +858,10 @@ export const completarOrdenProduccionAction = withAction(
 					"La orden debe estar aprobada para completar",
 					"VALIDATION_ERROR",
 				);
+			}
+
+			if (!await reclamarTransicionProduccion(tx, id, tenantId, 'EN_PROCESO', 'COMPLETADA')) {
+				throw new ActionError("La orden debe estar aprobada para completar", "VALIDATION_ERROR");
 			}
 
 			if (!orden.Receta.Producto) {
@@ -896,7 +906,7 @@ export const completarOrdenProduccionAction = withAction(
 					total + Math.abs(movimiento.cantidad) * movimiento.costoUnitario,
 				0,
 			);
-			if (movimientosIngreso.length === 0) {
+			if (movimientosIngreso.length === 0 && orden.cantidadSalidaAprobada == null) {
 				// Órdenes aprobadas antes de la trazabilidad de kardex: conservar
 				// la valoración histórica por receta para no completar con costo 0.
 				for (const ingrediente of orden.Receta.RecetaIngrediente) {
@@ -916,7 +926,7 @@ export const completarOrdenProduccionAction = withAction(
 			}
 
 			// Incrementar stock del producto final
-			const stockIncrementado = orden.cantidad * orden.Receta.rendimiento;
+			const stockIncrementado = orden.cantidadSalidaAprobada ?? orden.cantidad * orden.Receta.rendimiento;
 			if (productoFinal.almacenId) {
 				await upsertStockUbicacion(tx, {
 					productoId,
@@ -1007,67 +1017,40 @@ export const cancelarOrdenProduccionAction = withAction(
 		requireFeature(user, 'produccion', 'gestionar producción');
 		const tenantId = requireTenant(user);
 
-		const orden = await prisma.ordenProduccion.findFirst({
-			where: { ordenProduccionId: id, tenantId },
-			include: {
-				Receta: {
-					include: {
-						Producto: true,
-						RecetaIngrediente: { include: { Producto: true } },
-					},
-				},
-			},
-		});
-		if (!orden) throw new ActionError("Orden no encontrada", "NOT_FOUND");
-		if (orden.estado === "COMPLETADA")
-			throw new ActionError(
-				"No se puede cancelar una orden completada",
-				"VALIDATION_ERROR",
-			);
+		const updated = await prisma.$transaction(async (tx) => {
+			const orden = await tx.ordenProduccion.findFirst({
+				where: { ordenProduccionId: id, tenantId },
+				select: { estado: true },
+			});
+			if (!orden) throw new ActionError("Orden no encontrada", "NOT_FOUND");
+			if ((orden.estado !== 'EN_PROCESO' && orden.estado !== 'PENDIENTE') ||
+				!await reclamarTransicionProduccion(tx, id, tenantId, orden.estado, 'CANCELADA')) {
+				throw new ActionError("La orden ya no puede ser cancelada", "VALIDATION_ERROR");
+			}
 
-		// Si la orden estaba EN_PROCESO ya consumió materiales: reponer stock
-		// y compensar el kardex de los ingredientes consumidos.
-		if (orden.estado === "EN_PROCESO") {
-			await prisma.$transaction(async (tx) => {
-				const movimientosPrevios = await getMovimientosDeOrigen(tx as any, {
-					tenantId,
-					tipoOrigen: "PRODUCCION",
-					origenId: id,
-				});
-
-				for (const mov of movimientosPrevios) {
+			if (orden.estado === 'EN_PROCESO') {
+				const origen = { tenantId, tipoOrigen: "PRODUCCION" as const, origenId: id };
+				const movimientos = await getMovimientosDeOrigen(tx, origen);
+				for (const mov of movimientos) {
 					if (!mov.secuencia.startsWith("ING-")) continue;
 					await upsertStockUbicacion(tx, {
 						productoId: mov.productoId,
-						tipoUbicacion: mov.tipoUbicacion as any,
+						tipoUbicacion: mov.tipoUbicacion as 'almacen',
 						ubicacionId: mov.ubicacionId,
 						modo: "increment",
 						delta: -mov.cantidad,
 					});
 				}
+				await revertirMovimientosDeOrigen(tx, { ...origen, creadoPorId: user.userId });
+			}
 
-				await revertirMovimientosDeOrigen(tx as any, {
-					tenantId,
-					tipoOrigen: "PRODUCCION",
-					origenId: id,
-					creadoPorId: user.userId,
-				});
+			await tx.ordenProduccionHistorial.create({
+				data: { ordenProduccionId: id, estadoAnterior: orden.estado, estadoNuevo: 'CANCELADA', tenantId },
 			});
-		}
-
-		const updated = await prisma.ordenProduccion.update({
-			where: { ordenProduccionId: id },
-			data: { estado: "CANCELADA" },
-			include: { Receta: { include: { Producto: true } } },
-		});
-
-		await prisma.ordenProduccionHistorial.create({
-			data: {
-				ordenProduccionId: id,
-				estadoAnterior: orden.estado,
-				estadoNuevo: "CANCELADA",
-				tenantId,
-			},
+			return tx.ordenProduccion.findUniqueOrThrow({
+				where: { ordenProduccionId: id, tenantId },
+				include: { Receta: { include: { Producto: true } } },
+			});
 		});
 
 		revalidatePath("/busy/produccion");
