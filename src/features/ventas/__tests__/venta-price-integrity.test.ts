@@ -1,3 +1,4 @@
+import { Prisma } from "@/generated/prisma/client";
 /**
  * @description Tests de integridad de precios server-side en la creación de ventas (LP-0).
  * El servidor re-resuelve cada precioUnitario con la cadena cliente > PV > base;
@@ -241,7 +242,12 @@ describe("integridad de precios en createVentaAction", () => {
 		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
 	});
 
-	it("normaliza la unidad seleccionada a stock y valida el precio base vigente", async () => {
+	it.each([
+		{ factor: "12", origen: 2, precioOrigen: 6000, stock: 24, precioBase: 500, total: 12000 },
+		{ factor: "0.0000001", origen: 10_000_000, precioOrigen: 1, stock: 1, precioBase: 10_000_000, total: 10_000_000 },
+	])("normaliza la unidad seleccionada con factor Decimal $factor", async ({
+		factor, origen, precioOrigen, stock, precioBase, total,
+	}) => {
 		vi.mocked(getCurrentUser).mockResolvedValue({
 			...cajeroUser,
 			planFeatures: { ...cajeroUser.planFeatures, unidades: true },
@@ -251,7 +257,7 @@ describe("integridad de precios en createVentaAction", () => {
 		vi.mocked(prisma.producto.findMany).mockResolvedValue([{
 			id: "prod-1",
 			nombre: "Producto",
-			precioVenta: 500,
+			precioVenta: precioBase,
 			unidadId: "unit-each",
 			unidad: {
 				unidadId: "unit-each",
@@ -265,7 +271,7 @@ describe("integridad de precios en createVentaAction", () => {
 				productoId: "prod-1",
 				baseUnidadId: "unit-each",
 				unidadId: "unit-box",
-				factorAStock: "12",
+				factorAStock: new Prisma.Decimal(factor),
 				unidad: {
 					unidadId: "unit-box",
 					tenantId: "tenant-test",
@@ -280,20 +286,20 @@ describe("integridad de precios en createVentaAction", () => {
 		const result = await createVentaAction({
 			puntoDeVentaId: "pv-1",
 			turnoId: "turno-1",
-			items: [{ productoId: "prod-1", unidadId: "unit-box", cantidad: 2, precioUnitario: 6000 }],
+			items: [{ productoId: "prod-1", unidadId: "unit-box", cantidad: origen, precioUnitario: precioOrigen }],
 		});
 
 		expect(result.success, JSON.stringify(result)).toBe(true);
 		expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
 			data: expect.objectContaining({
-				cantidad: 24,
+				cantidad: stock,
 				items: { create: [expect.objectContaining({
-					cantidad: 24,
-					precioUnitario: 500,
-					total: 12000,
-					cantidadOrigen: 2,
-					precioUnitarioOrigen: 6000,
-					factorAStockAplicado: "12",
+					cantidad: stock,
+					precioUnitario: precioBase,
+					total,
+					cantidadOrigen: origen,
+					precioUnitarioOrigen: precioOrigen,
+					factorAStockAplicado: factor,
 					unidadBaseIdSnapshot: "unit-each",
 				})] },
 			}),
