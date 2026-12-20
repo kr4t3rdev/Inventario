@@ -354,7 +354,7 @@ export const VentaMutationService = {
       if (!unidadOrigen || unidadOrigen.tenantId !== tenantId || (item.unidadId !== producto.unidadId && !conversion)) {
         throw new ActionError('No existe una conversión válida para la unidad seleccionada', 'VALIDATION_ERROR');
       }
-      const factorAStock = conversion?.factorAStock.toString() ?? '1';
+      const factorAStock = conversion?.factorAStock.toFixed() ?? '1';
       const conversionCompatible = isCompatibleUnitConversion({
         tenantId,
         productId: producto.id,
