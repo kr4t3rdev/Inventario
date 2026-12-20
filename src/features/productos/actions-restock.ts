@@ -82,7 +82,7 @@ function restockPayloadHash(value: RestockInput): string {
  * @description Realiza un restock de producto: actualiza stock, crea GastoCompra,
  *   gestiona flujo de pagos (completo o parcial) y maneja conversión de monedas.
  *
- * Replica la lógica core de restockProductoHandler como Server Action.
+ * Mantiene la identidad del producto y registra una entrada FIFO por reposición.
  * El handler legacy se mantiene como fallback (no se elimina).
  *
  * @param input - Payload del restock validado con restockSchema
@@ -95,6 +95,12 @@ export const restockProductoAction = withAction(
 		async (input: RestockInput, user: AuthenticatedUser) => {
 			requirePermission(user, 'inventario.productos.restock', 'hacer restock de productos');
 			const parsed = restockSchema.parse(input);
+			if (parsed.tipoRestock === "nueva_instancia" && !parsed.idempotencyKey) {
+				throw new ActionError(
+					"La reposición no crea variantes. Cree la variante antes de reponerla.",
+					"RESTOCK_VARIANT_NOT_ALLOWED",
+				);
+			}
 			const {
 				productoId,
 				cantidad,
@@ -105,7 +111,6 @@ export const restockProductoAction = withAction(
 				facturaUrl,
 				formaPago,
 				estado,
-				moneda,
 				tasaCambio,
 				montoConvertido,
 				monedaOriginal,
@@ -137,8 +142,8 @@ export const restockProductoAction = withAction(
 				throw new ActionError("Producto no encontrado", "NOT_FOUND");
 			}
 
-			// ── 2. Ejecutar workflow de instancia ──
-			const forceNewInstance = tipoRestock === "nueva_instancia";
+			// ── 2. Conservar la identidad del producto seleccionado ──
+			const forceNewInstance = false;
 			const forceSumStock = tipoRestock === "sumar_stock";
 
 			const currentProduct = {
@@ -157,14 +162,6 @@ export const restockProductoAction = withAction(
 				almacenId: producto.almacenId,
 				puntoDeVentaId: producto.puntoDeVentaId,
 			};
-			let workflowResult = executeProductInstanceCreationWorkflow({
-				currentProduct,
-				restockQuantity: cantidad,
-				newCostPrice: precioCosto,
-				newSellingPrice: precioVenta,
-				forceNewInstance,
-				forceSumStock,
-			});
 
 			// ── 3. Transacción: stock + gastos + pagos ──
 			const result = await prisma.$transaction(
@@ -189,297 +186,184 @@ export const restockProductoAction = withAction(
 							return { actionResult: existing.resultado };
 						}
 					}
-
-					let updatedProducto: any = null;
-					let newProductInstance: typeof producto | null = null;
-					let gastoCompra: Awaited<ReturnType<typeof tx.gastoCompra.create>>;
-					let compraProducto: Awaited<
-						ReturnType<typeof tx.compraProducto.create>
-					> | null = null;
-
-					const now = new Date();
-					const periodo = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-
-					// ── 3a. Crear nueva instancia si aplica ──
-					if (workflowResult.needsNewInstance && workflowResult.newInstance) {
-						// Copiar precios de listas desde el producto original
-						const preciosOriginales = await tx.precioProducto.findMany({
-							where: { productoId: producto.id },
-							select: { listaPrecioId: true, precio: true },
-						});
-
-						newProductInstance = await tx.producto.create({
-							data: {
-								...workflowResult.newInstance.data,
-								tenantId,
-								productoPadreId: producto.id, // Vincular con el producto original
-								...(preciosOriginales.length > 0
-									? {
-											precios: {
-												create: preciosOriginales.map((p) => ({
-													listaPrecioId: p.listaPrecioId,
-													precio: p.precio,
-												})),
-											},
-										}
-									: {}),
-							},
-							include: {
-								categoria: true,
-								unidad: true,
-								vendor: true,
-								almacen: true,
-							},
-						});
-
-						const targetProducto = newProductInstance;
-						const costPrice = precioCosto ?? targetProducto.precioCosto;
-						const totalCost = cantidad * Math.round(costPrice * 100) / 100;
-
-						// GastoCompra asociado a la nueva instancia
-						gastoCompra = await tx.gastoCompra.create({
-							data: {
-								productoId: targetProducto.id,
-								vendorId: targetProducto.vendorId!,
-								cantidad,
-								precioUnitario: costPrice,
-								total: totalCost,
-								fechaCompra: now,
-								descripcion:
-									descripcion || `Restock - ${targetProducto.nombre}`,
-								periodo,
-								numeroFactura: numeroFactura || undefined,
-								tenantId,
-							},
-						});
-
-						// CompraProducto asociado
-						if (tx.compraProducto?.create) {
-							compraProducto = await tx.compraProducto.create({
-								data: {
-									productoId: targetProducto.id,
-									proveedorId: targetProducto.vendorId ?? "",
-									numeroFactura: numeroFactura || "",
-									facturaUrl: facturaUrl || "",
-									cantidad,
-									precioUnitario: costPrice,
-									total: totalCost,
-									formaPago: formaPago || "PAGO_COMPLETO",
-									estado: estado || "PAGADA",
-									tipoOperacion: "RESTOCK",
-									descripcion:
-										descripcion || `Restock - ${targetProducto.nombre}`,
-									fechaCompra: now,
-									gastoCompraId: gastoCompra.gastoCompraId,
-									tenantId,
-								},
-							});
-						}
-
-						// ── Upsert StockUbicacion para la nueva instancia ──
-						await upsertStockUbicacion(tx, {
-							productoId: targetProducto.id,
-							tipoUbicacion: "almacen",
-							ubicacionId: targetProducto.almacenId!,
-							modo: "set",
-							valor: targetProducto.stock,
-						});
-						await registrarMovimiento(tx, {
-							tenantId,
-							productoId: targetProducto.id,
-							tipoOrigen: "COMPRA",
-							origenId: gastoCompra.gastoCompraId,
-							tipoUbicacion: "almacen",
-							ubicacionId: targetProducto.almacenId!,
-							cantidad,
-							costoUnitario: costPrice,
-							creadoPorId: user.userId,
-						});
-
-						// ── Flujo de pagos para nueva instancia ──
-						const targetProductoFinal = targetProducto;
-
-						await handlePaymentInTransaction(tx, {
-							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
-							cuentaIdParam,
-							totalCost,
-							monedaOriginal,
-							montoOriginal,
-							tasaCambio,
-							montoConvertido,
-							periodo,
-							productoNombre: targetProductoFinal.nombre,
-							userId: user.userId,
-							gastoCompraId: gastoCompra.gastoCompraId,
-							vendorId: targetProductoFinal.vendorId!,
-							vendorNombre:
-								targetProductoFinal.vendor?.nombre ||
-								"Proveedor no especificado",
-							numeroFactura,
-							now,
-							compraProductoId: compraProducto?.compraProductoId,
-							tenantId,
-						});
-					} else {
-						// ── 3b. Actualizar stock del producto original ──
-						const [lockedProduct] = await tx.$queryRaw<Array<{
-							stock: number;
-							precioCosto: number;
-							precioVenta: number;
-						}>>`
-							SELECT "stock", "precioCosto", "precioVenta"
-							FROM "Producto"
-							WHERE "id" = ${productoId} AND "tenantId" = ${tenantId}
-							FOR UPDATE
-						`;
-						if (!lockedProduct) {
-							throw new ActionError("Producto no encontrado", "NOT_FOUND");
-						}
-						workflowResult = executeProductInstanceCreationWorkflow({
-							currentProduct: { ...currentProduct, ...lockedProduct },
-							restockQuantity: cantidad,
-							newCostPrice: precioCosto,
-							newSellingPrice: precioVenta,
-							forceNewInstance,
-							forceSumStock,
-						});
-						const updateData: Record<string, unknown> = {
-							stock: { increment: cantidad },
-						};
-						if (precioCosto !== undefined) {
-							updateData.precioCosto =
-								workflowResult.originalProductUpdate.newPrecioCosto;
-						}
-						if (precioVenta !== undefined) {
-							updateData.precioVenta =
-								workflowResult.originalProductUpdate.newPrecioVenta;
-						}
-
-						updatedProducto = await tx.producto.update({
-							where: { id: productoId },
-							data: updateData,
-							include: {
-								categoria: true,
-								unidad: true,
-								vendor: true,
-								almacen: true,
-							},
-						});
-
-						// Upsert StockUbicacion
-						await upsertStockUbicacion(tx, {
-							productoId,
-							tipoUbicacion: "almacen",
-							ubicacionId: producto.almacenId!,
-							modo: "increment",
-							delta: cantidad,
-						});
-
-						// Registrar cambio de precio en historial
-						if (precioCosto !== undefined || precioVenta !== undefined) {
-							try {
-								await recordCostChange(
-									tx as any,
-									{
-										productoId: producto.id,
-										oldPrecioCosto: lockedProduct.precioCosto,
-										newPrecioCosto: updatedProducto.precioCosto,
-										oldPrecioVenta: lockedProduct.precioVenta,
-										newPrecioVenta: updatedProducto.precioVenta,
-										reason: CostChangeReason.RESTOCK,
-										changedBy:
-											((user as unknown as Record<string, unknown>).userId as string) ||
-											"system",
-										notes: `Restock x${cantidad} - ${descripcion || ""}`.trim(),
-									},
-								);
-							} catch (_chErr) {
-								console.error(
-									"Error registrando cost history (no bloqueante):",
-									_chErr,
-								);
-							}
-						}
-
-						const costPrice = precioCosto ?? lockedProduct.precioCosto;
-						const totalCost = cantidad * Math.round(costPrice * 100) / 100;
-
-						// GastoCompra
-						gastoCompra = await tx.gastoCompra.create({
-							data: {
-								productoId: producto.id,
-								vendorId: producto.vendorId!,
-								cantidad,
-								precioUnitario: costPrice,
-								total: totalCost,
-								fechaCompra: now,
-								descripcion: descripcion || `Restock - ${producto.nombre}`,
-								periodo,
-								numeroFactura: numeroFactura || undefined,
-								tenantId,
-							},
-						});
-						await registrarMovimiento(tx, {
-							tenantId,
-							productoId,
-							tipoOrigen: "COMPRA",
-							origenId: gastoCompra.gastoCompraId,
-							tipoUbicacion: "almacen",
-							ubicacionId: producto.almacenId!,
-							cantidad,
-							costoUnitario: costPrice,
-							creadoPorId: user.userId,
-						});
-
-						// CompraProducto
-						if (tx.compraProducto?.create) {
-							compraProducto = await tx.compraProducto.create({
-								data: {
-									productoId: producto.id,
-									proveedorId: producto.vendorId ?? "",
-									numeroFactura: numeroFactura || "",
-									facturaUrl: facturaUrl || "",
-									cantidad,
-									precioUnitario: costPrice,
-									total: totalCost,
-									formaPago: formaPago || "PAGO_COMPLETO",
-									estado: estado || "PAGADA",
-									tipoOperacion: "RESTOCK",
-									descripcion: descripcion || `Restock - ${producto.nombre}`,
-									fechaCompra: now,
-									gastoCompraId: gastoCompra.gastoCompraId,
-									tenantId,
-								},
-							});
-						}
-
-						// ── Flujo de pagos ──
-						await handlePaymentInTransaction(tx, {
-							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
-							cuentaIdParam,
-							totalCost,
-							monedaOriginal,
-							montoOriginal,
-							tasaCambio,
-							montoConvertido,
-							periodo,
-							productoNombre: producto.nombre,
-							userId: user.userId,
-							gastoCompraId: gastoCompra.gastoCompraId,
-							vendorId: producto.vendorId!,
-							vendorNombre:
-								producto.vendor?.nombre || "Proveedor no especificado",
-							numeroFactura,
-							now,
-							compraProductoId: compraProducto?.compraProductoId,
-							tenantId,
-						});
+					if (tipoRestock === "nueva_instancia") {
+						throw new ActionError(
+							"La reposición no crea variantes. Cree la variante antes de reponerla.",
+							"RESTOCK_VARIANT_NOT_ALLOWED",
+						);
 					}
 
+					// La valoración se calcula únicamente con el saldo bloqueado.
+					const [lockedProduct] = await tx.$queryRaw<Array<{
+						stock: number;
+						precioCosto: number;
+						precioVenta: number;
+					}>>`
+						SELECT "stock", "precioCosto", "precioVenta"
+						FROM "Producto"
+						WHERE "id" = ${productoId} AND "tenantId" = ${tenantId}
+						FOR UPDATE
+					`;
+					if (!lockedProduct) {
+						throw new ActionError("Producto no encontrado", "NOT_FOUND");
+					}
+					const now = new Date();
+					const periodo = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+					const workflowResult = executeProductInstanceCreationWorkflow({
+						currentProduct: { ...currentProduct, ...lockedProduct },
+						restockQuantity: cantidad,
+						newCostPrice: precioCosto,
+						newSellingPrice: precioVenta,
+						forceNewInstance,
+						forceSumStock,
+					});
+					const updateData: Record<string, unknown> = {
+						stock: { increment: cantidad },
+					};
+					if (precioCosto !== undefined) {
+						updateData.precioCosto =
+							workflowResult.originalProductUpdate.newPrecioCosto;
+					}
+					if (precioVenta !== undefined) {
+						updateData.precioVenta =
+							workflowResult.originalProductUpdate.newPrecioVenta;
+					}
+
+					const updatedProducto = await tx.producto.update({
+						where: { id: productoId },
+						data: updateData,
+						include: {
+							categoria: true,
+							unidad: true,
+							vendor: true,
+							almacen: true,
+						},
+					});
+
+					// Upsert StockUbicacion
+					await upsertStockUbicacion(tx, {
+						productoId,
+						tipoUbicacion: "almacen",
+						ubicacionId: producto.almacenId!,
+						modo: "increment",
+						delta: cantidad,
+					});
+
+					// Registrar cambio de precio en historial
+					if (precioCosto !== undefined || precioVenta !== undefined) {
+						try {
+							await recordCostChange(
+								tx as any,
+								{
+									productoId: producto.id,
+									oldPrecioCosto: lockedProduct.precioCosto,
+									newPrecioCosto: updatedProducto.precioCosto,
+									oldPrecioVenta: lockedProduct.precioVenta,
+									newPrecioVenta: updatedProducto.precioVenta,
+									reason: CostChangeReason.RESTOCK,
+									changedBy:
+										((user as unknown as Record<string, unknown>).userId as string) ||
+										"system",
+									notes: `Restock x${cantidad} - ${descripcion || ""}`.trim(),
+								},
+							);
+						} catch (_chErr) {
+							console.error(
+								"Error registrando cost history (no bloqueante):",
+								_chErr,
+							);
+						}
+					}
+
+					const costPrice = precioCosto ?? lockedProduct.precioCosto;
+					const totalCost = cantidad * Math.round(costPrice * 100) / 100;
+
+					// GastoCompra
+					const gastoCompra = await tx.gastoCompra.create({
+						data: {
+							productoId: producto.id,
+							vendorId: producto.vendorId!,
+							cantidad,
+							precioUnitario: costPrice,
+							total: totalCost,
+							fechaCompra: now,
+							descripcion: descripcion || `Restock - ${producto.nombre}`,
+							periodo,
+							numeroFactura: numeroFactura || undefined,
+							tenantId,
+						},
+					});
+					await registrarMovimiento(tx, {
+						tenantId,
+						productoId,
+						tipoOrigen: "COMPRA",
+						origenId: gastoCompra.gastoCompraId,
+						tipoUbicacion: "almacen",
+						ubicacionId: producto.almacenId!,
+						cantidad,
+						costoUnitario: costPrice,
+						creadoPorId: user.userId,
+					});
+
+					// CompraProducto
+					const compraProducto = await tx.compraProducto.create({
+						data: {
+							productoId: producto.id,
+							proveedorId: producto.vendorId ?? "",
+							numeroFactura: numeroFactura || "",
+							facturaUrl: facturaUrl || "",
+							cantidad,
+							precioUnitario: costPrice,
+							total: totalCost,
+							formaPago: formaPago || "PAGO_COMPLETO",
+							estado: estado || "PAGADA",
+							tipoOperacion: "RESTOCK",
+							descripcion: descripcion || `Restock - ${producto.nombre}`,
+							fechaCompra: now,
+							gastoCompraId: gastoCompra.gastoCompraId,
+							tenantId,
+						},
+					});
+					// El formulario ya convirtió el costo a la moneda funcional.
+					const policy = await tx.tenantAccountingPolicy.findUnique({
+						where: { tenantId }, select: { functionalCurrencyCode: true },
+					});
+					if (!policy) {
+						throw new ActionError("Falta la moneda funcional.", "RESTOCK_SOURCE_REQUIRED");
+					}
+					const restockId = compraProducto.compraProductoId;
+					await tx.lote.create({
+						data: {
+							tenantId, productoId, restockId, codigo: `RESTOCK-${restockId}`,
+							cantidadInicial: cantidad, cantidadDisponible: cantidad,
+							costoRestock: costPrice, monedaRestock: policy.functionalCurrencyCode,
+							createdAt: now,
+						},
+					});
+					await handlePaymentInTransaction(tx, {
+						formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
+						cuentaIdParam,
+						totalCost,
+						monedaOriginal,
+						montoOriginal,
+						tasaCambio,
+						montoConvertido,
+						periodo,
+						productoNombre: producto.nombre,
+						userId: user.userId,
+						gastoCompraId: gastoCompra.gastoCompraId,
+						vendorId: producto.vendorId!,
+						vendorNombre:
+							producto.vendor?.nombre || "Proveedor no especificado",
+						numeroFactura,
+						now,
+						compraProductoId: restockId,
+						tenantId,
+					});
 					const result = {
-						producto: (updatedProducto as any ?? newProductInstance)!,
+						producto: updatedProducto,
 						gastoCompra,
-						newProductInstance,
+						newProductInstance: null,
 						compraProducto,
 						workflowResult,
 						cantidadAnterior: workflowResult.originalProductUpdate.newStock - cantidad,

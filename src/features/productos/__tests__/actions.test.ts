@@ -572,6 +572,10 @@ describe("Productos Server Actions", () => {
 		// Cliente de transacción mockeado con todas las operaciones necesarias
 		const mockTx = {
 			$queryRaw: vi.fn(),
+			lote: { create: vi.fn() },
+			tenantAccountingPolicy: {
+				findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: "CUP" }),
+			},
 			producto: {
 				findUnique: vi.fn(),
 				update: vi.fn(),
@@ -1060,7 +1064,7 @@ describe("Productos Server Actions", () => {
 
 		// ── 3.8: tipoRestock = nueva_instancia ──
 
-		it("tipoRestock nueva_instancia: crea nuevo producto y aplica restock a copia", async () => {
+		it("rechaza nueva_instancia sin crear ni actualizar productos", async () => {
 			const mockNewInstance = {
 				...mockProductoCompleto,
 				id: "prod-new-1",
@@ -1173,12 +1177,9 @@ describe("Productos Server Actions", () => {
 				tipoRestock: "nueva_instancia",
 			});
 
-			expect(result.success).toBe(true);
-			// El producto retornado debe ser la nueva instancia
-			expect(expectActionSuccess(result).data!.producto.id).toBe("prod-new-1");
-			// Debe haber creado la nueva instancia
-			expect(mockTx.producto.create).toHaveBeenCalled();
-			// NO debe haber actualizado el original
+			expect(result.success).toBe(false);
+			expect(expectActionFailure(result).error?.code).toBe("RESTOCK_VARIANT_NOT_ALLOWED");
+			expect(mockTx.producto.create).not.toHaveBeenCalled();
 			expect(mockTx.producto.update).not.toHaveBeenCalled();
 		});
 

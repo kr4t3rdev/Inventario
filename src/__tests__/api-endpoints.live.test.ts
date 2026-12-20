@@ -158,7 +158,6 @@ const protectedGets: string[] = [
   '/api/produccion/vales',
   // productos
   '/api/productos',
-  '/api/productos/restock',
   '/api/productos/stock-ubicacion',
   // profile
   // reparaciones

@@ -18,6 +18,7 @@ import {
 
 function createMockTx() {
 	return {
+		$queryRaw: vi.fn().mockResolvedValue([]),
 		compraDocumentoItem: {
 			findMany: vi.fn(),
 			findUnique: vi.fn(),

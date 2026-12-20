@@ -236,7 +236,7 @@ describe('RestockForm - moneda principal desde la política contable', () => {
     );
   });
 
-  it('permite elegir cómo aplicar un cambio de precios', async () => {
+  it('repone el producto existente cuando cambian los precios', async () => {
     const user = userEvent.setup();
     render(<RestockForm producto={producto} />);
 
@@ -247,18 +247,16 @@ describe('RestockForm - moneda principal desde la política contable', () => {
     await user.type(screen.getByLabelText('Nuevo Precio de Venta'), '110');
     await user.click(screen.getByRole('button', { name: 'Realizar Restock' }));
 
-    expect(screen.getByText('¿Cómo desea realizar el restock?')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Sumar al stock actual/ }));
-
     await waitFor(() => expect(mocks.restockProductoAction).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Crear nueva instancia')).not.toBeInTheDocument();
     expect(mocks.restockProductoAction.mock.calls[0][0]).toMatchObject({
       precioCosto: 90,
       precioVenta: 110,
-      tipoRestock: 'sumar_stock',
+      tipoRestock: 'auto',
     });
   });
 
-  it('cancela la selección de tipo de restock', async () => {
+  it('no ofrece crear una instancia cuando cambian los precios', async () => {
     const user = userEvent.setup();
     render(<RestockForm producto={producto} />);
 
@@ -268,9 +266,8 @@ describe('RestockForm - moneda principal desde la política contable', () => {
     await user.clear(screen.getByLabelText('Nuevo Precio de Venta'));
     await user.type(screen.getByLabelText('Nuevo Precio de Venta'), '110');
     await user.click(screen.getByRole('button', { name: 'Realizar Restock' }));
-    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
-
-    expect(mocks.restockProductoAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.restockProductoAction).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Crear nueva instancia')).not.toBeInTheDocument();
   });
 
   it('confirma conversión al comprar en una moneda distinta', async () => {
@@ -305,14 +302,13 @@ describe('RestockForm - moneda principal desde la política contable', () => {
     await user.clear(screen.getByLabelText('Nuevo Precio de Venta'));
     await user.type(screen.getByLabelText('Nuevo Precio de Venta'), '110');
     await user.click(screen.getByRole('button', { name: 'Realizar Restock' }));
-    await user.click(screen.getByRole('button', { name: /Sumar al stock actual/ }));
     await user.click(await screen.findByRole('button', { name: 'Confirmar tasa' }));
 
     await waitFor(() =>
       expect(mocks.restockProductoAction.mock.calls[0][0]).toMatchObject({
         precioCosto: 180,
         precioVenta: 220,
-        tipoRestock: 'sumar_stock',
+        tipoRestock: 'auto',
       }),
     );
   });

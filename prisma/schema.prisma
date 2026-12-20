@@ -1649,6 +1649,8 @@ model GastoCompra {
 }
 
 model CompraProducto {
+  lotesRestock     Lote[]
+  @@unique([tenantId, compraProductoId, productoId])
   compraProductoId String          @id @default(cuid())
   tenantId         String
   productoId       String
@@ -1886,6 +1888,8 @@ model ReglaReabastecimiento {
 /// Cada registro indica que `cantidad` unidades de la venta se asignaron al lote de compra
 /// según la política FIFO (First In, First Out).
 model PurchaseAllocation {
+  restockId String?
+  loteRestock Lote? @relation("FifoRestock", fields: [tenantId, restockId, loteId], references: [tenantId, restockId, id], onDelete: Restrict)
   id                    String              @id @default(cuid())
   tenantId              String
   compraDocumentoItemId String?
@@ -1953,6 +1957,12 @@ model PurchaseReceiptInvoiceAllocation {
 
 /// Lote de inventario originado por una entrada de compra; FIFO/FEFO lo consume.
 model Lote {
+  restockId String? @unique
+  monedaRestock String?
+  costoRestock Decimal? @db.Decimal(20, 4)
+  restock CompraProducto? @relation(fields: [tenantId, restockId, productoId], references: [tenantId, compraProductoId, productoId], onDelete: Restrict)
+  asignacionesRestock PurchaseAllocation[] @relation("FifoRestock")
+  @@unique([tenantId, restockId, id])
   id                 String                @id @default(cuid())
   tenantId           String
   productoId         String

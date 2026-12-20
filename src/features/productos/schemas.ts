@@ -136,6 +136,7 @@ export const restockSchema = z.object({
   montoOriginal: z.coerce.number().min(0).optional(),
 
   cuentaId: z.string().optional(),
+  // Se acepta el valor antiguo para verificar la huella de reintentos ya confirmados.
   tipoRestock: z.enum(['nueva_instancia', 'sumar_stock', 'auto']).optional(),
 });
 

@@ -437,6 +437,21 @@ export async function allocateFifoForVentaItem(
 
 	if (cantidad <= 0) return;
 
+	// Bloquear antes de sumar asignaciones: la consulta siguiente ve el commit
+	// de cualquier venta que haya consumido el mismo lote mientras esperábamos.
+	const restocks = await tx.$queryRaw<Array<{
+		id: string; restockId: string; createdAt: Date; cantidadDisponible: number;
+		costoRestock: Prisma.Decimal; monedaRestock: string;
+	}>>`
+		SELECT l.id, l."restockId", l."createdAt", l."costoRestock", l."monedaRestock",
+			LEAST(l."cantidadDisponible", l."cantidadInicial") AS "cantidadDisponible"
+		FROM "Lote" l JOIN "CompraProducto" c ON c."compraProductoId" = l."restockId"
+		WHERE l."tenantId" = ${tenantId} AND l."productoId" = ${productoId}
+			AND c."tipoOperacion" = 'RESTOCK' AND c."deletedAt" IS NULL
+			AND c.estado <> 'ANULADA' AND l."cantidadDisponible" > 0
+		ORDER BY l."createdAt", l.id FOR UPDATE OF l
+	`;
+
 	// 1. Obtener CompraDocumentoItem del producto ordenadas por fecha ASC.
 	// Las compras anuladas devolvieron su stock: no pueden alimentar el FIFO.
 	const purchaseItems = await tx.compraDocumentoItem.findMany({
@@ -535,8 +550,8 @@ export async function allocateFifoForVentaItem(
 			},
 		}),
 	]);
-	const lots = [...directLots];
-	const lotsByPurchaseItem = new Map<string, typeof lots>();
+	const lots: Array<{ id: string }> = [...directLots, ...restocks];
+	const lotsByPurchaseItem = new Map<string, typeof directLots>();
 	for (const lot of directLots) {
 		if (!lot.compraItemId) continue;
 		const itemLots = lotsByPurchaseItem.get(lot.compraItemId) ?? [];
@@ -697,6 +712,7 @@ export async function allocateFifoForVentaItem(
 	// 3. Construir fuentes físicas FIFO. Los items de una OC con recepciones
 	// trazadas no duplican stock: su fuente física son los lotes recibidos.
 	type AllocationSource =
+		| { kind: "restock"; date: Date; lot: (typeof restocks)[number] }
 		| { kind: "initial"; date: Date; source: InitialInventorySourceIdentity }
 		| { kind: "purchase"; date: Date; item: (typeof purchaseItems)[number] }
 		| {
@@ -711,6 +727,7 @@ export async function allocateFifoForVentaItem(
 				}>;
 			};
 	const sources: AllocationSource[] = [];
+	for (const lot of restocks) sources.push({ kind: "restock", date: lot.createdAt, lot });
 	for (const source of initialSources as InitialInventorySourceIdentity[]) {
 		sources.push({ kind: "initial", date: source.fechaCorte, source });
 	}
@@ -729,7 +746,7 @@ export async function allocateFifoForVentaItem(
 	sources.sort((a, b) => {
 		const byDate = a.date.getTime() - b.date.getTime();
 		if (byDate !== 0) return byDate;
-		const priority = { initial: 0, purchase: 1, receipt: 2 };
+		const priority = { initial: 0, purchase: 1, receipt: 2, restock: 3 };
 		return priority[a.kind] - priority[b.kind];
 	});
 
@@ -739,6 +756,7 @@ export async function allocateFifoForVentaItem(
 		tenantId: string;
 		compraDocumentoItemId: string | null;
 		inventarioInicialFuenteId?: string;
+		restockId?: string;
 		recepcionItemId?: string;
 		ventaItemId: string;
 		loteId?: string;
@@ -759,6 +777,23 @@ export async function allocateFifoForVentaItem(
 
 	for (const source of sources) {
 		if (remaining <= 0) break;
+		if (source.kind === "restock") {
+			const { lot } = source;
+			const units = Math.min(remaining, lot.cantidadDisponible - (allocatedByLot.get(lot.id) ?? 0));
+			if (units <= 0) continue;
+			const context = await resolveFifoRateContext(tx, tenantId, lot.monedaRestock, source.date);
+			const snapshot = context && buildFifoSnapshot({
+				amount: Number(lot.costoRestock) * units, sourceCurrency: lot.monedaRestock, context,
+			});
+			if (!snapshot) throw new Error("PROCEDENCIA_FIFO_NO_VERIFICABLE");
+			allocations.push({
+				tenantId, ventaItemId, cantidad: units, compraDocumentoItemId: null,
+				restockId: lot.restockId, loteId: lot.id, costoUnitarioSnapshot: lot.costoRestock,
+				fifoMonedaOrigen: lot.monedaRestock, fifoFechaFuente: source.date, ...snapshot,
+			});
+			remaining -= units;
+			continue;
+		}
 		if (source.kind === "initial") {
 			const initial = source.source;
 			const sourceAvailable = Math.max(
@@ -943,6 +978,13 @@ export async function allocateFifoForVentaItem(
 
 	// 4. Crear registros de asignación
 	if (allocations.length > 0) {
+		if (allocations.some((allocation) => allocation.restockId)) {
+			const item = await tx.ventaItem.findFirst({
+				where: { id: ventaItemId, productoId, venta: { tenantId } },
+				select: { id: true },
+			});
+			if (!item) throw new Error("PROCEDENCIA_FIFO_NO_VERIFICABLE");
+		}
 		await tx.purchaseAllocation.createMany({ data: allocations });
 	}
 }
@@ -1090,6 +1132,7 @@ export async function getCostoFifoVentaValorado(
 		where: { tenantId, ventaItem: { ventaId } },
 		select: {
 			tenantId: true,
+			...restockEvidenceSelect,
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1148,9 +1191,6 @@ export async function getCostoFifoVentaValorado(
 					},
 				},
 			},
-			ventaItem: {
-				select: { productoId: true },
-			},
 			recepcionItem: {
 				select: {
 					id: true, tenantId: true, productoId: true,
@@ -1171,6 +1211,10 @@ export async function getCostoFifoVentaValorado(
 		const cantidad = asignacion.cantidad;
 		if (!Number.isSafeInteger(cantidad) || cantidad <= 0) { fuenteNoVerificable = true; continue; }
 		cantidadTotal += cantidad;
+		if (!validRestockEvidence(asignacion)) {
+			fuenteNoVerificable = true;
+			continue;
+		}
 		if (asignacion.inventarioInicialFuenteId != null) {
 			const source = asignacion.inventarioInicialFuente;
 			if (!source || source.id !== asignacion.inventarioInicialFuenteId ||
@@ -1407,6 +1451,7 @@ export async function restaurarAllocacionesFifo(
 		where: { tenantId, ventaItemId },
 		select: {
 			id: true,
+			...restockEvidenceSelect,
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1495,6 +1540,7 @@ export async function restaurarAllocacionesFifo(
 	let functionalCurrency: string | null | undefined;
 	for (const alloc of allocations) {
 		if (remainingToValidate <= 0) break;
+		if (!validRestockEvidence(alloc)) throw new Error("PROCEDENCIA_FIFO_NO_VERIFICABLE");
 		if (alloc.inventarioInicialFuenteId != null) {
 			const source = alloc.inventarioInicialFuente;
 			functionalCurrency ??= await monedaFuncionalDelTenant(tx, tenantId);
@@ -1623,11 +1669,12 @@ export async function restaurarAllocacionesFifo(
 		if (snapshot && cantidadRestante > 0 && !snapshotRestante) {
 			throw new Error('PROCEDENCIA_FIFO_NO_VERIFICABLE');
 		}
+		const where = alloc.restockId ? { id: alloc.id, cantidad: alloc.cantidad } : { id: alloc.id };
 		if (devolver >= alloc.cantidad) {
-			await tx.purchaseAllocation.delete({ where: { id: alloc.id } });
+			await tx.purchaseAllocation.delete({ where });
 		} else {
 			await tx.purchaseAllocation.update({
-				where: { id: alloc.id },
+				where,
 				data: {
 					cantidad: cantidadRestante,
 					...(snapshotRestante ?? {}),
@@ -1678,6 +1725,8 @@ export async function restaurarAllocacionesFifo(
  * @returns {Date} Fecha de entrada del origen.
  */
 function allocationSourceDate(allocation: {
+	restockId?: string | null;
+	fifoFechaFuente?: Date | null;
 	compraDocumentoItem: { createdAt: Date } | null;
 	inventarioInicialFuente: { fechaCorte: Date } | null;
 	recepcionItem: {
@@ -1685,9 +1734,38 @@ function allocationSourceDate(allocation: {
 		ordenItem: { createdAt: Date };
 	} | null;
 }): Date {
-	return allocation.inventarioInicialFuente?.fechaCorte ??
+	return (allocation.restockId ? allocation.fifoFechaFuente : null) ??
+		allocation.inventarioInicialFuente?.fechaCorte ??
 		allocation.compraDocumentoItem?.createdAt ??
 		allocation.recepcionItem?.recepcion.fecha ??
 		allocation.recepcionItem?.ordenItem.createdAt ??
 		new Date(0);
+}
+
+const restockEvidenceSelect = {
+	restockId: true,
+	ventaItem: { select: { productoId: true, venta: { select: { tenantId: true } } } },
+	loteRestock: { select: {
+		tenantId: true, productoId: true, monedaRestock: true, costoRestock: true,
+		createdAt: true, cantidadInicial: true,
+		restock: { select: { tipoOperacion: true, deletedAt: true, estado: true } },
+	} },
+} as const;
+
+/** @description Contrasta la asignación con la entrada antes de valorar o devolver.
+ * @param row Asignación y evidencia del lote.
+ * @returns Si la procedencia es coherente.
+ */
+function validRestockEvidence(row: Prisma.PurchaseAllocationGetPayload<{
+	select: typeof restockEvidenceSelect;
+}> & Pick<Prisma.PurchaseAllocationGetPayload<object>, "cantidad" | "fifoFechaFuente" |
+	"fifoMonedaOrigen" | "costoUnitarioSnapshot" | "fifoEvidenciaFx">): boolean {
+	if (!row.restockId) return true;
+	const lot = row.loteRestock;
+	return !!lot && lot.restock?.tipoOperacion === "RESTOCK" && !lot.restock.deletedAt &&
+		lot.restock.estado !== "ANULADA" && lot.productoId === row.ventaItem.productoId &&
+		lot.tenantId === row.ventaItem.venta.tenantId && row.cantidad <= lot.cantidadInicial &&
+		lot.createdAt.getTime() === row.fifoFechaFuente?.getTime() &&
+		lot.monedaRestock === row.fifoMonedaOrigen && !!row.fifoEvidenciaFx &&
+		!!row.costoUnitarioSnapshot && !!lot.costoRestock?.equals(row.costoUnitarioSnapshot);
 }

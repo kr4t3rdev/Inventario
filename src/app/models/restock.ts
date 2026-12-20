@@ -18,14 +18,14 @@ export interface RestockRequest {
 	monedaOriginal?: string;
 	montoOriginal?: number;
 	cuentaId?: string;
-	tipoRestock?: "nueva_instancia" | "sumar_stock" | "auto";
+	tipoRestock?: "sumar_stock" | "auto";
 }
 
 export interface RestockResponse {
 	success: boolean;
 	producto: Producto;
 	gastoCompra: GastosCompra;
-	productInstance?: Producto; // New instance if prices changed
+	productInstance?: Producto | null; // Solo los reintentos históricos pueden devolver una variante.
 	weightedAverages: {
 		precioCosto: number;
 		precioVenta: number;

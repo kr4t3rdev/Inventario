@@ -16,14 +16,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Separator } from "@/components/ui/separator"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { ProductPhotoUpload } from "./product-photo-upload"
 
 import { restockProductoAction } from "@/features/productos/actions"
@@ -55,7 +47,7 @@ const restockSchema = z.object({
   formaPago: z.enum(["PAGO_PARCIAL", "PAGO_COMPLETO"]),
   estado: z.enum(["PENDIENTE", "PAGADA"]),
   cuentaId: z.string().optional(),
-  tipoRestock: z.enum(["nueva_instancia", "sumar_stock", "auto"]).optional(),
+  tipoRestock: z.enum(["sumar_stock", "auto"]).optional(),
 }).refine(
   (data) => {
     const costPrice = typeof data.precioCosto === "number" ? data.precioCosto : undefined
@@ -117,8 +109,6 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
   const [showTasaCambioDialog, setShowTasaCambioDialog] = useState(false)
   const [pendingSubmission, setPendingSubmission] = useState<RestockFormValues | null>(null)
   // Estado para el diálogo de selección de tipo de restock
-  const [showTipoRestockDialog, setShowTipoRestockDialog] = useState(false)
-  const preciosCambiados = useRef(false)
   const restockIdempotency = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const { monedas: monedasData } = useMonedas()
@@ -176,15 +166,6 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
   const precioCostoInput = Number(watchedValues.precioCosto) || 0
   const precioVentaInput = Number(watchedValues.precioVenta) || 0
 
-  // Precios convertidos para la vista previa (promedio ponderado)
-  const precioCostoParaCalculo = precioCostoInput > 0 
-    ? precioCostoInput * tasaCambioActual 
-    : producto.precioCosto
-
-  const precioVentaParaCalculo = precioVentaInput > 0 
-    ? precioVentaInput * tasaCambioActual 
-    : producto.precioVenta
-
   const requiresExchangeConfirmation = Boolean(
     monedaSeleccionada && monedaPrincipal && monedaSeleccionada !== monedaPrincipal,
   )
@@ -200,27 +181,11 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
 
   // Calculate weighted averages preview (always in main currency)
   const newStockTotal = Number(producto.stock) + Number(cantidad)
-  const weightedCostPrice = ((Number(producto.precioCosto)) * (Number(producto.stock)) + (precioCostoParaCalculo) * (Number(watchedValues.cantidad))) / newStockTotal
-  const weightedSellingPrice = ((Number(producto.precioVenta)) * (Number(producto.stock)) + (precioVentaParaCalculo) * (Number(watchedValues.cantidad))) / newStockTotal
 
 
 
 
   async function onSubmit(data: RestockFormValues) {
-    // Check if prices have changed
-    const precioCostoChanged = data.precioCosto && Number(data.precioCosto) !== producto.precioCosto
-    const precioVentaChanged = data.precioVenta && Number(data.precioVenta) !== producto.precioVenta
-    const hasPriceChanges = Boolean(precioCostoChanged || precioVentaChanged)
-    
-    preciosCambiados.current = hasPriceChanges;
-    
-    // If prices changed and no tipoRestock selected yet, show selection dialog
-    if (hasPriceChanges && !data.tipoRestock) {
-      setPendingSubmission(data)
-      setShowTipoRestockDialog(true)
-      return
-    }
-    
     // If currency is different from principal, show exchange rate dialog
     if (requiresExchangeConfirmation) {
       setPendingSubmission(data)
@@ -308,27 +273,6 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
     setPendingSubmission(null)
   }
   
-  // Handler for tipo restock selection
-  const handleTipoRestockSelect = (tipo: 'nueva_instancia' | 'sumar_stock') => {
-    if (pendingSubmission) {
-      const dataConTipo = { ...pendingSubmission, tipoRestock: tipo }
-      setShowTipoRestockDialog(false)
-      
-      // If also needs exchange confirmation, show that dialog
-      if (requiresExchangeConfirmation) {
-        setPendingSubmission(dataConTipo)
-        setShowTasaCambioDialog(true)
-      } else {
-        submitRestock(dataConTipo)
-      }
-    }
-  }
-
-  const handleTipoRestockCancel = () => {
-    setShowTipoRestockDialog(false)
-    setPendingSubmission(null)
-  }
-
   if (isLoadingMonedaPrincipal) {
     return (
       <Card>
@@ -754,84 +698,6 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
         />
       )}
 
-      {/* Tipo de Restock Selection Dialog */}
-      {showTipoRestockDialog && (
-        <Dialog open={showTipoRestockDialog} onOpenChange={setShowTipoRestockDialog}>
-          <DialogContent className="w-[1300px] max-w-[150vw]">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-lg">
-                ¿Cómo desea realizar el restock?
-              </DialogTitle>
-              <DialogDescription className="text-base">
-                Ha modificado los precios del producto. Elija cómo desea proceder con el stock.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-4 py-4">
-              {/* Opción 1: Nueva Instancia */}
-              <button
-                type="button"
-                onClick={() => handleTipoRestockSelect('nueva_instancia')}
-                className="w-full p-3 text-left border rounded-lg transition-colors group"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="h-10 w-10 rounded-full flex items-center justify-center flex-shrink-0 transition-colors">
-                    <Package className="h-5 w-5" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-medium text-foreground">Crear nueva instancia</p>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      El stock agregado va a un nuevo producto relacionado con los nuevos precios.
-                      El producto original mantiene sus precios actuales.
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <Badge variant="outline" className="text-xs">
-                        Nuevo precio costo: ${Number(watchedValues.precioCosto || 0).toFixed(2)}
-                      </Badge>
-                      <Badge variant="outline" className="text-xs">
-                        Nuevo precio venta: ${Number(watchedValues.precioVenta || 0).toFixed(2)}
-                      </Badge>
-                    </div>
-                  </div>
-                </div>
-              </button>
-
-              {/* Opción 2: Sumar al stock actual */}
-              <button
-                type="button"
-                onClick={() => handleTipoRestockSelect('sumar_stock')}
-                className="w-full p-3 text-left border rounded-lg hover:border-green-500 hover:bg-green-50 dark:hover:bg-green-950/30 transition-colors group"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="h-10 w-10 rounded-full bg-green-100 dark:bg-green-900 flex items-center justify-center flex-shrink-0 group-hover:bg-green-200 dark:group-hover:bg-green-800 transition-colors">
-                    <Calculator className="h-5 w-5 text-green-600 dark:text-green-400" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-medium text-foreground">Sumar al stock actual</p>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      Se suma la cantidad al inventario existente y se calcula el promedio ponderado de precios.
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <Badge variant="outline" className="text-xs">
-                        Precio costo promedio: ${weightedCostPrice.toFixed(2)}
-                      </Badge>
-                      <Badge variant="outline" className="text-xs">
-                        Precio venta promedio: ${weightedSellingPrice.toFixed(2)}
-                      </Badge>
-                    </div>
-                  </div>
-                </div>
-              </button>
-            </div>
-
-            <DialogFooter className="sm:justify-between">
-              <Button variant="ghost" onClick={handleTipoRestockCancel}>
-                Cancelar
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
     </Card>
     </motion.div>
   );
