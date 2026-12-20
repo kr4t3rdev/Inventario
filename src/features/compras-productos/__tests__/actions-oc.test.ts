@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 
@@ -65,6 +66,10 @@ import {
 } from '@/features/compras-productos/actions-oc';
 import { sugerirReabastecimientoAction, upsertReglaReabastecimientoAction } from '@/features/compras-productos/actions-reabastecimiento';
 
+function huella(cantidad: number) {
+  return createHash('sha256').update(JSON.stringify(['oc-1', [['item-1', cantidad, null, null, null]]])).digest('hex');
+}
+
 const user = {
   userId: 'user-1',
   role: 'admin',
@@ -77,6 +82,7 @@ const user = {
 describe('Órdenes de compra y recepciones', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.recepcion.findFirst).mockReset().mockResolvedValue(null);
     mockTx.reglaPutaway.findMany.mockReset().mockResolvedValue([]);
     vi.mocked(getCurrentUser).mockResolvedValue(user);
   });
@@ -139,7 +145,7 @@ describe('Órdenes de compra y recepciones', () => {
     mockTx.ordenCompra.update.mockResolvedValue({ estado: 'PARCIAL' });
 
     const result = await registrarRecepcionAction({
-      ordenId: 'oc-1',
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion',
       items: [{
         ordenItemId: 'item-1',
         cantidad: 60,
@@ -149,7 +155,7 @@ describe('Órdenes de compra y recepciones', () => {
     });
 
     expect(result.success).toBe(true);
-    expect(mockTx.ordenCompra.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockTx.ordenCompra.update).toHaveBeenCalledWith(expect.objectContaining({
       data: { estado: 'PARCIAL' },
     }));
     expect(upsertStockUbicacion).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ delta: 60 }));
@@ -181,7 +187,7 @@ describe('Órdenes de compra y recepciones', () => {
     mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await registrarRecepcionAction({
-      ordenId: 'oc-1', items: [{ ordenItemId: 'item-1', cantidad: 2, ubicacionHijaId: 'hoja-1' }],
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion', items: [{ ordenItemId: 'item-1', cantidad: 2, ubicacionHijaId: 'hoja-1' }],
     });
 
     expect(result.success).toBe(true);
@@ -217,7 +223,7 @@ describe('Órdenes de compra y recepciones', () => {
     mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
 
     const response = await registrarRecepcionAction({
-      ordenId: 'oc-1', items: [{ ordenItemId: 'item-1', cantidad: 1 }],
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion', items: [{ ordenItemId: 'item-1', cantidad: 1 }],
     });
 
     expect(response.success).toBe(true);
@@ -237,16 +243,47 @@ describe('Órdenes de compra y recepciones', () => {
     mockTx.ubicacion.findFirst.mockResolvedValue(null);
 
     const result = await registrarRecepcionAction({
-      ordenId: 'oc-1', items: [{ ordenItemId: 'item-1', cantidad: 2, ubicacionHijaId: 'hoja-otra' }],
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion', items: [{ ordenItemId: 'item-1', cantidad: 2, ubicacionHijaId: 'hoja-otra' }],
     });
 
     expect(expectActionFailure(result).error?.code).toBe('NOT_FOUND');
     expect(upsertStockUbicacion).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['otra orden', 'oc-2', 1],
+    ['otra cantidad', 'oc-1', 2],
+  ])('rechaza reutilizar la clave con %s', async (_case, ordenId, cantidad) => {
+    vi.mocked(prisma.recepcion.findFirst).mockResolvedValueOnce({
+      id: 'rec-previa', ordenId: 'oc-1',
+      huellaSolicitud: 'contenido-distinto',
+      orden: { id: 'oc-1', estado: 'PARCIAL' },
+    } as any);
+
+    const result = await registrarRecepcionAction({
+      ordenId, claveIdempotencia: 'misma-clave',
+      items: [{ ordenItemId: 'item-1', cantidad }],
+    });
+
+    expect(expectActionFailure(result).error?.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una recepción sin clave antes de consultar o escribir', async () => {
+    vi.mocked(prisma.recepcion.findFirst).mockResolvedValueOnce(null);
+
+    // El cliente antiguo todavía puede mandar la clave omitida en tiempo de ejecución.
+    const result = await registrarRecepcionAction({
+      ordenId: 'oc-1', items: [{ ordenItemId: 'item-1', cantidad: 1 }],
+    } as Parameters<typeof registrarRecepcionAction>[0]);
+
+    expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('es idempotente: reintentar con la misma clave no duplica recepción, stock ni kardex', async () => {
     vi.mocked(prisma.recepcion.findFirst).mockResolvedValue({
-      id: 'rec-previa',
+      id: 'rec-previa', ordenId: 'oc-1', huellaSolicitud: huella(60),
       tenantId: 'tenant-1',
       orden: { id: 'oc-1', estado: 'PARCIAL' },
     } as any);
@@ -277,7 +314,7 @@ describe('Órdenes de compra y recepciones', () => {
     });
 
     const result = await registrarRecepcionAction({
-      ordenId: 'oc-1',
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion',
       items: [{ ordenItemId: 'item-1', cantidad: 60 }],
     });
 
@@ -367,12 +404,12 @@ describe('Órdenes de compra y recepciones', () => {
     mockTx.ordenCompra.update.mockResolvedValue({ estado: 'RECIBIDA' });
 
     const result = await registrarRecepcionAction({
-      ordenId: 'oc-1',
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion',
       items: [{ ordenItemId: 'item-1', cantidad: 40 }],
     });
 
     expect(result.success).toBe(true);
-    expect(mockTx.ordenCompra.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockTx.ordenCompra.update).toHaveBeenCalledWith(expect.objectContaining({
       data: { estado: 'RECIBIDA' },
     }));
   });
@@ -384,7 +421,7 @@ describe('Órdenes de compra y recepciones', () => {
     });
 
     const result = await registrarRecepcionAction({
-      ordenId: 'oc-1',
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion',
       items: [{ ordenItemId: 'item-1', cantidad: 11 }],
     });
 
@@ -417,15 +454,17 @@ describe('Órdenes de compra y recepciones', () => {
     mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await registrarRecepcionAction({
-      ordenId: 'oc-1',
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion',
       items: [{ ordenItemId: 'item-2', cantidad: 4 }],
     });
 
     expect(result.success).toBe(true);
+    expect(mockTx.ordenCompra.updateMany.mock.invocationCallOrder[0])
+      .toBeLessThan(mockTx.ordenCompraItem.findMany.mock.invocationCallOrder[0]);
     expect(mockTx.ordenCompraItem.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ ordenId: 'oc-1', tenantId: 'tenant-1' }) }),
     );
-    expect(mockTx.ordenCompra.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockTx.ordenCompra.update).toHaveBeenCalledWith(expect.objectContaining({
       data: { estado: 'RECIBIDA' },
     }));
   });
@@ -446,7 +485,7 @@ describe('Órdenes de compra y recepciones', () => {
     mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
 
     await registrarRecepcionAction({
-      ordenId: 'oc-1',
+      ordenId: 'oc-1', claveIdempotencia: 'clave-recepcion',
       items: [
         { ordenItemId: 'item-b', cantidad: 2 },
         { ordenItemId: 'item-a', cantidad: 4 },
@@ -461,7 +500,7 @@ describe('Órdenes de compra y recepciones', () => {
 
   it('la idempotencia de recepción se consulta por tenant y clave', async () => {
     vi.mocked(prisma.recepcion.findFirst).mockResolvedValue({
-      id: 'rec-previa', tenantId: 'tenant-1',
+      id: 'rec-previa', tenantId: 'tenant-1', ordenId: 'oc-1', huellaSolicitud: huella(1),
       orden: { id: 'oc-1', estado: 'PARCIAL' },
     } as any);
 

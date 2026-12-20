@@ -1,5 +1,6 @@
 'use server';
 
+import { createHash } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 
 import { registrarMovimiento } from '@/features/inventario/movimientos';
@@ -262,22 +263,34 @@ export const registrarRecepcionAction = withAction(
     requireFeature(user, 'recepciones', 'recepciones de compra');
     const rastreaLotes = hasFeature(user, 'lotes-series');
 
-    // Idempotencia de negocio: un reintento con la misma clave devuelve la
-    // recepción ya registrada sin duplicar stock ni kardex.
-    if (parsed.claveIdempotencia) {
+    // El orden de envío no cambia la intención ni la secuencia del Kardex.
+    const itemsOrdenados = [...parsed.items].sort((a, b) => a.ordenItemId.localeCompare(b.ordenItemId));
+    const huellaSolicitud = createHash('sha256').update(JSON.stringify([
+      parsed.ordenId,
+      itemsOrdenados.map((item) => [
+        item.ordenItemId, item.cantidad, item.codigoLote ?? null,
+        item.fechaVencimiento?.toISOString() ?? null, item.ubicacionHijaId ?? null,
+      ]),
+    ])).digest('hex');
+
+    async function recuperarRecepcion() {
       const existente = await prisma.recepcion.findFirst({
         where: { tenantId, claveIdempotencia: parsed.claveIdempotencia },
         include: { orden: true },
       });
-      if (existente) {
-        return {
-          recepcion: existente,
-          orden: existente.orden,
-          estado: existente.orden.estado,
-          yaRegistrada: true,
-        };
+      if (!existente) return null;
+      // Sin huella histórica no podemos confirmar el contenido del reintento.
+      if (existente.ordenId !== parsed.ordenId || existente.huellaSolicitud !== huellaSolicitud) {
+        throw new ActionError(
+          'La clave ya corresponde a otra recepción o no se puede verificar. Revisa el historial antes de volver a registrar.',
+          'IDEMPOTENCY_CONFLICT',
+        );
       }
+      return { recepcion: existente, orden: existente.orden, estado: existente.orden.estado, yaRegistrada: true };
     }
+
+    const existente = await recuperarRecepcion();
+    if (existente) return existente;
 
     let result;
     try {
@@ -298,11 +311,6 @@ export const registrarRecepcionAction = withAction(
 
       const orderItems = new Map<string, OrdenCompraItemRecepcion>(
         orden.items.map((item: OrdenCompraItemRecepcion) => [item.id, item]),
-      );
-      // Orden determinista por id de línea: dos recepciones multilínea con
-      // el mismo conjunto en distinto orden no pueden interbloquearse.
-      const itemsOrdenados = [...parsed.items].sort((a, b) =>
-        a.ordenItemId.localeCompare(b.ordenItemId),
       );
       const ubicacionPorLinea = new Map<string, string | undefined>();
       for (const inputItem of itemsOrdenados) {
@@ -365,7 +373,8 @@ export const registrarRecepcionAction = withAction(
           tenantId,
           ordenId: orden.id,
           creadoPorId: user.userId,
-          claveIdempotencia: parsed.claveIdempotencia || null,
+          claveIdempotencia: parsed.claveIdempotencia,
+          huellaSolicitud,
         },
       });
       const recepcionItems = new Map<string, { id: string }>();
@@ -448,22 +457,11 @@ export const registrarRecepcionAction = withAction(
         }
       }
 
-      // El estado final se decide leyendo TODAS las líneas de nuevo dentro de
-      // la transacción: así las recepciones concurrentes en líneas distintas
-      // convergen a RECIBIDA en lugar de quedar atascadas en PARCIAL.
-      const itemsFinales = await tx.ordenCompraItem.findMany({
-        where: { ordenId: orden.id, tenantId },
-        select: { cantidadPedida: true, cantidadRecibida: true },
-      });
-      const finalizado = itemsFinales.every(
-        (item: any) => item.cantidadRecibida >= item.cantidadPedida,
-      );
-      const estado = finalizado ? 'RECIBIDA' : 'PARCIAL';
-      // CAS: si la orden fue cancelada concurrentemente, se revierte la
-      // recepción completa en lugar de dejar stock sin orden válida.
+      // Serializar el cierre antes de releer todas las líneas. El cursor móvil
+      // ya no serializa las recepciones como efecto secundario de escribir stock.
       const claimed = await tx.ordenCompra.updateMany({
         where: { id: orden.id, tenantId, estado: { in: ['CONFIRMADA', 'PARCIAL'] } },
-        data: { estado },
+        data: { updatedAt: new Date() },
       });
       if (claimed.count === 0) {
         throw new ActionError(
@@ -471,27 +469,25 @@ export const registrarRecepcionAction = withAction(
           'ESTADO_INVALIDO',
         );
       }
-      const updated = await tx.ordenCompra.findFirst({
-        where: { id: orden.id, tenantId },
+      const itemsFinales = await tx.ordenCompraItem.findMany({
+        where: { ordenId: orden.id, tenantId },
+        select: { cantidadPedida: true, cantidadRecibida: true },
+      });
+      const estado = itemsFinales.every(
+        (item: { cantidadPedida: number; cantidadRecibida: number }) => item.cantidadRecibida >= item.cantidadPedida,
+      ) ? 'RECIBIDA' : 'PARCIAL';
+      const updated = await tx.ordenCompra.update({
+        where: { tenantId_id: { id: orden.id, tenantId } },
+        data: { estado },
       });
       return { recepcion, orden: updated, estado, yaRegistrada: false };
     });
     } catch (error: unknown) {
-      // Concurrencia extrema: otro request con la misma clave ganó el UNIQUE.
+      // El ganador puede haber cerrado la orden antes de nuestra primera lectura.
       const code = (error as { code?: string })?.code;
-      if (code === 'P2002' && parsed.claveIdempotencia) {
-        const existente = await prisma.recepcion.findFirst({
-          where: { tenantId, claveIdempotencia: parsed.claveIdempotencia },
-          include: { orden: true },
-        });
-        if (existente) {
-          return {
-            recepcion: existente,
-            orden: existente.orden,
-            estado: existente.orden.estado,
-            yaRegistrada: true,
-          };
-        }
+      if (code === 'P2002' || code === 'ESTADO_INVALIDO' || code === 'RECEPCION_EXCEDENTE') {
+        const recuperada = await recuperarRecepcion();
+        if (recuperada) return recuperada;
       }
       throw error;
     }

@@ -48,12 +48,19 @@ describe('Facturación de recepciones y costo — PostgreSQL', () => {
       await prisma.compraDocumento.deleteMany({ where });
       await prisma.cuentaPorPagar.deleteMany({ where });
       await prisma.gastoCompra.deleteMany({ where });
+      // Guarded disposable database, synthetic tenant only. DDL and cleanup roll back together.
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`ALTER TABLE "StockMoveLine" DISABLE TRIGGER "stock_move_line_no_delete"`;
+        await tx.stockMoveLine.deleteMany({ where });
+        await tx.$executeRaw`ALTER TABLE "StockMoveLine" ENABLE TRIGGER "stock_move_line_no_delete"`;
+      });
       await prisma.recepcion.deleteMany({ where });
       await prisma.ordenCompra.deleteMany({ where });
       await prisma.productoCostHistory.deleteMany({ where: { producto: { tenantId } } });
       await prisma.producto.deleteMany({ where });
       await prisma.vendor.deleteMany({ where });
       await prisma.categoria.deleteMany({ where });
+      await prisma.ubicacion.deleteMany({ where });
       await prisma.almacen.deleteMany({ where });
       await prisma.tenant.delete({ where });
     }
@@ -95,11 +102,63 @@ describe('Facturación de recepciones y costo — PostgreSQL', () => {
       moneda: 'CUP', numeroFactura: '', facturaUrl: '', items: [{ productoId, precioCosto, cantidad }],
     });
 
+  it('#13–14 devuelve una única recepción con reintentos concurrentes y rechaza otra intención', async () => {
+    const { oc, saldo, recibos } = await orden([100], 10);
+    const otra = await orden([100], 10);
+    const input = {
+      ordenId: oc.id, claveIdempotencia: randomUUID(),
+      items: [{ ordenItemId: recibos[0].ordenItemId, cantidad: 6 }],
+    };
+    const resultados = await Promise.all([
+      registrarRecepcionAction(input), registrarRecepcionAction(input),
+    ]);
+    expect(resultados.every((result) => result.success), JSON.stringify(resultados)).toBe(true);
+    const datos = resultados.map((result) => expectActionSuccess(result).data);
+    const id = datos[0].recepcion.id;
+    expect(datos.map((dato) => dato.recepcion.id)).toEqual([id, id]);
+    expect(datos.filter((dato) => dato.yaRegistrada)).toHaveLength(1);
+    for (const replay of [
+      { ...input, ordenId: otra.oc.id, items: [{ ordenItemId: otra.recibos[0].ordenItemId, cantidad: 6 }] },
+      { ...input, items: [{ ...input.items[0], cantidad: 4 }] },
+      { ...input, items: [{ ...input.items[0], codigoLote: 'OTRO' }] },
+    ]) {
+      expect(expectActionFailure(await registrarRecepcionAction(replay)).error?.code).toBe('IDEMPOTENCY_CONFLICT');
+    }
+    expect(await prisma.recepcion.count({ where: { tenantId, claveIdempotencia: input.claveIdempotencia } })).toBe(1);
+    expect(await prisma.recepcionItem.count({ where: { tenantId, recepcionId: id } })).toBe(1);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, tipoOrigen: 'COMPRA', origenId: id } })).toBe(1);
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).toMatchObject({ cantidad: 10 });
+    expect(await prisma.ordenCompra.findUniqueOrThrow({ where: { id: oc.id } })).toMatchObject({ estado: 'RECIBIDA' });
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: otra.saldo.id } })).toMatchObject({ cantidad: 4 });
+
+    await prisma.recepcion.update({ where: { id }, data: { huellaSolicitud: null } });
+    expect(expectActionFailure(await registrarRecepcionAction(input)).error?.code).toBe('IDEMPOTENCY_CONFLICT');
+  });
+
+  it('#15 conserva el cierre de una OC con recepciones concurrentes de productos distintos', async () => {
+    const { oc, saldo, recibos } = await orden([100], 10);
+    const segunda = await orden([200], 10);
+    const linea = await prisma.ordenCompraItem.create({
+      data: { tenantId, ordenId: oc.id, productoId: segunda.producto.id, cantidadPedida: 3, precioUnitario: 200 },
+    });
+    const entradas = [[recibos[0].ordenItemId, 6], [linea.id, 3]] as const;
+    const resultados = await Promise.all(entradas.map(
+      ([ordenItemId, cantidad]) => registrarRecepcionAction({
+        ordenId: oc.id, claveIdempotencia: randomUUID(),
+        items: [{ ordenItemId, cantidad }],
+      }),
+    ));
+    expect(resultados.map((result) => expectActionSuccess(result).data.estado).sort()).toEqual(['PARCIAL', 'RECIBIDA']);
+    expect(await prisma.ordenCompra.findUniqueOrThrow({ where: { id: oc.id } })).toMatchObject({ estado: 'RECIBIDA' });
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).toMatchObject({ cantidad: 10 });
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: segunda.saldo.id } })).toMatchObject({ cantidad: 7 });
+  });
+
   it('#24 cancela el saldo pendiente, pero permite facturar las cuatro unidades ya recibidas', async () => {
     const { oc, producto, saldo, recibos } = await orden([100], 10);
     expect((await cancelarOrdenCompraAction(oc.id)).success).toBe(true);
     expect(expectActionFailure(await registrarRecepcionAction({
-      ordenId: oc.id, items: [{ ordenItemId: recibos[0].ordenItemId, cantidad: 1 }],
+      ordenId: oc.id, claveIdempotencia: randomUUID(), items: [{ ordenItemId: recibos[0].ordenItemId, cantidad: 1 }],
     })).error?.code).toBe('ESTADO_INVALIDO');
     const factura = await facturar(oc.id, producto.id, 100);
     expect(factura, JSON.stringify(factura)).toMatchObject({ success: true });

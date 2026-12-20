@@ -1829,6 +1829,7 @@ model Recepcion {
   fecha             DateTime        @default(now())
   creadoPorId       String?
   claveIdempotencia String?
+  huellaSolicitud   String?
   orden       OrdenCompra     @relation(fields: [tenantId, ordenId], references: [tenantId, id], onDelete: Cascade)
   tenant      Tenant          @relation(fields: [tenantId], references: [tenantId])
   items       RecepcionItem[]
