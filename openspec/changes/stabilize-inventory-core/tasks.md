@@ -19,7 +19,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
 - [ ] 1.1 Entregar matriz de rutas por tenant, producto, unidad, ubicación, fuente de lectura, escrituras, Kardex, FIFO, reservas, transacción y prueba. Empezar por `Producto.stock`, `StockUbicacion`, detalle por hoja y consumidores de móvil/reportes. Documentar su semántica y proponer fuente de autoridad; no cambiarla todavía.
 - [x] 1.2a Implementar reporte **de solo lectura** sobre saldo actual y Kardex observado hasta el corte de la transacción, sin sumar detalle al agregado. Validar con PostgreSQL aislado y fixtures sintéticos.
 - [ ] 1.2b Ejecutar en copia representativa anonimizada y certificar aperturas/cobertura histórica; interpretar diferencias de proyecciones y reservas. No reparar datos automáticamente.
-- [ ] 1.3 Seleccionar una divergencia demostrada; capturar RED y corregir solo la ruta responsable. Verificar traslados, reservas, reversos, aislamiento, apertura y rollback. Ningún cambio de fuente o cutover hasta que el informe en sombra sea aceptado.
+- [x] 1.3a Corregir la salida de ofertas confirmada en PostgreSQL, con Kardex por línea, FIFO sin duplicación y rollback.
+- [ ] 1.3b Caracterizar las otras rutas de la matriz según el informe en sombra. Verificar traslados, reservas, reversos, aislamiento y apertura. Ningún cambio de fuente o cutover hasta aceptar el informe.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 
