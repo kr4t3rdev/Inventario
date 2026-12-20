@@ -247,7 +247,7 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
       input: {
         ventaId: venta.ventaId,
         items: [{ ventaItemId: venta.items[0].id, cantidad: 2 }],
-        motivo: 'Reintento',
+        motivo: 'Devolución parcial de prueba',
         preferenciaFinanciera: 'SALDO_FAVOR',
         idempotencyKey: key,
       },
@@ -255,6 +255,23 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
     });
     expect(r2.devolucionId).toBe(r1.devolucionId);
     expect(r2.repetida).toBe(true);
+
+    // Misma clave con otra cantidad de la misma venta: no recupera el
+    // comprobante anterior ni vuelve a modificar saldos o inventario.
+    await expect(DevolucionVentaService.registrar({
+      input: {
+        ventaId: venta.ventaId,
+        items: [{ ventaItemId: venta.items[0].id, cantidad: 1 }],
+        motivo: 'Devolución parcial de prueba',
+        preferenciaFinanciera: 'SALDO_FAVOR',
+        idempotencyKey: key,
+      },
+      user: userCtx,
+    })).rejects.toMatchObject({ code: 'IDEMPOTENCIA_CONFLICTO' });
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stock.id } }))
+      .toMatchObject({ cantidadDisponible: 3 });
+    const saldoTrasConflicto = await prisma.cuentaPorCobrar.findUniqueOrThrow({ where: { id: cxc.id } });
+    expect(Number(saldoTrasConflicto.montoPagado)).toBe(1400);
 
     const devoluciones = await prisma.devolucionVenta.findMany({ where: { tenantId } });
     expect(devoluciones).toHaveLength(1);
@@ -292,7 +309,7 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
       input: {
         ventaId: venta.ventaId,
         items: [{ ventaItemId: venta.items[0].id, cantidad: 1 }],
-        motivo: 'Reintento devolución concurrente',
+        motivo: 'Devolución concurrente 2',
         preferenciaFinanciera: 'SALDO_FAVOR',
         idempotencyKey: idempotencyKeys[0],
       },
