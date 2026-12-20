@@ -8,6 +8,7 @@
  * movimiento en el kardex. El test comprueba, en modo `enforce`, que el fallo
  * del insert del asiento revierte el conjunto completo.
  */
+import { NextRequest } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -27,9 +28,18 @@ const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({
   getCurrentUser: async () => auth.user,
 }));
+vi.mock('@/lib/auth-middleware', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/auth-middleware')>(),
+  withAuthPost: (fn: (request: NextRequest, context: unknown, user: AuthenticatedUser | null) => unknown) =>
+    (request: NextRequest, context: unknown) => fn(request, context, auth.user),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-const { completarOrdenProduccionAction } = await import('@/features/produccion/actions');
+const { aprobarOrdenProduccionAction, completarOrdenProduccionAction, cancelarOrdenProduccionAction } = await import('@/features/produccion/actions');
+const { POST: aprobarHttp } = await import('@/app/api/produccion/ordenes/[id]/aprobar/route');
+const { POST: completarHttp } = await import('@/app/api/produccion/ordenes/[id]/completar/route');
+const { POST: cancelarHttp } = await import('@/app/api/produccion/ordenes/[id]/cancelar/route');
+
 const { recolectarCandidatos } = await import(
   '@/features/contabilidad-formal/services/replay-source-collector'
 );
@@ -250,7 +260,7 @@ describe(
           nombre: `Ingrediente ${suffix}`,
           precioCosto: 100,
           precioVenta: 150,
-          stock: 20,
+          stock: 60,
           tenant: { connect: { tenantId } },
           categoria: { connect: { catId: categoria.catId } },
           almacen: { connect: { almacenId: almacen.almacenId } },
@@ -275,8 +285,8 @@ describe(
           productoId: ingrediente.id,
           tipoUbicacion: 'almacen',
           ubicacionId: almacen.almacenId,
-          cantidad: 20,
-          cantidadDisponible: 20,
+          cantidad: 60,
+          cantidadDisponible: 60,
         },
       });
       // La receta se escribe con el cliente Prisma: el esquema y la base ya
@@ -310,7 +320,7 @@ describe(
       await prisma.$executeRawUnsafe(
         `CREATE TRIGGER "${ledgerFailureTrigger}" BEFORE INSERT ON public."asientos" FOR EACH ROW EXECUTE FUNCTION public."${ledgerFailureFunction}"()`,
       );
-    });
+    }, 120_000);
 
     afterAll(async () => {
       await prisma.$executeRawUnsafe(
@@ -347,12 +357,15 @@ describe(
       await prisma.producto.deleteMany({ where: { tenantId } });
       await prisma.categoria.deleteMany({ where: { tenantId } });
       await prisma.almacen.deleteMany({ where: { tenantId } });
+      await prisma.reconciliacionGasto.deleteMany({ where: { tenantId } });
+      await prisma.cuentaBancaria.deleteMany({ where: { tenantId } });
+      await prisma.tipoPago.deleteMany({ where: { tenantId } });
       await prisma.tenant.deleteMany({ where: { tenantId } });
       await prisma.user.deleteMany({ where: { userId: { in: [userId, ledgerFailUserId] } } });
       if (previousFormalMode === undefined) delete process.env.CONTABILIDAD_FORMAL_MODE;
       else process.env.CONTABILIDAD_FORMAL_MODE = previousFormalMode;
       auth.user = null;
-    });
+    }, 120_000);
 
     /**
      * @description Crea una orden de produccion lista para completarse.
@@ -373,6 +386,143 @@ describe(
       });
       return ordenId;
     }
+
+    async function pendiente(cantidad: number, rendimiento: number, desperdicio = 0) {
+      await prisma.receta.update({ where: { recetaId }, data: { rendimiento } });
+      await prisma.recetaIngrediente.updateMany({ where: { recetaId }, data: { desperdicio } });
+      const id = await crearOrdenEnProceso();
+      await prisma.ordenProduccion.update({
+        where: { ordenProduccionId: id }, data: { estado: 'PENDIENTE', cantidad },
+      });
+      return id;
+    }
+
+    const peticion = (body: object = {}) =>
+      new NextRequest('http://localhost/api/produccion', { method: 'POST', body: JSON.stringify(body) });
+    const params = (id: string) => ({ params: Promise.resolve({ id }) });
+    const saldo = async (productoId: string) =>
+      (await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId } }))?.cantidad ?? 0;
+
+    async function enCarrera(id: string, iniciar: () => Promise<unknown>[]) {
+      let tomada!: () => void;
+      let soltar!: () => void;
+      const lista = new Promise<void>(res => { tomada = res; });
+      const libre = new Promise<void>(res => { soltar = res; });
+      const bloqueo = prisma.$transaction(async tx => {
+        await tx.$queryRaw`
+          SELECT "ordenProduccionId" FROM "OrdenProduccion"
+          WHERE "ordenProduccionId" = ${id} AND "tenantId" = ${tenantId} FOR UPDATE
+        `;
+        tomada();
+        await libre;
+      }, { timeout: 10_000 });
+      await Promise.race([lista, bloqueo]);
+      const resultados = Promise.all(iniciar());
+      try {
+        await vi.waitFor(async () => {
+          const [r] = await prisma.$queryRaw<Array<{ n: bigint }>>`
+            SELECT count(*) AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND (query LIKE '%"OrdenProduccion"%' OR query LIKE '%"StockUbicacion"%' OR query LIKE '%"Producto"%')
+              AND pid <> pg_backend_pid()
+          `;
+          expect(Number(r.n)).toBe(2);
+        }, { timeout: 3_000, interval: 20 });
+      } finally {
+        soltar();
+        await bloqueo;
+        await resultados;
+      }
+      return resultados;
+    }
+
+    it.each([true, false])('#19: dos cierres concurrentes, segundo HTTP: %s', async (segundoHttp) => {
+      auth.user = userFor(userId);
+      const id = await pendiente(2, 3);
+      expect((await aprobarHttp(peticion(), params(id))).status).toBe(200);
+      const antes = await saldo(productoFinalId);
+      await enCarrera(id, () => [
+        completarHttp(peticion(), params(id)),
+        segundoHttp ? completarHttp(peticion(), params(id)) : completarOrdenProduccionAction(id),
+      ]);
+      expect((await completarHttp(peticion(), params(id))).status).toBe(400);
+      expect(await saldo(productoFinalId)).toBe(antes + 6);
+      expect(await prisma.ordenProduccionHistorial.count({
+        where: { ordenProduccionId: id, estadoNuevo: 'COMPLETADA' },
+      })).toBe(1);
+    });
+
+    it.each([true, false])('#20: exclusión de cierre y cancelación (HTTP cierra: %s)', async (httpCierra) => {
+      auth.user = userFor(userId);
+      const id = await pendiente(3, 2);
+      const insumo = await saldo(ingredientProductoId);
+      const final = await saldo(productoFinalId);
+      expect((await aprobarHttp(peticion(), params(id))).status).toBe(200);
+      await enCarrera(id, () => httpCierra
+        ? [completarHttp(peticion(), params(id)), cancelarOrdenProduccionAction(id)]
+        : [cancelarHttp(peticion(), params(id)), completarOrdenProduccionAction(id)]);
+      const orden = await prisma.ordenProduccion.findUniqueOrThrow({ where: { ordenProduccionId: id } });
+      expect(['COMPLETADA', 'CANCELADA']).toContain(orden.estado);
+      const cerrada = orden.estado === 'COMPLETADA';
+      expect([await saldo(ingredientProductoId), await saldo(productoFinalId)])
+        .toEqual(cerrada ? [insumo - 6, final + 6] : [insumo, final]);
+      expect(await prisma.ordenProduccionHistorial.count({
+        where: { ordenProduccionId: id, estadoNuevo: { in: ['COMPLETADA', 'CANCELADA'] } },
+      })).toBe(1);
+    });
+
+    it('#21: congela las unidades definidas en la aprobación', async () => {
+      auth.user = userFor(userId);
+      const id = await pendiente(2, 3);
+      expect((await aprobarHttp(peticion(), params(id))).status).toBe(200);
+      const antes = await saldo(productoFinalId);
+      await prisma.receta.update({ where: { recetaId }, data: { rendimiento: 4 } });
+      expect((await completarOrdenProduccionAction(id)).success).toBe(true);
+      expect(await saldo(productoFinalId)).toBe(antes + 6);
+    });
+
+    it('#22: las tres unidades realmente consumidas se valoran a 30', async () => {
+      auth.user = userFor(userId);
+      const id = await pendiente(1, 1, 0.25);
+      await prisma.producto.update({ where: { id: ingredientProductoId }, data: { precioCosto: 10 } });
+      const antes = await saldo(ingredientProductoId);
+      try {
+        expect((await aprobarHttp(peticion(), params(id))).status).toBe(200);
+        expect(await saldo(ingredientProductoId)).toBe(antes - 3);
+        const cierre = await completarHttp(peticion(), params(id));
+        expect(cierre.status).toBe(200);
+        expect((await cierre.json()).costoMateriales).toBe(30);
+      } finally {
+        await prisma.producto.update({ where: { id: ingredientProductoId }, data: { precioCosto: 100 } });
+        await prisma.recetaIngrediente.updateMany({ where: { recetaId }, data: { desperdicio: 0 } });
+      }
+    });
+
+    it('#23: un fallo de conciliación solicitada revierte el cierre y permite repetirlo', async () => {
+      auth.user = userFor(userId);
+      const id = await pendiente(1, 1);
+      expect((await aprobarOrdenProduccionAction(id)).success).toBe(true);
+      const antes = await readSnapshot();
+      const saldoLegado = async () => (await prisma.producto.findUniqueOrThrow({ where: { id: productoFinalId } })).stock;
+      const stockAntes = await saldoLegado();
+      const cuenta = await prisma.cuentaBancaria.create({
+        data: { tenantId, nombreBanco: 'Prueba', numeroCuenta: id, tipoCuenta: 'CORRIENTE' },
+      });
+      const tipo = await prisma.tipoPago.create({ data: { tenantId, nombre: 'Efectivo' } });
+      const pago = { cuentaId: cuenta.cuentaId, tipoPagoId: tipo.tipoId };
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "ReconciliacionGasto" ADD CONSTRAINT "r06_test_failure" CHECK ("referenciaId" <> '${id}')`,
+      );
+      try {
+        expect((await completarHttp(peticion(pago), params(id))).status).toBe(500);
+        expect(await readSnapshot()).toEqual(antes);
+        expect(await saldoLegado()).toBe(stockAntes);
+      } finally {
+        await prisma.$executeRaw`ALTER TABLE "ReconciliacionGasto" DROP CONSTRAINT "r06_test_failure"`;
+      }
+      expect((await completarHttp(peticion(pago), params(id))).status).toBe(200);
+      expect(await prisma.reconciliacionGasto.count({ where: { tenantId, referenciaId: id } })).toBe(1);
+    });
 
     it('contabiliza la salida de produccion y termina la orden', async () => {
       const ordenId = await crearOrdenEnProceso();
