@@ -18,6 +18,7 @@ vi.mock("@/features/contabilidad-formal/services/reversal-service", () => ({
 }));
 
 const mockTx = {
+	lote: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn() },
 	ordenCompra: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
 	compraDocumento: {
 		findFirst: vi.fn(),

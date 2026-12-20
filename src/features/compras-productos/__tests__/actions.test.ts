@@ -213,6 +213,7 @@ function mockVendorResponse(overrides: Partial<Vendor> | null) {
  */
 function mockProductResponse(overrides: Partial<Producto>) {
 	vi.mocked(prisma.producto.findFirst).mockResolvedValue({ ...mockProductRow, ...overrides });
+	mockTx.producto.findFirst.mockResolvedValue({ ...mockProductRow, ...overrides });
 }
 
 /**
@@ -1234,7 +1235,7 @@ describe("ComprasProductos Server Actions", () => {
 
 			const result = await updateCompraProductoAction({
 				compraDocumentoId: "cd-1",
-				estado: "PAGADA",
+				descripcion: "Cabecera corregida",
 			});
 			expect(result.success).toBe(true);
 		});

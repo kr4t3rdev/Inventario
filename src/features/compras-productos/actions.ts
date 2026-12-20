@@ -199,12 +199,15 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
         }
       }
 
-      // Serialize conversion reads against product-unit edits; stable lock ordering avoids deadlocks.
-      const productosConUnidad = [...new Set(
-        parsed.items.filter((item) => item.unidadId).map((item) => item.productoId),
-      )].sort();
-      for (const productoId of productosConUnidad) {
-        await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+      // La compra directa lee saldo y costo después de tomar los locks, y los
+      // conserva hasta publicar costo y existencias. Mismo orden para compras multilínea.
+      if (!parsed.ordenCompraId) {
+        for (const productoId of [...productos.keys()].sort()) {
+          await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
+          const actual = await tx.producto.findFirst({ where: { id: productoId, tenantId } });
+          if (!actual) throw new ActionError(`Producto ${productoId} no encontrado`, 'NOT_FOUND');
+          productos.set(productoId, actual);
+        }
       }
 
       const unidades = new Map<string, any>();
@@ -247,13 +250,10 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
           continue;
         }
 
-        const producto = await tx.producto.findFirst({
-          where: { id: item.productoId, tenantId },
-        });
+        const producto = productos.get(item.productoId);
         if (!producto?.unidadId) {
           throw new ActionError('El producto no tiene una unidad base de inventario configurada', 'VALIDATION_ERROR');
         }
-        productos.set(item.productoId, producto);
         const unidadOrigen = await leerUnidad(item.unidadId);
         const unidadBase = item.unidadId === producto.unidadId
           ? unidadOrigen
@@ -687,7 +687,7 @@ export const updateCompraProductoAction = withAction(async (input: UpdateCompraP
   if (data.formaPago !== undefined) updateData.formaPago = data.formaPago;
   if (data.estado !== undefined) updateData.estado = data.estado;
 
-  if (data.formaPago !== undefined) {
+  if (data.formaPago !== undefined || data.estado === 'PAGADA') {
     const updated = await prisma.$transaction(async (tx: any) => {
       const existing = await tx.compraDocumento.findFirst({
         where: { compraDocumentoId, tenantId },
@@ -695,13 +695,20 @@ export const updateCompraProductoAction = withAction(async (input: UpdateCompraP
       });
       if (!existing) throw new ActionError('Compra no encontrada', 'NOT_FOUND');
 
-      if (data.formaPago !== existing.formaPago) {
+      if (data.estado === 'PAGADA' && data.formaPago === undefined &&
+          (existing.formaPago === 'PAGO_PARCIAL' || existing.cuentaPorPagarId)) {
+        validarCompraLiquidada(existing);
+      }
+
+      if (data.formaPago !== undefined && data.formaPago !== existing.formaPago) {
         if (existing.formaPago === 'PAGO_PARCIAL' || data.formaPago === 'PAGO_PARCIAL') {
           requireFeature(user, 'cuentas-pagar', 'modificar cuentas por pagar vinculadas a compras');
         }
         await reconcileFormaPago(tx, existing, data.formaPago ?? '');
         if (existing.formaPago === 'PAGO_PARCIAL' && data.formaPago === 'PAGO_COMPLETO') {
           updateData.estado = 'PAGADA';
+        } else if (data.formaPago === 'PAGO_PARCIAL') {
+          updateData.estado = 'PENDIENTE';
         }
       }
 
@@ -731,6 +738,38 @@ export const updateCompraProductoAction = withAction(async (input: UpdateCompraP
   return updated;
 });
 
+function validarCompraLiquidada(compra: {
+  cuentaPorPagarId: string | null;
+  cuentaPorPagar: { montoPagado: unknown; saldoPendiente: unknown; montoDeuda: unknown } | null;
+}): void {
+  if (!compra.cuentaPorPagarId || !compra.cuentaPorPagar) {
+    throw new ActionError(
+      'La compra no tiene cuenta por pagar asociada pero la forma de pago es PAGO_PARCIAL. Inconsistencia de datos.',
+      'DATA_INCONSISTENCY',
+    );
+  }
+
+  const cxp = compra.cuentaPorPagar;
+  const montoPagado = Number(cxp.montoPagado ?? 0);
+  const saldoPendiente = Number(cxp.saldoPendiente);
+  const montoDeuda = Number(cxp.montoDeuda);
+  if (montoPagado > 0.01 && saldoPendiente > 0.01) {
+    throw new ActionError(
+      'La cuenta por pagar tiene pagos parciales; liquide el saldo restante desde Contabilidad antes de marcar la compra como pagada.',
+      'CXP_HAS_PAYMENTS',
+    );
+  }
+  if (
+    saldoPendiente > 0.01 ||
+    montoPagado + 0.01 < montoDeuda
+  ) {
+    throw new ActionError(
+      'Registre el pago desde Contabilidad antes de marcar la compra como pagada.',
+      'PAYMENT_REQUIRED',
+    );
+  }
+}
+
 /**
  * @description Reconcilia entidades contables al cambiar formaPago de una compra.
  */
@@ -749,32 +788,7 @@ async function reconcileFormaPago(
   }
 
   if (oldFormaPago === 'PAGO_PARCIAL' && nuevaFormaPago === 'PAGO_COMPLETO') {
-    if (!compra.cuentaPorPagarId || !compra.cuentaPorPagar) {
-      throw new ActionError(
-        'La compra no tiene cuenta por pagar asociada pero la forma de pago es PAGO_PARCIAL. Inconsistencia de datos.',
-        'DATA_INCONSISTENCY',
-      );
-    }
-
-    const cxp = compra.cuentaPorPagar;
-    const montoPagado = Number(cxp.montoPagado ?? 0);
-    const saldoPendiente = Number(cxp.saldoPendiente);
-    const montoDeuda = Number(cxp.montoDeuda);
-    if (montoPagado > 0.01 && saldoPendiente > 0.01) {
-      throw new ActionError(
-        'La cuenta por pagar tiene pagos parciales; liquide el saldo restante desde Contabilidad antes de marcar la compra como pagada.',
-        'CXP_HAS_PAYMENTS',
-      );
-    }
-    if (
-      saldoPendiente > 0.01 ||
-      montoPagado + 0.01 < montoDeuda
-    ) {
-      throw new ActionError(
-        'Registre el pago desde Contabilidad antes de marcar la compra como pagada.',
-        'PAYMENT_REQUIRED',
-      );
-    }
+    validarCompraLiquidada(compra);
   }
 
   if (oldFormaPago === 'PAGO_COMPLETO' && nuevaFormaPago === 'PAGO_PARCIAL') {
@@ -1005,6 +1019,25 @@ export const anularCompraProductoAction = withAction(async (input: { id: string;
     }
 
     if (!compra.ordenCompraId) {
+      // No borrar el lote: conserva el vínculo con la compra y deja de ofrecer saldo.
+      const lotes = await tx.lote.findMany({
+        where: { tenantId, compraItem: { compraDocumentoId: compra.compraDocumentoId } },
+        select: { id: true, cantidadInicial: true },
+        orderBy: { id: 'asc' },
+      });
+      for (const lote of lotes) {
+        const retirado = await tx.lote.updateMany({
+          where: {
+            tenantId, id: lote.id, cantidadDisponible: lote.cantidadInicial,
+            allocations: { none: {} },
+          },
+          data: { cantidadDisponible: 0 },
+        });
+        if (retirado.count !== 1) {
+          throw new ActionError('No se puede anular una compra con lotes que ya tienen consumo.', 'LOTE_CON_CONSUMO');
+        }
+      }
+
       for (const [idx, item] of compra.items.entries()) {
         if (!item.producto?.almacenId) continue;
         await upsertStockUbicacion(tx, {
