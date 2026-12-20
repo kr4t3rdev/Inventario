@@ -64,7 +64,7 @@ describe('CompraProductoForm', () => {
     expect(screen.getByRole('button', { name: /registrar compra/i })).toBeInTheDocument();
   });
 
-  it('solo ofrece órdenes con recepción registrada (PARCIAL o RECIBIDA)', async () => {
+  it('ofrece una orden cancelada solo si quedó mercancía por facturar', async () => {
     vi.mocked(getOrdenesCompraAction).mockResolvedValue({
       success: true,
       data: {
@@ -72,8 +72,13 @@ describe('CompraProductoForm', () => {
           { id: 'oc-1', estado: 'BORRADOR', items: [] },
           { id: 'oc-2', estado: 'PARCIAL', proveedorId: 'ven-1', items: [{ productoId: 'prod-1', cantidadRecibida: 4, precioUnitario: 50 }] },
           { id: 'oc-3', estado: 'RECIBIDA', proveedorId: 'ven-1', items: [{ productoId: 'prod-1', cantidadRecibida: 6, precioUnitario: 50 }] },
+          { id: 'oc-cancelada', estado: 'CANCELADA', proveedorId: 'ven-1', items: [{ productoId: 'prod-1', cantidadRecibida: 4, precioUnitario: 50 }] },
+          { id: 'oc-sin-recepcion', estado: 'CANCELADA', proveedorId: 'ven-1', items: [] },
+          { id: 'oc-facturada', estado: 'CANCELADA', proveedorId: 'ven-1',
+            items: [{ productoId: 'prod-1', cantidadRecibida: 4, precioUnitario: 50 }],
+            facturadoPorProducto: { 'prod-1': 4 } },
         ],
-        total: 3,
+        total: 6,
       },
     } as any);
 
@@ -82,10 +87,9 @@ describe('CompraProductoForm', () => {
     await waitFor(() => {
       expect(getOrdenesCompraAction).toHaveBeenCalled();
     });
-    // El filtrado ocurre dentro del componente; BORRADOR no debe llegar al estado.
-    await waitFor(() => {
-      expect(screen.getByText('Datos de la Compra')).toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Orden de compra (opcional)' }));
+    expect(await screen.findByRole('option', { name: /oc-cancelada/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /oc-sin-recepcion|oc-facturada/ })).not.toBeInTheDocument();
   });
 
   it('carga las unidades permitidas para el producto seleccionado en compra directa', async () => {

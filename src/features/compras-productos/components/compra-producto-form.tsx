@@ -235,7 +235,7 @@ export function CompraProductoForm({ onSuccess }: CompraProductoFormProps) {
     getOrdenesCompraAction({ page: 1, limit: 100 }).then((result) => {
       if (!cancelled && result.success) {
         setOrdenesDisponibles((result.data?.items ?? []).filter((orden: any) => {
-          if (!['PARCIAL', 'RECIBIDA'].includes(orden.estado)) return false
+          if (!['PARCIAL', 'RECIBIDA', 'CANCELADA'].includes(orden.estado)) return false
           const recibidaPorProducto = new Map<string, number>()
           for (const line of orden.items ?? []) {
             recibidaPorProducto.set(

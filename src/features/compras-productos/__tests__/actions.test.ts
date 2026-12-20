@@ -32,7 +32,7 @@ vi.mock("@/features/contabilidad-formal/services/purchase-posting-service", () =
 	emitirReconocimientoCompra: vi.fn(),
 }));
 vi.mock("@/lib/services/reconciliar-costos-recepcion", () => ({
-	reconciliarCostosRecepcionConFactura: vi.fn().mockResolvedValue(undefined),
+	reconciliarCostosRecepcionConFactura: vi.fn().mockResolvedValue(new Map()),
 }));
 
 const mockTx = {
@@ -71,6 +71,7 @@ vi.mock("@/lib/prisma", () => ({
 	},
 }));
 
+import { reconciliarCostosRecepcionConFactura } from '@/lib/services/reconciliar-costos-recepcion';
 import { getCurrentUser } from "@/lib/server-actions/get-current-user";
 import { prisma } from "@/lib/prisma";
 import { calcularPrecioCostoCompra } from "@/lib/inventory-cost-utils";
@@ -964,6 +965,7 @@ describe("ComprasProductos Server Actions", () => {
 
 		it("valoriza la factura vinculada solo sobre el stock restante, sin doble entrada", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(reconciliarCostosRecepcionConFactura).mockResolvedValueOnce(new Map([["prod-1", 500]]));
 			mockVendorResponse({ vendorId: "ven-1" });
 			mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
 			// La recepción dejó 10 unidades a costo 50 (precioUnitario de la línea OC).
@@ -1001,6 +1003,7 @@ describe("ComprasProductos Server Actions", () => {
 
 		it("acota el ajuste de CPP a las unidades que quedan en stock (sin explosión)", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(reconciliarCostosRecepcionConFactura).mockResolvedValueOnce(new Map([["prod-1", 200]]));
 			mockVendorResponse({ vendorId: "ven-1" });
 			mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
 			// OC de 100 unidades recibidas a costo 10.
@@ -1074,6 +1077,7 @@ describe("ComprasProductos Server Actions", () => {
 
 		it("agrega el ajuste de CPP por producto cuando hay líneas duplicadas", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(reconciliarCostosRecepcionConFactura).mockResolvedValueOnce(new Map([["prod-1", 1080]]));
 			mockVendorResponse({ vendorId: "ven-1" });
 			mockTx.ordenCompra.updateMany.mockResolvedValue({ count: 1 });
 			mockTx.ordenCompra.findFirst.mockResolvedValue({

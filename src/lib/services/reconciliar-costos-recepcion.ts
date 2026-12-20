@@ -213,12 +213,12 @@ function roundFunctionalAmount(value: number): number {
  * capturing only the exchange rate applied to this invoice.
  * @param {Prisma.TransactionClient} tx - Cliente de la transacción de factura.
  * @param {ReconciliarCostosRecepcionInput} input - OC, tenant y líneas facturadas.
- * @returns {Promise<void>} Promesa resuelta cuando queda reconciliado el costo.
+ * @returns {Promise<Map<string, number>>} Diferencia por producto contra las porciones de recepción asignadas.
  */
 export async function reconciliarCostosRecepcionConFactura(
   tx: Prisma.TransactionClient,
   input: ReconciliarCostosRecepcionInput,
-): Promise<void> {
+): Promise<Map<string, number>> {
   for (const item of input.items) {
     if (
       !item.compraDocumentoItemId ||
@@ -296,6 +296,7 @@ export async function reconciliarCostosRecepcionConFactura(
   }]))
   const planesPorRecepcion = new Map<string, { cantidadFacturada: number; montoFacturado: number }>()
   const asignaciones: Prisma.PurchaseReceiptInvoiceAllocationCreateManyInput[] = []
+  const diferencias = new Map<string, number>()
 
   for (const item of input.items) {
     let restante = item.cantidad
@@ -313,6 +314,8 @@ export async function reconciliarCostosRecepcionConFactura(
       restante -= facturar
       planesPorRecepcion.set(recepcion.id, { ...pendiente })
       const costoFuente = item.precioUnitario * facturar
+      diferencias.set(item.productoId, (diferencias.get(item.productoId) ?? 0) +
+        (item.precioUnitario - recepcion.ordenItem.precioUnitario) * facturar)
       const montoFuncional = fxAplicable
         ? roundFunctionalAmount(monedaOrigen === monedaFuncional
           ? costoFuente
@@ -373,4 +376,5 @@ export async function reconciliarCostosRecepcionConFactura(
     }
   }
   if (asignaciones.length) await tx.purchaseReceiptInvoiceAllocation.createMany({ data: asignaciones })
+  return diferencias
 }
