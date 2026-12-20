@@ -230,6 +230,8 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
     await submitRestock(data)
   }
 
+  const pendingKey = useRef<{ payload: string; key: string } | null>(null)
+
   async function submitRestock(data: RestockFormValues, tasaCambio?: number, montoConvertido?: number) {
     setIsLoading(true)
     try {
@@ -244,7 +246,7 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
 
       const estadoFinal = data.formaPago === "PAGO_COMPLETO" ? "PAGADA" : "PENDIENTE"
 
-      const restockRequest: RestockRequest = {
+      const restockRequest: Omit<RestockRequest, 'idempotencyKey'> = {
         productoId: producto.id,
         cantidad: data.cantidad,
         precioCosto: precioCostoConvertido,
@@ -267,10 +269,30 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
         }),
       }
 
-      const result = await restockProductoAction(restockRequest)
+      const payload = JSON.stringify(restockRequest)
+      // No guardar datos de la factura en el navegador, solo su huella y la clave.
+      let storageKey: string | undefined
+      let savedKey: string | null = null
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))
+        storageKey = 'restock:pending:' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+        savedKey = sessionStorage.getItem(storageKey)
+      } catch {
+        // Si el almacenamiento no está disponible, conservar la clave mientras el formulario siga abierto.
+      }
+      const key = savedKey ?? (pendingKey.current?.payload === payload ? pendingKey.current.key : crypto.randomUUID())
+      pendingKey.current = { payload, key }
+      try { if (storageKey) sessionStorage.setItem(storageKey, key) } catch { /* Usar el ref. */ }
+
+      const result = await restockProductoAction({ ...restockRequest, idempotencyKey: key })
       if (!result.success) {
         throw new Error(result.error?.message || 'Error al realizar el restock del producto.')
       }
+
+      if (pendingKey.current?.key === key) pendingKey.current = null
+      try {
+        if (storageKey && sessionStorage.getItem(storageKey) === key) sessionStorage.removeItem(storageKey)
+      } catch { /* El servidor ya confirmó la reposición. */ }
 
       sileo.success({ title: `Restock exitoso: ${data.cantidad} ${producto.unidad?.simbolo || "unidades"} agregadas a ${producto.nombre}` })
 

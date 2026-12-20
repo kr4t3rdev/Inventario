@@ -2,7 +2,8 @@
  * @description Verifica que el formulario de restock use la política
  * contable del tenant como fuente de la moneda principal.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { webcrypto } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -116,9 +117,13 @@ const politicaAusente = {
 describe('RestockForm - moneda principal desde la política contable', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
+    vi.stubGlobal('crypto', webcrypto);
     mocks.getMonedaPrincipalAction.mockResolvedValue(politicaConfigurada('USD'));
     mocks.restockProductoAction.mockResolvedValue({ success: true, data: {} });
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('espera la política antes de mostrar el formulario', async () => {
     let resolverPolitica: (valor: unknown) => void = () => undefined;
@@ -216,6 +221,24 @@ describe('RestockForm - moneda principal desde la política contable', () => {
       tipoRestock: 'auto',
     });
     expect(onSuccess).toHaveBeenCalled();
+  });
+
+  it('reutiliza la clave tras una respuesta perdida y la libera al confirmar', async () => {
+    mocks.restockProductoAction.mockRejectedValueOnce(new Error('Respuesta perdida'));
+    const first = render(<RestockForm producto={producto} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Realizar Restock' }));
+    await waitFor(() => expect(mocks.sileo.error).toHaveBeenCalled());
+    const key = mocks.restockProductoAction.mock.calls[0][0].idempotencyKey;
+    expect(key).toMatch(/^[a-f0-9-]{36}$/i);
+    first.unmount();
+
+    render(<RestockForm producto={producto} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Realizar Restock' }));
+    await waitFor(() => expect(mocks.sileo.success).toHaveBeenCalledTimes(1));
+    expect(mocks.restockProductoAction.mock.calls[1][0].idempotencyKey).toBe(key);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Realizar Restock' }));
+    await waitFor(() => expect(mocks.sileo.success).toHaveBeenCalledTimes(2));
+    expect(mocks.restockProductoAction.mock.calls[2][0].idempotencyKey).not.toBe(key);
   });
 
   it('envía un restock parcial con estado pendiente', async () => {

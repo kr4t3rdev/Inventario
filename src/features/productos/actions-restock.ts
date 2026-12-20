@@ -1,9 +1,11 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
+import { serializePrismaData } from "@/lib/prisma-utils";
 import { requireTenant, requirePermission, requireFeature } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
 import { registrarMovimiento } from "@/features/inventario/movimientos";
@@ -52,7 +54,7 @@ const PRODUCTO_RESTOOK_SELECT = {
  * @description Realiza un restock de producto: actualiza stock, crea GastoCompra,
  *   gestiona flujo de pagos (completo o parcial) y maneja conversión de monedas.
  *
- * La reposición, y su Kardex se confirman en una sola transacción.
+ * La reposición, su Kardex y el recibo idempotente se confirman en una sola transacción.
  *
  * @param input - Payload del restock validado con restockSchema
  * @returns { success, data: { producto, gastoCompra } }
@@ -63,7 +65,7 @@ export const restockProductoAction = withAction(
 		() => new Date(),
 		async (input: RestockInput, user: AuthenticatedUser) => {
 			requirePermission(user, 'inventario.productos.restock', 'hacer restock de productos');
-			const parsed = restockSchema.parse(input);
+			const { idempotencyKey, ...parsed } = restockSchema.parse(input);
 			const {
 				productoId,
 				cantidad,
@@ -91,6 +93,21 @@ export const restockProductoAction = withAction(
 
 			const result = await prisma.$transaction(
 				async (tx) => {
+					const key = { tenantId, idempotencyKey };
+					const payloadHash = createHash("sha256").update(JSON.stringify(parsed)).digest("hex");
+					const claim = await tx.restockIdempotencia.createMany({
+						data: { ...key, payloadHash }, skipDuplicates: true,
+					});
+					if (claim.count === 0) {
+						const previous = await tx.restockIdempotencia.findUniqueOrThrow({
+							where: { tenantId_idempotencyKey: key },
+						});
+						if (previous.payloadHash !== payloadHash) {
+							throw new ActionError("La clave de reposición ya identifica otra solicitud.", "IDEMPOTENCIA_CONFLICTO");
+						}
+						if (!previous.resultado) throw new Error("Resultado de reposición ausente");
+						return previous.resultado as unknown as typeof actionResult;
+					}
 					// Mismo lock que la compra directa: leer saldo y costo solo después de tomarlo.
 					await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
 					// ── 1. Verificar existencia del producto ──
@@ -402,6 +419,10 @@ export const restockProductoAction = withAction(
 							...(workflowResult.reason ? { reason: workflowResult.reason } : {}),
 						},
 					};
+					await tx.restockIdempotencia.update({
+						where: { tenantId_idempotencyKey: key },
+						data: { resultado: JSON.parse(JSON.stringify(serializePrismaData(actionResult))) },
+					});
 					return actionResult;
 				},
 				{ maxWait: 5000, timeout: 10000 },

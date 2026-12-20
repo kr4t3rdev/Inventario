@@ -265,6 +265,7 @@ model Tenant {
   comprasDocumento               CompraDocumento[]
   comprasDocumentoItem           CompraDocumentoItem[]
   comprasProducto                CompraProducto[]
+  restockIdempotencias           RestockIdempotencia[]
   ordenesCompra                  OrdenCompra[]
   ordenesCompraItems             OrdenCompraItem[]
   recepcionesCompra              Recepcion[]
@@ -1644,6 +1645,17 @@ model GastoCompra {
   reconciliaciones ReconciliacionGasto[]
 
   @@index([tenantId])
+}
+
+model RestockIdempotencia {
+  tenantId       String
+  idempotencyKey String
+  payloadHash    String
+  resultado      Json?
+  createdAt      DateTime @default(now())
+  tenant         Tenant   @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+
+  @@id([tenantId, idempotencyKey])
 }
 
 model CompraProducto {

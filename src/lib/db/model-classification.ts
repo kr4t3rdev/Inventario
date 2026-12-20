@@ -88,6 +88,7 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   DevolucionCompra: SCOPED('Devolución a proveedor con relaciones compuestas dentro del tenant.'),
   DevolucionCompraItem: SCOPED('Detalle de devolución con tenantId propio y FKs compuestas al mismo tenant.'),
   CompraProducto: SCOPED(),
+  RestockIdempotencia: SCOPED(),
   CompraServicio: SCOPED(),
   CobroNota: SCOPED('Nota de seguimiento de cobro por tenant.'),
   ConteoInventario: SCOPED('Cabecera de conteo físico por tenant.'),
