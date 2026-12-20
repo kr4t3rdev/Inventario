@@ -63,3 +63,8 @@ jobs:
 
       - name: Integration tests
         run: pnpm run test:integration
+
+      - name: Inventory reconciliation (PostgreSQL)
+        run: |
+          psql --version
+          node --test scripts/ops/__tests__/inventory-reconciliation.test.mjs
