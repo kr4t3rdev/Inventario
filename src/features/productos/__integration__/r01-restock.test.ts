@@ -1,0 +1,97 @@
+import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { prisma } from '@/lib/prisma';
+import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import { expectActionSuccess } from '@/test/action-response';
+import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
+import { restockProductoAction } from '../actions-restock';
+
+const { auth } = vi.hoisted(() => ({ auth: { user: null as AuthenticatedUser | null } }));
+vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+const url = assertDisposableDatabase(process.env);
+
+describe('Reposición R1 con PostgreSQL desechable', () => {
+  const nombre = `r01-${randomUUID()}`;
+  let tenantId: string, categoriaId: string, almacenId: string, vendorId: string;
+  let sku = 0;
+
+
+  beforeAll(async () => {
+    const [identity] = await prisma.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`
+      SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
+    assertDisposableDatabaseIdentity(identity, process.env);
+    ({ tenantId } = await prisma.tenant.create({ data: { nombre, slug: nombre } }));
+    const { userId } = await prisma.user.create({ data: { name: nombre, email: `${nombre}@test.local`, password: 'fixture' } });
+    ({ catId: categoriaId } = await prisma.categoria.create({ data: { nombre, tenantId } }));
+    ({ almacenId } = await prisma.almacen.create({ data: { nombre, tenantId } }));
+    ({ vendorId } = await prisma.vendor.create({ data: { nombre, tenantId } }));
+    auth.user = {
+      userId, tenantId, name: nombre, email: `${nombre}@test.local`, role: 'admin',
+      tenantRole: 'manager', isActive: true, planFeatures: { 'cuentas-pagar': true },
+    };
+  });
+
+  // El runner elimina la BD efímera completa. No se modifican triggers ni se borran filas históricas.
+  afterAll(() => prisma.$disconnect());
+
+  async function fixture() {
+    const { id } = await prisma.producto.create({ data: {
+      tenantId, categoriaId, almacenId, vendorId, nombre, stock: 100,
+      precioCosto: 100, precioVenta: 150, codigoInterno: String(10000000000 + ++sku),
+    } });
+    await prisma.stockUbicacion.create({ data: {
+      tenantId, productoId: id, tipoUbicacion: 'almacen', ubicacionId: almacenId,
+      cantidad: 100, cantidadDisponible: 100,
+    } });
+    return id;
+  }
+
+  const request = (productoId: string, cantidad: number) => ({
+    productoId, cantidad, formaPago: 'PAGO_PARCIAL' as const, estado: 'PENDIENTE' as const,
+  });
+
+  it('conserva el SKU en reposición automática con cambio de precios', async () => {
+    const id = await fixture();
+    const result = expectActionSuccess(await restockProductoAction({
+      ...request(id, 20), precioCosto: 120, precioVenta: 180, tipoRestock: 'auto',
+    })).data;
+    expect(result.producto.id).toBe(id);
+    expect(result.producto.stock).toBe(120);
+    expect(result.productInstance).toBeNull();
+    expect(await prisma.producto.count({ where: { tenantId, productoPadreId: id } })).toBe(0);
+  });
+
+  it('conserva ambas reposiciones concurrentes en producto, ubicación y Kardex', async () => {
+    const id = await fixture();
+    const holder = new Client({ connectionString: url }), observer = new Client({ connectionString: url });
+    await Promise.all([holder.connect(), observer.connect()]);
+    let calls: ReturnType<typeof restockProductoAction>[] = [];
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT id FROM "Producto" WHERE id = $1 FOR NO KEY UPDATE', [id]);
+      calls = [restockProductoAction({ ...request(id, 20), precioCosto: 160 }),
+        restockProductoAction({ ...request(id, 30), precioCosto: 230 })];
+      await vi.waitFor(async () => {
+        const { rows } = await observer.query(
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()
+           AND wait_event_type = 'Lock' AND query LIKE '%"Producto"%'`,
+        );
+        expect(rows[0].n).toBe(2);
+      }, { timeout: 5000 });
+      await holder.query('COMMIT');
+      for (const r of await Promise.all(calls)) expectActionSuccess(r);
+      expect(await prisma.producto.findUniqueOrThrow({ where: { id }, select: { stock: true, precioCosto: true } }))
+        .toEqual({ stock: 150, precioCosto: 134 });
+      expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id }, select: { cantidad: true, cantidadDisponible: true } }))
+        .toEqual({ cantidad: 150, cantidadDisponible: 150 });
+      const kardex = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId: id }, orderBy: { cantidad: 'asc' } });
+      expect(kardex.map(m => m.cantidad)).toEqual([20, 30]);
+    } finally {
+      await holder.end();
+      await Promise.allSettled(calls);
+      await observer.end();
+    }
+  });
+});

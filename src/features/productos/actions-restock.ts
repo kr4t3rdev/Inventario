@@ -6,6 +6,7 @@ import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
 import { requireTenant, requirePermission, requireFeature } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
+import { registrarMovimiento } from "@/features/inventario/movimientos";
 import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
 import { executeProductInstanceCreationWorkflow } from "@/lib/restock-utils";
 import { recordCostChange, CostChangeReason } from "@/lib/cost-history-utils";
@@ -51,8 +52,7 @@ const PRODUCTO_RESTOOK_SELECT = {
  * @description Realiza un restock de producto: actualiza stock, crea GastoCompra,
  *   gestiona flujo de pagos (completo o parcial) y maneja conversión de monedas.
  *
- * Replica la lógica core de restockProductoHandler como Server Action.
- * El handler legacy se mantiene como fallback (no se elimina).
+ * La reposición, y su Kardex se confirman en una sola transacción.
  *
  * @param input - Payload del restock validado con restockSchema
  * @returns { success, data: { producto, gastoCompra } }
@@ -89,53 +89,54 @@ export const restockProductoAction = withAction(
 
 			const tenantId = requireTenant(user);
 
-			// ── 1. Verificar existencia del producto ──
-			const producto = await prisma.producto.findUnique({
-				where: { id: productoId },
-				include: {
-					categoria: true,
-					unidad: true,
-					vendor: true,
-					almacen: true,
-				},
-			});
-
-			if (!producto) {
-				throw new ActionError("Producto no encontrado", "NOT_FOUND");
-			}
-
-			// ── 2. Ejecutar workflow de instancia ──
-			const forceNewInstance = tipoRestock === "nueva_instancia";
-			const forceSumStock = tipoRestock === "sumar_stock";
-
-			const workflowResult = executeProductInstanceCreationWorkflow({
-				currentProduct: {
-					id: producto.id,
-					nombre: producto.nombre,
-					descripcion: producto.descripcion,
-					codigoInterno: producto.codigoInterno,
-					precioCosto: producto.precioCosto,
-					precioVenta: producto.precioVenta,
-					stock: producto.stock,
-					stockMinimo: producto.stockMinimo,
-					fotos: producto.fotos || [],
-					categoriaId: producto.categoriaId,
-					unidadId: producto.unidadId,
-					vendorId: producto.vendorId,
-					almacenId: producto.almacenId,
-					puntoDeVentaId: producto.puntoDeVentaId,
-				},
-				restockQuantity: cantidad,
-				newCostPrice: precioCosto,
-				newSellingPrice: precioVenta,
-				forceNewInstance,
-				forceSumStock,
-			});
-
-			// ── 3. Transacción: stock + gastos + pagos ──
 			const result = await prisma.$transaction(
 				async (tx) => {
-					let updatedProducto: any = null;
+					// Mismo lock que la compra directa: leer saldo y costo solo después de tomarlo.
+					await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
+					// ── 1. Verificar existencia del producto ──
+					const producto = await tx.producto.findUnique({
+						where: { id: productoId, tenantId },
+						include: {
+							categoria: true,
+							unidad: true,
+							vendor: true,
+							almacen: true,
+						},
+					});
+
+					if (!producto) {
+						throw new ActionError("Producto no encontrado", "NOT_FOUND");
+					}
+
+					// ── 2. Ejecutar workflow de instancia ──
+					const forceNewInstance = tipoRestock === "nueva_instancia";
+					const forceSumStock = !forceNewInstance;
+
+					const workflowResult = executeProductInstanceCreationWorkflow({
+						currentProduct: {
+							id: producto.id,
+							nombre: producto.nombre,
+							descripcion: producto.descripcion,
+							codigoInterno: producto.codigoInterno,
+							precioCosto: producto.precioCosto,
+							precioVenta: producto.precioVenta,
+							stock: producto.stock,
+							stockMinimo: producto.stockMinimo,
+							fotos: producto.fotos || [],
+							categoriaId: producto.categoriaId,
+							unidadId: producto.unidadId,
+							vendorId: producto.vendorId,
+							almacenId: producto.almacenId,
+							puntoDeVentaId: producto.puntoDeVentaId,
+						},
+						restockQuantity: cantidad,
+						newCostPrice: precioCosto,
+						newSellingPrice: precioVenta,
+						forceNewInstance,
+						forceSumStock,
+					});
+
+					let updatedProducto: typeof producto | null = null;
 					let newProductInstance: typeof producto | null = null;
 					let gastoCompra: Awaited<ReturnType<typeof tx.gastoCompra.create>>;
 					let compraProducto: Awaited<
@@ -257,7 +258,7 @@ export const restockProductoAction = withAction(
 					} else {
 						// ── 3b. Actualizar stock del producto original ──
 						const updateData: Record<string, unknown> = {
-							stock: workflowResult.originalProductUpdate.newStock,
+							stock: { increment: cantidad },
 						};
 						if (precioCosto !== undefined) {
 							updateData.precioCosto =
@@ -378,40 +379,36 @@ export const restockProductoAction = withAction(
 						});
 					}
 
-					return {
-						producto: (updatedProducto as any ?? newProductInstance)!,
+					const productoFinal = (updatedProducto ?? newProductInstance)!;
+					await registrarMovimiento(tx, {
+						tenantId, productoId: productoFinal.id, tipoOrigen: "COMPRA",
+						origenId: gastoCompra.gastoCompraId, tipoUbicacion: "almacen",
+						ubicacionId: productoFinal.almacenId, cantidad,
+						costoUnitario: gastoCompra.precioUnitario, creadoPorId: user.userId, createdAt: now,
+					});
+					const actionResult = {
+						producto: productoFinal,
 						gastoCompra,
-						newProductInstance,
-						compraProducto,
-						workflowResult,
+						productInstance: newProductInstance,
+						weightedAverages: {
+							precioCosto: workflowResult.weightedAverages.costPrice.weightedAverage,
+							precioVenta: workflowResult.weightedAverages.sellingPrice.weightedAverage,
+						},
+						restockDetails: {
+							cantidadAnterior: producto.stock,
+							cantidadNueva: productoFinal.stock,
+							cantidadAgregada: cantidad,
+							costoTotal: gastoCompra.total,
+							...(workflowResult.reason ? { reason: workflowResult.reason } : {}),
+						},
 					};
+					return actionResult;
 				},
-				{
-					maxWait: 5000,
-					timeout: 10000,
-				},
+				{ maxWait: 5000, timeout: 10000 },
 			);
 
 			revalidatePath("/busy/products");
-
-			return {
-				producto: result.producto,
-				gastoCompra: result.gastoCompra,
-				productInstance: result.newProductInstance,
-				weightedAverages: {
-					precioCosto:
-						result.workflowResult.weightedAverages.costPrice.weightedAverage,
-					precioVenta:
-						result.workflowResult.weightedAverages.sellingPrice.weightedAverage,
-				},
-				restockDetails: {
-					cantidadAnterior: producto.stock,
-					cantidadNueva: result.producto.stock,
-					cantidadAgregada: cantidad,
-					costoTotal: result.gastoCompra.total,
-					reason: result.workflowResult.reason,
-				},
-			};
+			return result;
 		},
 	),
 );
