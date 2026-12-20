@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import type { Prisma } from "@/generated/prisma/client";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
 import {
@@ -394,7 +395,7 @@ export const updateProductoAction = withAction(
 
 		const existing = await prisma.producto.findUnique({
 			where: { id },
-			select: { id: true, tenantId: true, stock: true, almacenId: true },
+			select: { id: true, tenantId: true, stock: true, almacenId: true, unidadId: true },
 		});
 
 		if (!existing || existing.tenantId !== tenantId) {
@@ -403,6 +404,27 @@ export const updateProductoAction = withAction(
 
 		const oldStock = existing.stock;
 		const oldAlmacenId = existing.almacenId;
+		const cambiaUnidad = updateData.unidadId !== undefined && updateData.unidadId !== existing.unidadId;
+		const cantidadesEnUso = { OR: [
+			{ cantidad: { not: 0 } },
+			{ cantidadReservada: { not: 0 } },
+			{ cantidadDisponible: { not: 0 } },
+		] };
+		// El mismo UPDATE comprueba que la unidad y los saldos no hayan cambiado.
+		const where: Prisma.ProductoWhereUniqueInput = {
+			id,
+			tenantId,
+			...(cambiaUnidad && {
+				unidadId: existing.unidadId,
+				stock: 0,
+				stockUbicaciones: { none: cantidadesEnUso },
+				stockUbicacionDetalles: { none: cantidadesEnUso },
+				lotes: { none: { cantidadDisponible: { not: 0 } } },
+				unidadesConversion: { none: {} },
+				ventas: { none: {} },
+				ventaItems: { none: {} },
+			}),
+		};
 
 		const producto = await prisma.$transaction(async (tx: any) => {
 			// Upsert precios dentro de la misma transacción
@@ -428,7 +450,7 @@ export const updateProductoAction = withAction(
 			}
 
 			const updated = await tx.producto.update({
-				where: { id },
+				where,
 				data: {
 					...(updateData.nombre !== undefined && { nombre: updateData.nombre }),
 					...(updateData.descripcion !== undefined && {
@@ -456,7 +478,7 @@ export const updateProductoAction = withAction(
 					...(updateData.subcategoriaId !== undefined && {
 						subcategoriaId: updateData.subcategoriaId,
 					}),
-					...(updateData.unidadId !== undefined && {
+					...(cambiaUnidad && {
 						unidadId: updateData.unidadId,
 					}),
 					...(updateData.vendorId !== undefined && {
@@ -471,6 +493,14 @@ export const updateProductoAction = withAction(
 					...(updateData.fotos !== undefined && { fotos: updateData.fotos }),
 				},
 				select: PRODUCTO_SELECT,
+			}).catch((error: unknown) => {
+				if (cambiaUnidad && error && typeof error === "object" && "code" in error && error.code === "P2025") {
+					throw new ActionError(
+						"No se puede cambiar la unidad base: el producto está en uso o cambió mientras se editaba.",
+						"UNIDAD_BASE_EN_USO",
+					);
+				}
+				throw error;
 			});
 
 			// Sincronizar StockUbicacion si cambió stock o almacén

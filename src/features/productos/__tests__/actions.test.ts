@@ -415,6 +415,65 @@ describe("Productos Server Actions", () => {
 			expect(prisma.producto.update).toHaveBeenCalled();
 		});
 
+		it.each([
+			{ caso: "#32 saldo legado", stock: 2, bloqueo: { stock: 0 } },
+			{ caso: "#32 saldo o reserva por ubicación", stock: 0, bloqueo: {
+				stockUbicaciones: { none: { OR: [
+					{ cantidad: { not: 0 } }, { cantidadReservada: { not: 0 } },
+					{ cantidadDisponible: { not: 0 } },
+				] } },
+			} },
+			{ caso: "#32 saldo o reserva en ubicación hoja", stock: 0, bloqueo: {
+				stockUbicacionDetalles: { none: { OR: [
+					{ cantidad: { not: 0 } }, { cantidadReservada: { not: 0 } },
+					{ cantidadDisponible: { not: 0 } },
+				] } },
+			} },
+			{ caso: "#33 venta histórica por ítem", stock: 0, bloqueo: { ventaItems: { none: {} } } },
+			{ caso: "#33 venta histórica sin ítems", stock: 0, bloqueo: { ventas: { none: {} } } },
+		])("rechaza el cambio de unidad con $caso", async ({ stock, bloqueo }) => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(prisma.producto.findUnique).mockResolvedValue({ ...mockProducto, stock });
+			// Simula al adaptador rechazando la escritura cuando existe el saldo o historial del caso.
+			vi.mocked(prisma.producto.update).mockImplementationOnce(async ({ where }) => {
+				if (expect.objectContaining(bloqueo).asymmetricMatch(where)) {
+					throw Object.assign(new Error("No coincide el registro"), { code: "P2025" });
+				}
+				return { ...mockProducto, unidadId: "unidad-nueva" };
+			});
+
+			const result = await updateProductoAction({ ...validUpdate, unidadId: "unidad-nueva", stock: 0 });
+
+			expect(result.success).toBe(false);
+			expect(expectActionFailure(result).error?.code).toBe("UNIDAD_BASE_EN_USO");
+		});
+
+		it("permite cambiar la unidad de un producto sin saldos ni historial", async () => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(prisma.producto.findUnique).mockResolvedValue({ ...mockProducto, stock: 0 });
+			vi.mocked(prisma.producto.update).mockResolvedValue({ ...mockProducto, unidadId: "unidad-nueva" });
+
+			const result = await updateProductoAction({ ...validUpdate, unidadId: "unidad-nueva" });
+
+			expect(result.success).toBe(true);
+			expect(prisma.producto.update).toHaveBeenCalledWith(expect.objectContaining({
+				data: expect.objectContaining({ unidadId: "unidad-nueva" }),
+			}));
+		});
+
+		it("permite editar metadatos cuando se reenvía la misma unidad de un producto con stock", async () => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(prisma.producto.findUnique).mockResolvedValue({ ...mockProducto, stock: 2 });
+			vi.mocked(prisma.producto.update).mockResolvedValue(mockProducto);
+
+			const result = await updateProductoAction({ ...validUpdate, unidadId: mockProducto.unidadId });
+
+			expect(result.success).toBe(true);
+			expect(prisma.producto.update).toHaveBeenCalledWith(expect.objectContaining({
+				where: expect.not.objectContaining({ stock: 0 }),
+			}));
+		});
+
 		it("retorna error si el producto no existe", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			vi.mocked(prisma.producto.findUnique).mockResolvedValue(null);
