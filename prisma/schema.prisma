@@ -3481,6 +3481,7 @@ model OrdenProduccion {
   createdAt                DateTime                   @default(now())
   updatedAt                DateTime
   costoMateriales          Float?
+  cantidadSalidaAprobada   Int?
   Receta                   Receta                     @relation(fields: [recetaId], references: [recetaId], onDelete: Cascade)
   tenant                   Tenant                     @relation(fields: [tenantId], references: [tenantId])
   OrdenProduccionHistorial OrdenProduccionHistorial[]

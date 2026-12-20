@@ -28,6 +28,9 @@ const { mockTx } = vi.hoisted(() => ({
 	mockTx: {
 		ordenProduccion: {
 			findUnique: vi.fn(),
+			findFirst: vi.fn(),
+			findUniqueOrThrow: vi.fn(),
+			updateMany: vi.fn(),
 			update: vi.fn(),
 		},
 		ordenProduccionHistorial: {
@@ -94,6 +97,7 @@ const mockUser: AuthenticatedUser = {
 describe('Producción Server Actions', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockTx.ordenProduccion.updateMany.mockResolvedValue({ count: 1 });
 		vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 		vi.mocked(prisma.producto.findMany).mockResolvedValue([] as never);
 	});
@@ -622,15 +626,8 @@ describe('Producción: kardex y cancelación', () => {
 				createdAt: new Date(),
 			},
 		]);
-		// ordenProduccion.findFirst no está en mockTx; cancelar usa prisma directo.
-		const ordenModule = await import('@/features/produccion/actions');
-		void ordenModule;
-
-		vi.mocked(prisma.ordenProduccion.findFirst as any).mockResolvedValue({
-			ordenProduccionId: 'op-1',
-			estado: 'EN_PROCESO',
-			tenantId: 'tenant-test',
-		});
+		mockTx.ordenProduccion.findFirst.mockResolvedValue({ estado: 'EN_PROCESO' });
+		mockTx.ordenProduccion.findUniqueOrThrow.mockResolvedValue({ estado: 'CANCELADA' });
 
 		const result = await cancelarOrdenProduccionAction('op-1');
 

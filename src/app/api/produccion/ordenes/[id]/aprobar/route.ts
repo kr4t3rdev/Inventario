@@ -1,5 +1,7 @@
+import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { NextRequest, NextResponse } from 'next/server';
 import { withAuthPost } from '@/lib/auth-middleware';
+import { reclamarTransicionProduccion } from "@/features/produccion/services/orden-transicion";
 import { prisma } from '@/lib/prisma';
 import { PRODUCTION_STATES } from '@/lib/constants/production';
 import { calcularCantidadRequeridaMaterial, validarDisponibilidadMateriales } from '@/lib/utils/produccion';
@@ -11,15 +13,15 @@ import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
  * @param {object} params - Parámetros de la ruta.
  * @returns {Promise<NextResponse>} Orden aprobada.
  */
-export const POST = withAuthPost(async (request: NextRequest, { params }: { params: Promise<{ id: string }> }, user) => {
+export const POST = withAuthPost(async (_request: NextRequest, { params }: { params: Promise<{ id: string }> }, user) => {
   try {
     const { id } = await params;
-    const body = await request.json();
-    const userId = body.userId || user?.userId || 'system';
+    if (!user?.tenantId) return NextResponse.json({ error: 'Empresa no seleccionada.' }, { status: 403 });
+    const { tenantId, userId } = user;
 
     const ordenNormalizada = await prisma.$transaction(async (tx) => {
       const orden = await tx.ordenProduccion.findUnique({
-        where: { ordenProduccionId: id },
+        where: { ordenProduccionId: id, tenantId },
         include: {
           Receta: {
             include: {
@@ -34,6 +36,11 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
       }
 
       if (String(orden.estado) !== PRODUCTION_STATES.PENDIENTE) {
+        throw new Error('La orden ya no está en estado pendiente.');
+      }
+
+      if (!await reclamarTransicionProduccion(tx, id, tenantId, 'PENDIENTE', 'EN_PROCESO',
+        orden.cantidad * orden.Receta.rendimiento)) {
         throw new Error('La orden ya no está en estado pendiente.');
       }
 
@@ -87,7 +94,7 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
         }));
       }
 
-      for (const ingrediente of ingredientesConStock) {
+      for (const [idx, ingrediente] of ingredientesConStock.entries()) {
         const cantidadRequerida = calcularCantidadRequeridaMaterial(ingrediente, orden.cantidad);
 
         if (ingrediente.almacenId) {
@@ -98,6 +105,13 @@ export const POST = withAuthPost(async (request: NextRequest, { params }: { para
             modo: 'increment',
             delta: -cantidadRequerida,
           });
+          if (cantidadRequerida > 0) {
+            await registrarMovimiento(tx, {
+              tenantId, productoId: ingrediente.productoId, tipoOrigen: 'PRODUCCION', origenId: id,
+              tipoUbicacion: 'almacen', ubicacionId: ingrediente.almacenId, cantidad: -cantidadRequerida,
+              costoUnitario: ingrediente.producto?.precioCosto ?? 0, secuencia: `ING-${idx}`, creadoPorId: userId,
+            });
+          }
         }
       }
 
