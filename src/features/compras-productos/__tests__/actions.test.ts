@@ -1391,6 +1391,24 @@ describe("ComprasProductos Server Actions", () => {
 	});
 
 	describe("deleteCompraProductoAction", () => {
+		it("conserva la compra anulada si alguna venta depende de su origen FIFO", async () => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			mockCompraDocumentoResponse({
+				compraDocumentoId: "cd-1", estado: "ANULADA",
+				gastoCompraId: null, cuentaPorPagarId: null,
+				items: [{ compraDocumentoItemId: "item-1" }],
+			});
+			mockAnticipoMovimientoResponse(null);
+			vi.mocked(prisma.compraDocumento.updateMany).mockImplementationOnce(async ({ where }) => ({
+				count: where?.items?.none ? 0 : 1,
+			}));
+
+			const result = await deleteCompraProductoAction("cd-1");
+
+			expect(result.success).toBe(false);
+			expect(expectActionFailure(result).error?.code).toBe("HAS_FIFO_HISTORY");
+		});
+
 		it("rechaza borrar compra que ya impactó inventario", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			mockCompraDocumentoResponse({
@@ -1432,7 +1450,10 @@ describe("ComprasProductos Server Actions", () => {
 				},
 			});
 			expect(prisma.compraDocumento.updateMany).toHaveBeenCalledWith({
-				where: { compraDocumentoId: "cd-1", tenantId: "tenant-test", deletedAt: null },
+				where: {
+					compraDocumentoId: "cd-1", tenantId: "tenant-test", deletedAt: null,
+					items: expect.objectContaining({ none: expect.any(Object) }),
+				},
 				data: { deletedAt: expect.any(Date) },
 			});
 		});

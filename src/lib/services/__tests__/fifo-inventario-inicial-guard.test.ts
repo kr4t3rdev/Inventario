@@ -15,7 +15,7 @@ const evidencia = JSON.stringify({
 
 function transaction() {
   const asignacion = {
-    id: 'alloc', tenantId: 'tenant', inventarioInicialFuenteId: 'fuente-inicial',
+    id: 'alloc', ventaItemId: 'item', tenantId: 'tenant', inventarioInicialFuenteId: 'fuente-inicial',
     recepcionItemId: null, purchaseReceiptInvoiceAllocationId: null,
     cantidad: 1, costoUnitarioSnapshot: 10, fifoMonedaOrigen: 'CUP',
     fifoFechaFuente: fecha, fifoMonedaFuncional: 'CUP', fifoCostoFuncional: 10,
@@ -23,6 +23,7 @@ function transaction() {
     compraDocumentoItem: null, recepcionItem: null,
   };
   return {
+    ventaItem: { findMany: vi.fn().mockResolvedValue([{ id: 'item', cantidad: 1, devoluciones: [] }]) },
     tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: 'CUP' }) },
     purchaseAllocation: {
       findMany: vi.fn().mockResolvedValue([asignacion]),

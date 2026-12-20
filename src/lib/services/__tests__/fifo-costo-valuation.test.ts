@@ -18,10 +18,18 @@ import { getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
 describe('getCostoFifoVentaValorado', () => {
 	const txMock = {
 		purchaseAllocation: { findMany: vi.fn() },
+		ventaItem: { findMany: vi.fn() },
 		tenantAccountingPolicy: { findUnique: vi.fn() },
 	};
 	const tx = txMock as never;
 	const fechaCompra = new Date('2026-10-01T00:00:00.000Z');
+
+	const mockAsignaciones = <T extends { cantidad: number }>(rows: T[]) => {
+		txMock.purchaseAllocation.findMany.mockResolvedValue(rows.map(row => ({ ...row, ventaItemId: 'vi-1' })));
+		txMock.ventaItem.findMany.mockResolvedValue(rows.length
+			? [{ id: 'vi-1', devoluciones: [], cantidad: rows.reduce((total, row) => total + row.cantidad, 0) }]
+			: []);
+	};
 
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -30,14 +38,33 @@ describe('getCostoFifoVentaValorado', () => {
 	});
 
 	it('devuelve null cuando la venta no tiene asignaciones FIFO', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([]);
+		mockAsignaciones([]);
 
 		await expect(getCostoFifoVentaValorado(tx, 'tenant-1', 'venta-1')).resolves.toBeNull();
 		expect(exchangeRateProvider.getRateAsOf).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		{ caso: 'parcial', lineas: [{ id: 'vi-1', cantidad: 3 }], porciones: [2] },
+		{ caso: 'sin asignaciones', lineas: [{ id: 'vi-1', cantidad: 3 }], porciones: [] },
+		{ caso: 'totales iguales pero línea sin cubrir', lineas: [
+			{ id: 'vi-1', cantidad: 2 }, { id: 'vi-2', cantidad: 1 },
+		], porciones: [3] },
+	])('rechaza cobertura FIFO $caso', async ({ lineas, porciones }) => {
+		txMock.purchaseAllocation.findMany.mockResolvedValue(porciones.map((cantidad) => ({
+			ventaItemId: 'vi-1', cantidad,
+			compraDocumentoItem: { precioUnitario: 100, compraDocumento: { moneda: 'CUP', fechaCompra } },
+		})));
+		const ventaItem = { findMany: vi.fn().mockResolvedValue(lineas.map(linea => ({ ...linea, devoluciones: [] }))) };
+
+		await expect(getCostoFifoVentaValorado({ ...txMock, ventaItem } as never, 'tenant-1', 'venta-1'))
+			.resolves.toMatchObject({
+				montoFuncional: null, cantidad: 3, fuentesSinTasa: ['COBERTURA_FIFO_INCOMPLETA'],
+			});
+	});
+
 	it('valora el costo en la moneda funcional sin consultar tasa cuando la fuente esta en CUP', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([
+		mockAsignaciones([
 			{
 				cantidad: 3,
 				costoUnitarioSnapshot: null,
@@ -60,7 +87,7 @@ describe('getCostoFifoVentaValorado', () => {
 	});
 
 	it('no atribuye CUP al costo de recepcion sin moneda acreditada', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([
+		mockAsignaciones([
 			{
 				cantidad: 2,
 				costoUnitarioSnapshot: 400,
@@ -75,7 +102,7 @@ describe('getCostoFifoVentaValorado', () => {
 	});
 
 	it('no presenta un costo parcial cuando una porcion carece de procedencia', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([
+		mockAsignaciones([
 			{ cantidad: 1, costoUnitarioSnapshot: 20, compraDocumentoItem: {
 				precioUnitario: 20, compraDocumento: { moneda: 'CUP', fechaCompra } } },
 			{ cantidad: 2, costoUnitarioSnapshot: 400, compraDocumentoItem: null },
@@ -86,7 +113,7 @@ describe('getCostoFifoVentaValorado', () => {
 	});
 
 	it('convierte una fuente extranjera con la tasa publicada de su fecha', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([
+		mockAsignaciones([
 			{
 				cantidad: 2,
 				costoUnitarioSnapshot: null,
@@ -118,7 +145,7 @@ describe('getCostoFifoVentaValorado', () => {
 		const fx = buildAppliedFxEvidence({ originalAmount: 250, originalCurrency: 'USD',
 			functionalCurrency: 'CUP', exchangeRate: 0.04, convertedAmount: 10,
 			rateEffectiveAt: fechaCompra, fxCatalogRateId: 'rate-fx', source: 'fifo-allocation' });
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{
+		mockAsignaciones([{
 			cantidad: 2, costoUnitarioSnapshot: 125, fifoMonedaOrigen: 'USD', fifoFechaFuente: fechaCompra,
 			fifoMonedaFuncional: 'CUP', fifoCostoFuncional: 10, fifoTasaCambio: 0.04,
 			fifoFechaTasa: fechaCompra,
@@ -136,7 +163,7 @@ describe('getCostoFifoVentaValorado', () => {
 		const fx = buildAppliedFxEvidence({ originalAmount: 500, originalCurrency: 'USD',
 			functionalCurrency: 'CUP', exchangeRate: 0.04, convertedAmount: 20,
 			rateEffectiveAt: fechaCompra, fxCatalogRateId: null, source: 'fifo-allocation' });
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{
+		mockAsignaciones([{
 			cantidad: 2, recepcionItemId: 'receipt-without-invoice-link',
 			costoUnitarioSnapshot: 250, fifoMonedaOrigen: 'USD', fifoFechaFuente: fechaCompra,
 			fifoMonedaFuncional: 'CUP', fifoCostoFuncional: 20, fifoTasaCambio: 0.04,
@@ -165,7 +192,7 @@ describe('getCostoFifoVentaValorado', () => {
 			exchangeRate: 25, convertedAmount: 6000, rateEffectiveAt: date,
 			fxCatalogRateId: null, source: 'fifo-allocation',
 		});
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{
+		mockAsignaciones([{
 			tenantId: 'tenant-1', recepcionItemId: 'receipt-1',
 			purchaseReceiptInvoiceAllocationId: 'invoice-receipt-1', cantidad: 2,
 			costoUnitarioSnapshot: 120, fifoMonedaOrigen: 'USD', fifoFechaFuente: date,
@@ -202,7 +229,7 @@ describe('getCostoFifoVentaValorado', () => {
 		const fx = buildAppliedFxEvidence({ originalAmount: 500, originalCurrency: 'USD',
 			functionalCurrency: 'CUP', exchangeRate: 25, convertedAmount: 12500,
 			rateEffectiveAt: fechaCompra, fxCatalogRateId: null, source: 'fifo-allocation' });
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{
+		mockAsignaciones([{
 			tenantId: 'tenant-1', purchaseReceiptInvoiceAllocationId: 'invoice-receipt-1', cantidad: 2,
 			costoUnitarioSnapshot: 250, fifoMonedaOrigen: 'USD', fifoFechaFuente: fechaCompra,
 			fifoMonedaFuncional: 'CUP', fifoCostoFuncional: 12500, fifoTasaCambio: 25,
@@ -221,7 +248,7 @@ describe('getCostoFifoVentaValorado', () => {
 		const fx = buildAppliedFxEvidence({ originalAmount: 250, originalCurrency: 'USD',
 			functionalCurrency: 'CUP', exchangeRate: 0.04, convertedAmount: 10,
 			rateEffectiveAt: fechaCompra, fxCatalogRateId: 'rate-fx', source: 'fifo-allocation' });
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{
+		mockAsignaciones([{
 			cantidad: 2, costoUnitarioSnapshot: 125, fifoMonedaOrigen: 'USD', fifoFechaFuente: fechaCompra,
 			fifoMonedaFuncional: 'CUP', fifoCostoFuncional: 10, fifoTasaCambio: 0.04,
 			fifoFechaTasa: fechaCompra,
@@ -237,7 +264,7 @@ describe('getCostoFifoVentaValorado', () => {
 	});
 
 	it('conserva moneda y fecha capturadas aunque cambie el documento de compra', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{ cantidad: 2, costoUnitarioSnapshot: 10,
+		mockAsignaciones([{ cantidad: 2, costoUnitarioSnapshot: 10,
 			fifoMonedaOrigen: 'USD', fifoFechaFuente: fechaCompra,
 			compraDocumentoItem: { precioUnitario: 20, compraDocumento: { moneda: 'CUP', fechaCompra: new Date('2026-11-01') } } }]);
 		vi.mocked(exchangeRateProvider.getRateAsOf).mockResolvedValue({ tasaId: 'rate-1', tasa: 300, fechaVigencia: fechaCompra });
@@ -248,21 +275,21 @@ describe('getCostoFifoVentaValorado', () => {
 	});
 
 	it('rechaza una captura parcial en lugar de mezclarla con la compra actual', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{ cantidad: 1, costoUnitarioSnapshot: null,
+		mockAsignaciones([{ cantidad: 1, costoUnitarioSnapshot: null,
 			fifoMonedaOrigen: 'USD', fifoFechaFuente: fechaCompra,
 			compraDocumentoItem: { precioUnitario: 20, compraDocumento: { moneda: 'CUP', fechaCompra } } }]);
 		expect((await getCostoFifoVentaValorado(tx, 'tenant-1', 'venta-1'))?.montoFuncional).toBeNull();
 	});
 
 	it('no completa un costo capturado sin moneda y fecha con el documento actual', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([{ cantidad: 1, costoUnitarioSnapshot: 10,
+		mockAsignaciones([{ cantidad: 1, costoUnitarioSnapshot: 10,
 			fifoMonedaOrigen: null, fifoFechaFuente: null,
 			compraDocumentoItem: { precioUnitario: 20, compraDocumento: { moneda: 'CUP', fechaCompra } } }]);
 		expect((await getCostoFifoVentaValorado(tx, 'tenant-1', 'venta-1'))?.montoFuncional).toBeNull();
 	});
 
 	it('deja el costo funcional sin completar cuando la fuente extranjera no tiene tasa', async () => {
-		txMock.purchaseAllocation.findMany.mockResolvedValue([
+		mockAsignaciones([
 			{
 				cantidad: 2,
 				costoUnitarioSnapshot: null,
@@ -281,7 +308,7 @@ describe('getCostoFifoVentaValorado', () => {
 
 	it('consulta una tasa por fuente y suma el costo de varias fuentes', async () => {
 		const otraFecha = new Date('2026-10-15T00:00:00.000Z');
-		txMock.purchaseAllocation.findMany.mockResolvedValue([
+		mockAsignaciones([
 			{
 				cantidad: 1,
 				costoUnitarioSnapshot: null,
@@ -315,7 +342,7 @@ describe('getCostoFifoVentaValorado', () => {
 
 	it('deja el costo sin completar cuando el tenant no tiene moneda funcional', async () => {
 		txMock.tenantAccountingPolicy.findUnique.mockResolvedValue({ functionalCurrencyCode: null });
-		txMock.purchaseAllocation.findMany.mockResolvedValue([
+		mockAsignaciones([
 			{
 				cantidad: 1,
 				costoUnitarioSnapshot: null,
