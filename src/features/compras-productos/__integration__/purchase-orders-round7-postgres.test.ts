@@ -1,0 +1,140 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import { prisma } from '@/lib/prisma';
+import { createCompraProductoAction } from '@/features/compras-productos/actions';
+import {
+  cancelarOrdenCompraAction, getOrdenesCompraAction, registrarRecepcionAction,
+} from '@/features/compras-productos/actions-oc';
+import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
+import {
+  assertDisposableDatabase, assertDisposableDatabaseIdentity,
+} from '../../../../scripts/ci/disposable-database.mjs';
+
+const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
+vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+assertDisposableDatabase(process.env);
+
+describe('Facturación de recepciones y costo — PostgreSQL', () => {
+  const nombre = `r07-${randomUUID()}`;
+  let tenantId = '';
+  let userId: string;
+  let proveedorId: string;
+  let categoriaId: string;
+  let almacenId: string;
+
+  beforeAll(async () => {
+    const [identity] = await prisma.$queryRaw<Array<{
+      databaseName: string; roleName: string; serverPort: number;
+    }>>`SELECT current_database() AS "databaseName", current_user AS "roleName",
+      inet_server_port() AS "serverPort"`;
+    assertDisposableDatabaseIdentity(identity, process.env);
+    ({ tenantId } = await prisma.tenant.create({ data: { nombre, slug: nombre } }));
+    ({ userId } = await prisma.user.create({ data: { name: nombre, email: `${nombre}@test.local`, password: 'fixture' } }));
+    ({ catId: categoriaId } = await prisma.categoria.create({ data: { tenantId, nombre } }));
+    ({ almacenId } = await prisma.almacen.create({ data: { tenantId, nombre } }));
+    ({ vendorId: proveedorId } = await prisma.vendor.create({ data: { tenantId, nombre } }));
+    auth.user = { userId, tenantId, name: nombre, email: `${nombre}@test.local`, role: 'regularUser',
+      tenantRole: 'manager', isActive: true,
+      planFeatures: { 'ordenes-compra': true, recepciones: true, 'cuentas-pagar': true } };
+  });
+
+  afterAll(async () => {
+    if (tenantId) {
+      const where = { tenantId };
+      await prisma.purchaseReceiptInvoiceAllocation.deleteMany({ where });
+      await prisma.proveedorProducto.deleteMany({ where });
+      await prisma.compraDocumento.deleteMany({ where });
+      await prisma.cuentaPorPagar.deleteMany({ where });
+      await prisma.gastoCompra.deleteMany({ where });
+      await prisma.recepcion.deleteMany({ where });
+      await prisma.ordenCompra.deleteMany({ where });
+      await prisma.productoCostHistory.deleteMany({ where: { producto: { tenantId } } });
+      await prisma.producto.deleteMany({ where });
+      await prisma.vendor.deleteMany({ where });
+      await prisma.categoria.deleteMany({ where });
+      await prisma.almacen.deleteMany({ where });
+      await prisma.tenant.delete({ where });
+    }
+    if (userId) await prisma.user.deleteMany({ where: { userId } });
+    await prisma.$disconnect();
+  });
+
+  async function orden(costos: number[], pedido = 4) {
+    const stock = costos.length * 4;
+    const producto = await prisma.producto.create({
+      data: { tenantId, categoriaId, almacenId, nombre, stock, precioVenta: 500,
+        precioCosto: costos.reduce((a, b) => a + b, 0) / costos.length },
+    });
+    const saldo = await prisma.stockUbicacion.create({
+      data: { tenantId, productoId: producto.id, tipoUbicacion: 'almacen', ubicacionId: almacenId,
+        cantidad: stock, cantidadDisponible: stock },
+    });
+    const oc = await prisma.ordenCompra.create({
+      data: { tenantId, proveedorId, estado: pedido > 4 ? 'PARCIAL' : 'RECIBIDA' },
+    });
+    const recibos = await Promise.all(costos.map(async (precioUnitario, i) => {
+      const linea = await prisma.ordenCompraItem.create({
+        data: { tenantId, ordenId: oc.id, productoId: producto.id, cantidadPedida: pedido,
+          cantidadRecibida: 4, precioUnitario },
+      });
+      const recepcion = await prisma.recepcion.create({
+        data: { tenantId, ordenId: oc.id, fecha: new Date(Date.UTC(2026, 0, i + 1)) },
+      });
+      return prisma.recepcionItem.create({
+        data: { tenantId, recepcionId: recepcion.id, ordenItemId: linea.id, productoId: producto.id, cantidad: 4 },
+      });
+    }));
+    return { oc, producto, saldo, recibos };
+  }
+
+  const facturar = (ordenCompraId: string, productoId: string, precioCosto: number, cantidad = 4) =>
+    createCompraProductoAction({
+      proveedorId, ordenCompraId, formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+      moneda: 'CUP', numeroFactura: '', facturaUrl: '', items: [{ productoId, precioCosto, cantidad }],
+    });
+
+  it('#24 cancela el saldo pendiente, pero permite facturar las cuatro unidades ya recibidas', async () => {
+    const { oc, producto, saldo, recibos } = await orden([100], 10);
+    expect((await cancelarOrdenCompraAction(oc.id)).success).toBe(true);
+    expect(expectActionFailure(await registrarRecepcionAction({
+      ordenId: oc.id, items: [{ ordenItemId: recibos[0].ordenItemId, cantidad: 1 }],
+    })).error?.code).toBe('ESTADO_INVALIDO');
+    const factura = await facturar(oc.id, producto.id, 100);
+    expect(factura, JSON.stringify(factura)).toMatchObject({ success: true });
+    expect(expectActionFailure(await facturar(oc.id, producto.id, 100, 1)).error?.code)
+      .toBe('FACTURA_EXCEDE_RECEPCION');
+    expect(await prisma.ordenCompra.findUniqueOrThrow({ where: { id: oc.id } })).toMatchObject({ estado: 'CANCELADA' });
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).toMatchObject({ cantidad: 4 });
+    const vacia = await prisma.ordenCompra.create({ data: { tenantId, proveedorId, estado: 'CANCELADA' } });
+    expect(expectActionFailure(await facturar(vacia.id, producto.id, 100, 1)).error?.code)
+      .toBe('ORDEN_SIN_RECEPCION');
+  });
+
+  it('#25 cuenta solo facturas activas, no anuladas ni borradas', async () => {
+    const { oc, producto } = await orden([100, 200]);
+    for (const [estado, deletedAt, cantidad] of [
+      ['ANULADA', null, 4], ['PENDIENTE', new Date(), 1], ['PENDIENTE', null, 2],
+    ] as const) {
+      await prisma.compraDocumento.create({
+        data: { tenantId, proveedorId, ordenCompraId: oc.id, formaPago: 'PAGO_PARCIAL', estado, deletedAt,
+          items: { create: { tenantId, productoId: producto.id, cantidad, precioUnitario: 100, totalLinea: cantidad * 100 } } },
+      });
+    }
+    const res = expectActionSuccess(await getOrdenesCompraAction({ page: 1, limit: 50 }));
+    expect(res.data.items.find(x => x.id === oc.id)?.facturadoPorProducto).toEqual({ [producto.id]: 2 });
+  });
+
+  it.each([[100, 150], [140, 170]])('#26 ajusta solo contra lo asignado en FIFO: factura a %s, costo %s', async (precio, esperado) => {
+    const { oc, producto, saldo, recibos } = await orden([100, 200]);
+    const result = await facturar(oc.id, producto.id, precio);
+    expect(result, JSON.stringify(result)).toMatchObject({ success: true });
+    expect(await prisma.purchaseReceiptInvoiceAllocation.findMany({
+      where: { tenantId, recepcionItemId: { in: recibos.map(x => x.id) } },
+    })).toEqual([expect.objectContaining({ recepcionItemId: recibos[0].id, cantidad: 4 })]);
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id: producto.id } }))
+      .toMatchObject({ precioCosto: esperado, stock: 8 });
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).toMatchObject({ cantidad: 8 });
+  });
+});

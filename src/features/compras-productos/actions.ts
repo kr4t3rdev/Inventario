@@ -343,9 +343,6 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
         );
       }
 
-      let ordenVinculada: any = null;
-      const preciosOc = new Map<string, number>();
-
       if (parsed.ordenCompraId) {
         // Un UPDATE neutro toma el lock de la fila y serializa facturas y
         // recepciones concurrentes antes de verificar cantidades disponibles.
@@ -357,14 +354,19 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
           throw new ActionError('Orden de compra no encontrada', 'NOT_FOUND');
         }
 
-        ordenVinculada = await tx.ordenCompra.findFirst({
+        const ordenVinculada: Prisma.OrdenCompraGetPayload<{
+          include: { items: { include: { recepciones: true } } };
+        }> | null = await tx.ordenCompra.findFirst({
           where: { id: parsed.ordenCompraId, tenantId },
           include: { items: { include: { recepciones: true } } },
         });
         if (!ordenVinculada) {
           throw new ActionError('Orden de compra no encontrada', 'NOT_FOUND');
         }
-        if (!['PARCIAL', 'RECIBIDA'].includes(ordenVinculada.estado)) {
+        const conRecepcion = ordenVinculada.items.some(linea =>
+          linea.recepciones.some(recepcion => recepcion.cantidad > 0),
+        );
+        if (!['PARCIAL', 'RECIBIDA', 'CANCELADA'].includes(ordenVinculada.estado) || !conRecepcion) {
           throw new ActionError(
             'La orden debe tener al menos una recepción antes de facturarse',
             'ORDEN_SIN_RECEPCION',
@@ -389,19 +391,9 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
         }
 
         for (const [productoId, solicitado] of agregados) {
-          const ordenItems = ordenVinculada.items.filter(
-            (orderItem: any) => orderItem.productoId === productoId,
-          );
-          let recibido = 0;
-          let costoRecibido = 0;
-          for (const orderItem of ordenItems) {
-            const recibidoLinea = orderItem.recepciones.reduce(
-              (sum: number, recepcion: any) => sum + recepcion.cantidad,
-              0,
-            );
-            recibido += recibidoLinea;
-            costoRecibido += recibidoLinea * orderItem.precioUnitario;
-          }
+          const ordenItems = ordenVinculada.items.filter(linea => linea.productoId === productoId);
+          const recibido = ordenItems.reduce((total, linea) =>
+            total + linea.recepciones.reduce((sum, recepcion) => sum + recepcion.cantidad, 0), 0);
           const disponible = recibido - (facturadoPorProducto.get(productoId) ?? 0);
           if (ordenItems.length === 0 || solicitado.cantidad > disponible) {
             const nombre = productos.get(productoId)?.nombre ?? productoId;
@@ -410,34 +402,7 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
               'FACTURA_EXCEDE_RECEPCION',
             );
           }
-          preciosOc.set(productoId, recibido > 0 ? costoRecibido / recibido : 0);
         }
-      }
-
-      const ajustes = new Map<string, any>();
-      for (const [productoId, agregado] of agregados) {
-        const producto = productos.get(productoId);
-        const stockAntes = await getStockTotalProducto(tx, { productoId });
-        const precioFactura = agregado.costoTotal / agregado.cantidad;
-        const nuevoPrecioCosto = ordenVinculada
-          ? {
-              precioCostoNuevo: stockAntes > 0
-                ? Math.round(
-                    producto.precioCosto +
-                      ((precioFactura - (preciosOc.get(productoId) ?? precioFactura)) *
-                        Math.min(agregado.cantidad, stockAntes)) /
-                        stockAntes,
-                  )
-                : producto.precioCosto,
-              metodoCosto: 'AJUSTE_FACTURA',
-            }
-          : calcularPrecioCostoCompra({
-              stockAntes,
-              precioCostoActual: producto.precioCosto,
-              cantidadCompra: agregado.cantidad,
-              costoUnitario: precioFactura,
-            });
-        ajustes.set(productoId, { producto, stockAntes, nuevoPrecioCosto, ...agregado });
       }
 
       const compra = await tx.compraDocumento.create({
@@ -483,8 +448,8 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
           precioUnitario: item.precioCosto,
         })),
       });
-      if (parsed.ordenCompraId) {
-        await reconciliarCostosRecepcionConFactura(tx, {
+      const diferenciasRecepcion = parsed.ordenCompraId
+        ? await reconciliarCostosRecepcionConFactura(tx, {
           tenantId,
           ordenId: parsed.ordenCompraId,
           fechaFactura: compra.fechaCompra,
@@ -496,31 +461,45 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
             cantidad: item.cantidad,
             precioUnitario: item.precioCosto,
           })),
-        });
-      }
+        })
+        : null;
 
       const compraCompleta = await tx.compraDocumento.findUnique({
         where: { compraDocumentoId: compra.compraDocumentoId },
         include: COMPRA_INCLUDE,
       });
 
-      for (const ajuste of ajustes.values()) {
+      for (const [productoId, agregado] of agregados) {
+        const producto = productos.get(productoId);
+        const stockAntes = await getStockTotalProducto(tx, { productoId });
+        const montoDiferencia = diferenciasRecepcion?.get(productoId) ?? 0;
+        const precioCostoNuevo = parsed.ordenCompraId
+          ? stockAntes > 0
+            // Equivale a distribuir el delta unitario sin exceder el stock restante.
+            ? Math.round(producto.precioCosto + montoDiferencia / Math.max(agregado.cantidad, stockAntes))
+            : producto.precioCosto
+          : calcularPrecioCostoCompra({
+              stockAntes,
+              precioCostoActual: producto.precioCosto,
+              cantidadCompra: agregado.cantidad,
+              costoUnitario: agregado.costoTotal / agregado.cantidad,
+            }).precioCostoNuevo;
         await tx.producto.update({
-          where: { id: ajuste.producto.id },
-          data: { precioCosto: ajuste.nuevoPrecioCosto.precioCostoNuevo },
+          where: { id: producto.id },
+          data: { precioCosto: precioCostoNuevo },
         });
 
-        if (ajuste.nuevoPrecioCosto.precioCostoNuevo !== ajuste.producto.precioCosto) {
+        if (precioCostoNuevo !== producto.precioCosto) {
           try {
             await recordCostChange(tx, {
-              productoId: ajuste.producto.id,
-              oldPrecioCosto: ajuste.producto.precioCosto,
-              newPrecioCosto: ajuste.nuevoPrecioCosto.precioCostoNuevo,
-              oldPrecioVenta: ajuste.producto.precioVenta,
-              newPrecioVenta: ajuste.producto.precioVenta,
+              productoId: producto.id,
+              oldPrecioCosto: producto.precioCosto,
+              newPrecioCosto: precioCostoNuevo,
+              oldPrecioVenta: producto.precioVenta,
+              newPrecioVenta: producto.precioVenta,
               reason: CostChangeReason.RESTOCK,
               changedBy: user.userId || 'system',
-              notes: `Compra x${ajuste.cantidad} - Factura ${parsed.numeroFactura || 'N/A'}`,
+              notes: `Compra x${agregado.cantidad} - Factura ${parsed.numeroFactura || 'N/A'}`,
             });
           } catch (error) {
             console.error('Error registrando cost history (no bloqueante):', error);

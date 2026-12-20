@@ -69,7 +69,7 @@ async function listarOrdenesCompra(tenantId: string, input: OrdenesCompraQuery =
   const facturas = orderIds.length === 0
     ? []
     : await prisma.compraDocumento.findMany({
-        where: { tenantId, ordenCompraId: { in: orderIds }, deletedAt: null },
+        where: { tenantId, ordenCompraId: { in: orderIds }, deletedAt: null, estado: { not: 'ANULADA' } },
         select: {
           ordenCompraId: true,
           items: { select: { productoId: true, cantidad: true } },
