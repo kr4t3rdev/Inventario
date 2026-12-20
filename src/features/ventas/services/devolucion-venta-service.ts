@@ -112,21 +112,24 @@ export const DevolucionVentaService = {
     const tenantId = requireTenant(user);
     const parsed = registrarDevolucionSchema.parse(input);
 
-    // Replay seguro: misma clave → devolver la devolución existente (sin efectos).
-    // La clave está ligada a la venta: reutilizarla para otra venta es conflicto.
-    const existente = await prisma.devolucionVenta.findFirst({
-      where: { tenantId, idempotencyKey: parsed.idempotencyKey },
-      select: {
-        devolucionId: true,
-        ventaId: true,
-        facturaNotaCreditoId: true,
-        total: true,
-        montoAplicadoCxc: true,
-        montoSaldoFavor: true,
-        montoReembolsado: true,
-      },
-    });
-    if (existente) {
+    // La comprobación se usa antes de la transacción, bajo su bloqueo y al
+    // resolver una carrera por la clave única una vez terminada la transacción.
+    const buscarRepetida = async (
+      db: Pick<Prisma.TransactionClient, 'devolucionVenta'> = prisma,
+    ): Promise<ResultadoDevolucion | null> => {
+      const existente = await db.devolucionVenta.findFirst({
+        where: { tenantId, idempotencyKey: parsed.idempotencyKey },
+        select: {
+          devolucionId: true,
+          ventaId: true,
+          facturaNotaCreditoId: true,
+          total: true,
+          montoAplicadoCxc: true,
+          montoSaldoFavor: true,
+          montoReembolsado: true,
+        },
+      });
+      if (!existente) return null;
       if (existente.ventaId !== parsed.ventaId) {
         throw new ActionError(
           'La clave de idempotencia ya fue usada para otra venta.',
@@ -142,7 +145,9 @@ export const DevolucionVentaService = {
         reembolso: existente.montoReembolsado,
         repetida: true,
       };
-    }
+    };
+    const repetida = await buscarRepetida();
+    if (repetida) return repetida;
 
     const venta = await prisma.venta.findUnique({
       where: { ventaId: parsed.ventaId },
@@ -159,6 +164,9 @@ export const DevolucionVentaService = {
           WHERE "ventaId" = ${parsed.ventaId} AND "tenantId" = ${tenantId}
           FOR UPDATE
         `;
+
+        const replay = await buscarRepetida(tx);
+        if (replay) return replay;
 
         const actual = await tx.venta.findUnique({
           where: { ventaId: parsed.ventaId },
@@ -477,6 +485,13 @@ export const DevolucionVentaService = {
         const code = error && typeof error === 'object' && 'code' in error
           ? error.code
           : undefined;
+        if (code === 'P2002') {
+          // En Serializable, la instantánea del perdedor puede ser anterior al
+          // commit del ganador. Consultar la clave fuera de la tx fallida.
+          const replay = await buscarRepetida();
+          if (replay) return replay;
+          throw error;
+        }
         if ((code !== 'P2034' && code !== '40P01') || intento === 3) throw error;
         await new Promise((resolve) => setTimeout(resolve, intento * 10));
       }
