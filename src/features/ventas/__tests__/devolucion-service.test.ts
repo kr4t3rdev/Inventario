@@ -156,6 +156,7 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		preparar();
 		vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce({
 			devolucionId: 'dev-ganadora', ventaId: inputBase.ventaId, facturaNotaCreditoId: 'nc-ganadora',
+			motivo: inputBase.motivo, items: inputBase.items, preferenciaFinancieraSolicitada: 'SALDO_FAVOR',
 			total: 1000, montoAplicadoCxc: 700, montoSaldoFavor: 300, montoReembolsado: 0,
 		} as never);
 		vi.mocked(prisma.$transaction).mockRejectedValueOnce({ code: 'P2002' });
@@ -278,10 +279,49 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValue({
 			devolucionId: 'dev-previa',
 			ventaId: 'v-1',
+			motivo: inputBase.motivo,
+			items: inputBase.items,
+			preferenciaFinancieraSolicitada: null,
+			montoSaldoFavor: 1000, montoReembolsado: 0,
 		} as never);
-		const r = await DevolucionVentaService.registrar({ input: inputBase, user: admin });
+		const r = await DevolucionVentaService.registrar({
+			input: { ...inputBase, items: [
+				{ ventaItemId: 'vi-1', cantidad: 1 }, { ventaItemId: 'vi-1', cantidad: 1 },
+			] },
+			user: admin,
+		});
 		expect(r.devolucionId).toBe('dev-previa');
 		expect(mockTx.devolucionVenta.create).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ items: [{ ventaItemId: 'vi-1', cantidad: 1 }] },
+		{ motivo: 'Otra descripción' },
+		{ preferenciaFinanciera: 'REEMBOLSO_EFECTIVO' as const },
+	])('rechaza la misma clave con otra intención: %o', async (cambio) => {
+		preparar();
+		vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValue({
+			devolucionId: 'dev-previa', ventaId: inputBase.ventaId,
+			motivo: inputBase.motivo, items: inputBase.items,
+			preferenciaFinancieraSolicitada: inputBase.preferenciaFinanciera,
+		} as never);
+		await expect(DevolucionVentaService.registrar({
+			input: { ...inputBase, ...cambio }, user: admin,
+		})).rejects.toMatchObject({ code: 'IDEMPOTENCIA_CONFLICTO' });
+		expect(prisma.$transaction).not.toHaveBeenCalled();
+	});
+
+	it('no presume la preferencia anterior si toda la devolución histórica se aplicó a CxC', async () => {
+		preparar();
+		vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValue({
+			devolucionId: 'dev-previa', ventaId: inputBase.ventaId,
+			motivo: inputBase.motivo, items: inputBase.items,
+			preferenciaFinancieraSolicitada: null, montoSaldoFavor: 0, montoReembolsado: 0,
+		} as never);
+		await expect(DevolucionVentaService.registrar({
+			input: inputBase, user: admin,
+		})).rejects.toMatchObject({ code: 'IDEMPOTENCIA_CONFLICTO' });
+		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
 	it('rechaza venta de otro tenant', async () => {

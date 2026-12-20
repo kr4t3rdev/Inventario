@@ -88,6 +88,16 @@ function assertVentaDevolvible(
   }
 }
 
+// La selección se consolida igual que el cálculo de la devolución: orden
+// y fragmentación de una misma línea no cambian la intención del reintento.
+function consolidarSeleccion(items: RegistrarDevolucionInput['items']): Map<string, number> {
+  const total = new Map<string, number>();
+  for (const { ventaItemId, cantidad } of items) {
+    total.set(ventaItemId, (total.get(ventaItemId) ?? 0) + cantidad);
+  }
+  return total;
+}
+
 /**
  * @description Servicio transaccional de devoluciones de venta (DNC).
  */
@@ -111,6 +121,7 @@ export const DevolucionVentaService = {
     requirePermission(user, 'ventas.devolucion.registrar', 'registrar devoluciones');
     const tenantId = requireTenant(user);
     const parsed = registrarDevolucionSchema.parse(input);
+    const seleccion = consolidarSeleccion(parsed.items);
 
     // La comprobación se usa antes de la transacción, bajo su bloqueo y al
     // resolver una carrera por la clave única una vez terminada la transacción.
@@ -122,6 +133,9 @@ export const DevolucionVentaService = {
         select: {
           devolucionId: true,
           ventaId: true,
+          motivo: true,
+          preferenciaFinancieraSolicitada: true,
+          items: { select: { ventaItemId: true, cantidad: true } },
           facturaNotaCreditoId: true,
           total: true,
           montoAplicadoCxc: true,
@@ -133,6 +147,22 @@ export const DevolucionVentaService = {
       if (existente.ventaId !== parsed.ventaId) {
         throw new ActionError(
           'La clave de idempotencia ya fue usada para otra venta.',
+          'IDEMPOTENCIA_CONFLICTO',
+        );
+      }
+      // En registros antiguos, un excedente pagado revela la preferencia
+      // original. Si todo se aplicó a CxC, no es posible deducirla.
+      const preferencia = existente.preferenciaFinancieraSolicitada
+        ?? (existente.montoReembolsado > 0 ? 'REEMBOLSO_EFECTIVO'
+          : existente.montoSaldoFavor > 0 ? 'SALDO_FAVOR' : null);
+      if (
+        preferencia !== parsed.preferenciaFinanciera
+        || existente.motivo !== parsed.motivo
+        || existente.items.length !== seleccion.size
+        || existente.items.some(({ ventaItemId, cantidad }) => seleccion.get(ventaItemId) !== cantidad)
+      ) {
+        throw new ActionError(
+          'La clave ya fue usada para otra solicitud o no se puede verificar. Revisa la devolución registrada.',
           'IDEMPOTENCIA_CONFLICTO',
         );
       }
@@ -206,6 +236,7 @@ export const DevolucionVentaService = {
             ventaId: actual.ventaId,
             estado: 'REGISTRADA',
             motivo: parsed.motivo,
+            preferenciaFinancieraSolicitada: parsed.preferenciaFinanciera,
             subtotal: montos.subtotal,
             descuento: montos.descuento,
             total: montos.total,

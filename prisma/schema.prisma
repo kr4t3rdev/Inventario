@@ -3739,6 +3739,7 @@ model DevolucionVenta {
   ventaId              String
   estado               EstadoDevolucion   @default(REGISTRADA)
   motivo               String?
+  preferenciaFinancieraSolicitada String?
   /// Centavos: Σ de items devueltos (mundo venta, Int)
   subtotal             Int
   /// Prorrateo acotado del descuento global de la venta
