@@ -14,6 +14,7 @@ const mockTx = {
 	factura: { create: vi.fn() },
 	producto: { findUnique: vi.fn() },
 	stockUbicacion: { findUnique: vi.fn() },
+	stockMoveLine: { upsert: vi.fn() },
 };
 
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
@@ -67,6 +68,7 @@ describe('facturarOfertaWorkflow – guarda de venta vinculada', () => {
 			id: 'p-1',
 			nombre: 'Producto',
 			tenantId: 'tenant-1',
+			precioCosto: 70,
 		} as never);
 		mockTx.stockUbicacion.findUnique.mockResolvedValue({ cantidadDisponible: 10 } as never);
 		mockTx.factura.create.mockResolvedValue({ idFactura: 'fac-1' } as never);
@@ -95,6 +97,9 @@ describe('facturarOfertaWorkflow – guarda de venta vinculada', () => {
 
 		expect(result.ventaId).toBe('ven-1');
 		expect(mockTx.venta.create).toHaveBeenCalled();
+		expect(mockTx.stockMoveLine.upsert).toHaveBeenCalledWith(expect.objectContaining({
+			create: expect.objectContaining({ origenId: 'ven-1', tipoOrigen: 'VENTA', cantidad: -2 }),
+		}));
 	});
 
 	it('traduce P2002 del create en error de negocio (red de seguridad)', async () => {

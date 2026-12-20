@@ -57,5 +57,16 @@ afirmar que falte un lote: el vínculo dedicado de Server todavía no existe en 
 - Falta correr el informe sobre copia representativa anonimizada. No se afirma
   que tengan esas diferencias los datos de producción.
 
-Siguiente corte: caracterizar facturación de ofertas en PostgreSQL y comparar
-saldo por ubicación, Kardex y FIFO antes de tocar la ruta.
+## Corrección P0-01.3a — facturación de ofertas
+
+- RED en PostgreSQL 17 con Prisma 7.10.1: una oferta con dos líneas del mismo SKU
+  bajaba el saldo de 10 a 7 y asignaba 3 unidades FIFO, pero dejaba 0 salidas en Kardex.
+- GREEN: el workflow registra una salida por línea en la misma transacción que
+  el débito de POS. La secuencia por línea evita que el Kardex deduplique dos
+  líneas legítimas del mismo SKU; se conserva el coste de inventario conforme al
+  writer de venta ordinaria, sin cambiar la asignación FIFO.
+- PostgreSQL: reintentar la misma oferta no genera otro débito, factura ni
+  movimiento. Un fallo posterior a FIFO revierte saldo, documentos, asignaciones
+  y Kardex. Suite de ofertas completa: 6 pruebas PostgreSQL aprobadas.
+- Sin migración ni reconstrucción histórica. Sigue pendiente medir discrepancias
+  sobre la copia anonimizada y caracterizar por separado la anulación de vales.
