@@ -1,0 +1,156 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
+import { Client } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { completarTransferenciaAction, deleteTransferenciaAction, updateTransferenciaAction } from '../actions';
+import { prisma } from '@/lib/prisma';
+import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
+
+const { auth } = vi.hoisted(() => ({ auth: { user: null as AuthenticatedUser | null } }));
+vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+const dbUrl = assertDisposableDatabase(process.env);
+
+describe('Traslados R2 con PostgreSQL', () => {
+	const nombre = `r02-traslado-${randomUUID()}`;
+	let tenantId: string, userId: string, categoriaId: string;
+	let origenId: string, destinoId: string, origenHoja: string, destinoHoja: string;
+
+	beforeAll(async () => {
+		const [identity] = await prisma.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`
+			SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
+		assertDisposableDatabaseIdentity(identity, process.env);
+		({ tenantId } = await prisma.tenant.create({ data: { nombre, slug: nombre } }));
+		({ userId } = await prisma.user.create({ data: { name: nombre, email: `${nombre}@test.local`, password: 'fixture' } }));
+		({ catId: categoriaId } = await prisma.categoria.create({ data: { tenantId, nombre } }));
+		({ almacenId: origenId } = await prisma.almacen.create({ data: { tenantId, nombre: 'Origen' } }));
+		({ almacenId: destinoId } = await prisma.almacen.create({ data: { tenantId, nombre: 'Destino' } }));
+		({ id: origenHoja } = await prisma.ubicacion.create({ data: { tenantId, almacenId: origenId, nombre: 'General', tipo: 'HOJA' } }));
+		({ id: destinoHoja } = await prisma.ubicacion.create({ data: { tenantId, almacenId: destinoId, nombre: 'General', tipo: 'HOJA' } }));
+		auth.user = { userId, tenantId, name: nombre, email: `${nombre}@test.local`, role: 'admin', tenantRole: 'manager', isActive: true };
+	});
+
+	afterAll(async () => {
+		if (tenantId) {
+			const where = { tenantId };
+			await prisma.$transaction(async (tx) => {
+				await tx.$executeRaw`ALTER TABLE "StockMoveLine" DISABLE TRIGGER "stock_move_line_no_delete"`;
+				await tx.stockMoveLine.deleteMany({ where });
+				await tx.$executeRaw`ALTER TABLE "StockMoveLine" ENABLE TRIGGER "stock_move_line_no_delete"`;
+			});
+			await prisma.transferencia.deleteMany({ where });
+			await prisma.stockUbicacionDetalle.deleteMany({ where });
+			await prisma.stockUbicacion.deleteMany({ where });
+			await prisma.producto.deleteMany({ where });
+			await prisma.ubicacion.deleteMany({ where });
+			await prisma.almacen.deleteMany({ where });
+			await prisma.categoria.deleteMany({ where });
+			await prisma.tenant.delete({ where });
+		}
+		if (userId) await prisma.user.deleteMany({ where: { userId } });
+		await prisma.$disconnect();
+	});
+
+	async function fixture(estado: 'COMPLETADA' | 'EN_TRANSITO') {
+		const completada = estado === 'COMPLETADA';
+		const { id: productoId } = await prisma.producto.create({ data: {
+			tenantId, categoriaId, almacenId: origenId, nombre, stock: 30, precioCosto: 100, precioVenta: 150,
+		} });
+		for (const [almacenId, ubicacionHijaId, cantidad] of [
+			[origenId, origenHoja, completada ? 15 : 20],
+			[destinoId, destinoHoja, completada ? 15 : 10],
+		] as const) {
+			await prisma.stockUbicacion.create({ data: { tenantId, productoId, tipoUbicacion: 'almacen', ubicacionId: almacenId, cantidad, cantidadDisponible: cantidad } });
+			await prisma.stockUbicacionDetalle.create({ data: { tenantId, productoId, almacenId, ubicacionHijaId, cantidad, cantidadDisponible: cantidad } });
+		}
+		const { transferenciaId } = await prisma.transferencia.create({ data: {
+			tenantId, productoId, origenId, destinoId, cantidad: completada ? 5 : 10, estado, costoUnitario: 100,
+		} });
+		if (completada) {
+			for (const [ubicacionId, cantidad, secuencia] of [[origenId, -5, 'SALIDA-0'], [destinoId, 5, 'ENTRADA-0']] as const) {
+				await prisma.stockMoveLine.create({ data: {
+					tenantId, productoTenantId: tenantId, productoId, tipoOrigen: 'TRANSFERENCIA',
+					origenId: transferenciaId, tipoUbicacion: 'almacen', ubicacionId, cantidad,
+					secuencia, costoUnitario: 100, costoTotal: Math.abs(cantidad) * 100, creadoPorId: userId,
+				} });
+			}
+		}
+		const editar = (cantidad: number) => updateTransferenciaAction({
+			transferenciaId, productoId, cantidad, tipoOrigen: 'almacen', origenId, tipoDestino: 'almacen', destinoId,
+		});
+		const saldos = async () => Promise.all([origenId, destinoId].map(async (ubicacionId) =>
+			(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId } })).cantidad));
+		const documento = () => prisma.transferencia.findFirstOrThrow({ where: { tenantId, transferenciaId } });
+		const kardex = () => prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'TRANSFERENCIA', origenId: transferenciaId } });
+		return { transferenciaId, editar, saldos, documento, kardex };
+	}
+
+	async function carrera<A, B>(id: string, a: () => Promise<A>, b: () => Promise<B>) {
+		const c = new Client({ connectionString: dbUrl });
+		await c.connect();
+		await c.query('BEGIN');
+		await c.query('SELECT "transferenciaId" FROM "Transferencia" WHERE "transferenciaId" = $1 FOR UPDATE', [id]);
+		const blocked = async (count: number) => {
+			for (let j = 0; j < 150; j++) {
+				await c.query('SELECT pg_stat_clear_snapshot()');
+				const { rows } = await c.query(`SELECT count(*)::int AS n FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()
+					AND query LIKE '%"Transferencia"%'`);
+				if (rows[0].n >= count) return;
+				await wait(20);
+			}
+			throw new Error(`No se observaron ${count} transacciones esperando la fila`);
+		};
+		try {
+			const primera = a();
+			await blocked(1);
+			const segunda = b();
+			await blocked(2);
+			await c.query('ROLLBACK');
+			return await Promise.all([primera, segunda] as const);
+		} finally {
+			await c.query('ROLLBACK');
+			await c.end();
+		}
+	}
+
+	it('#04 conserva el saldo y el Kardex de la única edición ganadora', async () => {
+		const f = await fixture('COMPLETADA');
+		const [primera, segunda] = await carrera(f.transferenciaId, () => f.editar(6), () => f.editar(7));
+		expect(primera.success).toBe(true);
+		expect(segunda).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+		expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', cantidad: 6 });
+		expect(await f.saldos()).toEqual([14, 16]);
+		expect(await f.kardex()).toHaveLength(6);
+	});
+
+	it('#05 cancela sin reponer una segunda vez al llegar una edición obsoleta', async () => {
+		const f = await fixture('COMPLETADA');
+		const [cancelada, editada] = await carrera(f.transferenciaId, () => deleteTransferenciaAction(f.transferenciaId), () => f.editar(7));
+		expect(cancelada.success).toBe(true);
+		expect(editada).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+		expect(await f.documento()).toMatchObject({ estado: 'CANCELADA', cantidad: 5 });
+		expect(await f.saldos()).toEqual([20, 10]);
+		expect(await f.kardex()).toHaveLength(4);
+	});
+
+	it('#06 reintenta dos recepciones simultáneas sin duplicar ni perder la primera', async () => {
+		const f = await fixture('EN_TRANSITO');
+		const args = { transferenciaId: f.transferenciaId, cantidadRecibida: 4, claveRecepcion: randomUUID() };
+		const accion = () => completarTransferenciaAction(args);
+		const [primera, segunda] = await carrera(f.transferenciaId, accion, accion);
+		expect(primera.success).toBe(true);
+		expect(segunda).toEqual(primera);
+		expect(await accion()).toEqual(primera);
+		expect(await completarTransferenciaAction({ ...args, cantidadRecibida: 2 })).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+		expect(await f.documento()).toMatchObject({ estado: 'PARCIAL', cantidadRecibida: 4 });
+		expect(await f.saldos()).toEqual([16, 14]);
+		expect(await f.kardex()).toHaveLength(2);
+		// Una entrega legítima del mismo importe conserva una clave distinta.
+		expect((await completarTransferenciaAction({ ...args, claveRecepcion: randomUUID() })).success).toBe(true);
+		expect(await f.documento()).toMatchObject({ estado: 'PARCIAL', cantidadRecibida: 8 });
+		expect(await f.saldos()).toEqual([12, 18]);
+		expect(await f.kardex()).toHaveLength(4);
+	});
+});

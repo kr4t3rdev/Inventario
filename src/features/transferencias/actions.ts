@@ -521,10 +521,12 @@ export const updateTransferenciaAction = withAction(
 				updateData.puntoDeVentaDestinoId = destinoId;
 			}
 
-			await tx.transferencia.update({
-				where: { transferenciaId },
+			const claim = await tx.transferencia.updateMany({
+				where: { transferenciaId, tenantId, deletedAt: null, ...existing },
 				data: updateData,
 			});
+			if (claim.count !== 1)
+				throw new ActionError("La transferencia cambió; vuelve a cargarla e inténtalo de nuevo", "CONFLICT");
 
 			// Solo resincronizar stock si la transferencia estaba COMPLETADA
 			if (existing.estado === "COMPLETADA") {
@@ -698,6 +700,12 @@ export const deleteTransferenciaAction = withAction(
 					estado: current.estado,
 					// PARCIAL puede recibir más unidades sin cambiar de estado.
 					cantidadRecibida: current.cantidadRecibida ?? null,
+					productoId: current.productoId,
+					cantidad: current.cantidad,
+					origenId: current.origenId,
+					destinoId: current.destinoId,
+					puntoDeVentaOrigenId: current.puntoDeVentaOrigenId,
+					puntoDeVentaDestinoId: current.puntoDeVentaDestinoId,
 				},
 				data: { estado: "CANCELADA", deletedAt: new Date() },
 			});
@@ -916,6 +924,22 @@ export const completarTransferenciaAction = withAction(
 		});
 		if (!transferencia)
 			throw new ActionError("Transferencia no encontrada", "NOT_FOUND");
+		const clave = parsed.claveRecepcion;
+		const solicitada = parsed.cantidadRecibida ?? null;
+		type Registro = { solicitada: number | null; parcial: boolean };
+		const buscarRegistro = (recepciones: unknown): Registro | undefined => {
+			if (!clave) return;
+			const registro = (recepciones as Record<string, Registro> | null)?.[clave];
+			if (registro && registro.solicitada !== solicitada)
+				throw new ActionError("La clave ya corresponde a otra recepción", "CONFLICT");
+			return registro;
+		};
+		const respuesta = (parcial: boolean) => ({
+			success: true,
+			message: parcial ? "Recepción parcial registrada" : "Transferencia completada",
+		});
+		const anterior = buscarRegistro(transferencia.recepcionesIdempotentes);
+		if (anterior) return respuesta(anterior.parcial);
 		if (!["APROBADA", "EN_TRANSITO", "PARCIAL"].includes(transferencia.estado)) {
 			throw new ActionError(
 				`La transferencia está en estado ${transferencia.estado}, solo se pueden completar transferencias aprobadas, en tránsito o parciales`,
@@ -961,11 +985,17 @@ export const completarTransferenciaAction = withAction(
 					tenantId,
 					deletedAt: null,
 					estado: { in: ["APROBADA", "EN_TRANSITO", "PARCIAL"] },
-					cantidadRecibida: previaRecibida === 0 ? null : previaRecibida,
+					cantidadRecibida: transferencia.cantidadRecibida ?? null,
+					cantidad, productoId, origenId, destinoId,
+					puntoDeVentaOrigenId, puntoDeVentaDestinoId,
 				},
 				data: {
 					estado: nuevoEstado,
 					cantidadRecibida: acumulado,
+					...(clave ? { recepcionesIdempotentes: {
+						...(transferencia.recepcionesIdempotentes as Record<string, Registro> | null),
+						[clave]: { solicitada, parcial: esParcial },
+					} } : {}),
 					...(esParcial
 						? {
 								descripcion: `Recepción parcial: ${acumulado} de ${cantidad} unidades recibidas`,
@@ -976,14 +1006,16 @@ export const completarTransferenciaAction = withAction(
 			if (claim.count !== 1) {
 				const current = await tx.transferencia.findUnique({
 					where: { transferenciaId: parsed.transferenciaId },
-					select: { tenantId: true, deletedAt: true, estado: true },
+					select: { tenantId: true, deletedAt: true, estado: true, recepcionesIdempotentes: true },
 				});
 				if (!current || current.tenantId !== tenantId)
 					throw new ActionError("Transferencia no encontrada", "NOT_FOUND");
 				if (current.deletedAt || current.estado === "CANCELADA")
 					throw new ActionError("La transferencia ya no está disponible", "CONFLICT");
-				if (current.estado === "COMPLETADA")
-					return { alreadyCompleted: true as const };
+				const repetido = buscarRegistro(current.recepcionesIdempotentes);
+				if (repetido) return respuesta(repetido.parcial);
+				if (!clave && current.estado === "COMPLETADA")
+					return { success: true, message: "Transferencia ya completada" };
 				throw new ActionError(
 					`La transferencia está en estado ${current.estado}, solo se pueden completar transferencias aprobadas, en tránsito o parciales`,
 					"CONFLICT",
@@ -1054,16 +1086,11 @@ export const completarTransferenciaAction = withAction(
 				secuencia: `ENTRADA-${nRecepcion}`,
 				creadoPorId: user.userId,
 			});
-			return { alreadyCompleted: false as const };
+			return respuesta(esParcial);
 		});
 
 		revalidatePath("/busy/transferencias");
-		if (result.alreadyCompleted)
-			return { success: true, message: "Transferencia ya completada" };
-		return {
-			success: true,
-			message: esParcial ? "Recepción parcial registrada" : "Transferencia completada",
-		};
+		return result;
 	},
 );
 

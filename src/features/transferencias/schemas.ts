@@ -45,6 +45,10 @@ export const completarTransferenciaSchema = z.object({
   transferenciaId: z.string().min(1),
   /** Unidades recibidas en esta recepción; omitir = recibir todo el pendiente (B-02). */
   cantidadRecibida: z.coerce.number().int().min(1).optional(),
+  claveRecepcion: z.string().uuid().optional(),
+}).refine((input) => input.cantidadRecibida === undefined || input.claveRecepcion !== undefined, {
+  path: ['claveRecepcion'],
+  message: 'La clave de recepción es obligatoria al indicar unidades.',
 });
 
 export const rechazarTransferenciaSchema = z.object({

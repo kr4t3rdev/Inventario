@@ -1036,6 +1036,7 @@ model Transferencia {
   numeroTransferencia   String?
   // Unidades confirmadas al recibir; null = recepción total (compat con datos previos).
   cantidadRecibida      Int?
+  recepcionesIdempotentes Json?
   creadoPorId           String?
   puntoDeVentaDestinoId String?
   puntoDeVentaOrigenId  String?
