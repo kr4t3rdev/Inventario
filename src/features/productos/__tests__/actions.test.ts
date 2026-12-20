@@ -434,13 +434,16 @@ describe("Productos Server Actions", () => {
 		])("rechaza el cambio de unidad con $caso", async ({ stock, bloqueo }) => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			vi.mocked(prisma.producto.findUnique).mockResolvedValue({ ...mockProducto, stock });
-			// Simula al adaptador rechazando la escritura cuando existe el saldo o historial del caso.
-			vi.mocked(prisma.producto.update).mockImplementationOnce(async ({ where }) => {
+			// Simula el rechazo asíncrono del adaptador sin perder la comprobación del filtro.
+			const rechazarSiHayUso = async ({ where }: Parameters<typeof prisma.producto.update>[0]) => {
 				if (expect.objectContaining(bloqueo).asymmetricMatch(where)) {
 					throw Object.assign(new Error("No coincide el registro"), { code: "P2025" });
 				}
-				return { ...mockProducto, unidadId: "unidad-nueva" };
-			});
+				throw new Error("Falta el filtro de concurrencia esperado");
+			};
+			vi.mocked(prisma.producto.update).mockImplementationOnce(
+				rechazarSiHayUso as unknown as typeof prisma.producto.update,
+			);
 
 			const result = await updateProductoAction({ ...validUpdate, unidadId: "unidad-nueva", stock: 0 });
 
@@ -616,17 +619,18 @@ describe("Productos Server Actions", () => {
 		};
 
 		// Mock de transacción que simula el callback ejecutándose y retornando lo esperado
-		function mockTransaction(result: unknown) {
+		function mockTransaction(_result: unknown) {
 			vi.mocked(prisma.$transaction).mockImplementation(
 				async (cb: Function, _options?: any) => {
-					await cb(mockTx);
-					return result;
+					return cb(mockTx);
 				},
 			);
 		}
 
 		// Cliente de transacción mockeado con todas las operaciones necesarias
 		const mockTx = {
+			$queryRaw: vi.fn(),
+			stockMoveLine: { upsert: vi.fn() },
 			producto: {
 				findUnique: vi.fn(),
 				update: vi.fn(),
@@ -664,9 +668,8 @@ describe("Productos Server Actions", () => {
 		beforeEach(() => {
 			vi.clearAllMocks();
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
-			vi.mocked(prisma.producto.findUnique).mockResolvedValue(
-				mockProductoCompleto,
-			);
+			mockTx.producto.findUnique.mockResolvedValue(mockProductoCompleto);
+			mockTransaction(undefined);
 			vi.mocked(executeProductInstanceCreationWorkflow).mockReturnValue(
 				mockWorkflowResult,
 			);
@@ -708,7 +711,7 @@ describe("Productos Server Actions", () => {
 		it("bloquea restock a crédito cuando Basic no puede crear nuevas CxP", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				permissions: new Set(["inventario.productos.restock"]),
 				planFeatures: { contabilidad: true, restock: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
@@ -728,7 +731,7 @@ describe("Productos Server Actions", () => {
 		// ── 3.6: Producto no existe → NOT_FOUND ──
 
 		it("retorna NOT_FOUND si el producto no existe", async () => {
-			vi.mocked(prisma.producto.findUnique).mockResolvedValue(null);
+			mockTx.producto.findUnique.mockResolvedValue(null);
 
 			const result = await restockProductoAction(validRestockInput);
 
@@ -780,7 +783,7 @@ describe("Productos Server Actions", () => {
 			expect(expectActionSuccess(result).data!.gastoCompra.cantidad).toBe(5);
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { stock: 55 },
+				data: { stock: { increment: 5 } },
 				include: expect.any(Object),
 			});
 			expect(upsertStockUbicacion).toHaveBeenCalledWith(
