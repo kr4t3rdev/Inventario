@@ -166,7 +166,10 @@ describe('calcularMontosDevolucion', () => {
 			itemsVenta,
 			descuentoVenta: 100,
 			descuentoYaDevuelto: 90,
-			devolucionesPrevias: [],
+			devolucionesPrevias: [
+				{ ventaItemId: 'vi-1', cantidad: 2 },
+				{ ventaItemId: 'vi-2', cantidad: 1 },
+			],
 			seleccion: [{ ventaItemId: 'vi-1', cantidad: 1 }],
 		});
 		expect(r.descuento).toBe(10);
@@ -182,6 +185,26 @@ describe('calcularMontosDevolucion', () => {
 		});
 		expect(r.descuento).toBe(0);
 		expect(r.total).toBe(0);
+	});
+
+	it.each([
+		{ caso: 'misma línea', precios: [100], cantidades: [2], seleccion: ['vi-0', 'vi-0'] },
+		{ caso: 'dos líneas', precios: [100, 100], cantidades: [1, 1], seleccion: ['vi-0', 'vi-1'] },
+	])('conserva los 199 centavos al repartir dos unidades: $caso', ({ precios, cantidades, seleccion }) => {
+		const items = precios.map((precio, i) => ({
+			id: `vi-${i}`, cantidad: cantidades[i], precioUnitario: precio, total: precio * cantidades[i],
+		}));
+		const base = { itemsVenta: items, descuentoVenta: 1, descuentoYaDevuelto: 0, devolucionesPrevias: [] };
+		const [a, b] = seleccion.map(ventaItemId => ({ ventaItemId, cantidad: 1 }));
+		const primera = calcularMontosDevolucion({ ...base, seleccion: [a] });
+		const segunda = calcularMontosDevolucion({
+			...base, devolucionesPrevias: [a], descuentoYaDevuelto: primera.descuento, seleccion: [b],
+		});
+		const completa = calcularMontosDevolucion({ ...base, seleccion: [a, b] });
+
+		expect(completa.total).toBe(199);
+		expect(primera.total + segunda.total).toBe(completa.total);
+		expect(primera.descuento + segunda.descuento).toBe(1);
 	});
 
 	it('N devoluciones parciales nunca superan el descuento original', () => {

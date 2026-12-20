@@ -107,7 +107,7 @@ const ventaEntregada = {
 function preparar(opts: { cxcSaldo?: number; turnoAbierto?: boolean } = {}) {
 	const { cxcSaldo = 0, turnoAbierto = false } = opts;
 	vi.mocked(prisma.venta.findUnique).mockResolvedValue(ventaEntregada as never);
-	vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValue(null);
+	vi.mocked(prisma.devolucionVenta.findFirst).mockReset().mockResolvedValue(null);
 	mockTx.venta.findUnique.mockResolvedValue(ventaEntregada as never);
 	mockTx.devolucionVenta.findFirst.mockResolvedValue(null);
 	mockTx.devolucionVentaItem.findMany.mockResolvedValue([]);
@@ -150,6 +150,29 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		vi.mocked(prisma.$transaction).mockImplementation(
 			((cb: (tx: unknown) => unknown) => cb(mockTx)) as never,
 		);
+	});
+
+	it('recupera el comprobante ganador si choca la clave concurrente', async () => {
+		preparar();
+		vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce({
+			devolucionId: 'dev-ganadora', ventaId: inputBase.ventaId, facturaNotaCreditoId: 'nc-ganadora',
+			total: 1000, montoAplicadoCxc: 700, montoSaldoFavor: 300, montoReembolsado: 0,
+		} as never);
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce({ code: 'P2002' });
+
+		await expect(DevolucionVentaService.registrar({ input: inputBase, user: admin })).resolves.toEqual({
+			devolucionId: 'dev-ganadora', notaCreditoId: 'nc-ganadora',
+			total: 1000, aplicadoCxc: 700, saldoFavor: 300, reembolso: 0, repetida: true,
+		});
+		expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+		expect(mockTx.devolucionVenta.create).not.toHaveBeenCalled();
+	});
+
+	it('no oculta una unicidad ajena si no existe un comprobante ganador', async () => {
+		preparar();
+		const error = { code: 'P2002' };
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce(error);
+		await expect(DevolucionVentaService.registrar({ input: inputBase, user: admin })).rejects.toBe(error);
 	});
 
 	it('reintenta un conflicto transaccional antes de registrar la devolución', async () => {

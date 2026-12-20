@@ -67,7 +67,7 @@ export function calcularDisponibles(
 
 /**
  * @description Valida la selección y calcula subtotal, prorrateo de descuento
- * (floor, cap por subtotal y por lo que resta del descuento) y total.
+ * acumulado (floor, cap por subtotal y por descuento pendiente) y total.
  * @param {object} params - Ítems de la venta, descuentos y selección a devolver.
  * @returns {MontosDevolucion} Montos calculados de la devolución.
  * @throws {ActionError} CANTIDAD_EXCEDIDA si supera lo disponible;
@@ -131,19 +131,22 @@ export function calcularMontosDevolucion(params: {
 
   const subtotal = items.reduce((sum, i) => sum + i.total, 0);
 
-  // Prorrateo determinista del descuento global de la venta (ver design.md):
-  // floor por ítem, cap por subtotal del ítem y por lo que resta del descuento.
+  // Prorratea sobre todo lo devuelto, no sobre cada línea o cada petición
+  // por separado. Así el último parcial absorbe los centavos de redondeo.
   const bruto = itemsVenta.reduce((sum, i) => sum + i.total, 0);
-  let descuentoRestante = Math.max(descuentoVenta - descuentoYaDevuelto, 0);
-  let descuento = 0;
-  let total = 0;
-  for (const item of items) {
-    const prorrateo = bruto > 0 ? Math.floor((descuentoVenta * item.total) / bruto) : 0;
-    const aplicado = Math.min(prorrateo, descuentoRestante, item.total);
-    descuentoRestante -= aplicado;
-    descuento += aplicado;
-    total += item.total - aplicado;
-  }
+  const brutoPrevio = itemsVenta.reduce(
+    (sum, item) => sum + (item.cantidad - (disponibles.get(item.id) ?? 0)) * item.precioUnitario,
+    0,
+  );
+  const descuentoOriginal = Math.max(0, Math.min(descuentoVenta, bruto));
+  const brutoAcumulado = Math.min(bruto, brutoPrevio + subtotal);
+  // Int × Int puede exceder la precisión de Number aunque los importes no.
+  const objetivo = bruto > 0
+    ? Number(BigInt(descuentoOriginal) * BigInt(brutoAcumulado) / BigInt(bruto))
+    : 0;
+  const descuentoRestante = Math.max(0, descuentoOriginal - descuentoYaDevuelto);
+  const descuento = Math.min(subtotal, descuentoRestante, Math.max(0, objetivo - descuentoYaDevuelto));
+  const total = subtotal - descuento;
 
   return { items, subtotal, descuento, total };
 }

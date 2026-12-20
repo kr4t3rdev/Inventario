@@ -5,7 +5,7 @@
  * orden FIFO, kardex con costo ponderado, NC con serie propia, cascada
  * financiera (CxC + saldo a favor) y replay idempotente.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import { prisma } from '@/lib/prisma';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -315,6 +315,90 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
       where: { tenantId, tipoUbicacion: 'punto_venta', ubicacionId: venta.puntoDeVentaId },
     });
     expect(restoredStock.cantidadDisponible).toBe(5);
+  });
+
+  it('devuelve 1999 centavos en dos operaciones si la venta tuvo un centavo de descuento', async () => {
+    const { tenantId, user, venta, factura, cxc } = await crearEscenario(`centavo-${stamp}-${crypto.randomUUID()}`);
+    await prisma.venta.update({ where: { ventaId: venta.ventaId }, data: { descuento: 1, total: 1999 } });
+    await prisma.factura.update({ where: { idFactura: factura.idFactura }, data: { total: 1999 } });
+    await prisma.cuentaPorCobrar.update({ where: { id: cxc.id }, data: { montoDeuda: 1999 } });
+    const userCtx = { userId: user.userId, role: 'admin', tenantId, isActive: true } as AuthenticatedUser;
+    const devolver = () => DevolucionVentaService.registrar({ user: userCtx, input: {
+      ventaId: venta.ventaId,
+      items: [{ ventaItemId: venta.items[0].id, cantidad: 2 }],
+      motivo: 'Devolución parcial',
+      preferenciaFinanciera: 'SALDO_FAVOR',
+      idempotencyKey: crypto.randomUUID(),
+    } });
+
+    const primera = await devolver();
+    const segunda = await devolver();
+    expect([primera.total, segunda.total]).toEqual([1000, 999]);
+    expect(await prisma.devolucionVenta.aggregate({
+      where: { ventaId: venta.ventaId, tenantId }, _sum: { descuento: true, total: true },
+    })).toMatchObject({ _sum: { descuento: 1, total: 1999 } });
+  });
+
+  it('dos solicitudes simultáneas con la misma clave recuperan un solo comprobante', async () => {
+    const { tenantId, user, venta } = await crearEscenario(`replay-${stamp}-${crypto.randomUUID()}`);
+    const userCtx = { userId: user.userId, role: 'admin', tenantId, isActive: true } as AuthenticatedUser;
+    const input = {
+      ventaId: venta.ventaId,
+      items: [{ ventaItemId: venta.items[0].id, cantidad: 4 }],
+      motivo: 'Reintento idéntico',
+      preferenciaFinanciera: 'SALDO_FAVOR' as const,
+      idempotencyKey: crypto.randomUUID(),
+    };
+    let listo!: () => void;
+    let liberar!: () => void;
+    const bloqueado = new Promise<void>(resolve => { listo = resolve; });
+    const salida = new Promise<void>(resolve => { liberar = resolve; });
+    const bloqueo = prisma.$transaction(async tx => {
+      await tx.$queryRaw`
+        SELECT "ventaId" FROM "Venta"
+        WHERE "ventaId" = ${venta.ventaId} AND "tenantId" = ${tenantId} FOR UPDATE
+      `;
+      listo();
+      await salida;
+    }, { timeout: 15_000 });
+    await Promise.race([bloqueado, bloqueo]);
+
+    // Ambas peticiones deben pasar la lectura rápida antes de dejar que una gane.
+    const solicitudes = Promise.allSettled([
+      DevolucionVentaService.registrar({ input, user: userCtx }),
+      DevolucionVentaService.registrar({ input, user: userCtx }),
+    ]);
+    try {
+      await vi.waitFor(async () => {
+        const [espera] = await prisma.$queryRaw<Array<{ total: bigint }>>`
+          SELECT count(*) AS total FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query ILIKE '%"Venta"%FOR UPDATE%'
+            AND pid <> pg_backend_pid()
+        `;
+        expect(Number(espera.total)).toBe(2);
+      }, { timeout: 3_000, interval: 20 });
+    } finally {
+      liberar();
+      await bloqueo;
+    }
+
+    const resultados = await solicitudes;
+    expect(resultados.map(r => r.status), JSON.stringify(resultados.map(r =>
+      r.status === 'rejected' ? { code: r.reason.code } : r.value))).toEqual(['fulfilled', 'fulfilled']);
+    const [a, b] = resultados.map(r => (r as PromiseFulfilledResult<Awaited<
+      ReturnType<typeof DevolucionVentaService.registrar>
+    >>).value);
+    expect(b.devolucionId).toBe(a.devolucionId);
+    expect(b.notaCreditoId).toBe(a.notaCreditoId);
+    expect(a.notaCreditoId).not.toBeNull();
+    expect(b.total).toBe(a.total);
+    expect([a, b].filter(r => r.repetida)).toHaveLength(1);
+    expect(await prisma.devolucionVenta.count({ where: { tenantId } })).toBe(1);
+    const stock = await prisma.stockUbicacion.findFirstOrThrow({
+      where: { tenantId, tipoUbicacion: 'punto_venta', ubicacionId: venta.puntoDeVentaId },
+    });
+    expect(stock.cantidadDisponible).toBe(5);
   });
 
   it('rechaza la sobredevolución concurrente y no restaura más de lo vendido', async () => {
