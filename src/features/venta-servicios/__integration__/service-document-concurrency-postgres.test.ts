@@ -332,11 +332,16 @@ describe('service document concurrency — PostgreSQL', { timeout: 90_000 }, () 
       }, { timeout: 15_000 })) as typeof prisma.$transaction,
     );
     const receipt = completarTransferenciaAction({
-      transferenciaId: transfer.transferenciaId, cantidadRecibida: 2,
+      transferenciaId: transfer.transferenciaId, cantidadRecibida: 2, claveRecepcion: crypto.randomUUID(),
     });
     let cancellation!: ReturnType<typeof deleteTransferenciaAction>;
     try {
-      await written;
+      await Promise.race([
+        written,
+        receipt.then((result) => {
+          throw new Error(`La recepción terminó antes de alcanzar la barrera: ${JSON.stringify(result)}`);
+        }),
+      ]);
       interception.mockImplementation(realTransaction);
       cancellation = deleteTransferenciaAction(transfer.transferenciaId);
       await vi.waitFor(async () => {
