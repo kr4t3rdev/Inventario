@@ -186,7 +186,17 @@ export const anularAjusteAction = withAction(
 		}
 		const tipoUbicacion = tipoUbicacionSchema.parse(ajuste.tipoUbicacion);
 
-		await prisma.$transaction(async (tx: any) => {
+		await prisma.$transaction(async (tx) => {
+			// La actualización condicional serializa anulaciones y se revierte
+			// junto con el stock y el kardex si falla algún paso.
+			const { count } = await tx.ajusteInventario.updateMany({
+				where: { id: ajuste.id, tenantId, estado: 'APLICADO' },
+				data: { estado: 'ANULADO' },
+			});
+			if (count !== 1) {
+				throw new ActionError('El ajuste dejó de estar aplicado.', 'AJUSTE_NO_ANULABLE');
+			}
+
 			// Compensar kardex con el costo histórico original.
 			await revertirMovimientosDeOrigen(tx, {
 				tenantId,
@@ -200,13 +210,9 @@ export const anularAjusteAction = withAction(
 				productoId: ajuste.productoId,
 				tipoUbicacion,
 				ubicacionId: ajuste.ubicacionId,
+				ubicacionHijaId: ajuste.ubicacionHijaId,
 				modo: 'increment',
 				delta: -ajuste.diferencia,
-			});
-
-			await tx.ajusteInventario.update({
-				where: { id: ajuste.id },
-				data: { estado: 'ANULADO' },
 			});
 		});
 

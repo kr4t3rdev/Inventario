@@ -9,6 +9,7 @@ const { mockTx } = vi.hoisted(() => ({
 		ajusteInventario: {
 			create: vi.fn(),
 			update: vi.fn(),
+			updateMany: vi.fn(),
 			findFirst: vi.fn(),
 		},
 		stockMoveLine: {
@@ -141,6 +142,7 @@ describe('createAjusteAction', () => {
 describe('anularAjusteAction', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockTx.ajusteInventario.updateMany.mockResolvedValue({ count: 1 });
 		vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 	});
 
@@ -152,6 +154,7 @@ describe('anularAjusteAction', () => {
 			productoId: 'prod-1',
 			tipoUbicacion: 'almacen',
 			ubicacionId: 'alm-1',
+			ubicacionHijaId: 'estante-1',
 			diferencia: -3,
 		} as any);
 		mockTx.stockMoveLine.findMany.mockResolvedValue([
@@ -160,6 +163,7 @@ describe('anularAjusteAction', () => {
 				productoId: 'prod-1',
 				tipoUbicacion: 'almacen',
 				ubicacionId: 'alm-1',
+				ubicacionHijaId: 'estante-1',
 				cantidad: -3,
 				costoUnitario: 120,
 				secuencia: 'AJUSTE-0',
@@ -172,17 +176,41 @@ describe('anularAjusteAction', () => {
 		expect(result.success).toBe(true);
 		expect(upsertStockUbicacion).toHaveBeenCalledWith(
 			mockTx,
-			expect.objectContaining({ modo: 'increment', delta: 3 }),
+			expect.objectContaining({ modo: 'increment', delta: 3, ubicacionHijaId: 'estante-1' }),
 		);
 		expect(mockTx.stockMoveLine.upsert).toHaveBeenCalledWith(
 			expect.objectContaining({
 				create: expect.objectContaining({
 					cantidad: 3,
+					ubicacionHijaId: 'estante-1',
 					costoUnitario: 120,
 					secuencia: 'REV-AJUSTE-0',
 				}),
 			}),
 		);
+	});
+
+	it('solo anula una vez con dos lecturas simultáneas del ajuste aplicado', async () => {
+		vi.mocked(prisma.ajusteInventario.findFirst).mockResolvedValue({
+			id: 'aj-1', tenantId: 'tenant-1', estado: 'APLICADO',
+			productoId: 'prod-1', tipoUbicacion: 'almacen', ubicacionId: 'alm-1',
+			diferencia: 3,
+		} as any);
+		mockTx.stockMoveLine.findMany.mockResolvedValue([]);
+		mockTx.ajusteInventario.updateMany
+			.mockResolvedValueOnce({ count: 1 })
+			.mockResolvedValueOnce({ count: 0 });
+
+		const resultados = await Promise.all([anularAjusteAction('aj-1'), anularAjusteAction('aj-1')]);
+
+		expect(resultados.filter((r) => r.success)).toHaveLength(1);
+		const rechazado = resultados.find((r) => !r.success);
+		expect(rechazado && expectActionFailure(rechazado).error?.code).toBe('AJUSTE_NO_ANULABLE');
+		expect(upsertStockUbicacion).toHaveBeenCalledTimes(1);
+		expect(mockTx.ajusteInventario.updateMany).toHaveBeenCalledWith({
+			where: { id: 'aj-1', tenantId: 'tenant-1', estado: 'APLICADO' },
+			data: { estado: 'ANULADO' },
+		});
 	});
 
 	it('no anula un ajuste ya anulado', async () => {
