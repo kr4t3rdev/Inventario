@@ -16,7 +16,7 @@ const schemaModelNames = [...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map((matc
 
 describe('tenant backup model policy contract', () => {
   it('classifies every current schema model exactly once and rejects unknown additions', () => {
-    expect(schemaModelNames).toHaveLength(200);
+    expect(schemaModelNames).toHaveLength(201);
     expect(getModelPolicy('AperturaPeriodoSolicitud')?.kind).toBe('tenant-direct');
     const coverage = inspectPolicyCoverage(schemaModelNames.map((name) => ({ name })));
 
@@ -29,7 +29,7 @@ describe('tenant backup model policy contract', () => {
       return counts;
     }, {});
     expect(classificationCounts).toEqual({
-      'tenant-direct': 135,
+      'tenant-direct': 136,
       'tenant-child': 17,
       excluded: 37,
       'reference-only': 11,
@@ -43,6 +43,17 @@ describe('tenant backup model policy contract', () => {
       .toEqual(['UnreviewedFutureModel']);
   });
 
+  it('requires idempotency receipts in the tenant backup policy without enabling export or restore', () => {
+    expect(getModelPolicy('RestockIdempotencia')).toMatchObject({
+      kind: 'tenant-direct', ownerPath: 'tenantId', protectedEvidenceCandidate: true,
+    });
+    const entry = TENANT_BACKUP_BUSINESS_MANIFEST.find(({ model }) => model === 'RestockIdempotencia');
+    expect(entry?.disposition).toBe('candidate');
+    expect(entry?.rationale).toContain('same-tenant');
+    expect(entry?.productImpact).toContain('duplicate');
+    expect(entry?.productImpact).toContain('not yet approved');
+  });
+
   it('keeps the product sync journal and cursor tenant-scoped backup candidates', () => {
     for (const model of ['MobileProductSyncChange', 'MobileProductSyncCursor']) {
       const policy = getModelPolicy(model);
@@ -54,8 +65,8 @@ describe('tenant backup model policy contract', () => {
   });
 
   it('keeps each expected business model in the independent manifest with explicit disposition', () => {
-    expect(TENANT_BACKUP_BUSINESS_MANIFEST).toHaveLength(131);
-    expect(new Set(TENANT_BACKUP_BUSINESS_MANIFEST.map((entry) => entry.model)).size).toBe(131);
+    expect(TENANT_BACKUP_BUSINESS_MANIFEST).toHaveLength(132);
+    expect(new Set(TENANT_BACKUP_BUSINESS_MANIFEST.map((entry) => entry.model)).size).toBe(132);
     for (const entry of TENANT_BACKUP_BUSINESS_MANIFEST) {
       const policy = getModelPolicy(entry.model);
       expect(policy, entry.model).toBeDefined();
@@ -84,9 +95,9 @@ describe('tenant backup model policy contract', () => {
     }));
 
     expect(inspectBusinessManifestCoverage(TENANT_BACKUP_BUSINESS_MANIFEST, excludedPolicies)
-      .ineligibleBusinessModels).toHaveLength(131);
+      .ineligibleBusinessModels).toHaveLength(132);
     expect(inspectBusinessManifestCoverage(TENANT_BACKUP_BUSINESS_MANIFEST, [])
-      .missingBusinessModels).toHaveLength(131);
+      .missingBusinessModels).toHaveLength(132);
     expect(getModelPolicy('UnreviewedFutureModel')).toBeUndefined();
   });
 

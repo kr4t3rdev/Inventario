@@ -33,7 +33,7 @@ const DIRECT_TENANT_MODELS = [
   'StockUbicacion', 'StockUbicacionDetalle', 'AjusteInventario', 'ConteoInventario', 'ConteoLinea',
   'StockMoveLine', 'Venta', 'Merma', 'Transferencia',
   'Empleado', 'Pagosalario', 'CierreContable', 'GastoCompra',
-  'CompraProducto', 'CompraDocumento', 'CompraDocumentoItem', 'OrdenCompra',
+  'CompraProducto', 'RestockIdempotencia', 'CompraDocumento', 'CompraDocumentoItem', 'OrdenCompra',
   'DevolucionCompra', 'DevolucionCompraItem',
   'ProveedorProducto',
   'OrdenCompraItem', 'Recepcion', 'RecepcionItem', 'ReglaReabastecimiento', 'ReglaPutaway',
@@ -94,7 +94,7 @@ const BUSINESS_MODEL_NAMES = [
   'StockMoveLine', 'Venta', 'VentaItem', 'Merma', 'Lote', 'Ubicacion',
   'Transferencia', 'Attendance', 'EmployeeWorkSchedule', 'VacationRequest',
   'VacationAccrual', 'Empleado', 'Pagosalario', 'CierreContable',
-  'GastoCompra', 'CompraProducto', 'CompraDocumento', 'CompraDocumentoItem',
+  'GastoCompra', 'CompraProducto', 'RestockIdempotencia', 'CompraDocumento', 'CompraDocumentoItem',
   'DevolucionCompra', 'DevolucionCompraItem',
   'ProveedorProducto',
   'OrdenCompra', 'OrdenCompraItem', 'Recepcion', 'RecepcionItem',
@@ -145,7 +145,7 @@ const CHILD_OWNER_PATHS = {
 } as const;
 
 const PROTECTED_EVIDENCE_CANDIDATES = [
-  'PagoDeuda', 'StockMoveLine', 'AffiliateCommissionLedger',
+  'PagoDeuda', 'StockMoveLine', 'RestockIdempotencia', 'AffiliateCommissionLedger',
   'SalesAgentCommissionLedger', 'TenantLicensePayment', 'TenantAccountingPolicy',
   'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'DevolucionVenta',
   'FiscalDocument', 'FiscalEmisionEvent', 'CashPaymentInterestAllocation',
@@ -188,6 +188,8 @@ const DIRECT_OWNER_PATH_OVERRIDES: Readonly<Record<string, string>> = {
 };
 
 const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  RestockIdempotencia:
+    'Tenant-owned replay evidence; review JSON receipt fields and same-tenant references before export or restore.',
   TipoContratoCustom:
     'Tenant-owned model; never infer tenant ownership for legacy NULL tenantId rows.',
   ProductoPlantilla:
@@ -247,6 +249,9 @@ const MODEL_ROWS: readonly TenantBackupModelPolicy[] = [
 ];
 
 const MANIFEST_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  RestockIdempotencia:
+    'RestockIdempotencia preserves the request and result of a committed same-tenant restock; '
+    + 'include only with the corresponding inventory and purchasing snapshot after field and relation review.',
   TipoContratoCustom:
     'Tenant-owned model; include only validated non-null tenantId rows and never infer legacy NULL ownership.',
   ProductoPlantilla:
@@ -282,6 +287,8 @@ const MANIFEST_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
 };
 
 const MANIFEST_PRODUCT_IMPACT_OVERRIDES: Readonly<Record<string, string>> = {
+  RestockIdempotencia:
+    'Omission can allow a retry to duplicate stock or costs; export and restore are not yet approved.',
   TipoContratoCustom:
     'Legacy unattributed custom types remain excluded; current tenant rows are candidates only.',
   ProductoPlantilla:
