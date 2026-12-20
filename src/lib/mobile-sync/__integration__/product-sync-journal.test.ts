@@ -9,6 +9,10 @@ const migrationPath = path.join(
   process.cwd(),
   'prisma/migrations/20261123000000_mobile_product_sync_journal/migration.sql',
 );
+const deferredMigrationPath = path.join(
+  process.cwd(),
+  'prisma/migrations/20261220144600_mobile_journal_at_commit/migration.sql',
+);
 const schemaName = `mobile_sync_${randomUUID().replaceAll('-', '')}`;
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const concurrentClient = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -44,6 +48,7 @@ describe('mobile product sync journal triggers', () => {
       );
     `);
     await client.query(await readFile(migrationPath, 'utf8'));
+    await client.query(await readFile(deferredMigrationPath, 'utf8'));
     await concurrentClient.connect();
     isConcurrentClientConnected = true;
     await concurrentClient.query(`SET search_path TO "${schemaName}"`);
@@ -131,6 +136,75 @@ describe('mobile product sync journal triggers', () => {
       `SELECT 1 FROM "MobileProductSyncCursor" WHERE "tenantId" = 'tenant-c'`,
     );
     expect(cursor.rows).toHaveLength(0);
+  });
+
+  it('commits overlapping stock mutations without holding the cursor while waiting for stock', async () => {
+    await client.query(`
+      INSERT INTO "tenants" VALUES ('tenant-overlap');
+      INSERT INTO "Producto" VALUES
+        ('product-x', 'tenant-overlap', 'X'), ('product-y', 'tenant-overlap', 'Y');
+      INSERT INTO "StockUbicacion" VALUES
+        ('stock-x', 'tenant-overlap', 'product-x', 10),
+        ('stock-y', 'tenant-overlap', 'product-y', 10);
+    `);
+    const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const increment = `UPDATE "StockUbicacion" SET cantidad = cantidad + 1 WHERE id = $1`;
+    await client.query("BEGIN; SET LOCAL statement_timeout = '5s'");
+    await concurrentClient.query("BEGIN; SET LOCAL statement_timeout = '5s'");
+    await concurrentClient.query(`SELECT id FROM "StockUbicacion" WHERE id = 'stock-y' FOR NO KEY UPDATE`);
+    await client.query(increment, ['stock-x']);
+    const first = client.query(increment, ['stock-y']).then(
+      () => client.query('COMMIT'), (error: unknown) => error,
+    );
+    let second: unknown;
+    try {
+      // Wait until A is blocked by B on stock Y, not a fixed sleep.
+      let waiting = false;
+      for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
+        waiting = (await concurrentClient.query(
+          'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS waiting', [pid],
+        )).rows[0].waiting;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+      await concurrentClient.query(increment, ['stock-y']);
+      await concurrentClient.query('COMMIT');
+    } catch (error) {
+      second = error;
+    } finally {
+      await concurrentClient.query('ROLLBACK');
+    }
+    const firstResult = await first;
+    await client.query('ROLLBACK');
+    expect([firstResult, second].filter((result) => result instanceof Error)).toEqual([]);
+
+    const { rows: balances } = await client.query(
+      `SELECT id, cantidad FROM "StockUbicacion" WHERE "tenantId" = 'tenant-overlap' ORDER BY id`,
+    );
+    expect(balances.map((row) => row.cantidad)).toEqual([11, 12]);
+    const { rows } = await client.query<ChangeRow>(`
+      SELECT sequence::text, "productId" FROM "MobileProductSyncChange"
+      WHERE "tenantId" = 'tenant-overlap' AND sequence > 4 ORDER BY sequence
+    `);
+    expect(rows.map((row) => row.sequence)).toEqual(['5', '6', '7']);
+    expect(rows.map((row) => row.productId).sort()).toEqual(['product-x', 'product-y', 'product-y']);
+  });
+
+  it('does not enqueue journal entries for a tenant removed in the same transaction', async () => {
+    await client.query(`
+      INSERT INTO "tenants" VALUES ('tenant-deleted');
+      INSERT INTO "Producto" VALUES ('product-deleted', 'tenant-deleted', 'Temporal');
+    `);
+    await expect(client.query(`
+      BEGIN;
+      DELETE FROM "Producto" WHERE "id" = 'product-deleted';
+      DELETE FROM "tenants" WHERE "tenantId" = 'tenant-deleted';
+      COMMIT;
+    `)).resolves.toBeDefined();
+    const { rows } = await client.query(
+      `SELECT 1 FROM "MobileProductSyncChange" WHERE "tenantId" = 'tenant-deleted'`,
+    );
+    expect(rows).toHaveLength(0);
   });
 
   it('allocates distinct tenant-local sequences for concurrent product writes', async () => {
