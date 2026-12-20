@@ -111,20 +111,30 @@ export function TransferenciasContent({ initialTransferencias, isLoading: initia
 
   const handleRecepcion = (cantidadesRecibidas: Record<string, number>, tipo: 'total' | 'parcial') => {
     const id = transferenciaSeleccionada?.transferenciaId
-    if (!id) return
+    if (!id || isPending) return
+    const cantidad = cantidadesRecibidas[id]
+    const storageKey = `tcp:recepcion-traslado:${id}:${cantidad ?? "pendiente"}`
     startTransition(async () => {
-      const result = await completarTransferenciaAction({
-        transferenciaId: id,
-        cantidadRecibida: cantidadesRecibidas[id],
-      })
-      if (result.success) {
-        toast.success(tipo === 'parcial' ? 'Recepción parcial registrada' : 'Transferencia completada')
+      try {
+        const clave = sessionStorage.getItem(storageKey) ?? crypto.randomUUID()
+        sessionStorage.setItem(storageKey, clave)
+        const result = await completarTransferenciaAction({
+          transferenciaId: id,
+          cantidadRecibida: cantidad,
+          claveRecepcion: clave,
+        })
+        if (!result.success) {
+          toast.error(result.error?.message ?? 'Error al confirmar la recepción')
+          return
+        }
+        if (sessionStorage.getItem(storageKey) === clave) sessionStorage.removeItem(storageKey)
+        toast.success(result.data?.message ?? (tipo === 'parcial' ? 'Recepción parcial registrada' : 'Transferencia completada'))
+        setRecepcionAbierta(false)
+        setTransferenciaSeleccionada(null)
         router.refresh()
-      } else {
-        toast.error(result.error?.message ?? 'Error al confirmar la recepción')
+      } catch {
+        toast.error('No se pudo confirmar la recepción. Reintenta con la misma cantidad.')
       }
-      setRecepcionAbierta(false)
-      setTransferenciaSeleccionada(null)
     })
   }
 

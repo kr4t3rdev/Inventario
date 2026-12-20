@@ -986,6 +986,8 @@ describe("Transferencias Server Actions", () => {
 					deletedAt: null,
 					estado: "PENDIENTE",
 					cantidadRecibida: null,
+					productoId: "prod-1", cantidad: 5, origenId: "alm-1", destinoId: "alm-2",
+					puntoDeVentaOrigenId: null, puntoDeVentaDestinoId: null,
 				},
 				data: { estado: "CANCELADA", deletedAt: expect.any(Date) },
 			});
@@ -1484,6 +1486,7 @@ describe("B-01: workflow, numeración por tenant y permisos", () => {
 		const result = await completarTransferenciaAction({
 			transferenciaId: "tr-1",
 			cantidadRecibida: 4,
+			claveRecepcion: "8e8d34ee-968a-4b8e-8938-9306ceb4dc78",
 		});
 
 		expect(result.success).toBe(true);
@@ -1548,6 +1551,7 @@ describe("B-01: workflow, numeración por tenant y permisos", () => {
 		const result = await completarTransferenciaAction({
 			transferenciaId: "tr-1",
 			cantidadRecibida: 99,
+			claveRecepcion: "8e8d34ee-968a-4b8e-8938-9306ceb4dc78",
 		});
 
 		expect(result.success).toBe(false);
@@ -1719,7 +1723,7 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 			estado: "COMPLETADA",
 			cantidad: 10,
 			cantidadRecibida: recibidaAnterior,
-			...mockTx.transferencia.update.mock.calls[0][0].data,
+			...mockTx.transferencia.updateMany.mock.calls[0][0].data,
 		};
 		expect(persisted.cantidadRecibida).toBe(recibidaAnterior === null ? null : cantidad);
 		expect(calcularAporteRecibido([persisted])).toBe(cantidad);
@@ -1776,6 +1780,7 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 		const result = await completarTransferenciaAction({
 			transferenciaId: "tr-1",
 			cantidadRecibida: 4,
+			claveRecepcion: "8e8d34ee-968a-4b8e-8938-9306ceb4dc78",
 		});
 
 		expect(result.success).toBe(true);
@@ -1808,6 +1813,7 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 		const result = await completarTransferenciaAction({
 			transferenciaId: "tr-1",
 			cantidadRecibida: 4,
+			claveRecepcion: "8e8d34ee-968a-4b8e-8938-9306ceb4dc78",
 		});
 
 		expect(result.success).toBe(true);
@@ -1833,6 +1839,7 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 		const result = await completarTransferenciaAction({
 			transferenciaId: "tr-1",
 			cantidadRecibida: 6,
+			claveRecepcion: "8e8d34ee-968a-4b8e-8938-9306ceb4dc78",
 		});
 
 		expect(result.success).toBe(true);
@@ -1866,6 +1873,7 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 		const result = await completarTransferenciaAction({
 			transferenciaId: "tr-1",
 			cantidadRecibida: 7,
+			claveRecepcion: "8e8d34ee-968a-4b8e-8938-9306ceb4dc78",
 		});
 
 		expect(result.success).toBe(false);
@@ -2006,5 +2014,69 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 		expect(result.success).toBe(true);
   if (!result.success) throw new Error("Expected action success");
 		expect(result.data!.transferencias[0].cantidadRecibida).toBe(4);
+	});
+});
+
+describe("Ronda 2: una edición pierde si el traslado cambió", () => {
+	it.each([
+		{ estado: "COMPLETADA", cantidad: 6, deletedAt: null },
+		{ estado: "CANCELADA", cantidad: 5, deletedAt: new Date() },
+	])("no aplica stock desde una lectura vieja cuando queda $estado", async (actual) => {
+		vi.clearAllMocks();
+		vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+		const snapshot = {
+			transferenciaId: "tr-1", tenantId: "tenant-test", estado: "COMPLETADA",
+			deletedAt: null, cantidad: 5, cantidadRecibida: null, costoUnitario: 100,
+			productoId: "prod-1", origenId: "alm-1", destinoId: "alm-2",
+			puntoDeVentaOrigenId: null, puntoDeVentaDestinoId: null,
+		};
+		vi.mocked(prisma.transferencia.findFirst).mockResolvedValueOnce(snapshot as never);
+		mockTx.transferencia.updateMany.mockImplementationOnce(async ({ where }) => {
+			const vigente = { ...snapshot, ...actual } as Record<string, unknown>;
+			return { count: Object.entries(where).every(([key, val]) => vigente[key] === val) ? 1 : 0 };
+		});
+		const result = await updateTransferenciaAction({
+			transferenciaId: "tr-1", productoId: "prod-1", cantidad: 7,
+			tipoOrigen: "almacen", origenId: "alm-1",
+			tipoDestino: "almacen", destinoId: "alm-2",
+		});
+
+		expect(expectActionFailure(result).error.code).toBe("CONFLICT");
+		expect(upsertStockUbicacion).not.toHaveBeenCalled();
+		expect(mockTx.stockMoveLine.upsert).not.toHaveBeenCalled();
+	});
+});
+
+
+describe("Ronda 2: reintentos de recepción", () => {
+	it("después de perder la respuesta no vuelve a ingresar 4 unidades", async () => {
+		vi.clearAllMocks();
+		vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+		const snapshot = {
+			transferenciaId: "tr-1", tenantId: "tenant-test", estado: "EN_TRANSITO",
+			deletedAt: null, cantidad: 10, cantidadRecibida: null, costoUnitario: 100,
+			productoId: "prod-1", origenId: "alm-1", destinoId: "alm-2",
+			puntoDeVentaOrigenId: null, puntoDeVentaDestinoId: null,
+			producto: { precioCosto: 100 },
+		};
+		mockTx.transferencia.updateMany.mockReset();
+		vi.mocked(prisma.transferencia.findFirst).mockReset();
+		let vigente = snapshot;
+		vi.mocked(prisma.transferencia.findFirst).mockResolvedValue(vigente as never);
+		mockTx.transferencia.updateMany.mockImplementation(async ({ data }) => {
+			vigente = { ...vigente, ...data };
+			return { count: 1 };
+		});
+		const input = { transferenciaId: "tr-1", cantidadRecibida: 4,
+			claveRecepcion: "8e8d34ee-968a-4b8e-8938-9306ceb4dc78" };
+		const primera = await completarTransferenciaAction(input);
+		vi.mocked(prisma.transferencia.findFirst).mockResolvedValue(vigente as never);
+		const reintento = await completarTransferenciaAction(input);
+		const conflicto = await completarTransferenciaAction({ ...input, cantidadRecibida: 2 });
+		expect(expectActionSuccess(reintento).data).toEqual(expectActionSuccess(primera).data);
+		expect(vigente.cantidadRecibida).toBe(4);
+		expect(mockTx.stockMoveLine.upsert).toHaveBeenCalledTimes(2);
+		expect(upsertStockUbicacion).toHaveBeenCalledTimes(2);
+		expect(expectActionFailure(conflicto).error.code).toBe("CONFLICT");
 	});
 });
