@@ -8,7 +8,6 @@ import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
 import {
 	getMovimientosDeOrigen,
 	registrarMovimiento,
-	revertirMovimientosDeOrigen,
 } from "@/features/inventario/movimientos";
 import { PRODUCTION_STATES } from "@/lib/constants/production";
 import {
@@ -21,6 +20,7 @@ import { planificarNecesidades } from "@/features/produccion/services/mrp";
 import { convertToBase } from "@/lib/utils/unit-converter";
 import { emitirProduccionInventario } from "@/features/contabilidad-formal/services/inventory-adjustment-posting-service";
 import { reclamarTransicionProduccion } from "@/features/produccion/services/orden-transicion";
+import { revertirConsumosOrden } from "@/features/produccion/services/revertir-consumos-orden";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
 /**
@@ -1020,7 +1020,7 @@ export const cancelarOrdenProduccionAction = withAction(
 		const updated = await prisma.$transaction(async (tx) => {
 			const orden = await tx.ordenProduccion.findFirst({
 				where: { ordenProduccionId: id, tenantId },
-				select: { estado: true },
+				select: { estado: true, cantidadSalidaAprobada: true },
 			});
 			if (!orden) throw new ActionError("Orden no encontrada", "NOT_FOUND");
 			if ((orden.estado !== 'EN_PROCESO' && orden.estado !== 'PENDIENTE') ||
@@ -1029,19 +1029,9 @@ export const cancelarOrdenProduccionAction = withAction(
 			}
 
 			if (orden.estado === 'EN_PROCESO') {
-				const origen = { tenantId, tipoOrigen: "PRODUCCION" as const, origenId: id };
-				const movimientos = await getMovimientosDeOrigen(tx, origen);
-				for (const mov of movimientos) {
-					if (!mov.secuencia.startsWith("ING-")) continue;
-					await upsertStockUbicacion(tx, {
-						productoId: mov.productoId,
-						tipoUbicacion: mov.tipoUbicacion as 'almacen',
-						ubicacionId: mov.ubicacionId,
-						modo: "increment",
-						delta: -mov.cantidad,
-					});
-				}
-				await revertirMovimientosDeOrigen(tx, { ...origen, creadoPorId: user.userId });
+				await revertirConsumosOrden(tx, {
+					tenantId, id, userId: user.userId, cantidadSalidaAprobada: orden.cantidadSalidaAprobada,
+				});
 			}
 
 			await tx.ordenProduccionHistorial.create({

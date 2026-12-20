@@ -487,43 +487,22 @@ describe('Production Module API Routes', () => {
       expect(transactionClientMock.producto.update).not.toHaveBeenCalled()
     })
 
-    it('debe cancelar orden desde EN_PROCESO y liberar stock', async () => {
-      const mockOrden = {
-        ordenProduccionId: 'orden-2',
-        estado: 'EN_PROCESO',
-        cantidad: 5,
-        Receta: {
-          RecetaIngrediente: [
-            { productoId: 'prod-1', cantidad: 3, desperdicio: null, unidadSimbolo: null },
-          ],
-        },
-      }
-      const mockUpdatedOrden = {
-        ...mockOrden,
-        estado: 'CANCELADA',
-      }
-
-      ;(transactionClientMock.ordenProduccion.findUnique as Mock).mockResolvedValue(mockOrden)
-      ;(transactionClientMock.ordenProduccion.update as Mock).mockResolvedValue(mockUpdatedOrden)
-      ;(transactionClientMock.producto.update as Mock).mockResolvedValue({})
-      ;(transactionClientMock.ordenProduccionHistorial.create as Mock).mockResolvedValue({})
+    it('rechaza una orden antigua en proceso si no hay evidencia de consumo', async () => {
+      transactionClientMock.ordenProduccion.findUnique.mockResolvedValue({
+        ordenProduccionId: 'orden-2', estado: 'EN_PROCESO', cantidadSalidaAprobada: null,
+      })
+      transactionClientMock.stockMoveLine.findMany.mockResolvedValueOnce([])
 
       const request = new NextRequest('http://localhost:3000/api/produccion/ordenes/orden-2/cancelar', {
         method: 'POST',
-        body: JSON.stringify({ userId: 'user-1' }),
+        body: JSON.stringify({}),
       })
-      const params = Promise.resolve({ id: 'orden-2' })
-      const response = await cancelarOrden(request, { params })
-      const data = await response.json()
+      const response = await cancelarOrden(request, { params: Promise.resolve({ id: 'orden-2' }) })
 
-      expect(response.status).toBe(200)
-      expect(data.estado).toBe('CANCELADA')
-      expect(transactionClientMock.producto.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'prod-1' },
-          data: { stock: { increment: 15 } }, // 3 * 5
-        })
-      )
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({ code: 'CONSUMO_PRODUCCION_NO_VERIFICABLE' })
+      expect(transactionClientMock.producto.update).not.toHaveBeenCalled()
+      expect(transactionClientMock.ordenProduccionHistorial.create).not.toHaveBeenCalled()
     })
 
     it('debe rechazar si la orden ya está completada', async () => {
