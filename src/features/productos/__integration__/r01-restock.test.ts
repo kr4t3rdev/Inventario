@@ -23,6 +23,13 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
       SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
     assertDisposableDatabaseIdentity(identity, process.env);
     ({ tenantId } = await prisma.tenant.create({ data: { nombre, slug: nombre } }));
+    const now = new Date();
+    const year = now.getUTCFullYear(), month = now.getUTCMonth();
+    await prisma.periodoContable.create({ data: {
+      tenantId, tipo: 'MENSUAL', estado: 'ABIERTO',
+      fechaInicio: new Date(Date.UTC(year, month, 1)),
+      fechaFin: new Date(Date.UTC(year, month + 1, 1) - 1),
+    } });
     const { userId } = await prisma.user.create({ data: { name: nombre, email: `${nombre}@test.local`, password: 'fixture' } });
     ({ catId: categoriaId } = await prisma.categoria.create({ data: { nombre, tenantId } }));
     ({ almacenId } = await prisma.almacen.create({ data: { nombre, tenantId } }));
