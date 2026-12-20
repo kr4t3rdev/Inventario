@@ -16,7 +16,8 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-const { createCompraProductoAction } = await import('@/features/compras-productos/actions');
+const { applyPagoGastoWorkflow } = await import('@/lib/services/pago-gastos-workflow');
+const { createCompraProductoAction, updateCompraProductoAction, anularCompraProductoAction } = await import('@/features/compras-productos/actions');
 const {
   createProductUnitConversionAction,
   updateProductUnitConversionAction,
@@ -230,7 +231,7 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
       tenantId,
       tenantRole: 'manager',
       // contabilidad: el pago completo exige el feature para liquidar la CxP.
-      planFeatures: { unidades: true, contabilidad: true },
+      planFeatures: { unidades: true, contabilidad: true, 'cuentas-pagar': true },
     };
     auth.user = actionUser;
   });
@@ -258,6 +259,7 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
           prisma.reconciliacionGasto.deleteMany({ where: { tenantId } }));
         await attemptCleanup('payable payments', () =>
           prisma.pagoCuentaPorPagar.deleteMany({ where: { tenantId } }));
+        await attemptCleanup('purchase lots', () => prisma.lote.deleteMany({ where: { tenantId } }));
         await attemptCleanup('purchase document items', () =>
           prisma.compraDocumentoItem.deleteMany({ where: { tenantId } }));
         const triggerDropped = await attemptCleanup('drop temporary Kardex cleanup guard', () =>
@@ -302,6 +304,124 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
     if (cleanupErrors.length > 0) {
       throw new AggregateError(cleanupErrors, 'Direct-purchase integration cleanup was incomplete');
     }
+  });
+
+  const comprarCredito = (productoId: string, cantidad: number, precioCosto: number, codigoLote?: string) =>
+    createCompraProductoAction({
+      proveedorId: vendorId, numeroFactura: randomUUID(), formaPago: 'PAGO_PARCIAL',
+      estado: 'PENDIENTE', items: [{ productoId, cantidad, precioCosto, codigoLote }],
+    });
+
+  const leerCompra = (compraDocumentoId: string) => prisma.compraDocumento.findUniqueOrThrow({
+    where: { compraDocumentoId }, include: { cuentaPorPagar: true },
+  });
+
+  const saldo = async (productoId: string) =>
+    (await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId } }))?.cantidad ?? 0;
+
+  it('#16: editar solo el estado exige un pago real y permite confirmar la deuda liquidada', async () => {
+    const producto = await createProduct('r05-deuda', 100);
+    const creada = await comprarCredito(producto.id, 1, 100);
+    expect(creada.success).toBe(true);
+    const id = creada.success ? creada.data!.compraDocumentoId : '';
+    const compra = await leerCompra(id);
+    const intento = await updateCompraProductoAction({ compraDocumentoId: id, estado: 'PAGADA' });
+    expect(intento).toMatchObject({ success: false, error: { code: 'PAYMENT_REQUIRED' } });
+    expect((await leerCompra(id)).estado).toBe('PENDIENTE');
+    expect(Number((await leerCompra(id)).cuentaPorPagar?.saldoPendiente)).toBe(100);
+
+    await prisma.$transaction(tx => applyPagoGastoWorkflow(tx, {
+      tipoGasto: 'compra', referenciaId: compra.gastoCompraId!, gastoCompraId: compra.gastoCompraId!,
+      cuentaPorPagarId: compra.cuentaPorPagarId!, reconciliadoPor: userId, descripcion: 'Pago de prueba',
+      monto: 100, moneda: 'CUP', tenantId, fechaPago: new Date(), estado: 'PAGADA',
+      cuentaId: cuentaPagoId, tipoPagoId,
+    }));
+    expect(Number((await leerCompra(id)).cuentaPorPagar?.saldoPendiente)).toBe(0);
+    expect((await updateCompraProductoAction({ compraDocumentoId: id, estado: 'PAGADA' })).success).toBe(true);
+    expect((await leerCompra(id)).estado).toBe('PAGADA');
+  });
+
+  it.each([[160, 250], [250, 160]])('#17: dos compras concurrentes (%s antes que %s) valúan 30 uds a 170', async (a, b) => {
+    const producto = await createProduct('r05-promedio', 100);
+    await prisma.stockUbicacion.create({ data: {
+      tenantId, productoId: producto.id, tipoUbicacion: 'almacen', ubicacionId: warehouseId,
+      cantidad: 10, cantidadDisponible: 10,
+    } });
+    let tomada!: () => void;
+    let liberar!: () => void;
+    const lista = new Promise<void>(r => { tomada = r; });
+    const libre = new Promise<void>(r => { liberar = r; });
+    const bloqueo = prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${producto.id} FOR NO KEY UPDATE`;
+      tomada();
+      await libre;
+    }, { timeout: 15_000 });
+    await Promise.race([lista, bloqueo]);
+    const esperar = (n: number) => vi.waitFor(async () => {
+      const [row] = await prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()
+      `;
+      expect(Number(row.n)).toBe(n);
+    }, { interval: 20, timeout: 3000 });
+
+    const operaciones = [comprarCredito(producto.id, 10, a)];
+    try {
+      await esperar(1);
+      operaciones.push(comprarCredito(producto.id, 10, b));
+      await esperar(2);
+    } finally {
+      liberar();
+      await bloqueo;
+      await Promise.all(operaciones);
+    }
+    expect((await Promise.all(operaciones)).map(r => r.success)).toEqual([true, true]);
+    expect(await saldo(producto.id)).toBe(30);
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id: producto.id } })).precioCosto).toBe(170);
+    const primerCosto = a === 160 ? 130 : 175;
+    expect(await prisma.productoCostHistory.findMany({
+      where: { productoId: producto.id },
+      select: { oldPrecioCosto: true, newPrecioCosto: true },
+    })).toEqual(expect.arrayContaining([
+      { oldPrecioCosto: 100, newPrecioCosto: primerCosto },
+      { oldPrecioCosto: primerCosto, newPrecioCosto: 170 },
+    ]));
+  });
+
+  it('#18: anular el lote intacto retira su disponibilidad y conserva el origen', async () => {
+    const producto = await createProduct('r05-lote', 100);
+    auth.user = { ...actionUser, planFeatures: { ...actionUser.planFeatures, 'lotes-series': true } };
+    let creada;
+    try { creada = await comprarCredito(producto.id, 4, 100, 'R05-LOT'); }
+    finally { auth.user = actionUser; }
+    expect(creada.success).toBe(true);
+    const id = creada.success ? creada.data!.compraDocumentoId : '';
+    const lote = await prisma.lote.findFirstOrThrow({ where: { tenantId, productoId: producto.id } });
+    expect(lote.cantidadDisponible).toBe(4);
+    expect((await anularCompraProductoAction({ id })).success).toBe(true);
+    expect(await saldo(producto.id)).toBe(0);
+    expect(await prisma.lote.findUniqueOrThrow({ where: { id: lote.id } })).toMatchObject({
+      cantidadInicial: 4, cantidadDisponible: 0, compraItemId: lote.compraItemId, codigo: 'R05-LOT',
+    });
+    const movimientos = await prisma.stockMoveLine.findMany({ where: { tenantId, origenId: id } });
+    expect(movimientos.map(m => m.cantidad).sort((x, y) => x - y)).toEqual([-4, 4]);
+  });
+
+  it('#18: un lote parcialmente consumido bloquea anular toda la compra', async () => {
+    const producto = await createProduct('r05-lote-consumido', 100);
+    auth.user = { ...actionUser, planFeatures: { ...actionUser.planFeatures, 'lotes-series': true } };
+    let creada;
+    try { creada = await comprarCredito(producto.id, 4, 100, 'R05-USED'); }
+    finally { auth.user = actionUser; }
+    expect(creada.success).toBe(true);
+    const id = creada.success ? creada.data!.compraDocumentoId : '';
+    await prisma.lote.updateMany({ where: { tenantId, productoId: producto.id }, data: { cantidadDisponible: 3 } });
+    expect(await anularCompraProductoAction({ id })).toMatchObject({
+      success: false, error: { code: 'LOTE_CON_CONSUMO' },
+    });
+    expect((await leerCompra(id)).estado).toBe('PENDIENTE');
+    expect(await saldo(producto.id)).toBe(4);
+    expect((await prisma.lote.findFirstOrThrow({ where: { tenantId, productoId: producto.id } })).cantidadDisponible).toBe(3);
   });
 
   it('creates a product conversion through the server action and applies its exact factor to a direct purchase', async () => {
