@@ -154,6 +154,15 @@ export const registrarConteoAction = withAction(
 		const esSegundaCaptura = conteo.estado === 'CONTEO_1';
 
 		return prisma.$transaction(async (tx: any) => {
+			const estado = esSegundaCaptura ? 'CONTEO_2' : 'CONTEO_1';
+			const { count } = await tx.conteoInventario.updateMany({
+				where: { id: conteo.id, tenantId, estado: conteo.estado },
+				data: { estado },
+			});
+			if (count !== 1) {
+				throw new ActionError('El conteo cambió de estado antes de registrar la captura.', 'ESTADO_INVALIDO');
+			}
+
 			const previas = await tx.conteoLinea.findMany({
 				where: { conteoId: conteo.id },
 				select: { productoId: true, usuario1Id: true },
@@ -203,10 +212,7 @@ export const registrarConteoAction = withAction(
 				});
 			}
 
-			return tx.conteoInventario.update({
-				where: { id: conteo.id },
-				data: { estado: esSegundaCaptura ? 'CONTEO_2' : 'CONTEO_1' },
-			});
+			return tx.conteoInventario.findFirstOrThrow({ where: { id: conteo.id, tenantId } });
 		});
 	},
 );
@@ -238,6 +244,16 @@ export const conciliarConteoAction = withAction(
 		const tipoUbicacion = tipoUbicacionSchema.parse(conteo.tipoUbicacion);
 
 		return prisma.$transaction(async (tx: any) => {
+			// Reclamar la cabecera antes de modificar líneas, existencias o el Kardex.
+			// Si algo falla, la transición se revierte con los demás cambios.
+			const { count } = await tx.conteoInventario.updateMany({
+				where: { id: conteo.id, tenantId, estado: 'CONTEO_2' },
+				data: { estado: 'AJUSTADO', conciliadoPorId: user.userId, conciliadoAt: new Date() },
+			});
+			if (count !== 1) {
+				throw new ActionError('El conteo cambió de estado antes de conciliar.', 'ESTADO_INVALIDO');
+			}
+
 			const lineas = await tx.conteoLinea.findMany({
 				where: { conteoId: conteo.id },
 			});
@@ -327,15 +343,6 @@ export const conciliarConteoAction = withAction(
 
 				ajustes++;
 			}
-
-			await tx.conteoInventario.update({
-				where: { id: conteo.id },
-				data: {
-					estado: 'AJUSTADO',
-					conciliadoPorId: user.userId,
-					conciliadoAt: new Date(),
-				},
-			});
 
 			return { ajustes, estado: 'AJUSTADO' };
 		});
@@ -433,10 +440,13 @@ export const cancelarConteoAction = withAction(
 			);
 		}
 
-		await prisma.conteoInventario.update({
-			where: { id: conteo.id },
+		const { count } = await prisma.conteoInventario.updateMany({
+			where: { id: conteo.id, tenantId, estado: { in: ['BORRADOR', 'CONTEO_1', 'CONTEO_2'] } },
 			data: { estado: 'CANCELADO' },
 		});
+		if (count !== 1) {
+			throw new ActionError('El conteo cambió de estado antes de cancelar.', 'ESTADO_INVALIDO');
+		}
 
 		revalidatePath('/busy/inventario/conteos');
 		return { id: conteo.id, estado: 'CANCELADO' };

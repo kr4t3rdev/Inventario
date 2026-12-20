@@ -8,8 +8,8 @@ const { mockTx } = vi.hoisted(() => ({
 	mockTx: {
 		conteoInventario: {
 			create: vi.fn(),
-			update: vi.fn(),
-			findFirst: vi.fn(),
+			updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+			findFirstOrThrow: vi.fn(),
 		},
 		conteoLinea: {
 			createMany: vi.fn(),
@@ -35,7 +35,7 @@ const { mockTx } = vi.hoisted(() => ({
 
 vi.mock('@/lib/prisma', () => ({
 	prisma: {
-		conteoInventario: { findFirst: vi.fn(), update: vi.fn() },
+		conteoInventario: { findFirst: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
 		conteoLinea: { findMany: vi.fn() },
 		producto: { findMany: vi.fn() },
 		ubicacion: { findFirst: vi.fn() },
@@ -149,7 +149,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 		mockTx.conteoLinea.findMany.mockResolvedValue([
 			{ productoId: 'prod-1', usuario1Id: null },
 		]);
-		mockTx.conteoInventario.update.mockResolvedValue({ ...conteoBase, estado: 'CONTEO_1' } as any);
+		mockTx.conteoInventario.findFirstOrThrow.mockResolvedValue({ ...conteoBase, estado: 'CONTEO_1' } as any);
 
 		const result = await registrarConteoAction({
 			conteoId: 'conteo-1',
@@ -161,8 +161,8 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 			where: { conteoId: 'conteo-1', productoId: 'prod-1' },
 			data: { conteo1: 9, usuario1Id: 'manager-1' },
 		});
-		expect(mockTx.conteoInventario.update).toHaveBeenCalledWith({
-			where: { id: 'conteo-1' },
+		expect(mockTx.conteoInventario.updateMany).toHaveBeenCalledWith({
+			where: { id: 'conteo-1', tenantId: 'tenant-1', estado: 'BORRADOR' },
 			data: { estado: 'CONTEO_1' },
 		});
 	});
@@ -182,7 +182,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 
 		expect(result.success).toBe(false);
 		expect(expectActionFailure(result).error?.code).toBe('CAPTURA_INCOMPLETA');
-		expect(mockTx.conteoInventario.update).not.toHaveBeenCalled();
+		expect(mockTx.conteoLinea.updateMany).not.toHaveBeenCalled();
 	});
 
 	it('rechaza productos que no pertenecen al conteo', async () => {
@@ -210,7 +210,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 		mockTx.conteoLinea.findMany.mockResolvedValue([
 			{ productoId: 'prod-1', usuario1Id: 'manager-1' },
 		]);
-		mockTx.conteoInventario.update.mockResolvedValue({ ...conteoBase, estado: 'CONTEO_2' } as any);
+		mockTx.conteoInventario.findFirstOrThrow.mockResolvedValue({ ...conteoBase, estado: 'CONTEO_2' } as any);
 
 		const result = await registrarConteoAction({
 			conteoId: 'conteo-1',
@@ -296,7 +296,6 @@ describe('conciliarConteoAction', () => {
 			])
 			.mockResolvedValueOnce([]);
 		mockTx.ajusteInventario.create.mockResolvedValue({ id: 'aj-1' } as any);
-		mockTx.conteoInventario.update.mockResolvedValue({ estado: 'AJUSTADO' } as any);
 
 		const result = await conciliarConteoAction({
 			conteoId: 'conteo-1',
@@ -327,13 +326,12 @@ describe('conciliarConteoAction', () => {
 				where: { eventoKey: expect.objectContaining({ tipoOrigen: 'CONTEO' }) },
 			}),
 		);
-		expect(mockTx.conteoInventario.update).toHaveBeenCalledWith(
+		expect(mockTx.conteoInventario.updateMany).toHaveBeenCalledWith(
 			expect.objectContaining({ data: expect.objectContaining({ estado: 'AJUSTADO' }) }),
 		);
 	});
 
 	it('sin varianzas pasa a AJUSTADO sin crear ajustes', async () => {
-		mockTx.conteoInventario.update.mockResolvedValue({ estado: 'AJUSTADO' } as any);
 		mockTx.conteoLinea.findMany.mockResolvedValue([
 			{ id: 'l-1', productoId: 'prod-1', teorico: 10, conteo1: 10, conteo2: 10 },
 		]);
@@ -370,7 +368,6 @@ describe('cancelarConteoAction', () => {
 
 	it('cancela un conteo sin ajustar', async () => {
 		vi.mocked(prisma.conteoInventario.findFirst).mockResolvedValue(conteoBase as any);
-		mockTx.conteoInventario.update.mockResolvedValue({ estado: 'CANCELADO' } as any);
 
 		const result = await cancelarConteoAction({ conteoId: 'conteo-1' } as any);
 
