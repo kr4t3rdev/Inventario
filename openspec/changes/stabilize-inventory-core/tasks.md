@@ -1,0 +1,48 @@
+# Tasks — Estabilización P0
+
+Base revisada: `origin/main` en `f7f62dc3` (Prisma 7.10.1). [Resumen comparativo y mapa de las diez rondas](resumen-comparativo.md). Los checks cerrados acreditan solo el alcance indicado.
+
+## 0. Evidencia y línea base
+
+- [x] 0.1 Conservar referencia de la auditoría inicial en `096a573e3` (95 + 52 pruebas focalizadas históricas).
+- [x] 0.2 Contrastar el plan local, ambos worktrees OpenSpec y el tren integrado #594–609. Verificar equivalencia de árbol R01 y registrar diferencias de esquemas, contratos y migraciones.
+- [x] 0.3 Identificar las correcciones ya integradas: persistencia multilínea preexistente; reposición normal con SKU estable, suma concurrente, Kardex e idempotencia en #608–609. Referenciar el CI de main y las cinco pruebas PostgreSQL de R01; no extrapolar a todo el P0.
+- [ ] 0.4 Antes de implementar, fijar SHA actualizado desde `origin/main` en un worktree nuevo. Inventariar escritores/lectores, restricciones, triggers y contratos de compras, producción, mermas, ajustes, conteos, devoluciones, anulaciones, apertura, ofertas, POS, móvil, reportes y OpenAPI.
+- [ ] 0.5 Preparar PostgreSQL aislado sobre Prisma 7. Registrar suites, tipos, lint, build y fallos preexistentes; no reutilizar migraciones de la rama Prisma 6.
+
+**Regla transversal:** RED de comportamiento → GREEN mínimo → REFACTOR verde, con comando, resultado y SHA. Si el caso ya pasa desde main, registrar caracterización, sin fabricar RED. Cortes revisables de <400 líneas incluyendo pruebas y migraciones; no publicar fases intermedias con carreras o efectos parciales. No hacer push, merge ni tocar producción sin autorización correspondiente.
+
+Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](conciliacion-primer-corte.md).
+
+## 1. P0-01 — Autoridad y conciliación (siguiente)
+
+- [ ] 1.1 Entregar matriz de rutas por tenant, producto, unidad, ubicación, fuente de lectura, escrituras, Kardex, FIFO, reservas, transacción y prueba. Empezar por `Producto.stock`, `StockUbicacion`, detalle por hoja y consumidores de móvil/reportes. Documentar su semántica y proponer fuente de autoridad; no cambiarla todavía.
+- [x] 1.2a Implementar reporte **de solo lectura** sobre saldo actual y Kardex observado hasta el corte de la transacción, sin sumar detalle al agregado. Validar con PostgreSQL aislado y fixtures sintéticos.
+- [ ] 1.2b Ejecutar en copia representativa anonimizada y certificar aperturas/cobertura histórica; interpretar diferencias de proyecciones y reservas. No reparar datos automáticamente.
+- [ ] 1.3 Seleccionar una divergencia demostrada; capturar RED y corregir solo la ruta responsable. Verificar traslados, reservas, reversos, aislamiento, apertura y rollback. Ningún cambio de fuente o cutover hasta que el informe en sombra sea aceptado.
+
+## 2. P0-04 — Procedencia de reposición e identidad histórica
+
+- [x] 2.1 Reutilizar la corrección de #608 para SKU estable en reposición normal; no volver a portar `25f0794d1` ni la suma/Kardex duplicados de Server, salvo regresión demostrada.
+- [ ] 2.2 Fijar la política de SKU nulo y lote interno vs lote comercial. Mantener `nueva_instancia` de main hasta decisión explícita; alta de variante y reposición son operaciones distintas. Verificar clientes y contratos.
+- [ ] 2.3 Caracterizar y portar selectivamente la procedencia de `4ff3bcde7` sobre Prisma 7. Probar una compra de reposición → un lote → asignación FIFO histórica → devolución/reverso sin duplicación; rollback si falla lote/contabilidad. Diseñar una migración nueva sobre las restricciones vigentes y probar upgrade, no copiar SQL existente.
+- [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
+
+## 3. P0-02 — Certificación de ventas y FIFO
+
+- [ ] 3.1 Caracterizar venta de dos SKU con lectura posterior, descuento exacto, rollback de segunda línea, duplicados, cantidad inválida, conversión y venta individual.
+- [ ] 3.2 Comparar POS, pedido, oferta y móvil, facturas y reportes. Verificar que no se sume cabecera más líneas y que el coste histórico use asignaciones, incluidas devoluciones posteriores al corte.
+- [ ] 3.3 Detectar ventas sin detalle. Reconstruir solo si hay evidencia verificable; listar las irrecuperables. No imputar precios o costes actuales a un documento histórico.
+
+## 4. P0-03 — Concurrencia transversal y precisión separada
+
+- [x] 4.1 Dar por cubiertos, para reposición en main, los casos +20/+30, reintento idéntico y concurrente, ausencia de clave y conflicto de huella. Conservar una sola tabla y el UUID obligatorio de #609.
+- [ ] 4.2 Ampliar la matriz con conexiones reales y barrera determinista: última unidad entre dos ventas, venta vs traslado/ajuste, traslados cruzados, compras/restock sobre el mismo producto. Verificar orden de bloqueos, reintentos acotados y ausencia de efectos parciales.
+- [ ] 4.3 Rescatar de Server y revalidar sobre Prisma 7 pruebas de fallo de pago/contabilidad, aislamiento de la misma clave entre empresas y revocación de permiso antes de recuperar el recibo.
+- [ ] 4.4 Auditar precisión como corte independiente (`23d4e79c3`, `1711f4699` como referencia): contrato de moneda/centavos, costo fraccionario, conservación del total en Kardex y contabilidad, múltiples líneas por origen, devoluciones, negativos y reportes. Antes de cambiar tipos, medir casts, locks, conversiones de clientes y reversión con datos representativos.
+
+## 5. Criterios de salida
+
+- [ ] 5.1 Ejecutar suites completas, PostgreSQL, tipos, lint, build y compatibilidad OpenAPI por corte. Distinguir pruebas nuevas de evidencia previa.
+- [ ] 5.2 Probar migración candidata sobre base limpia y copia representativa anonimizada; conciliar cantidades, valor FIFO y contabilidad, y validar reversión. No introducir otra tabla de idempotencia, un ledger paralelo ni un backlog de reparaciones automáticas.
+- [ ] 5.3 Documentar discrepancias residuales y aprobar por separado conciliación, migración y activación. Mantener `add-multichannel-commerce` bloqueado hasta completar P0.
