@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { ActionError } from '@/lib/server-actions';
@@ -15,7 +15,7 @@ const switchTenantSchema = z.object({
  * @param {Request} request - Request autenticado.
  * @returns {Promise<Response>} Lista de tenants del usuario.
  */
-export async function GET(request: Request): Promise<Response> {
+export async function GET(request: NextRequest): Promise<Response> {
   const authResult = await authenticateUser(request as never);
   if ('status' in authResult) {
     return authResult as Response;
@@ -38,7 +38,7 @@ export async function GET(request: Request): Promise<Response> {
  * @param {Request} request - Request autenticado con el tenant objetivo.
  * @returns {Promise<Response>} Resultado del cambio de tenant.
  */
-export async function POST(request: Request): Promise<Response> {
+export async function POST(request: NextRequest): Promise<Response> {
   const authResult = await authenticateUser(request as never);
   if ('status' in authResult) {
     return authResult as Response;
@@ -49,11 +49,9 @@ export async function POST(request: Request): Promise<Response> {
     const result = await AuthService.switchTenant({
       tenantId: body.tenantId,
       user: authResult.user,
-      client: {
-        tenantId: request.headers.get('x-tenant-id'),
-        userAgent: request.headers.get('user-agent'),
-        ipAddress: request.headers.get('x-forwarded-for'),
-      },
+      sessionToken:
+        request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ??
+        request.cookies.get('auth_token')?.value ?? '',
     });
 
     const response = NextResponse.json({
@@ -90,7 +88,11 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     if (error instanceof ActionError) {
-      const status = error.code === 'FORBIDDEN' ? 403 : 400;
+      const status = error.code === 'FORBIDDEN'
+        ? 403
+        : error.code === 'SESSION_EXPIRED'
+          ? 401
+          : 400;
       return NextResponse.json(
         { error: error.message, code: error.code },
         { status },

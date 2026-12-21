@@ -1,5 +1,7 @@
 import jwt, { SignOptions } from 'jsonwebtoken';
+import type { NextRequest } from 'next/server';
 
+import { ONBOARDING_TOKEN_COOKIE } from '@/features/auth/services/onboarding-session';
 import { getJwtSecret } from '@/lib/secrets';
 
 export type OnboardingTokenPurpose =
@@ -17,17 +19,32 @@ export interface OnboardingTokenPayload {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * @description Valida que el request tenga header x-request-id con UUID válido (mitigación CSRF).
+ * @description Valida el identificador de request y el origen de mutaciones autenticadas por cookie.
  * @param {string | null} requestId - Valor del header x-request-id.
- * @returns {{ valid: false; error: string } | { valid: true }}
+ * @param {NextRequest} [request] - Solicitud para verificar origen en credenciales automáticas.
+ * @returns {{ valid: false; error: string } | { valid: true }} Resultado de validación.
  */
-export function validateCSRF(requestId: string | null): { valid: false; error: string } | { valid: true } {
+export function validateCSRF(
+  requestId: string | null,
+  request?: NextRequest,
+): { valid: false; error: string } | { valid: true } {
   if (!requestId) {
     return { valid: false, error: 'Header x-request-id requerido' };
   }
   if (!UUID_RE.test(requestId)) {
     return { valid: false, error: 'Header x-request-id debe ser un UUID' };
   }
+
+  const isUnsafeMethod = request && !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+  const hasOnboardingCookie = request?.cookies.has(ONBOARDING_TOKEN_COOKIE);
+  if (isUnsafeMethod && hasOnboardingCookie) {
+    const origin = request.headers.get('origin');
+    const requestOrigin = /^https?:\/\/[^/]+/i.exec(request.url)?.[0];
+    if (!origin || !requestOrigin || origin !== requestOrigin) {
+      return { valid: false, error: 'Origen inválido para la solicitud de onboarding' };
+    }
+  }
+
   return { valid: true };
 }
 

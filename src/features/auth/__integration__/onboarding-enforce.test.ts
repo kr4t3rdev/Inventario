@@ -308,14 +308,21 @@ describe('PE-04 onboarding and multi-tenant integration gate', { timeout: 120_00
     });
     expect(loginA.user.tenantId).toBe(tenantA.tenant.tenantId);
 
-    const switchedB = await AuthService.switchTenant({ tenantId: tenantB.tenant.tenantId, user: asAuthenticatedUser(loginA.user) });
+    const switchedB = await AuthService.switchTenant({
+      tenantId: tenantB.tenant.tenantId,
+      user: asAuthenticatedUser(loginA.user),
+      sessionToken: loginA.tokens.accessToken,
+    });
     expect(switchedB.tenantId).toBe(tenantB.tenant.tenantId);
-    expect((jwt.verify(switchedB.tokens.accessToken, process.env.JWT_SECRET!) as { tenantId: string }).tenantId)
-      .toBe(tenantB.tenant.tenantId);
+    const switchedSession = await prismaPlatform.session.findUnique({
+      where: { token: switchedB.tokens.accessToken },
+    });
+    expect(switchedSession?.activeTenantId).toBe(tenantB.tenant.tenantId);
 
     const switchedA = await AuthService.switchTenant({
       tenantId: tenantA.tenant.tenantId,
       user: asAuthenticatedUser({ ...loginA.user, tenantId: tenantB.tenant.tenantId, tenantRole: 'manager' }),
+      sessionToken: switchedB.tokens.accessToken,
     });
     expect(switchedA.tenantId).toBe(tenantA.tenant.tenantId);
   });
@@ -417,10 +424,15 @@ describe('PE-04 onboarding and multi-tenant integration gate', { timeout: 120_00
       input: { email, password },
       client: { tenantId: tenantA.tenant.tenantId },
     });
-    await AuthService.switchTenant({ tenantId: tenantB.tenant.tenantId, user: asAuthenticatedUser(loginA.user) });
+    const switchedB = await AuthService.switchTenant({
+      tenantId: tenantB.tenant.tenantId,
+      user: asAuthenticatedUser(loginA.user),
+      sessionToken: loginA.tokens.accessToken,
+    });
     await AuthService.switchTenant({
       tenantId: tenantA.tenant.tenantId,
       user: asAuthenticatedUser({ ...loginA.user, tenantId: tenantB.tenant.tenantId, tenantRole: 'manager' }),
+      sessionToken: switchedB.tokens.accessToken,
     });
     expect(collector.flush()).toEqual([]);
   });

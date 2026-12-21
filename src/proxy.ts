@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import { recoverWebSession } from '@/lib/auth/web-renewal';
 
 /**
  * @description Proxy de Next.js que maneja la protección de rutas.
@@ -13,16 +14,8 @@ export async function proxy(request: NextRequest) {
   const url = new URL(request.url)
   const path = url.pathname
   const method = request.method
-
   if (process.env.NODE_ENV === 'development') {
     console.log('[Proxy]', method, path)
-  }
-
-  // Marcar rutas de impresión para que el layout oculte el SiteHeader
-  if (path === '/busy/invoice/print') {
-    const requestHeaders = new Headers(request.headers)
-    requestHeaders.set('x-print-route', 'true')
-    return NextResponse.next({ request: { headers: requestHeaders } })
   }
 
   // Rutas públicas que no requieren token
@@ -63,6 +56,18 @@ export async function proxy(request: NextRequest) {
   const isPrefixPublic = publicPathsPrefix.some(p => path.startsWith(p))
   const isGetPublic = publicGetOnly.includes(path) && method === 'GET'
 
+  if (path === '/api/auth/me' || !(isExactPublic || isPrefixPublic || isGetPublic)) {
+    const renewed = await recoverWebSession(request);
+    if (renewed) return renewed;
+  }
+
+  // Marcar rutas de impresión para que el layout oculte el SiteHeader
+  if (path === '/busy/invoice/print') {
+    const requestHeaders = new Headers(request.headers)
+    requestHeaders.set('x-print-route', 'true')
+    return NextResponse.next({ request: { headers: requestHeaders } })
+  }
+
   if (isExactPublic || isPrefixPublic || isGetPublic) {
     return NextResponse.next()
   }
@@ -91,6 +96,8 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     '/busy/:path*',
+    '/admin/:path*',
+    '/sales-agent/:path*',
     '/login',
     '/register',
     '/api/:path*',

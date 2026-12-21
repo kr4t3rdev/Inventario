@@ -318,4 +318,10 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     reason: 'Reconstruye cantidades de inventario a corte desde auditorías físicas y Kardex.',
     tenantGuarantee: 'Las consultas incluyen tenantId y limitan productos/ubicaciones a la solicitud autenticada.',
   },
+  {
+    file: 'src/features/auth/services/credential-lock.ts',
+    occurrences: 1,
+    reason: 'Toma un advisory lock transaccional para serializar cambios de credenciales por usuario.',
+    tenantGuarantee: 'La consulta parametrizada solo adquiere un lock derivado del userId; no lee ni modifica filas.',
+  },
 ] as const;

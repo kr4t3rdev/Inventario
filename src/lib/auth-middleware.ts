@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { auth } from '@/lib/better-auth'
 import { prismaPlatform as prisma } from './db/platform-prisma'
-import jwt from 'jsonwebtoken'
-import { getJwtSecret } from './secrets'
 import { normalizeTenantRole, type TenantRole, type AppUserRole } from './auth/roles'
 import { runWithTenantContext, enterTenantContext } from './db/tenant-context'
 import { resolveEffectivePlanFeatures } from './plan-features'
 import { getDefaultPermissionsForRole } from './auth/permission-registry'
 import { getRoutePermissionKey, getMobilePermissionKey } from './auth/route-permissions'
 import { hasPermission } from './services/tenant-scope'
+import { extractSessionToken } from './auth/session-token'
+import { activeSessionAccess, ONBOARDING_SESSION_TENANT } from './auth/session-scope'
 
 export interface PlanLimits {
   maxUsuarios: number
@@ -62,12 +63,17 @@ export async function resolveTenantContext(
   headerTenantId: string | null,
 ): Promise<TenantContext | null> {
   try {
+    const now = new Date()
+    const activeLicense = { activa: true, expiracion: { gt: now } }
     const membership = headerTenantId
       ? await prisma.tenantMembership.findUnique({
           where: { tenantId_userId: { tenantId: headerTenantId, userId } },
         })
       : await prisma.tenantMembership.findFirst({
-          where: { userId, isActive: true },
+          where: { userId, isActive: true, tenant: { OR: [
+            { licencias: { none: {} } },
+            { licencias: { some: activeLicense } },
+          ] } },
           orderBy: { createdAt: 'asc' },
         });
 
@@ -78,8 +84,7 @@ export async function resolveTenantContext(
     const license = await prisma.tenantLicense.findFirst({
       where: {
         tenantId: membership.tenantId,
-        activa: true,
-        expiracion: { gt: new Date() },
+        ...activeLicense,
       },
       include: {
         plan: {
@@ -91,6 +96,13 @@ export async function resolveTenantContext(
       },
       orderBy: { inicio: 'desc' },
     });
+
+    // Una empresa sin historial conserva el comportamiento previo; una
+    // licencia vencida o revocada no otorga contexto ni permisos de empresa.
+    if (!license && await prisma.tenantLicense.findFirst({
+      where: { tenantId: membership.tenantId },
+      select: { tenantLicenseId: true },
+    })) return null
 
     if (license) {
       planLimits = {
@@ -174,18 +186,7 @@ export async function authenticateUser(
   request: NextRequest,
   validatePermissions?: { path: string; method: string }
 ): Promise<{ user: AuthenticatedUser } | Response> {
-  const authorization = request.headers.get('authorization')
-  let token: string | null = null
-
-  // 1. Intentar desde Authorization header (principal para API routes)
-  if (authorization && authorization.startsWith('Bearer ')) {
-    token = authorization.replace('Bearer ', '').trim()
-  }
-
-  // 2. Fallback: cookie auth_token (para compatibilidad con Server Components)
-  if (!token) {
-    token = request.cookies.get('auth_token')?.value ?? null
-  }
+  const token = extractSessionToken(request)
 
   if (!token) {
     return NextResponse.json(
@@ -198,40 +199,13 @@ export async function authenticateUser(
     )
   }
 
-  // 2. Validar formato básico del JWT (tres partes separadas por puntos)
-  if (!token || typeof token !== 'string' || token.split('.').length !== 3) {
-    console.error('[Auth] Token malformado:', {
-      tokenPreview: token?.substring(0, 20) + '...',
-    })
-    return NextResponse.json(
-      {
-        error: 'Token inválido',
-        message:
-          'El token proporcionado no tiene un formato válido',
-      },
-      { status: 401 }
-    )
-  }
-
   try {
-    // 3. Verificar y decodificar JWT
-    const decoded = jwt.verify(token, getJwtSecret()) as {
-      userId: string
-      email: string
-      tenantId?: string
-    }
-
-    // 4. Buscar sesión en base de datos
-    const session = await prisma.userSession.findUnique({
-      where: { token },
-      select: {
-        isActive: true,
-        expiresAt: true,
-        userId: true,
-      },
+    // Better Auth valida la sesión por Bearer; los tokens móviles son opacos, no JWT.
+    const authSession = await auth.api.getSession({
+      headers: new Headers({ authorization: `Bearer ${token}` }),
     })
 
-    if (!session || !session.isActive) {
+    if (!authSession) {
       return NextResponse.json(
         {
           error: 'Sesión no válida',
@@ -242,25 +216,26 @@ export async function authenticateUser(
       )
     }
 
-    // 5. Verificar expiración de sesión
-    if (session.expiresAt && new Date() > session.expiresAt) {
-      await prisma.userSession.update({
-        where: { token },
-        data: { isActive: false },
-      })
+    // Releer sesión persistida para detectar revocación concurrente y el tenant activo.
+    const persistedSession = await prisma.session.findUnique({
+      where: activeSessionAccess(token),
+      select: { userId: true, activeTenantId: true, expiresAt: true },
+    })
+    if (!persistedSession || persistedSession.expiresAt <= new Date() ||
+      persistedSession.activeTenantId === ONBOARDING_SESSION_TENANT) {
       return NextResponse.json(
         {
-          error: 'Sesión expirada',
+          error: 'Sesión no válida',
           message:
-            'Su sesión ha expirado. Por favor inicie sesión nuevamente.',
+            'Su sesión ha sido cerrada o ha expirado. Por favor inicie sesión nuevamente.',
         },
         { status: 401 }
       )
     }
 
-    // 6. Buscar usuario
+    // 2. Buscar el usuario asociado a la sesión Better Auth.
     const user = await prisma.user.findUnique({
-      where: { userId: decoded.userId },
+      where: { userId: persistedSession.userId },
       select: {
         userId: true,
         name: true,
@@ -293,14 +268,9 @@ export async function authenticateUser(
       )
     }
 
-    // 8. Actualizar timestamp de última actividad
-    await prisma.userSession.update({
-      where: { token },
-      data: { lastActive: new Date() },
-    })
-
-    // 9. Resolver contexto de tenant
-    const requestedTenantId = request.headers.get('x-tenant-id') ?? decoded.tenantId ?? null
+    // 3. Resolver el contexto desde el header o el tenant persistido en la sesión.
+    const requestedTenantId =
+      request.headers.get('x-tenant-id') ?? persistedSession.activeTenantId ?? null
     const tenantContext = await resolveTenantContext(user.userId, requestedTenantId)
 
     if (requestedTenantId && !tenantContext) {
@@ -392,7 +362,7 @@ export async function authenticateUser(
       }
     }
 
-    // 11. Fijar el contexto tenant de la cadena async actual (AS-02): los
+    // 10. Fijar el contexto tenant de la cadena async actual (AS-02): los
     // handlers que llaman a authenticateUser directamente quedan escopados.
     // Los wrappers withAuth* además envuelven el handler con run (doble capa).
     if (authenticatedUser.tenantId) {
@@ -401,18 +371,6 @@ export async function authenticateUser(
 
     return { user: authenticatedUser }
   } catch (error) {
-    if (error instanceof jwt.JsonWebTokenError) {
-      console.error('[Auth] JWT error:', error.message)
-      return NextResponse.json(
-        {
-          error: 'Token inválido',
-          message:
-            'El token proporcionado no es válido o ha expirado',
-        },
-        { status: 401 }
-      )
-    }
-
     console.error('[Auth] Error de autenticación:', error)
     return NextResponse.json(
       {
