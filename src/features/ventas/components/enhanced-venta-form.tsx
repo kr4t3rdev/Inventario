@@ -23,25 +23,26 @@ import { useMonedas } from "@/features/contabilidad/hooks/use-monedas"
 import { useMonedaPrincipal } from "@/features/contabilidad/hooks/use-moneda-principal"
 import { TasaCambioDialog } from "@/features/contabilidad/components/tasa-cambio-dialog"
 
-const ventaSchema = z.object({
+export const ventaSchema = z.object({
   productoId: z.string({
-    required_error: 'El campo Producto no ha sido seleccionado',
+    error: 'El campo Producto no ha sido seleccionado',
   }),
-  cantidad: z.coerce.number().positive({
+  cantidad: z.coerce.number<string | number>().positive({
     message: "La cantidad debe ser mayor a 0",
   }),
   puntoDeVentaId: z.string({
-    required_error: 'El campo Punto de venta no ha sido seleccionado',
+    error: 'El campo Punto de venta no ha sido seleccionado',
   }),
   moneda: z.string({
-    required_error: 'El campo Moneda no ha sido seleccionada',
+    error: 'El campo Moneda no ha sido seleccionada',
   }),
-  precioVentaOriginal: z.coerce.number().positive({
+  precioVentaOriginal: z.coerce.number<string | number>().positive({
     message: "El precio debe ser mayor a 0",
   }).optional(),
 })
 
-type VentaFormValues = z.infer<typeof ventaSchema>
+type VentaFormInput = z.input<typeof ventaSchema>
+type VentaFormValues = z.output<typeof ventaSchema>
 
 interface EnhancedVentaFormProps {
   initialData?: {
@@ -89,7 +90,7 @@ export function EnhancedVentaForm({ initialData }: EnhancedVentaFormProps) {
   const monedas = monedasData || []
   const monedasActivas = monedas.filter((m: any) => m.isActive)
 
-  const form = useForm<VentaFormValues>({
+  const form = useForm<VentaFormInput, unknown, VentaFormValues>({
     resolver: zodResolver(ventaSchema),
     defaultValues: {
       productoId: initialData?.productoId || "",
@@ -115,7 +116,7 @@ export function EnhancedVentaForm({ initialData }: EnhancedVentaFormProps) {
   const selectedProducto = productos?.find(p => p.id === watchedValues.productoId)
   const selectedMoneda = monedasActivas.find(m => m.codigo === monedaSeleccionada)
   const precioVenta = Number(watchedValues.precioVentaOriginal) || selectedProducto?.precioVenta || 0
-  const totalVenta = (watchedValues.cantidad || 0) * precioVenta
+  const totalVenta = Number(watchedValues.cantidad || 0) * precioVenta
 
   const requiresExchangeConfirmation = Boolean(
     monedaSeleccionada && monedaPrincipal && monedaSeleccionada !== monedaPrincipal,

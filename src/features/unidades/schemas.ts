@@ -10,11 +10,11 @@ export type UnidadDimension = z.infer<typeof unidadDimensionSchema>;
 
 export const unidadSchema = z.object({
   nombre: z
-    .string({ required_error: 'El nombre es requerido' })
+    .string({ error: 'El nombre es requerido' })
     .min(1, 'El nombre es requerido')
     .max(100, 'El nombre no puede exceder 100 caracteres'),
   simbolo: z
-    .string({ required_error: 'El símbolo es requerido' })
+    .string({ error: 'El símbolo es requerido' })
     .min(1, 'El símbolo es requerido')
     .max(20, 'El símbolo no puede exceder 20 caracteres'),
   dimension: unidadDimensionSchema.default('UNKNOWN'),

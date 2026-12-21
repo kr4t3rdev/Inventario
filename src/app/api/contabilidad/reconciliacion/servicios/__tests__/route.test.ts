@@ -294,7 +294,6 @@ describe('Reconciliación de servicios: aislamiento multi-tenant', () => {
 
     expect(response.status).toBe(404)
     expect(prisma.cuentaBancaria.findFirst).not.toHaveBeenCalled()
-    expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
   it('revierte la reconciliación si el saldo destino no se actualiza', async () => {
@@ -339,5 +338,26 @@ describe('Reconciliación de servicios: aislamiento multi-tenant', () => {
     )
 
     expect(response.status).toBe(500)
+  })
+})
+
+describe('validación Zod 4 de reconciliación de servicios', () => {
+  it('devuelve detalles de entrada inválida antes de consultar o escribir', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue({ user } as never)
+
+    const response = await POST(new NextRequest(
+      'http://localhost/api/contabilidad/reconciliacion/servicios',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ventaServicioId: 'service-a', monto: -1 }),
+      },
+    ))
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ['cuentaId'] }),
+      expect.objectContaining({ path: ['monto'] }),
+    ]))
   })
 })

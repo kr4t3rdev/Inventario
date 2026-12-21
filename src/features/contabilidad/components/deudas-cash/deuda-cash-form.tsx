@@ -24,17 +24,18 @@ import { hasPlanFeature } from "@/lib/plan-access"
 
 const deudaSchema = z.object({
   proveedorId: z.string().min(1, "Seleccione un proveedor"),
-  montoCapital: z.coerce.number().positive("El monto debe ser mayor que cero"),
+  montoCapital: z.coerce.number<number | undefined>().positive("El monto debe ser mayor que cero"),
   moneda: z.string().min(1, "Seleccione la moneda"),
   tasaInteres: z.number().min(0, "Indique una tasa, incluso si es 0"),
   tasaInteresMoratorio: z.number().min(0, "Indique una tasa, incluso si es 0"),
-  tasaCambio: z.coerce.number().positive().optional(),
+  tasaCambio: z.coerce.number<string | number>().positive().optional(),
   fechaVencimiento: z.string().optional(),
   observaciones: z.string().optional(),
-  cuentaBancariaId: z.string({ required_error: "Seleccione una cuenta bancaria" }).min(1, "Seleccione una cuenta bancaria"),
+  cuentaBancariaId: z.string({ error: "Seleccione una cuenta bancaria" }).min(1, "Seleccione una cuenta bancaria"),
 })
 
-type DeudaFormValues = z.infer<typeof deudaSchema>
+type DeudaFormInput = z.input<typeof deudaSchema>
+type DeudaFormValues = z.output<typeof deudaSchema>
 
 /**
  * @description Panel reactivo con el resumen financiero de la deuda.
@@ -124,7 +125,7 @@ export function DeudaCashForm({ open, onOpenChange, proveedores = [], cuentasBan
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
-  const form = useForm<DeudaFormValues>({
+  const form = useForm<DeudaFormInput, unknown, DeudaFormValues>({
     resolver: zodResolver(deudaSchema),
     defaultValues: {
       proveedorId: "",

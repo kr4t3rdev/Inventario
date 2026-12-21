@@ -20,19 +20,20 @@ import { getProductosAction } from "@/features/productos/actions"
 import { usePuntosDeVenta } from "@/features/puntos-venta/hooks/use-puntos-de-venta"
 import { createVentaAction, updateVentaAction } from "@/features/ventas/actions"
 
-const ventaSchema = z.object({
+export const ventaSchema = z.object({
   productoId: z.string({
-    required_error: 'El campo Producto no ha sido seleccionado',
+    error: 'El campo Producto no ha sido seleccionado',
   }),
-  cantidad: z.coerce.number().positive({
+  cantidad: z.coerce.number<string | number>().positive({
     message: "La cantidad debe ser mayor a 0",
   }),
   puntoDeVentaId: z.string({
-    required_error: 'El campo Punto de venta no ha sido seleccionado',
+    error: 'El campo Punto de venta no ha sido seleccionado',
   }),  
 })
 
-type VentaFormValues = z.infer<typeof ventaSchema>
+type VentaFormInput = z.input<typeof ventaSchema>
+type VentaFormValues = z.output<typeof ventaSchema>
 
 interface VentaFormProps {
   initialData?: {
@@ -58,7 +59,7 @@ export function VentaForm({ initialData }: VentaFormProps) {
     })
   }, [])
 
-  const form = useForm<VentaFormValues>({
+  const form = useForm<VentaFormInput, unknown, VentaFormValues>({
     resolver: zodResolver(ventaSchema),
     defaultValues: {
       productoId: initialData?.productoId || "",

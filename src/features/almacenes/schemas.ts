@@ -12,7 +12,7 @@ import { z } from 'zod';
  */
 export const almacenSchema = z.object({
   nombre: z
-    .string({ required_error: 'El nombre es requerido' })
+    .string({ error: 'El nombre es requerido' })
     .min(1, 'El nombre es requerido')
     .max(150, 'El nombre no puede exceder 150 caracteres'),
 });

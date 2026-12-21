@@ -120,7 +120,7 @@ export const GET = withAuthGet(async (request: NextRequest, _context: unknown, u
       return NextResponse.json({ error: error.message, code: error.code }, { status: 403 })
     }
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Parámetros inválidos', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Parámetros inválidos', details: error.issues }, { status: 400 })
     }
     console.error('Error listando préstamos cash:', error)
     return NextResponse.json({ error: 'Error listando préstamos cash' }, { status: 500 })
@@ -273,7 +273,7 @@ export const POST = withAuthPost(async (request: NextRequest, _context: unknown,
     return NextResponse.json({ prestamo }, { status: 201 })
   } catch (error) {
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Parámetros inválidos', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Parámetros inválidos', details: error.issues }, { status: 400 })
     }
     if (error instanceof ActionError) {
       const status = ['FORBIDDEN', 'TENANT_REQUIRED', 'FEATURE_NOT_AVAILABLE'].includes(error.code)

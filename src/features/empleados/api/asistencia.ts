@@ -8,7 +8,7 @@ import type { AuthenticatedUser } from "@/lib/auth-middleware"
 const asistenciaSchema = z.object({
   employeeId: z.string().min(1, "ID de empleado requerido"),
   action: z.enum(["checkin", "checkout"], {
-    errorMap: () => ({ message: "Acción debe ser 'checkin' o 'checkout'" })
+    error: "Acción debe ser 'checkin' o 'checkout'"
   })
 });
 
@@ -299,7 +299,7 @@ export async function postAsistenciaHandler(
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: "Datos inválidos", details: error.errors },
+        { error: "Datos inválidos", details: error.issues },
         { status: 400 }
       );
     }
@@ -417,7 +417,7 @@ export async function updateAsistenciaHandler(
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: "Datos inválidos", details: error.errors },
+        { error: "Datos inválidos", details: error.issues },
         { status: 400 }
       );
     }

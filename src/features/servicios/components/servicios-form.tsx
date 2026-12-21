@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { LazyMotion, m as motion } from 'framer-motion'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
+import type { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
@@ -39,7 +40,7 @@ export function ServicioForm({ initialData }: ServicioFormProps) {
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
 
-  const form = useForm<ServicioInput>({
+  const form = useForm<z.input<typeof servicioSchema>, unknown, ServicioInput>({
     resolver: zodResolver(servicioSchema),
     defaultValues: {
       nombre: initialData?.nombre || '',
@@ -197,6 +198,8 @@ export function ServicioForm({ initialData }: ServicioFormProps) {
                               min={1}
                               step={1}
                               {...field}
+                              value={typeof field.value === 'string' || typeof field.value === 'number'
+                                ? field.value : ''}
                               placeholder='0'
                               className={`${servicioInputClassName} pl-8`}
                             />
@@ -230,6 +233,8 @@ export function ServicioForm({ initialData }: ServicioFormProps) {
                               min={0}
                               step={1}
                               {...field}
+                              value={typeof field.value === 'string' || typeof field.value === 'number'
+                                ? field.value : ''}
                               placeholder='0'
                               className={`${servicioInputClassName} pl-8`}
                             />

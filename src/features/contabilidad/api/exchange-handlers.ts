@@ -62,7 +62,7 @@ export async function convertCurrency(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: { ...quote, monedaOrigen: monedaOrigenData, monedaDestino: monedaDestinoData, tasaUtilizada: quote.tasaAplicada, tipoConversion: quote.ruta, fechaConversion: new Date().toISOString(), referenciaId } })
   } catch (error) {
-    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.errors, code: 'VALIDATION_ERROR' }, { status: 400 })
+    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.issues, code: 'VALIDATION_ERROR' }, { status: 400 })
     if (error instanceof ExchangeServiceError) {
       const status = error.code === 'INVALID_AMOUNT' ? 400 : error.code === 'CURRENCY_NOT_FOUND' ? 404 : error.code === 'CURRENCY_INACTIVE' ? 400 : error.code === 'NO_MAIN_CURRENCY' ? 400 : 404
       return NextResponse.json({ success: false, error: error.message, code: error.code }, { status })
@@ -100,7 +100,7 @@ export async function createMoneda(request: NextRequest) {
     await AuditLogService.log({ accion: 'CREATE', entidad: 'MONEDA', entidadId: nuevaMoneda.codigo, usuarioId: user.userId, detalles: { codigo: nuevaMoneda.codigo, nombre: nuevaMoneda.nombre, simbolo: nuevaMoneda.simbolo } })
     return NextResponse.json({ success: true, data: nuevaMoneda, message: 'Moneda creada exitosamente' }, { status: 201 })
   } catch (error) {
-    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.errors, code: 'VALIDATION_ERROR' }, { status: 400 })
+    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.issues, code: 'VALIDATION_ERROR' }, { status: 400 })
     console.error('Error creating currency:', error)
     return NextResponse.json({ success: false, error: 'Error al crear la moneda', code: 'CREATE_CURRENCY_ERROR' }, { status: 500 })
   }
@@ -121,7 +121,7 @@ export async function updateMoneda(request: NextRequest, { params }: { params: P
     await AuditLogService.log({ accion: 'UPDATE', entidad: 'MONEDA', entidadId: codigo, usuarioId: user.userId, detalles: { cambios } })
     return NextResponse.json({ success: true, data: monedaActualizada, message: 'Moneda actualizada exitosamente' })
   } catch (error) {
-    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.errors, code: 'VALIDATION_ERROR' }, { status: 400 })
+    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.issues, code: 'VALIDATION_ERROR' }, { status: 400 })
     console.error('Error updating currency:', error)
     return NextResponse.json({ success: false, error: 'Error al actualizar la moneda', code: 'UPDATE_CURRENCY_ERROR' }, { status: 500 })
   }
@@ -158,7 +158,7 @@ export async function createTasa(request: NextRequest) {
     await AuditLogService.log({ accion: 'CREATE', entidad: 'TASA_CAMBIO', entidadId: nuevaTasa.tasaId, usuarioId: user.userId, detalles: { monedaOrigenId: validatedData.monedaOrigenId, tasa: validatedData.tasa } })
     return NextResponse.json({ success: true, data: nuevaTasa, message: 'Tasa de cambio actualizada exitosamente' }, { status: 201 })
   } catch (error) {
-    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.errors, code: 'VALIDATION_ERROR' }, { status: 400 })
+    if (error instanceof z.ZodError) return NextResponse.json({ success: false, error: 'Datos de entrada inválidos', details: error.issues, code: 'VALIDATION_ERROR' }, { status: 400 })
     console.error('Error updating exchange rate:', error)
     return NextResponse.json({ success: false, error: 'Error al actualizar la tasa de cambio', code: 'UPDATE_RATE_ERROR' }, { status: 500 })
   }

@@ -233,10 +233,10 @@ export const initializationDraftContract = z.object({
   fechaCorte: fechaCorte.optional(),
   monedaFuncional: currencyCode.optional(),
   tasas: tasas.optional(),
-  cuentas: z.array(accountBase.deepPartial().strict()).max(100).optional(),
-  inventario: z.array(initialInventoryRowContract.deepPartial()).max(10000).optional(),
-  cuentasPorCobrar: z.array(initialReceivableRow.deepPartial()).max(1000).optional(),
-  cuentasPorPagar: z.array(initialPayableRow.deepPartial()).max(1000).optional(),
+  cuentas: z.array(accountBase.partial()).max(100).optional(),
+  inventario: z.array(initialInventoryRowContract.partial()).max(10000).optional(),
+  cuentasPorCobrar: z.array(initialReceivableRow.partial()).max(1000).optional(),
+  cuentasPorPagar: z.array(initialPayableRow.partial()).max(1000).optional(),
 }).strict().superRefine((value, context) => {
   const seen = new Set<string>();
   value.cuentas?.forEach((item, index) => {

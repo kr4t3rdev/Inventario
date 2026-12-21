@@ -34,21 +34,21 @@ import { TasaCambioDialog } from "@/features/contabilidad/components/tasa-cambio
 import { RestockRequest } from "@/app/models/model"
 
 // Zod schema for restock form validation
-const restockSchema = z.object({
-  cantidad: z.coerce.number().int("La cantidad debe ser un número entero").positive({
+export const restockSchema = z.object({
+  cantidad: z.coerce.number<string | number>().int("La cantidad debe ser un número entero").positive({
     message: "La cantidad debe ser mayor a 0",
   }),
   numeroFactura: z.string().optional(),
   precioCosto: z.union([
-    z.coerce.number().positive("El precio de costo debe ser mayor a 0"),
+    z.coerce.number<string | number>().positive("El precio de costo debe ser mayor a 0"),
     z.literal(""),
   ]).optional(),
   precioVenta: z.union([
-    z.coerce.number().positive("El precio de venta debe ser mayor a 0"),
+    z.coerce.number<string | number>().positive("El precio de venta debe ser mayor a 0"),
     z.literal(""),
   ]).optional(),
   moneda: z.string({
-    required_error: 'El campo Moneda no ha sido seleccionada',
+    error: 'El campo Moneda no ha sido seleccionada',
   }),
   descripcion: z.string().max(500, "La descripción no puede exceder 500 caracteres").optional(),
   facturaUrl: z.string().optional(),
@@ -94,7 +94,8 @@ const restockSchema = z.object({
   }
 )
 
-type RestockFormValues = z.infer<typeof restockSchema>
+type RestockFormInput = z.input<typeof restockSchema>
+type RestockFormValues = z.output<typeof restockSchema>
 
 interface RestockFormProps {
   producto: {
@@ -134,7 +135,7 @@ export function RestockForm({ producto, onSuccess, onCancel }: RestockFormProps)
 
   const cuentaDefecto = cuentasMonedaPrincipal.length > 0 ? cuentasMonedaPrincipal[0].cuentaId : ""
 
-  const form = useForm<RestockFormValues>({
+  const form = useForm<RestockFormInput, unknown, RestockFormValues>({
     resolver: zodResolver(restockSchema),
     defaultValues: {
       cantidad: 1,
