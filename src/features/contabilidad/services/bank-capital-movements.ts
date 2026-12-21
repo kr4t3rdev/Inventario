@@ -16,7 +16,10 @@ interface BankCapitalScope {
  * @returns Movimientos registrados directamente en capital, sin usar el submayor de deuda cash.
  */
 export async function readBankCapitalMovements(
-  client: Pick<Prisma.TransactionClient, 'inyeccionCapital' | 'pagoDeuda'>,
+  client: {
+    inyeccionCapital: Pick<Prisma.TransactionClient['inyeccionCapital'], 'findMany'>;
+    pagoDeuda: Pick<Prisma.TransactionClient['pagoDeuda'], 'findMany'>;
+  },
   scope: BankCapitalScope,
 ) {
   const account = {

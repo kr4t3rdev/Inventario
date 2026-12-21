@@ -19,7 +19,9 @@ interface BankCashScope {
  * @returns Movimientos con el importe que afectó el saldo bancario.
  */
 export async function readBankCashMovements(
-  client: Pick<Prisma.TransactionClient, 'reconciliacionVenta'>,
+  client: {
+    reconciliacionVenta: Pick<Prisma.TransactionClient['reconciliacionVenta'], 'findMany'>;
+  },
   scope: BankCashScope,
 ) {
   const rows = await client.reconciliacionVenta.findMany({

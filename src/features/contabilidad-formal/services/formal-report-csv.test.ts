@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { formalReportToCsv } from './formal-report-csv';
 
-const REPORTE = {
+const REPORTE: Parameters<typeof formalReportToCsv>[0] = {
 	status: 'AVAILABLE' as const,
 	periodoId: 'periodo-1',
 	cutoffAt: '2026-01-31T23:59:59.999Z',
