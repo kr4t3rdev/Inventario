@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const fetchMock = vi.fn(async () =>
@@ -330,10 +330,27 @@ describe('ReportesAnalyticsPage — Contrato de filtros (Fase 0)', () => {
 
   it('el botón Actualizar dispara una recarga real del resumen', async () => {
     await renderPage();
-    const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     expect(screen.getByTestId('resumen-financiero')).toHaveAttribute('data-refresh-token', '0');
-    await user.click(screen.getByRole('button', { name: 'Actualizar' }));
-    await waitFor(() => expect(screen.getByTestId('resumen-financiero')).toHaveAttribute('data-refresh-token', '1'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(screen.getByTestId('resumen-financiero')).toHaveAttribute('data-refresh-token', '1');
+    expect(screen.getByRole('button', { name: 'Actualizando...' })).toBeDisabled();
+
+    act(() => vi.advanceTimersByTime(800));
+    expect(screen.getByRole('button', { name: 'Actualizar' })).toBeEnabled();
+  });
+
+  it('cancela el temporizador de actualización al desmontar el reporte', async () => {
+    const { unmount } = await renderPage();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const timersBeforeRefresh = vi.getTimerCount();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(vi.getTimerCount()).toBe(timersBeforeRefresh + 1);
+    unmount();
+
+    expect(vi.getTimerCount()).toBe(timersBeforeRefresh);
   });
 
   it('la exportación recibe los filtros globales y los locales activos', async () => {
