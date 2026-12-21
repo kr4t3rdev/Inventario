@@ -253,18 +253,18 @@ describe('inicialización de CxC/CxP externas — PostgreSQL', { timeout: 120_00
     expect(prestamo.clienteId).toBe(clientId);
     expect(prestamo.montoCapital.toString()).toBe('100');
     expect(prestamo.moneda).toBe('USD');
-    expect(prestamo.tasaInteres.toString()).toBe('12');
+    expect(prestamo.tasaInteres?.toString()).toBe('12');
     expect(prestamo.fechaOtorgamiento.toISOString()).toBe('2026-11-01T00:00:00.000Z');
     expect(prestamo.fechaVencimiento?.toISOString()).toBe('2027-06-01T00:00:00.000Z');
     expect(prestamo.tasaCambioAlCrear?.toString()).toBe('24');
     expect(prestamo.cuentaBancariaId).toBeNull();
     expect(prestamo.estado).toBe('ACTIVO');
     expect(prestamo.cashInterestPolicyVersion).toBe(1);
-    expect(prestamo.cashInterestGrantDate.toISOString()).toBe('2026-11-01T00:00:00.000Z');
-    expect(prestamo.cashInterestAccruedThroughDate.toISOString()).toBe('2026-11-01T00:00:00.000Z');
-    expect(prestamo.cashInterestPrincipalRemaining.toString()).toBe('100');
-    expect(prestamo.cashInterestOrdinaryCarry.toString()).toBe('0');
-    expect(prestamo.cashInterestMoratoryCarry.toString()).toBe('0');
+    expect(prestamo.cashInterestGrantDate?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(prestamo.cashInterestAccruedThroughDate?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(prestamo.cashInterestPrincipalRemaining?.toString()).toBe('100');
+    expect(prestamo.cashInterestOrdinaryCarry?.toString()).toBe('0');
+    expect(prestamo.cashInterestMoratoryCarry?.toString()).toBe('0');
 
     const apertura = await prisma.aperturaPeriodo.findFirstOrThrow({ where: { tenantId } });
     const detalle = apertura.detalleJson as Record<string, unknown>;

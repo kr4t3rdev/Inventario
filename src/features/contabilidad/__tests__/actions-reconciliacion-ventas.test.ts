@@ -1,3 +1,4 @@
+import { expectActionSuccess } from '@/test/action-response';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/features/contabilidad/services/period-close-write-guard', () => ({
   guardAccountingWriteInTransaction: vi.fn().mockResolvedValue(undefined),
@@ -17,7 +18,7 @@ const txMock = vi.hoisted(() => ({
 }));
 const prismaMock = vi.hoisted(() => ({
 	$queryRaw: vi.fn(),
-	$transaction: vi.fn((callback: (tx: typeof txMock) => unknown) => callback(txMock)),
+	$transaction: vi.fn((callback: (tx: typeof txMock) => unknown, _options?: { isolationLevel?: string; timeout?: number }) => callback(txMock)),
 	venta: { findMany: vi.fn() },
 	ventaServicios: { count: vi.fn(), findMany: vi.fn() },
 	gastosDE: { count: vi.fn(), findMany: vi.fn() },
@@ -269,7 +270,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		const result = await getGastosPendientesAction({ soloNoReconciliados: true });
 
 		expect(result.success).toBe(true);
-		expect(result.data?.gastos).toContainEqual(
+		expect(expectActionSuccess(result).data?.gastos).toContainEqual(
 			expect.objectContaining({ referenciaId: 'expense-partial', monto: 60 }),
 		);
 		expect(prismaMock.gastosDE.findMany.mock.calls[0]?.[0]?.where.reconciliaciones)
@@ -293,7 +294,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		const result = await getGastosPendientesAction({ soloNoReconciliados: false });
 
 		expect(result.success).toBe(true);
-		expect(result.data?.gastos).toContainEqual(
+		expect(expectActionSuccess(result).data?.gastos).toContainEqual(
 			expect.objectContaining({ referenciaId: 'service-partial', monto: 60 }),
 		);
 		expect(prismaMock.reconciliacionGasto.findMany).toHaveBeenCalledTimes(2);
@@ -341,10 +342,10 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		const result = await getGastosPendientesAction({ soloNoReconciliados: false });
 
 		expect(result.success).toBe(true);
-		expect(result.data?.gastos).toContainEqual(
+		expect(expectActionSuccess(result).data?.gastos).toContainEqual(
 			expect.objectContaining({ referenciaId: 'foreign-service', monto: 1500 }),
 		);
-		expect(result.data?.gastos).toContainEqual(
+		expect(expectActionSuccess(result).data?.gastos).toContainEqual(
 			expect.objectContaining({ referenciaId: 'foreign-sale-service', monto: 400 }),
 		);
 		expect(exchangeRateMock.getRateAsOf).toHaveBeenCalledWith(
@@ -563,7 +564,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 
 	it('emite el evento formal COBRO_CXC al reconciliar un cobro de venta', async () => {
 		const { AuditLogService } = await import('@/lib/services/audit-log-service');
-		vi.mocked(AuditLogService.log).mockResolvedValue(undefined);
+		vi.mocked(AuditLogService.log).mockResolvedValue(null);
 		txMock.venta.findUnique.mockResolvedValue({
 			tenantId: 'tenant-1',
 			deletedAt: null,

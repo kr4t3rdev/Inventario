@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionError } from '@/lib/server-actions';
 
+const fixtureUser = { userId: 'user-1', tenantId: 'tenant-1' };
+
 const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   groupBy: vi.fn(),
@@ -18,7 +20,8 @@ vi.mock('@/lib/prisma', () => ({
 }));
 vi.mock('@/lib/server-actions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/server-actions')>();
-  return { ...actual, withAction: (action: unknown) => action };
+  return { ...actual, withAction: (action: (input: unknown, user: typeof fixtureUser) => unknown) =>
+    (input?: unknown) => action(input, fixtureUser) };
 });
 vi.mock('@/lib/services/tenant-scope', () => ({
   requireTenant: () => 'tenant-1',
@@ -42,12 +45,11 @@ describe('getPrestamosCashStatsAction tenant access', () => {
 
   it('filters every accounting aggregate by the authenticated tenant', async () => {
     const { getPrestamosCashStatsAction } = await import('../actions-prestamos-cash');
-    const user = { userId: 'user-1', tenantId: 'tenant-1' } as never;
 
-    await getPrestamosCashStatsAction(undefined, user);
+    await getPrestamosCashStatsAction();
 
     expect(mocks.requirePermission).toHaveBeenCalledWith(
-      user, 'financiero.contabilidad.acceder', 'consultar estadísticas de préstamos cash',
+      fixtureUser, 'financiero.contabilidad.acceder', 'consultar estadísticas de préstamos cash',
     );
     expect(mocks.count).toHaveBeenCalledTimes(3);
     for (const [query] of mocks.count.mock.calls) {
@@ -63,9 +65,8 @@ describe('getPrestamosCashStatsAction tenant access', () => {
       throw new ActionError('Forbidden', 'FORBIDDEN');
     });
     const { getPrestamosCashStatsAction } = await import('../actions-prestamos-cash');
-    const user = { userId: 'user-1', tenantId: 'tenant-1' } as never;
 
-    await expect(getPrestamosCashStatsAction(undefined, user)).rejects.toMatchObject({
+    await expect(getPrestamosCashStatsAction()).rejects.toMatchObject({
       code: 'FORBIDDEN',
     });
     expect(mocks.count).not.toHaveBeenCalled();

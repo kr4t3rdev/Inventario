@@ -22,6 +22,10 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../.
 
 assertDisposableDatabase(process.env);
 
+function expectNonNullPaymentCurrency(): never {
+  throw new Error('El pago inicial debe conservar la moneda');
+}
+
 // Las operaciones reales contabilizan con la fecha de ejecución.
 const operationDate = new Date().toISOString().slice(0, 10);
 const operationPeriodStart = operationDate.slice(0, 7) + '-01';
@@ -327,6 +331,8 @@ describe('primeros flujos tras el corte — PostgreSQL', { timeout: 180_000 }, (
 
     // 4. Primera compra: 3 unidades a 30 con pago completo; repone el stock.
     const compra = await createCompra({
+      numeroFactura: '',
+      facturaUrl: '',
       proveedorId: vendorId,
       formaPago: 'PAGO_COMPLETO',
       estado: 'PAGADA',
@@ -397,7 +403,7 @@ describe('primeros flujos tras el corte — PostgreSQL', { timeout: 180_000 }, (
         })),
         ...pagos.map((p) => ({
           id: p.pagoCuentaPorPagarId, cuentaId: p.cuentaPorPagarId, tipo: 'CXP' as const,
-          moneda: p.moneda, montoOriginal: String(p.monto), montoFuncional: String(p.montoFuncional),
+          moneda: p.moneda ?? expectNonNullPaymentCurrency(), montoOriginal: String(p.monto), montoFuncional: String(p.montoFuncional),
           fecha: p.fechaPago, creadoEn: p.createdAt,
           tasaCambio: p.tasaCambio === null ? null : Number(p.tasaCambio),
           rateEffectiveAt: p.rateEffectiveAt, fxProvenanceKind: p.fxProvenanceKind,

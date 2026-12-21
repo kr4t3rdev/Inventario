@@ -9,6 +9,7 @@
  * - Escenario del spec: CxC vencida 1000 + anticipo activo 200 + NC con
  *   saldo a favor 100 → deudaTotal 1000, saldoAFavor 300, saldoNeto 700.
  */
+import { expectActionFailure } from '@/test/action-response';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/server-actions/get-current-user');
@@ -365,7 +366,7 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
     const result = await getEstadoDeCuentaClienteAction({ clienteId: 'cli-1' });
 
     expect(result.success).toBe(false);
-    expect(result.error!.code).toBe('FORBIDDEN');
+    expect(expectActionFailure(result).error.code).toBe('FORBIDDEN');
     expect(prisma.cliente.findFirst).not.toHaveBeenCalled();
   });
 
@@ -405,7 +406,7 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error!.code).toBe('NOT_FOUND');
+    expect(expectActionFailure(result).error.code).toBe('NOT_FOUND');
   });
 
   it('solo considera CxC activas (PENDIENTE/PARCIAL), anticipos COBRO con saldo y NC con saldo a favor', async () => {
@@ -471,7 +472,7 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
       desde: '2026-02-01T00:00:00.000Z',
     });
 
-    expect(prisma.cuentaPorCobrar.findMany.mock.calls[0][0].where).not.toHaveProperty('createdAt');
+    expect(vi.mocked(prisma.cuentaPorCobrar.findMany).mock.calls[0][0]!.where).not.toHaveProperty('createdAt');
     expect(prisma.factura.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -486,8 +487,8 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
         }),
       }),
     );
-    expect(prisma.anticipo.findMany.mock.calls[0][0].where).not.toHaveProperty('fechaReserva');
-    expect(prisma.devolucionVenta.findMany.mock.calls[0][0].where).not.toHaveProperty('createdAt');
+    expect(vi.mocked(prisma.anticipo.findMany).mock.calls[0][0]!.where).not.toHaveProperty('fechaReserva');
+    expect(vi.mocked(prisma.devolucionVenta.findMany).mock.calls[0][0]!.where).not.toHaveProperty('createdAt');
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.cuentasPorCobrar).toHaveLength(1);
@@ -503,6 +504,6 @@ describe('F-6: getEstadoDeCuentaClienteAction', () => {
       desde: 'no-es-una-fecha',
     });
     expect(result.success).toBe(false);
-    expect(result.error!.code).toBe('VALIDATION_ERROR');
+    expect(expectActionFailure(result).error.code).toBe('VALIDATION_ERROR');
   });
 });

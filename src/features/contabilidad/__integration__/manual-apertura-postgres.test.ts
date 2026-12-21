@@ -37,7 +37,7 @@ function actor(): AuthenticatedUser {
 		userId,
 		name: 'Manual opening integration approver',
 		email,
-		role: 'user',
+		role: 'regularUser',
 		isActive: true,
 		tenantId: activeTenantId,
 		tenantRole: 'manager',
@@ -168,8 +168,12 @@ describe('manual verified opening workflow — PostgreSQL', { timeout: 120_000 }
 		if (planId) await prisma.plan.deleteMany({ where: { planId } });
 		if (userId) await prisma.user.deleteMany({ where: { userId } });
 		if (rateId) await prisma.tasaCambio.delete({ where: { tasaId: rateId } });
-		if (currencyCreated) await prisma.moneda.deleteMany({ where: { codigo: 'CUP' } });
-		if (usdCreated) await prisma.moneda.deleteMany({ where: { codigo: 'USD' } });
+		// La apertura consumida conserva su política y evidencia inmutable.
+		// Sus monedas permanecen con el fixture hasta desechar la base de prueba.
+		if (consumedOpeningCount === 0) {
+			if (currencyCreated) await prisma.moneda.deleteMany({ where: { codigo: 'CUP' } });
+			if (usdCreated) await prisma.moneda.deleteMany({ where: { codigo: 'USD' } });
+		}
 		await prisma.$disconnect();
 	});
 
@@ -186,8 +190,8 @@ describe('manual verified opening workflow — PostgreSQL', { timeout: 120_000 }
 				debitoFuncional: '20', tasaCambio: '2', monedaFuncional: 'CUP',
 				fxEvidence: { sourceType: 'MANUAL_OPENING_LINE', source: 'TasaCambio catalog', provenance: 'MANUAL_GOVERNED', fxCatalogRateId: rateId, evidenceVersion: 1 },
 			});
-			expect(detail.data.solicitud.lineasValuadas[0].fxEvidence.evidenceFingerprint).toMatch(/^[a-f0-9]{64}$/);
-			expect(detail.data.solicitud.lineasValuadas[0].fxEvidence.sourceId).toMatch(new RegExp(`^${requestId}:line-1:`));
+			expect(detail.data.solicitud.lineasValuadas[0].fxEvidence?.evidenceFingerprint).toMatch(/^[a-f0-9]{64}$/);
+			expect(detail.data.solicitud.lineasValuadas[0].fxEvidence?.sourceId).toMatch(new RegExp(`^${requestId}:line-1:`));
 		}
 
 		activeTenantId = otherTenantId;
