@@ -129,11 +129,16 @@ export function ReportesAnalyticsPage() {
 
   // Los sub-reportes recargan al cambiar refreshKey; el feedback visual dura
   // lo suficiente para que el usuario perciba la recarga en curso.
+  useEffect(() => {
+    if (!isRefreshing) return;
+    const timeout = setTimeout(() => setIsRefreshing(false), 800);
+    return () => clearTimeout(timeout);
+  }, [isRefreshing]);
+
   const handleRefresh = (): void => {
     if (isRefreshing) return;
     setIsRefreshing(true);
     setRefreshKey((prev) => prev + 1);
-    setTimeout(() => setIsRefreshing(false), 800);
   };
 
   const handleLocalFiltersChange = (cambios: Partial<FiltrosLocalesMovimientos>): void => {
