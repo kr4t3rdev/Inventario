@@ -68,7 +68,7 @@ describe('/api/auth/tenants', () => {
     const request = new NextRequest('http://localhost/api/auth/tenants', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer token',
+        cookie: 'auth_token=web-session-token',
         'content-type': 'application/json',
         'user-agent': 'vitest',
       },
@@ -84,6 +84,11 @@ describe('/api/auth/tenants', () => {
     expect(data.tenantRole).toBe('manager');
     expect(setCookie).toContain('auth_token=switch-access');
     expect(setCookie).toContain('refreshToken=switch-refresh');
+    expect(AuthService.switchTenant).toHaveBeenCalledWith({
+      tenantId: 'tenant-2',
+      user: mockUser,
+      sessionToken: 'web-session-token',
+    });
   });
 
   it('forwards auth failures from authenticateUser', async () => {

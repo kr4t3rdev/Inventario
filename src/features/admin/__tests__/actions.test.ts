@@ -55,6 +55,7 @@ vi.mock('@/lib/prisma', () => {
     salesAgentProfile: { findUnique: vi.fn(), updateMany: vi.fn() },
     salesAgentBalance: { upsert: vi.fn() },
     userSession: { count: vi.fn(), findMany: vi.fn(), delete: vi.fn() },
+    session: { count: vi.fn() },
     venta: { aggregate: vi.fn(), findMany: vi.fn() },
     ventaServicios: { aggregate: vi.fn(), findMany: vi.fn() },
     gastosDE: { aggregate: vi.fn() },
@@ -458,11 +459,12 @@ describe('Admin Server Actions', () => {
   });
 
   describe('getAdminSystemHealthAction', () => {
-    it('cuenta solo sesiones activas no expiradas', async () => {
+    it('cuenta sesiones vigentes de ambos proveedores y excluye usuarios demo', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
       vi.mocked(prisma.user.count).mockResolvedValue(5);
       vi.mocked(prisma.tenant.count).mockResolvedValue(2);
       vi.mocked(prisma.userSession.count).mockResolvedValue(4);
+      vi.mocked(prisma.session.count).mockResolvedValue(3);
       vi.mocked(prisma.tenantLicense.count)
         .mockResolvedValueOnce(3)
         .mockResolvedValueOnce(2)
@@ -504,6 +506,17 @@ describe('Admin Server Actions', () => {
           },
         },
       });
+      expect(prisma.session.count).toHaveBeenCalledWith({
+        where: {
+          expiresAt: { gte: expect.any(Date) },
+          user: {
+            tenantMemberships: {
+              some: { tenant: { licencias: { some: { isDemo: false } } } },
+            },
+          },
+        },
+      });
+      expect(expectActionSuccess(r).data).toMatchObject({ sessions: { active: 7 } });
       expect(prisma.user.groupBy).toHaveBeenCalledWith({
         by: ['role'],
         where: {

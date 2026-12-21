@@ -1,10 +1,10 @@
 "use client";
 
 import type React from "react";
-import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { fetchClientAuthJson } from '@/lib/client-auth-fetch';
+import { checkBrowserSession, withBrowserSessionLock } from '@/lib/auth/browser-session-check';
 import type { Usuario } from "@/app/models/model";
 
 interface AuthContextType {
@@ -42,6 +42,7 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
   const sessionResolvedFromServer = initialUser !== undefined;
   const [loading, setLoading] = useState(!sessionResolvedFromServer);
   const router = useRouter();
+  const sessionVersion = useRef(0);
 
   /**
    * @description Verifica la sesión actual usando la route estable /api/auth/me.
@@ -49,17 +50,17 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
    * stale cuando el servidor responde 401/403 o códigos equivalentes de auth.
    */
   const checkAuth = useCallback(async () => {
-    const result = await fetchClientAuthJson<Usuario>('/api/auth/me', {
-      method: 'GET',
-      clearState: () => setUser(null),
-      defaultErrorMessage: 'Error al verificar autenticación',
-    });
-
-    if (result.success) {
-      setUser(result.data);
+    const version = sessionVersion.current;
+    try {
+      const result = await checkBrowserSession();
+      if (version !== sessionVersion.current) return;
+      if (result.success) setUser(result.data);
+      else if (result.shouldClearState) setUser(null);
+    } catch {
+      // An unavailable browser lock is not a rejection of the session.
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -72,10 +73,12 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
     void checkAuth();
   }, [checkAuth, sessionResolvedFromServer]);
 
-  // Polling cada 30s para verificar sesión activa
+  // Revalidar la sesión cada cinco minutos en una pestaña visible.
   useEffect(() => {
     if (!loading && user) {
-      const interval = setInterval(checkAuth, 300000);
+      const interval = setInterval(() => {
+        if (document.visibilityState === "visible") void checkAuth();
+      }, 300000);
       return () => clearInterval(interval);
     }
   }, [loading, user, checkAuth]);
@@ -108,7 +111,11 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleVisibilityChange);
+    };
   }, [user, checkAuth]);
 
   /**
@@ -118,18 +125,19 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
    */
   const login = async (email: string, password: string): Promise<boolean> => {
     try {
-      const response = await fetch('/api/auth/login', {
+      const response = await withBrowserSessionLock(() => fetch('/api/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         credentials: 'include',
         body: JSON.stringify({ email, password }),
-      });
+      }));
 
       const result = await response.json();
 
       if (response.ok && result.user) {
+        sessionVersion.current++;
         setUser(result.user);
 
         // Los usuarios mid-onboarding necesitan el onboardingToken en
@@ -201,11 +209,14 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
    * El servidor elimina la cookie httpOnly.
    */
   const logout = async () => {
+    sessionVersion.current++;
+    setUser(null);
     try {
-      await fetch('/api/auth/logout', {
+      await withBrowserSessionLock(() => fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'include',
-      });
+      }));
+      sessionVersion.current++;
       setUser(null);
       router.replace('/login');
       router.refresh();
@@ -213,6 +224,7 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
     } catch (error) {
       console.error('Error al cerrar sesión:', error);
       // Forzar logout incluso si falla la llamada
+      sessionVersion.current++;
       setUser(null);
       router.replace('/login');
       router.refresh();
