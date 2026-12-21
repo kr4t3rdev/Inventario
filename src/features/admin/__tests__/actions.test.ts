@@ -1376,16 +1376,6 @@ describe('Admin Server Actions', () => {
       expect(r.success).toBe(true);
       expect(prisma.tenantLicense.findUnique).toHaveBeenCalledWith({
         where: { tenantLicenseId: 'lic-demo' },
-        include: {
-          tenant: {
-            include: {
-              memberships: {
-                where: { isActive: true },
-                select: { userId: true },
-              },
-            },
-          },
-        },
       });
       expect(prisma.tenantLicense.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1404,10 +1394,7 @@ describe('Admin Server Actions', () => {
           }),
         }),
       );
-      expect(prisma.user.updateMany).toHaveBeenCalledWith({
-        where: { userId: { in: ['user-demo'] } },
-        data: { expiresAt: expect.any(Date), isActive: true },
-      });
+      expect(prisma.user.updateMany).not.toHaveBeenCalled();
     });
   });
 
