@@ -293,7 +293,7 @@ describe('Mermas Server Actions', () => {
         expect.objectContaining({ tenantId: 'tenant-test', userId: 'user-1' }),
         'mer-1',
       );
-      expect(revertirMermaContableEnTransaccion.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(vi.mocked(revertirMermaContableEnTransaccion).mock.invocationCallOrder[0]).toBeLessThan(
         vi.mocked(upsertStockUbicacion).mock.invocationCallOrder[0],
       );
       expect(emitirReconocimientoMerma).toHaveBeenCalledWith(
