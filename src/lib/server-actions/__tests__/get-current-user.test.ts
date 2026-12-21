@@ -125,6 +125,15 @@ describe("getCurrentUser", () => {
     }));
   });
 
+  it("aplica la vigencia de la cuenta a una sesión válida de Server Actions", async () => {
+    mocks.cookieGet.mockReturnValue({ value: fixtureAccess });
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      userId: "u1", name: "User", email: "u@test.com", role: "user",
+      isActive: true, expiresAt: new Date(Date.now() - 1),
+    });
+    expect(await getCurrentUser()).toBeNull();
+  });
+
   it("devuelve null si no hay cookie auth_token", async () => {
     mocks.cookieGet.mockReturnValue(undefined);
     const user = await getCurrentUser();

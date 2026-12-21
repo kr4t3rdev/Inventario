@@ -17,17 +17,17 @@ import { auth } from '@/lib/better-auth';
 import { normalizeUserRole } from '@/lib/auth/roles';
 import { prismaPlatform } from '@/lib/db/platform-prisma';
 import { resolveTenantContext } from '@/lib/auth-middleware';
-import { activeSessionAccess, ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
+import { activeSessionAccess, isAccountAccessExpired, ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 /**
- * @description Extrae el token JWT desde cookies o headers.
+ * @description Extrae el token opaco de sesión desde cookies o headers.
  *
  * Prioridad:
  * 1. Cookie 'auth_token' — para Server Actions (el browser envía cookies automáticamente)
  * 2. Header Authorization — para compatibilidad con API routes durante la transición
  *
- * @returns {Promise<string | null>} Token JWT o null si no se encuentra
+ * @returns {Promise<string | null>} Token de sesión o null si no se encuentra
  */
 export async function getCurrentSessionToken(): Promise<string | null> {
   // 1. Intentar desde cookie (principal para Server Actions)
@@ -55,7 +55,7 @@ export async function getCurrentSessionToken(): Promise<string | null> {
  * @description Obtiene el usuario autenticado actual.
  *
  * Verifica:
- * 1. Token JWT presente y válido
+ * 1. Token de sesión presente y válido
  * 2. Sesión activa en base de datos y no expirada
  * 3. Usuario existe y está activo
  * 4. Contexto de tenant (membresía activa)
@@ -87,9 +87,10 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
         email: true,
         role: true,
         isActive: true,
+        expiresAt: true,
       },
     });
-    if (!user || !user.isActive) return null;
+    if (!user || !user.isActive || isAccountAccessExpired(user)) return null;
 
     const normalizedRole = normalizeUserRole(user.role);
     if (!normalizedRole) {

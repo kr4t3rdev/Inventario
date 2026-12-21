@@ -8,7 +8,7 @@ import { getDefaultPermissionsForRole } from './auth/permission-registry'
 import { getRoutePermissionKey, getMobilePermissionKey } from './auth/route-permissions'
 import { hasPermission } from './services/tenant-scope'
 import { extractSessionToken } from './auth/session-token'
-import { activeSessionAccess, ONBOARDING_SESSION_TENANT } from './auth/session-scope'
+import { activeSessionAccess, isAccountAccessExpired, ONBOARDING_SESSION_TENANT } from './auth/session-scope'
 
 export interface PlanLimits {
   maxUsuarios: number
@@ -242,6 +242,7 @@ export async function authenticateUser(
         email: true,
         role: true,
         isActive: true,
+        expiresAt: true,
       },
     })
 
@@ -268,6 +269,12 @@ export async function authenticateUser(
       )
     }
 
+    if (isAccountAccessExpired(user)) {
+      return NextResponse.json({ error: 'La vigencia de la cuenta ha expirado' }, { status: 403 })
+    }
+
+    const { expiresAt: _expiresAt, ...identity } = user
+
     // 3. Resolver el contexto desde el header o el tenant persistido en la sesión.
     const requestedTenantId =
       request.headers.get('x-tenant-id') ?? persistedSession.activeTenantId ?? null
@@ -285,7 +292,7 @@ export async function authenticateUser(
     }
 
     const authenticatedUser: AuthenticatedUser = {
-      ...user,
+      ...identity,
       ...(tenantContext && {
         tenantId: tenantContext.tenantId,
         tenantRole: tenantContext.tenantRole,
