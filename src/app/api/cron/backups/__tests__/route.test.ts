@@ -6,11 +6,13 @@ const {
   backupEngineCtor,
   calculateNextRun,
   resolveTenantContext,
+  findBackupCreator,
 } = vi.hoisted(() => ({
   backupEngineRun: vi.fn(),
   backupEngineCtor: vi.fn(),
   calculateNextRun: vi.fn(() => new Date('2026-08-09T00:00:00.000Z')),
   resolveTenantContext: vi.fn(),
+  findBackupCreator: vi.fn<(args: import('@/generated/prisma/client').Prisma.UserFindUniqueArgs) => Promise<{ role: 'regularUser' | 'admin'; isActive: boolean } | null>>(),
 }))
 vi.mock('@/lib/auth-middleware', () => ({ resolveTenantContext }))
 
@@ -26,7 +28,7 @@ vi.mock('@/lib/prisma', () => ({
       findMany: vi.fn(),
       updateMany: vi.fn(),
     },
-    user: { findUnique: vi.fn() },
+    user: { findUnique: findBackupCreator },
     tenant: { findUnique: vi.fn() },
   },
 }))
@@ -206,10 +208,10 @@ describe('backup cron route', () => {
       activeBackups--
       events.push('end')
     })
-    vi.mocked(prisma.user.findUnique).mockImplementation(async ({ where }: any) => ({
+    findBackupCreator.mockImplementation(async ({ where }) => ({
       role: where.userId === 'member-1' ? 'regularUser' : 'admin',
       isActive: true,
-    }) as never)
+    }))
     resolveTenantContext.mockResolvedValue({
       tenantId: 'tenant-1',
       tenantRole: 'manager',
