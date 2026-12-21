@@ -1,46 +1,37 @@
-import { test, expect, Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
+import { loginLocal } from './local-session'
+
+test.beforeEach(loginLocal)
 
 /**
  * E2E del ciclo de vida de pedidos de venta (PVE):
  * nuevo pedido → entregar → facturar, con badges PEDIDO → ENTREGADA → FACTURADA.
  *
- * Requisitos del entorno:
- * - Migración add_estado_ciclo_venta aplicada y plan del usuario e2e con la
- *   feature "ventas-pedidos" activa (si no, cada test se omite con aviso).
- * - Usuario autenticado vía auth.setup.ts.
- *
- * Este spec corre manual tras el deploy (workflow e2e-prod / pnpm run test:e2e:prod).
+ * La licencia de prueba local incluye ventas-pedidos.
  */
 
 test.describe('Pedidos de venta: ciclo de estados (E2E)', () => {
 	test.setTimeout(180_000)
 
-	async function ensurePedidosEnabled(page: Page, testInfo: any) {
-		const botonNuevoPedido = page.getByRole('button', { name: /nuevo pedido/i })
-		if (!(await botonNuevoPedido.isVisible().catch(() => false))) {
-			testInfo.skip(true, 'El plan del usuario e2e no tiene la feature ventas-pedidos')
-		}
-		return botonNuevoPedido
-	}
-
 	test('flujo completo: pedido → entregada → facturada', async ({ page }) => {
 		await page.goto('/busy/sales')
 		await expect(page.getByRole('heading', { name: 'Ventas' })).toBeVisible()
 
-		const botonNuevoPedido = await ensurePedidosEnabled(page, test.info())
+		const botonNuevoPedido = page.getByRole('button', { name: /nuevo pedido/i })
+		await expect(botonNuevoPedido).toBeVisible()
 
 		// ── Crear pedido ──
 		await botonNuevoPedido.click()
-		await expect(page.getByText('Nuevo pedido', { exact: true })).toBeVisible()
+		await expect(page.getByRole('dialog', { name: 'Nuevo pedido' })).toBeVisible()
 
 		await page.locator('#pedido-pv').click()
-		await page.getByRole('option').first().click()
+		await page.getByRole('option', { name: 'E2E Punto de Venta' }).click()
+		await page.locator('#pedido-cliente').click()
+		await page.getByRole('option', { name: 'E2E Cliente Lista' }).click()
 
 		await page.getByRole('button', { name: 'Agregar' }).click()
-		const contenedorItems = page.getByText('Productos').locator('..')
-		await page.locator('[role="dialog"] button[role="combobox"]').nth(-1).click()
-		await page.getByRole('option').first().click()
-		void contenedorItems
+		await page.getByRole('dialog').getByRole('combobox').filter({ hasText: 'Producto' }).click()
+		await page.getByRole('option', { name: /E2E Aceite Volumen/ }).click()
 
 		await page.getByRole('button', { name: 'Crear pedido' }).click()
 		await expect(page.getByText('Pedido creado', { exact: false })).toBeVisible({
@@ -49,7 +40,7 @@ test.describe('Pedidos de venta: ciclo de estados (E2E)', () => {
 
 		// ── Badge PEDIDO en la tabla (filtro por estado) ──
 		await page.getByLabel('Filtrar por estado').selectOption('PEDIDO')
-		await expect(page.getByText('Pedido').first()).toBeVisible()
+		await expect(page.getByRole('table').getByText('Pedido', { exact: true }).first()).toBeVisible()
 
 		// ── Entregar ──
 		const botonEntregar = page.locator('button[aria-label^="Entregar pedido"]').first()
@@ -60,7 +51,7 @@ test.describe('Pedidos de venta: ciclo de estados (E2E)', () => {
 		})
 
 		await page.getByLabel('Filtrar por estado').selectOption('ENTREGADA')
-		await expect(page.getByText('Entregada').first()).toBeVisible()
+		await expect(page.getByRole('table').getByText('Entregada', { exact: true }).first()).toBeVisible()
 
 		// ── Facturar ──
 		const botonFacturar = page.locator('button[aria-label^="Facturar venta"]').first()
@@ -73,6 +64,6 @@ test.describe('Pedidos de venta: ciclo de estados (E2E)', () => {
 		})
 
 		await page.getByLabel('Filtrar por estado').selectOption('FACTURADA')
-		await expect(page.getByText('Facturada').first()).toBeVisible()
+		await expect(page.getByRole('table').getByText('Facturada', { exact: true }).first()).toBeVisible()
 	})
 })

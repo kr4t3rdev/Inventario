@@ -4,23 +4,36 @@
 require('tsx/cjs');
 
 const { execFile } = require('node:child_process');
-const { access, rm } = require('node:fs/promises');
+const { access, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 const { resolve } = require('node:path');
 const { promisify } = require('node:util');
 
-const E2E_FIXTURE_MANIFEST = resolve('test-results/e2e-fixture-ownership.json');
 const execFileAsync = promisify(execFile);
 
 /**
- * @description Elimina y verifica las fixtures de la corrida E2E.
- * @returns {Promise<void>} Finaliza cuando no quedan datos de la corrida.
+ * @description Conserva el manifiesto por solicitud explícita o ejecuta la limpieza protegida.
+ * @param {import('@playwright/test').FullConfig} config - Configuración de la corrida.
+ * @returns {Promise<void>} Termina al conservar o limpiar las fixtures.
  */
-async function globalTeardown() {
+async function globalTeardown(config) {
+  const E2E_FIXTURE_MANIFEST = resolve(config.rootDir, '../test-results/e2e-fixture-ownership.json');
   try {
     await access(E2E_FIXTURE_MANIFEST);
   } catch (error) {
     if (error.code === 'ENOENT') return;
     throw error;
+  }
+  if (process.env.E2E_RETAIN_FIXTURES === '1') {
+    const data = await readFile(E2E_FIXTURE_MANIFEST, 'utf8');
+    const { tenantId } = JSON.parse(data);
+    if (typeof tenantId !== 'string' || !/^e2e-[a-f0-9-]{36}$/.test(tenantId)) {
+      throw new Error('Identificador de corrida E2E inválido.');
+    }
+    const directory = resolve(config.rootDir, 'artifacts');
+    await mkdir(directory, { recursive: true });
+    await writeFile(resolve(directory, `${tenantId}.json`), data, { flag: 'wx', mode: 0o600 });
+    console.log('[E2E] Fixtures conservadas; manifiesto guardado en e2e/artifacts.');
+    return;
   }
   await execFileAsync(
     process.execPath,
