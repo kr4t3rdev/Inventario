@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { PrismaClient } from '../src/generated/prisma';
+import { Client } from 'pg';
 import {
   assertDisposableDatabase,
   assertDisposableDatabaseIdentity,
@@ -45,17 +45,22 @@ test('sincroniza un cambio de producto después del catálogo inicial', async ({
   const original = snapshot.items.find((item: { id: string }) => item.id === productId);
   const updated = { nombre: `${original.nombre} (sync E2E)`, precioVenta: original.precioVenta + 1 };
 
-  const prisma = new PrismaClient({ datasourceUrl: databaseUrl });
+  const client = new Client({ connectionString: databaseUrl });
   try {
-    const [identity] = await prisma.$queryRaw<
-      Array<{ databaseName: string; roleName: string; serverPort: number }>
-    >`SELECT current_database() AS "databaseName", current_user AS "roleName",
-             current_setting('port')::int AS "serverPort"`;
-    assertDisposableDatabaseIdentity(identity, process.env);
-    const result = await prisma.producto.updateMany({ where: { id: productId, tenantId }, data: updated });
-    expect(result.count).toBe(1);
+    await client.connect();
+    const identity = await client.query<{
+      databaseName: string; roleName: string; serverPort: number;
+    }>(`SELECT current_database() AS "databaseName", current_user AS "roleName",
+              current_setting('port')::int AS "serverPort"`);
+    assertDisposableDatabaseIdentity(identity.rows[0], process.env);
+    const result = await client.query(
+      `UPDATE "Producto" SET "nombre" = $1, "precioVenta" = $2, "updatedAt" = CURRENT_TIMESTAMP
+       WHERE "id" = $3 AND "tenantId" = $4`,
+      [updated.nombre, updated.precioVenta, productId, tenantId],
+    );
+    expect(result.rowCount).toBe(1);
   } finally {
-    await prisma.$disconnect();
+    await client.end();
   }
 
   const pull = async (cursor: string) => {

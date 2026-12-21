@@ -32,7 +32,7 @@ export default defineConfig({
   webServer: {
     command: 'PORT=3001 pnpm run dev',
     url: 'http://localhost:3001',
-    reuseExistingServer: true,
+    reuseExistingServer: false,
     timeout: 120000
   }
 });

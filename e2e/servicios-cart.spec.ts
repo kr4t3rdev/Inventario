@@ -1,15 +1,13 @@
-import { expect, test, type Page } from '@playwright/test';
-import path from 'path';
+import { expect, test } from '@playwright/test';
+import { loginLocal } from './local-session';
 
-const STORAGE = path.join(process.cwd(), 'e2e', '.auth', 'state.json');
-
-test.use({ storageState: STORAGE });
+test.beforeEach(loginLocal);
 
 test.describe('Carrito — Venta / Compra (modo toggle)', () => {
   test.describe.configure({ mode: 'serial' });
 
   test('muestra el toggle y cambia a modo Compra', async ({ page }) => {
-    await page.goto(`${process.env.E2E_BASE_URL || 'https://kr4t3rdev.xyz'}/busy/servicios`);
+    await page.goto('/busy/servicios');
     await page.waitForTimeout(3000);
 
     // Cerrar diálogo de feedback si bloquea (¿Cómo calificas tu experiencia?)

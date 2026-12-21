@@ -90,9 +90,13 @@ test.describe('Flujo de orden de compra profesional', () => {
     await expect(page).toHaveURL(/\/busy\/compras-productos$/, { timeout: 10000 });
 
     await page.goto('/busy/inventario/kardex');
-    await page.getByLabel('Producto', { exact: true }).selectOption(E2E_PRODUCT!);
-    await page.getByLabel('Tipo de ubicación').selectOption('almacen');
+    await expect(async () => {
+      await page.getByLabel('Tipo de ubicación').selectOption('almacen');
+      await expect(page.getByLabel('Ubicación', { exact: true })).toBeEnabled({ timeout: 1500 });
+    }).toPass({ timeout: 15000 });
     await page.getByLabel('Ubicación', { exact: true }).selectOption(E2E_WAREHOUSE!);
+    await page.getByLabel('Producto', { exact: true }).selectOption(E2E_PRODUCT!);
+    await expect(page.getByLabel('Producto', { exact: true })).toHaveValue(E2E_PRODUCT!);
     await page.getByRole('button', { name: 'Consultar' }).click();
     // El kardex tiene al menos dos entradas COMPRA nuevas: recepción parcial (60) + final (40).
     // La factura vinculada no genera movimiento físico. Verificamos las dos más recientes.

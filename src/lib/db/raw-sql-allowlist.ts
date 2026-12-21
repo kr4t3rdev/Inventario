@@ -186,12 +186,6 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'La venta se resuelve con tenantId autenticado antes de ejecutar el lock parametrizado.',
   },
   {
-    file: 'scripts/seed-e2e-user.ts',
-    occurrences: 2,
-    reason: 'Reinicia el esquema de una base de datos descartable para fixtures E2E.',
-    tenantGuarantee: 'assertDisposableDatabase exige opt-in y target local tcp_test_*; tooling offline sin requests de tenants reales.',
-  },
-  {
     file: 'src/lib/admin/userMetrics.ts',
     occurrences: 4,
     reason: 'Métricas administrativas cross-tenant con CTEs dinámicos.',
