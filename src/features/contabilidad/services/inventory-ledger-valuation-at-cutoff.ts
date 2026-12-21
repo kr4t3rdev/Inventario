@@ -9,7 +9,11 @@ const Decimal = Prisma.Decimal.clone({ precision: 80 });
  * @returns Saldo de la cuenta de inventario como importe decimal exacto.
  */
 export async function readInventoryLedgerValuationAtCutoff(
-  tx: Pick<Prisma.TransactionClient, 'tenantAccountingPolicy' | 'cuentaRolTenant' | 'asientoLinea'>,
+  tx: {
+    tenantAccountingPolicy: Pick<Prisma.TransactionClient['tenantAccountingPolicy'], 'findUnique'>;
+    cuentaRolTenant: Pick<Prisma.TransactionClient['cuentaRolTenant'], 'findUnique'>;
+    asientoLinea: Pick<Prisma.TransactionClient['asientoLinea'], 'aggregate'>;
+  },
   scope: { tenantId: string; cutoff: Date },
 ) {
   const { tenantId, cutoff } = scope;

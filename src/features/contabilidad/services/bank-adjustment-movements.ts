@@ -15,7 +15,9 @@ interface BankAdjustmentScope {
  * @returns Débitos y abonos en la moneda de la cuenta.
  */
 export async function readBankAdjustmentMovements(
-  client: Pick<Prisma.TransactionClient, 'ajusteBancario'>,
+  client: {
+    ajusteBancario: Pick<Prisma.TransactionClient['ajusteBancario'], 'findMany'>;
+  },
   scope: BankAdjustmentScope,
 ) {
   const adjustments = await client.ajusteBancario.findMany({

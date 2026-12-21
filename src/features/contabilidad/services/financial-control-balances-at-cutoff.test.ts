@@ -98,10 +98,11 @@ describe('financial control balances at cutoff', () => {
       ['RESULTADOS_ACUMULADOS', 'PATRIMONIO', 'ACREEDORA'],
       ['RESULTADO_PERIODO', 'PATRIMONIO', 'ACREEDORA'],
     ] as const;
+    const roleFixtures = definitions.map(([rol, tipo, naturaleza]) => ({
+      rol, cuentaId: rol, cuenta: { tipo, naturaleza },
+    }));
     const tx = {
-      cuentaRolTenant: { findMany: vi.fn().mockResolvedValue(definitions.map(([rol, tipo, naturaleza]) => ({
-        rol, cuentaId: rol, cuenta: { tipo, naturaleza },
-      }))) },
+      cuentaRolTenant: { findMany: vi.fn().mockResolvedValue(roleFixtures) },
       asientoLinea: { aggregate: vi.fn().mockImplementation(async ({ where }) => {
         const definition = definitions.find(([rol]) => rol === where.cuentaId);
         const amount = where.cuentaId === 'CAPITAL_SOCIAL' ? 500 : 10;
@@ -127,8 +128,7 @@ describe('financial control balances at cutoff', () => {
     expect(balances.find(({ role }) => role === 'RESULTADOS_ACUMULADOS')?.amount).toBe('10');
     expect(tx.asientoLinea.aggregate).toHaveBeenCalledTimes(definitions.length);
 
-    const roles = await tx.cuentaRolTenant.findMany();
-    tx.cuentaRolTenant.findMany.mockResolvedValue(roles.map((role) =>
+    tx.cuentaRolTenant.findMany.mockResolvedValue(roleFixtures.map((role) =>
       role.rol === 'PRESTAMOS_OTORGADOS' ? { ...role, cuentaId: 'CXC_CLIENTES' } : role,
     ));
     tx.asientoLinea.aggregate.mockClear();
