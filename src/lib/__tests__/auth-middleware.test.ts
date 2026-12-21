@@ -113,6 +113,21 @@ describe('authenticateUser', () => {
     }));
   });
 
+  it('aplica la vigencia de la cuenta a una sesión de API válida', async () => {
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      activeTenantId: null, expiresAt: new Date(Date.now() + 60_000), userId: 'user-1',
+    } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      userId: 'user-1', name: 'Test User', email: 'test@example.com', role: 'user',
+      isActive: true, expiresAt: new Date(Date.now() - 1),
+    } as never);
+
+    const request = new NextRequest('http://localhost/api/test', {
+      headers: { authorization: 'Bearer synthetic-access' },
+    });
+    await expect(authenticateUser(request)).resolves.toMatchObject({ status: 403 });
+  });
+
   it('should return user if authentication successful', async () => {
     const mockUser = {
       userId: 'user-1',
