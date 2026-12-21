@@ -110,7 +110,7 @@ it('never logs success if transaction commit fails, and disconnects', async () =
   } finally { state.commitFailure = false; log.mockRestore(); }
 });
 
-it('returns fixture ownership and removes every owned record during teardown', async () => {
+it('returns fixture ownership and refuses destructive schema cleanup', async () => {
   environment();
   state.create.mockResolvedValueOnce({ userId: 'isolated-user' });
   state.create.mockResolvedValueOnce({ userId: 'isolated-init-user' });
@@ -132,7 +132,6 @@ it('returns fixture ownership and removes every owned record during teardown', a
     clienteId: `${ownership.tenantId}-init-cliente`,
     proveedorId: `${ownership.tenantId}-init-proveedor`,
   });
-  await cleanup(ownership);
-  expect(state.deleted).toEqual(['schema', 'schema']);
-  expect(state.disconnect).toHaveBeenCalledTimes(2);
+  await expect(cleanup(ownership)).rejects.toThrow('Limpieza E2E deshabilitada');
+  expect(state.deleted).toEqual([]);
 });

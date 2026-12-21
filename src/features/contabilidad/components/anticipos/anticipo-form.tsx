@@ -15,18 +15,19 @@ import { createAnticipoAction } from "@/features/contabilidad/actions-anticipos"
 import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
-const anticipoSchema = z.object({
-  tipo: z.enum(["PAGO", "COBRO"], { required_error: "Seleccione el tipo de anticipo" }),
+export const anticipoSchema = z.object({
+  tipo: z.enum(["PAGO", "COBRO"], { error: "Seleccione el tipo de anticipo" }),
   contratoId: z.string().min(1, "Seleccione un contrato"),
   proveedorId: z.string().optional(),
   clienteId: z.string().optional(),
-  monto: z.coerce.number().positive("El monto debe ser mayor que cero"),
+  monto: z.coerce.number<string | number>().positive("El monto debe ser mayor que cero"),
   moneda: z.string().min(1, "Seleccione la moneda"),
   referenciaExterna: z.string().optional(),
   vigenciaHasta: z.string().optional(),
 })
 
-type AnticipoFormValues = z.infer<typeof anticipoSchema>
+type AnticipoFormInput = z.input<typeof anticipoSchema>
+type AnticipoFormValues = z.output<typeof anticipoSchema>
 
 /**
  * @description Normaliza los valores del formulario al payload de creación de anticipos.
@@ -78,7 +79,7 @@ export function AnticipoForm({
 
   const [isLoading, setIsLoading] = useState(false)
 
-  const form = useForm<AnticipoFormValues>({
+  const form = useForm<AnticipoFormInput, unknown, AnticipoFormValues>({
     resolver: zodResolver(anticipoSchema),
     defaultValues: {
       tipo: "PAGO",

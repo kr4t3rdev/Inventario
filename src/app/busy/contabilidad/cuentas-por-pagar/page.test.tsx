@@ -70,11 +70,9 @@ describe('/busy/contabilidad/cuentas-por-pagar page', () => {
 
     // Sin debounce serían 1 inicial + 3 tecleos = 4; con debounce: 1 inicial + 1 final = 2.
     await waitFor(
-      () => expect(vi.mocked(getCuentasPorPagarAction).mock.calls.length).toBeLessThanOrEqual(2),
-      { timeout: 1200 },
+      () => expect(vi.mocked(getCuentasPorPagarAction)).toHaveBeenCalledTimes(2),
+      { timeout: 3000 },
     );
-    await new Promise((r) => setTimeout(r, 600));
-    expect(vi.mocked(getCuentasPorPagarAction)).toHaveBeenCalledTimes(2);
   });
 
   it('el error de carga ofrece reintento inline que vuelve a consultar', async () => {

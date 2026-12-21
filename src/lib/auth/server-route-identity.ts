@@ -1,8 +1,7 @@
 import { cookies } from 'next/headers';
-import jwt from 'jsonwebtoken';
-
+import { prisma } from '@/lib/prisma';
+import { activeSessionAccess, ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
-import { getJwtSecret } from '@/lib/secrets';
 
 interface ProtectedRouteIdentity {
   role: string;
@@ -23,19 +22,18 @@ export async function getProtectedRouteIdentity(): Promise<ProtectedRouteIdentit
   if (!token) return null;
 
   try {
-    const payload = jwt.verify(token, getJwtSecret()) as {
-      onboardingStatus?: string;
-    };
-    if (payload.onboardingStatus === 'awaiting_sales_agent_approval') {
-      return {
-        role: 'salesAgent',
-        isActive: false,
-        onboardingStatus: payload.onboardingStatus,
-      };
-    }
+    const status = 'awaiting_sales_agent_approval';
+    const pendingSession = await prisma.session.findUnique({
+      where: {
+        ...activeSessionAccess(token),
+        activeTenantId: ONBOARDING_SESSION_TENANT,
+        user: { isActive: false, onboardingStatus: status },
+      },
+      select: { id: true },
+    });
+    // Esta identidad solo permite redirigir a onboarding, no acceso a módulos.
+    return pendingSession ? { role: 'salesAgent', isActive: false, onboardingStatus: status } : null;
   } catch {
     return null;
   }
-
-  return null;
 }

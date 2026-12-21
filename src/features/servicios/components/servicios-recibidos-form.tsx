@@ -26,18 +26,19 @@ import type { Servicios } from '@/app/models/model'
 
 const FORMA_PAGO_ANTICIPO = 'ANTICIPO_PAGO' as const
 
-const schema = z.object({
+export const serviciosRecibidosSchema = z.object({
   servicioId: z.string().min(1, 'Seleccione un servicio'),
   proveedorId: z.string().optional(),
-  costoUnitario: z.coerce.number().int().positive(),
-  cantidad: z.coerce.number().int().positive(),
+  costoUnitario: z.coerce.number<string | number>().int().positive(),
+  cantidad: z.coerce.number<string | number>().int().positive(),
   formaPago: z.enum(['PAGO_PARCIAL', 'PAGO_COMPLETO', FORMA_PAGO_ANTICIPO]),
   estado: z.enum(['PENDIENTE', 'PAGADA']),
   numeroFactura: z.string().optional(),
   descripcion: z.string().optional(),
 })
 
-type FormValues = z.infer<typeof schema>
+type FormInput = z.input<typeof serviciosRecibidosSchema>
+type FormValues = z.output<typeof serviciosRecibidosSchema>
 
 const servicioInputClassName = 'bg-slate-50 dark:bg-slate-900/10 border-slate-200 dark:border-orange-900/20 focus:border-transparent focus:ring-2 focus:ring-orange-500 focus-visible:border-transparent focus-visible:ring-0 h-12 text-base transition-all'
 
@@ -57,8 +58,8 @@ export function ServiciosRecibidosForm({ initialServicios }: ServiciosRecibidosF
   const servicios = initialServicios ?? []
   const { vendors, isLoading: isLoadingVendors } = useVendors()
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
+  const form = useForm<FormInput, unknown, FormValues>({
+    resolver: zodResolver(serviciosRecibidosSchema),
     defaultValues: {
       servicioId: '',
       proveedorId: '',
@@ -76,7 +77,7 @@ export function ServiciosRecibidosForm({ initialServicios }: ServiciosRecibidosF
   const servicioId = useWatch({ control: form.control, name: 'servicioId' })
   const costoUnitario = useWatch({ control: form.control, name: 'costoUnitario' }) || 0
   const cantidad = useWatch({ control: form.control, name: 'cantidad' }) || 1
-  const costoTotal = costoUnitario * cantidad
+  const costoTotal = Number(costoUnitario) * Number(cantidad)
   const monedaServicio = resolverMonedaServicio(servicios, servicioId)
 
   /**

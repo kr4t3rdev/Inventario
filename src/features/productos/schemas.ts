@@ -102,7 +102,7 @@ export const stockUpdateSchema = z.object({
 export const stockUbicacionQuerySchema = z.object({
   ubicacionId: z.string().min(1, 'El ID de ubicación es requerido'),
   tipoUbicacion: z.enum(['almacen', 'punto_venta'], {
-    errorMap: () => ({ message: 'tipoUbicacion debe ser "almacen" o "punto_venta"' }),
+    error: 'tipoUbicacion debe ser "almacen" o "punto_venta"',
   }),
   includeZero: z.boolean().optional().default(true),
 });

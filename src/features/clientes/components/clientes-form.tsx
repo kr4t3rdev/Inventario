@@ -23,10 +23,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuth } from "@/contexts/auth-context"
 import { hasPlanFeature } from "@/lib/plan-access"
 
-const clienteSchema = z
+export const clienteSchema = z
   .object({
     nombre: z.string({
-      required_error: 'El campo Nombre no ha sido rellenado',
+      error: 'El campo Nombre no ha sido rellenado',
     }),
     direccion: z.string().optional(),
     telefono: z.string().optional(),

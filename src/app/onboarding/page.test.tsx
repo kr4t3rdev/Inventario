@@ -28,7 +28,7 @@ function createStateTuple<T>(
   return [value, vi.fn() as React.Dispatch<React.SetStateAction<T>>]
 }
 
-async function loadOnboardingPage() {
+async function loadOnboardingPage(approved = false) {
   vi.resetModules()
 
   vi.doMock('react', async () => {
@@ -42,6 +42,7 @@ async function loadOnboardingPage() {
       onboardingType: null,
       onboardingStatus: 'selecting_user_type',
       emailVerifiedAt: null,
+      hasActiveMembership: approved,
     }
 
     const tenants = [
@@ -150,6 +151,12 @@ describe('OnboardingPage hydration-safe motion', () => {
     routerReplaceMock.mockReset()
     motionState.captures = []
     sessionStorage.clear()
+  })
+
+  it('directs approved users to sign in again', async () => {
+    const Page = await loadOnboardingPage(true)
+    render(React.createElement(Page))
+    expect(screen.getByRole('link', { name: /iniciar sesión/i })).toHaveAttribute('href', '/login')
   })
 
   it('keeps the first render motion props stable when reduced-motion changes before mount', async () => {

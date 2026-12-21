@@ -186,12 +186,6 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'La venta se resuelve con tenantId autenticado antes de ejecutar el lock parametrizado.',
   },
   {
-    file: 'scripts/seed-e2e-user.ts',
-    occurrences: 2,
-    reason: 'Reinicia el esquema de una base de datos descartable para fixtures E2E.',
-    tenantGuarantee: 'assertDisposableDatabase exige opt-in y target local tcp_test_*; tooling offline sin requests de tenants reales.',
-  },
-  {
     file: 'src/lib/admin/userMetrics.ts',
     occurrences: 4,
     reason: 'Métricas administrativas cross-tenant con CTEs dinámicos.',
@@ -317,5 +311,11 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     occurrences: 1,
     reason: 'Reconstruye cantidades de inventario a corte desde auditorías físicas y Kardex.',
     tenantGuarantee: 'Las consultas incluyen tenantId y limitan productos/ubicaciones a la solicitud autenticada.',
+  },
+  {
+    file: 'src/features/auth/services/credential-lock.ts',
+    occurrences: 1,
+    reason: 'Toma un advisory lock transaccional para serializar cambios de credenciales por usuario.',
+    tenantGuarantee: 'La consulta parametrizada solo adquiere un lock derivado del userId; no lee ni modifica filas.',
   },
 ] as const;

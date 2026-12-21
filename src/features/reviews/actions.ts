@@ -430,10 +430,11 @@ export const canPromptReviewAction = withAction(
 	async (_: unknown, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
 
-		const todayStart = new Date();
+		const now = new Date();
+		const todayStart = new Date(now);
 		todayStart.setHours(0, 0, 0, 0);
 
-		const [existingReview, todayPrompt, lastSession] = await Promise.all([
+		const [existingReview, todayPrompt, recentSession] = await Promise.all([
 			prisma.review.findUnique({
 				where: { tenantId_userId: { tenantId, userId: user.userId } },
 			}),
@@ -444,23 +445,19 @@ export const canPromptReviewAction = withAction(
 					promptedAt: { gte: todayStart },
 				},
 			}),
-			prisma.userSession.findFirst({
-				where: { userId: user.userId, isActive: true },
-				orderBy: { lastActive: "desc" },
-				select: { lastActive: true },
+			prisma.session.findFirst({
+				where: {
+					userId: user.userId,
+					activeTenantId: tenantId,
+					expiresAt: { gt: now },
+					refreshExpiresAt: { gt: now },
+					updatedAt: { gt: new Date(now.getTime() - 24 * 60 * 60 * 1000) },
+				},
+				select: { id: true },
 			}),
 		]);
 
-		if (existingReview) return { canPrompt: false };
-		if (todayPrompt) return { canPrompt: false };
-
-		const isActiveRecently =
-			lastSession &&
-			lastSession.lastActive > new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-		if (!isActiveRecently) return { canPrompt: false };
-
-		return { canPrompt: true };
+		return { canPrompt: !existingReview && !todayPrompt && Boolean(recentSession) };
 	},
 );
 

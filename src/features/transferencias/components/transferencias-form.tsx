@@ -45,9 +45,9 @@ interface TransferenciaFormProps {
   }
 }
 
-const productoTransferenciaSchema = z.object({
+export const productoTransferenciaSchema = z.object({
   productoId: z.string({
-    required_error: "Seleccione un producto",
+    error: "Seleccione un producto",
   }),
   cantidad: z.coerce.number()
     .positive({ message: "La cantidad debe ser mayor a 0" })

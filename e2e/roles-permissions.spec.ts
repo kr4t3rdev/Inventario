@@ -1,10 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
-import path from 'path';
+import { expect, test } from '@playwright/test';
+import { loginLocal } from './local-session';
 
-const STORAGE = path.join(process.cwd(), 'e2e', '.auth', 'state.json');
-const BASE = process.env.E2E_BASE_URL || 'https://kr4t3rdev.xyz';
-
-test.use({ storageState: STORAGE });
+test.beforeEach(loginLocal);
 
 /**
  * @description Smoke de permisos granulares (PG-07-T3): el manager crea un rol
@@ -20,12 +17,12 @@ test.describe('Roles personalizados — CRUD por UI', () => {
   let createdRoleName = '';
 
   test('crea un rol "Cajero" con permisos de ventas desde la matriz', async ({ page }) => {
-    await page.goto(`${BASE}/busy/configuracion/roles`);
+    await page.goto('/busy/configuracion/roles');
     await page.waitForTimeout(2500);
 
     // Si no hay permiso config.usuarios.gestionar, las actions devuelven error
     // y la página muestra el rol de alerta; en ese caso el smoke debe fallar.
-    await expect(page.getByRole('heading', { name: /Roles personalizados/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Roles', exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: /Crear rol/i }).click();
 
@@ -50,14 +47,14 @@ test.describe('Roles personalizados — CRUD por UI', () => {
 
   test('lista el rol con el conteo de permisos seleccionados', async ({ page }) => {
     // En modo serial comparte estado de sesión, no de página
-    await page.goto(`${BASE}/busy/configuracion/roles`);
+    await page.goto('/busy/configuracion/roles');
     await page.waitForTimeout(2500);
 
     await expect(page.getByText(createdRoleName)).toBeVisible();
   });
 
   test('elimina el rol creado (limpieza del smoke)', async ({ page }) => {
-    await page.goto(`${BASE}/busy/configuracion/roles`);
+    await page.goto('/busy/configuracion/roles');
     await page.waitForTimeout(2500);
 
     const row = page.getByText(createdRoleName);

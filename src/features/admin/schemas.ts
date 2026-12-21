@@ -83,7 +83,7 @@ export const createLicenciaSchema = z.object({
   inicio: z.string(),
   expiracion: z.string(),
   activa: z.boolean().optional().default(true),
-  featureOverrides: z.record(z.boolean()).optional().default({}),
+  featureOverrides: z.record(z.string(), z.boolean()).optional().default({}),
 });
 
 export const updateLicenciaSchema = z.object({
@@ -91,7 +91,7 @@ export const updateLicenciaSchema = z.object({
   activa: z.boolean().optional(),
   expiracion: z.string().optional(),
   isAdminTest: z.boolean().optional(),
-  featureOverrides: z.record(z.boolean()).optional(),
+  featureOverrides: z.record(z.string(), z.boolean()).optional(),
 });
 
 export const updateLicenseAccountingOverridesSchema = z.object({
@@ -157,7 +157,7 @@ export const createPlanSchema = z.object({
   maxFacturasMes: z.number().int().min(0).default(200),
   maxContratos: z.number().int().min(0).default(0),
   incluyeBackups: z.boolean().default(false),
-  features: z.record(z.boolean()).default({}),
+  features: z.record(z.string(), z.boolean()).default({}),
 });
 
 export const updatePlanSchema = z.object({
@@ -174,7 +174,7 @@ export const updatePlanSchema = z.object({
   maxFacturasMes: z.number().int().min(0).optional(),
   maxContratos: z.number().int().min(0).optional(),
   incluyeBackups: z.boolean().optional(),
-  features: z.record(z.boolean()).optional(),
+  features: z.record(z.string(), z.boolean()).optional(),
 });
 
 // ─── Types ─────────────────────────────────────────────────

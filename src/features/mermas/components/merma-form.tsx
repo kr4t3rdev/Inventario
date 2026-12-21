@@ -34,7 +34,8 @@ const mermaFormSchema = createMermaSchema.extend({
   }),
 })
 
-type MermaFormValues = z.infer<typeof mermaFormSchema>
+type MermaFormInput = z.input<typeof mermaFormSchema>
+type MermaFormValues = z.output<typeof mermaFormSchema>
 
 interface MermaFormProps {
   initialData?: {
@@ -51,7 +52,7 @@ export function MermaForm({ initialData }: MermaFormProps) {
   const { productos, isLoading: isLoadingProductos } = useProductos()
 
 
-  const form = useForm<MermaFormValues>({
+  const form = useForm<MermaFormInput, unknown, MermaFormValues>({
     resolver: zodResolver(mermaFormSchema),
     defaultValues: {
       productoId: initialData?.productoId || "",
@@ -205,6 +206,8 @@ export function MermaForm({ initialData }: MermaFormProps) {
                           type="number" 
                           min={1} 
                           {...field} 
+                          value={typeof field.value === 'string' || typeof field.value === 'number'
+                            ? field.value : ''}
                           className="transition-all duration-200 focus:scale-[1.01]"
                         />
                       </FormControl>

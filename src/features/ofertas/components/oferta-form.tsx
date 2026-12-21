@@ -41,8 +41,8 @@ interface CreateOfertaItem {
 const itemSchema = z.object({
   type: z.enum(["producto", "servicio"]),
   itemId: z.string().min(1, "Seleccione un item"),
-  cantidad: z.coerce.number().min(1, "Mínimo 1"),
-  precioUnitario: z.coerce.number().min(0, "Precio inválido"),
+  cantidad: z.coerce.number<number>().min(1, "Mínimo 1"),
+  precioUnitario: z.coerce.number<number>().min(0, "Precio inválido"),
   total: z.number()
 })
 
@@ -56,7 +56,8 @@ const ofertaSchema = z.object({
   total: z.number()
 })
 
-type OfertaFormValues = z.infer<typeof ofertaSchema>;
+type OfertaFormInput = z.input<typeof ofertaSchema>;
+type OfertaFormValues = z.output<typeof ofertaSchema>;
 
 const fadeInUp = {
   hidden: { opacity: 0, y: 20 },
@@ -91,7 +92,7 @@ export function OfertaForm() {
   const { productos, isLoading: isLoadingProductos } = useProductos()
   const { clientes, isLoading: isLoadingClientes } = useClientes()
 
-  const form = useForm<OfertaFormValues>({
+  const form = useForm<OfertaFormInput, unknown, OfertaFormValues>({
     resolver: zodResolver(ofertaSchema),
     defaultValues: {
       clienteId: "",

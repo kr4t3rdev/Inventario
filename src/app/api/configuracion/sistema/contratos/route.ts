@@ -58,7 +58,7 @@ export const PUT = withAuth(async (request: NextRequest) => {
   } catch (error) {
     console.error('Error al actualizar configuración de contratos:', error);
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Validation error', details: error.errors }, { status: 400 });
+      return NextResponse.json({ error: 'Validation error', details: error.issues }, { status: 400 });
     }
     return NextResponse.json({ error: 'Error al actualizar configuración' }, { status: 500 });
   }

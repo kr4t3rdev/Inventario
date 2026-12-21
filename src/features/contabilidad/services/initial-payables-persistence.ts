@@ -10,7 +10,7 @@ const requestSchema = z.object({
   tenantId: z.string().trim().min(1).max(200),
   inicializacionId: z.string().trim().min(1).max(200),
   fechaCorte: z.string().optional(),
-  tasas: z.record(z.string()).optional(),
+  tasas: z.record(z.string(), z.string()).optional(),
   cuentas: z.unknown(),
 }).strict();
 

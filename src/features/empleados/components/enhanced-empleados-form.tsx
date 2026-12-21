@@ -21,31 +21,32 @@ import { useMonedas } from "@/features/contabilidad/hooks/use-monedas"
 import { useMonedaPrincipal } from "@/features/contabilidad/hooks/use-moneda-principal"
 import { TasaCambioDialog } from "@/features/contabilidad/components/tasa-cambio-dialog"
 
-const empleadoSchema = z.object({
+export const empleadoSchema = z.object({
   nombre: z.string({
-    required_error: 'El campo Nombre no ha sido rellenado',
+    error: 'El campo Nombre no ha sido rellenado',
   }),
   apellido: z.string({
-    required_error: 'El campo Apellido no ha sido rellenado',
+    error: 'El campo Apellido no ha sido rellenado',
   }),
-  salarioBases: z.coerce.number().positive({
+  salarioBases: z.coerce.number<string | number>().positive({
     message: "El salarioBase debe ser mayor a 0",
   }),
   telefono: z.string({
-    required_error: 'El campo Teléfono no ha sido rellenado',
+    error: 'El campo Teléfono no ha sido rellenado',
   }),
   periodo: z.string({
     message: "Escriba un periodo"
   }),
   cargo: z.string({
-    required_error: 'El campo Cargo no ha sido rellenado',
+    error: 'El campo Cargo no ha sido rellenado',
   }),
   monedaSalario: z.string({
-    required_error: 'El campo Moneda del salario no ha sido seleccionada',
+    error: 'El campo Moneda del salario no ha sido seleccionada',
   }),
 })
 
-type EmpleadoFormValues = z.infer<typeof empleadoSchema>
+type EmpleadoFormInput = z.input<typeof empleadoSchema>
+type EmpleadoFormValues = z.output<typeof empleadoSchema>
 
 interface EnhancedEmpleadoFormProps {
   initialData?: {
@@ -75,7 +76,7 @@ export function EnhancedEmpleadoForm({ initialData }: EnhancedEmpleadoFormProps)
   const monedas = monedasData || []
   const monedasActivas = monedas.filter(m => m.isActive)
 
-  const form = useForm<EmpleadoFormValues>({
+  const form = useForm<EmpleadoFormInput, unknown, EmpleadoFormValues>({
     resolver: zodResolver(empleadoSchema),
     defaultValues: {
       nombre: initialData?.nombre || '',

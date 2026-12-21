@@ -254,6 +254,8 @@ describe('onboarding — cliente platform (PE-02)', () => {
 		});
 		scopedMock.tenant.findUnique.mockResolvedValue({ tenantId: 'tenant-1' });
 		platformMock.tenantMembership.count.mockResolvedValue(0);
+		platformMock.user.updateMany.mockResolvedValue({ count: 1 });
+		platformMock.$transaction.mockImplementation(async (callback: any) => callback(platformMock));
 		platformMock.tenantMembership.upsert.mockResolvedValue({
 			membershipId: 'membership-1',
 		});

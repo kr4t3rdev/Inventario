@@ -66,7 +66,7 @@ export const getCuentasPorPagarSchema = z.object({
 export const createCuentaPorPagarSchema = z.object({
 	numeroFactura: z.string().min(1, "El número de factura es requerido"),
 	tipo: z.enum(["compra", "servicio"], {
-		required_error: "El tipo es requerido",
+		error: "El tipo es requerido",
 	}),
 	proveedorId: z.string().min(1, "El proveedor es requerido"),
 	proveedorNombre: z.string().optional(),

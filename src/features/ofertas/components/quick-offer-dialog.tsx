@@ -51,8 +51,8 @@ interface QuickOfferDialogProps {
 
 const formSchema = z.object({
   clienteId: z.string().min(1, "Seleccione un cliente"),
-  cantidad: z.coerce.number().min(1, "La cantidad debe ser al menos 1"),
-  precioUnitario: z.coerce.number().min(0, "El precio no puede ser negativo"),
+  cantidad: z.coerce.number<string | number>().min(1, "La cantidad debe ser al menos 1"),
+  precioUnitario: z.coerce.number<string | number>().min(0, "El precio no puede ser negativo"),
   observaciones: z.string().optional(),
 })
 
@@ -85,7 +85,7 @@ export function QuickOfferDialog({ producto, trigger }: QuickOfferDialogProps) {
   const { clientes, isLoading: isLoadingClientes } = useClientes()
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const form = useForm<z.infer<typeof formSchema>>({
+  const form = useForm<z.input<typeof formSchema>, unknown, z.output<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       clienteId: "",
@@ -97,7 +97,7 @@ export function QuickOfferDialog({ producto, trigger }: QuickOfferDialogProps) {
 
   const cantidad = form.watch("cantidad")
   const precioUnitario = form.watch("precioUnitario")
-  const total = (cantidad || 0) * (precioUnitario || 0)
+  const total = Number(cantidad || 0) * Number(precioUnitario || 0)
 
   const openOfertaPdf = async (ofertaId: string) => {
     const token = getAuthToken()

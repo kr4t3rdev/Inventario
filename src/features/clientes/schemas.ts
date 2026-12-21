@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { cloudinaryAssetSchema } from '@/lib/upload/cloudinary-asset';
 
 export const clienteSchema = z.object({
-  nombre: z.string({ required_error: 'El nombre es requerido' }).min(1, 'El nombre es requerido'),
+  nombre: z.string({ error: 'El nombre es requerido' }).min(1, 'El nombre es requerido'),
   direccion: z.string().optional().nullable(),
   telefono: z.string().optional().nullable(),
   logoUrl: z.string().optional().nullable(),
@@ -37,7 +37,7 @@ export const clienteUpdateSchema = z.object({
 export const limiteCreditoSchema = z.object({
   clienteId: z.string().min(1),
   limiteCredito: z
-    .number({ invalid_type_error: 'El límite de crédito debe ser un número' })
+    .number({ error: 'El límite de crédito debe ser un número' })
     .int('El límite de crédito debe ser un número entero')
     .min(0, 'El límite de crédito no puede ser negativo')
     .nullable(),
