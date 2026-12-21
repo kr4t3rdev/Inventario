@@ -30,6 +30,7 @@ const mockTx = {
   serieFacturacion: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   producto: { findUnique: vi.fn() },
   stockUbicacion: { findUnique: vi.fn() },
+  stockMoveLine: { upsert: vi.fn() },
 };
 
 vi.mock('@/lib/prisma', () => ({
@@ -415,6 +416,7 @@ describe('Ofertas Server Actions', () => {
         id: 'prod-1',
         nombre: 'Producto Test',
         tenantId: 'tenant-test',
+        precioCosto: 70,
       } as any);
       mockTx.stockUbicacion.findUnique.mockResolvedValue({
         cantidadDisponible: 10,
@@ -496,7 +498,9 @@ describe('Ofertas Server Actions', () => {
       mockTx.servicios.findFirst.mockResolvedValue({ servicioId: 'srv-1', moneda: 'CUP', nombre: 'Srv', costo: 40 });
       mockTx.ventaServicios.create.mockResolvedValue({ ventaServicioId: 'vs-1' });
       mockTx.factura.create.mockResolvedValue({ idFactura: 'fac-mix' });
-      mockTx.producto.findUnique.mockResolvedValue({ id: 'prod-1', nombre: 'P', tenantId: 'tenant-test' });
+      mockTx.producto.findUnique.mockResolvedValue({
+        id: 'prod-1', nombre: 'P', tenantId: 'tenant-test', precioCosto: 70,
+      });
       mockTx.stockUbicacion.findUnique.mockResolvedValue({ cantidadDisponible: 10 });
       vi.mocked(applyFacturacionCobroWorkflow).mockResolvedValue({ tipoVencimiento: 'contra_pago', reconciliacionId: null });
 
@@ -537,7 +541,9 @@ describe('Ofertas Server Actions', () => {
       mockTx.serieFacturacion.update.mockResolvedValue({ serieId: 'serie-1', consecutivo: 6 });
       mockTx.venta.create.mockResolvedValue({ ventaId: 'ven-1' });
       mockTx.factura.create.mockResolvedValue({ idFactura: 'fac-1' });
-      mockTx.producto.findUnique.mockResolvedValue({ id: 'prod-1', nombre: 'P', tenantId: 'tenant-test' });
+      mockTx.producto.findUnique.mockResolvedValue({
+        id: 'prod-1', nombre: 'P', tenantId: 'tenant-test', precioCosto: 70,
+      });
       mockTx.stockUbicacion.findUnique.mockResolvedValue({ cantidadDisponible: 10 });
       vi.mocked(applyFacturacionCobroWorkflow).mockResolvedValue({ tipoVencimiento: 'contra_pago', reconciliacionId: 'rec-1' });
 
@@ -576,7 +582,9 @@ describe('Ofertas Server Actions', () => {
       mockTx.serieFacturacion.update.mockResolvedValue({ serieId: 'serie-1', consecutivo: 6 });
       mockTx.venta.create.mockResolvedValue({ ventaId: 'ven-1' });
       mockTx.factura.create.mockResolvedValue({ idFactura: 'fac-1' });
-      mockTx.producto.findUnique.mockResolvedValue({ id: 'prod-1', nombre: 'P', tenantId: 'tenant-test' });
+      mockTx.producto.findUnique.mockResolvedValue({
+        id: 'prod-1', nombre: 'P', tenantId: 'tenant-test', precioCosto: 70,
+      });
       mockTx.stockUbicacion.findUnique.mockResolvedValue({ cantidadDisponible: 10 });
       vi.mocked(applyFacturacionCobroWorkflow).mockResolvedValue({ tipoVencimiento: 'contra_pago', reconciliacionId: 'rec-1' });
 

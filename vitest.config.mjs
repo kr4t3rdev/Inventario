@@ -31,6 +31,7 @@ export default defineConfig({
       '**/*.live.test.ts',
       '**/*.live.test.tsx',
       'scripts/ops/__tests__/cash-create-idempotency.test.mjs',
+      'scripts/ops/__tests__/inventory-reconciliation.test.mjs',
     ],
     coverage: {
       provider: 'v8',

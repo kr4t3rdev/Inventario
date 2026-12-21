@@ -47,6 +47,7 @@ const mockTx = {
   serieFacturacion: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   producto: { findUnique: vi.fn() },
   stockUbicacion: { findUnique: vi.fn() },
+  stockMoveLine: { upsert: vi.fn() },
   servicios: { findFirst: vi.fn() },
   cliente: { findFirst: vi.fn() },
   cuentaPorCobrar: { findMany: vi.fn(), upsert: vi.fn() },
@@ -139,7 +140,7 @@ describe('facturarOfertaAction — tope de crédito (Sesión C)', () => {
     mockTx.venta.create.mockResolvedValue({ ventaId: 'ven-1' } as never);
     mockTx.factura.create.mockResolvedValue({ idFactura: 'fac-1' } as never);
     mockTx.producto.findUnique.mockResolvedValue({
-      id: 'prod-1', nombre: 'Producto', tenantId: 'tenant-A',
+      id: 'prod-1', nombre: 'Producto', tenantId: 'tenant-A', precioCosto: 70,
     } as never);
     mockTx.stockUbicacion.findUnique.mockResolvedValue({ cantidadDisponible: 10 } as never);
     mockTx.cliente.findFirst.mockResolvedValue({ limiteCredito: 500 } as never);

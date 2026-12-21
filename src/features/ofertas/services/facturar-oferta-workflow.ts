@@ -1,4 +1,5 @@
 import { Prisma } from '@/generated/prisma/client';
+import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { ActionError } from '@/lib/server-actions';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { allocateFifoForSale } from '@/lib/services/fifo-allocation';
@@ -200,14 +201,14 @@ export async function facturarOfertaWorkflow(
     });
   }
 
-  for (const item of params.items) {
+  for (const [itemIdx, item] of params.items.entries()) {
     if (!item.productoId) {
       continue;
     }
 
     const producto = await tx.producto.findUnique({
       where: { id: item.productoId },
-      select: { id: true, nombre: true, tenantId: true },
+      select: { id: true, nombre: true, tenantId: true, precioCosto: true },
     });
 
     if (!producto || producto.tenantId !== params.tenantId) {
@@ -246,6 +247,19 @@ export async function facturarOfertaWorkflow(
       ubicacionId: params.puntoDeVentaId,
       modo: 'increment',
       delta: -item.cantidad,
+    });
+
+    await registrarMovimiento(tx, {
+      tenantId: params.tenantId,
+      productoId: item.productoId,
+      tipoOrigen: 'VENTA',
+      origenId: venta.ventaId,
+      tipoUbicacion: 'punto_venta',
+      ubicacionId: params.puntoDeVentaId,
+      cantidad: -item.cantidad,
+      costoUnitario: producto.precioCosto,
+      secuencia: `ITEM-${itemIdx}`,
+      creadoPorId: params.usuarioId,
     });
   }
 
