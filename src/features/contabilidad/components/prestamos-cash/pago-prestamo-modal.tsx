@@ -24,15 +24,16 @@ import type { PrestamoCash } from "@/app/models/model"
 import { calcularSaldoPendientePrestamo } from "@/lib/utils/prestamo-cash"
 
 const pagoSchema = z.object({
-  monto: z.coerce.number().positive("El monto debe ser mayor que 0"),
+  monto: z.coerce.number<string | number>().positive("El monto debe ser mayor que 0"),
   cuentaId: z.string().min(1, "Seleccione una cuenta bancaria"),
   tipoPagoId: z.string().min(1, "Seleccione el tipo de pago"),
   moneda: z.string().optional(),
-  tasaCambio: z.coerce.number().positive().optional(),
+  tasaCambio: z.coerce.number<string | number>().positive().optional(),
   observaciones: z.string().optional(),
 })
 
-type PagoFormValues = z.infer<typeof pagoSchema>
+type PagoFormInput = z.input<typeof pagoSchema>
+type PagoFormValues = z.output<typeof pagoSchema>
 
 interface PagoPrestamoModalProps {
   prestamo: PrestamoCash | null
@@ -67,7 +68,7 @@ export function PagoPrestamoModal({
     )
   }, [prestamo])
 
-  const form = useForm<PagoFormValues>({
+  const form = useForm<PagoFormInput, unknown, PagoFormValues>({
     resolver: zodResolver(pagoSchema),
     defaultValues: {
       monto: 0,
@@ -80,7 +81,7 @@ export function PagoPrestamoModal({
   const montoIngresado = form.watch("monto")
   const cuentaIdSeleccionada = form.watch("cuentaId")
   const tasaCambio = form.watch("tasaCambio")
-  const montoConvertido = montoIngresado && tasaCambio ? montoIngresado * tasaCambio : null
+  const montoConvertido = montoIngresado && tasaCambio ? Number(montoIngresado) * Number(tasaCambio) : null
   const saldoRestanteLuegoDePago = Math.max(0, saldoPendiente - (Number(montoIngresado) || 0))
 
   const cuentaSeleccionada = useMemo(
@@ -171,7 +172,7 @@ export function PagoPrestamoModal({
                   <p className="text-xs text-muted-foreground">
                     Saldo restante tras este pago: {saldoRestanteLuegoDePago.toFixed(2)} {prestamo?.moneda}
                   </p>
-                  {montoIngresado > saldoPendiente && (
+                  {Number(montoIngresado) > saldoPendiente && (
                     <p className="text-xs text-red-500">Excede el saldo pendiente ({saldoPendiente.toFixed(2)})</p>
                   )}
                   <FormMessage />
@@ -270,7 +271,7 @@ export function PagoPrestamoModal({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={isLoading || montoIngresado > saldoPendiente}>
+              <Button type="submit" disabled={isLoading || Number(montoIngresado) > saldoPendiente}>
                 {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Registrar Pago
               </Button>

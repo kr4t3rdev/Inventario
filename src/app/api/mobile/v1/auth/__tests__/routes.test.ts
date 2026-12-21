@@ -67,6 +67,25 @@ describe('mobile auth routes', () => {
     expect(response.headers.get('set-cookie')).toBeNull();
   });
 
+  it('retains the mobile response shape for an inactive onboarding user', async () => {
+    vi.mocked(AuthService.login).mockResolvedValue({
+      user: { ...mockUser, isActive: false, onboardingStatus: 'selecting_user_type' },
+      redirectTo: '/onboarding', onboardingToken: 'limited-onboarding-token',
+      tokens: { accessToken: 'limited-access', refreshToken: 'limited-refresh',
+        accessTokenMaxAge: 1800, refreshTokenMaxAge: 1800 },
+    } as never);
+    const response = await loginPOST(new NextRequest('http://localhost/api/mobile/v1/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'test@example.com', password: 'secret123' }),
+    }));
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.user).toMatchObject({ isActive: false, onboardingStatus: 'selecting_user_type' });
+    expect(data.accessToken.token).toBe('limited-access');
+    expect(data.refreshToken.token).toBe('limited-refresh');
+    expect(data.onboardingToken).toBeUndefined();
+  });
+
   it('refresh accepts refreshToken in JSON body', async () => {
     vi.mocked(AuthService.refresh).mockResolvedValue({
       accessToken: 'new-access',
@@ -119,7 +138,10 @@ describe('mobile auth routes', () => {
 
     expect(response.status).toBe(200);
     expect(data.success).toBe(true);
-    expect(vi.mocked(AuthService.logout)).toHaveBeenCalledWith(mockUser);
+    expect(vi.mocked(AuthService.logout)).toHaveBeenCalledWith({
+      user: mockUser,
+      sessionToken: 'mobile-access',
+    });
   });
 
   it('tenants GET returns active tenant list for the bearer user', async () => {
@@ -141,6 +163,28 @@ describe('mobile auth routes', () => {
     expect(data.items).toHaveLength(2);
     expect(data.items[1].tenantId).toBe('tenant-2');
   });
+
+  it('tenants GET propagates a forbidden response for a deactivated tenant membership', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue(
+      NextResponse.json(
+        { error: 'Contexto de tenant inválido' },
+        { status: 403 },
+      ) as never,
+    )
+
+    const request = new NextRequest('http://localhost/api/mobile/v1/auth/tenants', {
+      method: 'GET',
+      headers: {
+        authorization: 'Bearer mobile-access',
+        'x-tenant-id': 'tenant-deactivated',
+      },
+    })
+
+    const response = await tenantsGET(request)
+
+    expect(response.status).toBe(403)
+    expect(AuthService.listTenants).not.toHaveBeenCalled()
+  })
 
   it('tenants POST switches tenant and returns new token context', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
@@ -174,7 +218,7 @@ describe('mobile auth routes', () => {
     expect(vi.mocked(AuthService.switchTenant)).toHaveBeenCalledWith({
       tenantId: 'tenant-2',
       user: mockUser,
-      client: expect.objectContaining({ tenantId: 'tenant-1' }),
+      sessionToken: 'mobile-access',
     });
   });
 });

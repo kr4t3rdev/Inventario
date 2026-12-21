@@ -4,7 +4,8 @@ import { POST } from './route'
 
 vi.mock('@/lib/auth-middleware', () => ({
   withAuthGet: (handler: (...args: any[]) => unknown) => handler,
-  withAuthPost: (handler: (...args: any[]) => unknown) => handler,
+  withAuthPost: (handler: (request: NextRequest, context: object, user: { userId: string; tenantId: string; role: 'admin' }) => Promise<Response>) =>
+    (request: NextRequest, context: object) => handler(request, context, { userId: 'u1', tenantId: 't1', role: 'admin' }),
 }))
 vi.mock('@/lib/services/tenant-scope', () => ({
   requireTenant: (user: { tenantId?: string }) => user.tenantId,
@@ -20,7 +21,6 @@ vi.mock('@/lib/prisma', () => ({
 
 import prisma from '@/lib/prisma'
 
-const tenantUser = { userId: 'u1', tenantId: 't1', role: 'admin' } as any
 const validOrderData = {
   clienteId: 'c1',
   equipos: [
@@ -75,9 +75,8 @@ describe('POST /api/reparaciones/ordenes tenant references', () => {
     invalidateReference()
 
     const response = await POST(
-      makeRequest({ ...validOrderData, tecnicoId: 'e1' }) as any,
+      makeRequest({ ...validOrderData, tecnicoId: 'e1' }),
       {},
-      tenantUser,
     )
 
     expect(response.status).toBe(404)
@@ -105,7 +104,7 @@ describe('POST /api/reparaciones/ordenes tenant references', () => {
     }
     vi.mocked(prisma.$transaction).mockImplementation(async (callback: any) => callback(tx))
 
-    const response = await POST(makeRequest(validOrderData) as any, {}, tenantUser)
+    const response = await POST(makeRequest(validOrderData), {})
     const body = await response.json()
 
     expect(response.status).toBe(200)

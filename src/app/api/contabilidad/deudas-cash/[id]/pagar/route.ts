@@ -93,7 +93,7 @@ export const POST = withAuthPost(async (
     return NextResponse.json({ reconciliacion }, { status: 201 });
   } catch (error) {
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Parámetros inválidos', details: error.errors }, { status: 400 });
+      return NextResponse.json({ error: 'Parámetros inválidos', details: error.issues }, { status: 400 });
     }
     if (error instanceof ActionError) {
       const status = error.code === 'IDEMPOTENCY_CONFLICT' ? 409

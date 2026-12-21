@@ -264,7 +264,6 @@ export async function createTenantForUser(
       where: { userId },
       data: {
         isActive: true,
-        expiresAt: license.expiracion,
         onboardingStatus: null,
         pendingReferralCode: null,
         pendingFunctionalCurrencyCode: null,

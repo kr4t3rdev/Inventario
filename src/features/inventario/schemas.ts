@@ -23,7 +23,7 @@ export const createAjusteSchema = z.object({
 	tipoUbicacion: tipoUbicacionSchema,
 	ubicacionId: z.string().min(1),
 	motivo: z.enum(MOTIVOS_AJUSTE, {
-		errorMap: () => ({ message: 'El motivo debe ser uno del catálogo' }),
+		error: 'El motivo debe ser uno del catálogo',
 	}),
 	cantidadContada: z.coerce.number().int().min(0),
 	observaciones: z.string().max(500).optional().nullable(),

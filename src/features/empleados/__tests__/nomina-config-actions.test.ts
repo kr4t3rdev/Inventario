@@ -10,6 +10,7 @@
  * - Gating por feature `nomina` y permiso `rrhh.nomina.configurar`.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectActionFailure } from '@/test/action-response';
 
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -79,13 +80,13 @@ describe('F-5: getNominaConfigAction', () => {
   it('retorna FEATURE_NOT_AVAILABLE cuando el plan no incluye nómina', async () => {
     const restrictedUser: AuthenticatedUser = {
       ...mockUser,
-      role: 'user',
+      role: 'regularUser',
       planFeatures: { nomina: false },
     };
     vi.mocked(getCurrentUser).mockResolvedValue(restrictedUser);
     const result = await getNominaConfigAction();
     expect(result.success).toBe(false);
-    expect(result.error!.code).toBe('FEATURE_NOT_AVAILABLE');
+    expect(expectActionFailure(result).error?.code).toBe('FEATURE_NOT_AVAILABLE');
   });
 });
 
@@ -141,7 +142,7 @@ describe('F-5: upsertNominaConfigAction', () => {
       horasMensualesEstandar: 192,
     });
     expect(result.success).toBe(false);
-    expect(result.error!.code).toBe('VALIDATION_ERROR');
+    expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR');
   });
 
   it('rechaza horas estándar no enteras o fuera de rango', async () => {
@@ -151,14 +152,14 @@ describe('F-5: upsertNominaConfigAction', () => {
       horasMensualesEstandar: 192.5,
     });
     expect(fraccion.success).toBe(false);
-    expect(fraccion.error!.code).toBe('VALIDATION_ERROR');
+    expect(expectActionFailure(fraccion).error?.code).toBe('VALIDATION_ERROR');
 
     const exagerado = await upsertNominaConfigAction({
       tarifaHoraExtra: 1.5,
       horasMensualesEstandar: 9999,
     });
     expect(exagerado.success).toBe(false);
-    expect(exagerado.error!.code).toBe('VALIDATION_ERROR');
+    expect(expectActionFailure(exagerado).error?.code).toBe('VALIDATION_ERROR');
   });
 
   it('rechaza moneda que no es código ISO de 3 letras', async () => {
@@ -169,13 +170,13 @@ describe('F-5: upsertNominaConfigAction', () => {
       monedaPago: 'dolares',
     });
     expect(result.success).toBe(false);
-    expect(result.error!.code).toBe('VALIDATION_ERROR');
+    expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR');
   });
 
   it('retorna FORBIDDEN para un dependiente', async () => {
     const dependiente: AuthenticatedUser = {
       ...mockUser,
-      role: 'user',
+      role: 'regularUser',
       tenantRole: 'dependiente',
       planFeatures: { nomina: true },
     };
@@ -185,6 +186,6 @@ describe('F-5: upsertNominaConfigAction', () => {
       horasMensualesEstandar: 200,
     });
     expect(result.success).toBe(false);
-    expect(result.error!.code).toBe('FORBIDDEN');
+    expect(expectActionFailure(result).error?.code).toBe('FORBIDDEN');
   });
 });

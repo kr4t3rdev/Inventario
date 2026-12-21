@@ -7,6 +7,7 @@
  * - Listar devuelve solo adjuntos activos ordenados por posición.
  * - Eliminar es soft-delete (status 'deleted' + deletedAt).
  */
+import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/server-actions/get-current-user');
@@ -79,7 +80,7 @@ describe('F-4: adjuntos de gasto', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('NOT_FOUND');
+    expect(expectActionFailure(result).error.code).toBe('NOT_FOUND');
     expect(recordOwnerAsset).not.toHaveBeenCalled();
   });
 
@@ -152,7 +153,7 @@ describe('F-4: adjuntos de gasto', () => {
         orderBy: { position: 'asc' },
       }),
     );
-    expect(result.data).toHaveLength(1);
+    expect(expectActionSuccess(result).data).toHaveLength(1);
   });
 
   it('remove hace soft-delete del adjunto del tenant', async () => {

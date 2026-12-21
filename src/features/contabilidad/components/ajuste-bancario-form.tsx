@@ -21,7 +21,7 @@ import { CuentaBancaria, Moneda } from '@/app/models/model'
 const ajusteBancarioSchema = z.object({
   cuentaId: z.string().min(1, 'Debe seleccionar una cuenta bancaria'),
   tipo: z.enum(['ingreso', 'egreso'], {
-    required_error: 'Debe seleccionar el tipo de ajuste'
+    error: 'Debe seleccionar el tipo de ajuste'
   }),
   monto: z.string()
     .min(1, 'El monto es requerido')

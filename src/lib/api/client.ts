@@ -1,59 +1,28 @@
-import 'server-only'
+import 'server-only';
 
-import { cookies } from 'next/headers'
-import jwt from 'jsonwebtoken'
-import { getRefreshJwtSecret } from '@/lib/secrets'
-import { ServerActionError } from './errors'
+import { getCurrentUser } from '@/lib/server-actions/get-current-user';
+import { ServerActionError } from './errors';
 
 export interface AuthenticatedContext {
-  userId: string
-  tenantId?: string
-  tenantRole?: string
+  userId: string;
+  tenantId?: string;
+  tenantRole?: string;
 }
 
 /**
- * @description Obtiene el contexto del usuario autenticado desde la cookie refreshToken.
- * Las Server Actions se ejecutan en servidor y leen la cookie httpOnly que se setea en login.
- * @returns {Promise<AuthenticatedContext>} Contexto con userId del usuario autenticado
- * @throws {ServerActionError} con status 401 si no hay sesión o el token es inválido
+ * @description Obtiene el usuario y tenant desde la sesión validada en servidor.
+ * @returns {Promise<AuthenticatedContext>} Contexto autenticado y tenant activo.
+ * @throws {ServerActionError} Si la sesión no es válida o fue revocada.
  */
 export async function getAuthenticatedContext(): Promise<AuthenticatedContext> {
-  const cookieStore = await cookies()
-  const token = cookieStore.get('refreshToken')
-
-  if (!token?.value) {
-    throw new ServerActionError(
-      'getAuthenticatedContext',
-      'UNKNOWN',
-      401,
-      'No autenticado'
-    )
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new ServerActionError('getAuthenticatedContext', 'UNKNOWN', 401, 'No autenticado');
   }
 
-  try {
-    interface RefreshTokenPayload {
-      userId: string
-      email?: string
-      tenantId?: string
-      tenantRole?: string
-    }
-
-    const decoded = jwt.verify(
-      token.value,
-      getRefreshJwtSecret()
-    ) as RefreshTokenPayload
-
-    return {
-      userId: decoded.userId,
-      ...(decoded.tenantId && { tenantId: decoded.tenantId }),
-      ...(decoded.tenantRole && { tenantRole: decoded.tenantRole }),
-    }
-  } catch {
-    throw new ServerActionError(
-      'getAuthenticatedContext',
-      'UNKNOWN',
-      401,
-      'Sesión inválida'
-    )
-  }
+  return {
+    userId: user.userId,
+    ...(user.tenantId && { tenantId: user.tenantId }),
+    ...(user.tenantRole && { tenantRole: user.tenantRole }),
+  };
 }

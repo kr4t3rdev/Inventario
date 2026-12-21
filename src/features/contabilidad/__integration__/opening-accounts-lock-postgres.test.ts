@@ -42,7 +42,7 @@ describe('bloqueo de cuentas operativas — PostgreSQL', () => {
     categoryId = (await prisma.categoria.create({ data: { tenantId, nombre: 'Prueba' } })).catId;
     warehouseId = (await prisma.almacen.create({ data: { tenantId, nombre: 'Prueba' } })).almacenId;
     vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'test-user', tenantId, name: 'Prueba',
-      email: 'test@example.test', role: 'user', isActive: true, tenantRole: 'manager',
+      email: 'test@example.test', role: 'regularUser', isActive: true, tenantRole: 'manager',
       planFeatures: { 'cuentas-cobrar': true, 'cuentas-pagar': true, productos: true },
       permissions: new Set(['inventario.productos.crear', 'inventario.productos.editar']) });
   });

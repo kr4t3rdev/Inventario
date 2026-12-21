@@ -63,6 +63,25 @@ describe('API contabilidad/prestamos-cash/[id]/pagar', () => {
     vi.mocked(period.validarEscrituraPeriodo).mockResolvedValue({ permitido: true } as any);
   });
 
+  it('rechaza pagos inválidos con detalles y sin registrar el pago', async () => {
+    const service = (await import('@/features/contabilidad/services/accounting-cash-operations-mutation-service'))
+      .AccountingCashOperationsMutationService;
+    const { POST } = await import('../route');
+    const request = new NextRequest('http://localhost/api/contabilidad/prestamos-cash/p-1/pagar', {
+      method: 'POST',
+      body: JSON.stringify({ ...payment, monto: -1 }),
+    });
+    const response = await POST(request, mockContext);
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ['monto'] }),
+    ]));
+    expect(service.findCashLoanPaymentReplay).not.toHaveBeenCalled();
+    expect(service.registerCashLoanPayment).not.toHaveBeenCalled();
+  });
+
   it('writes the exact four-decimal payment through the shared writer', async () => {
     const service = (await import('@/features/contabilidad/services/accounting-cash-operations-mutation-service'))
       .AccountingCashOperationsMutationService as any;

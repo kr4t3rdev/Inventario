@@ -1,3 +1,4 @@
+import type { AuthenticatedUser } from '@/lib/auth-middleware';
 /**
  * @description Tests de aislamiento de tenant para la API REST de contratos (CU-01, RED).
  * @param {void} No aplica - suite de tests
@@ -86,16 +87,16 @@ import {
   createContratoHandler,
 } from '@/features/contratos/api/handlers';
 
-const userTenantA = {
+const userTenantA: AuthenticatedUser = {
   userId: 'user-a',
   tenantId: 'tenant-A',
-  role: 'user',
+  role: 'regularUser',
   planFeatures: { contratos: true },
   permissions: new Set(['ventas.contratos.gestionar']),
   name: 'User A',
   email: 'a@test.com',
   isActive: true,
-} as never;
+};
 
 // Contrato que pertenece al tenant B
 const contratoTenantB = {
@@ -481,8 +482,8 @@ describe('CU-01 aislamiento tenant API contratos (RED)', () => {
   it('POST permite asignar tipo personalizado activo propio e ignora tenant recibido', async () => {
     vi.mocked(prisma.tipoContratoCustom.findFirst).mockResolvedValue({ tipoCustomId: 'custom-a' } as never);
     vi.mocked(prisma.cliente.findFirst).mockResolvedValue({ clienteId: 'cli-a' } as never);
-    vi.mocked(crearContratoConConsecutivo).mockImplementation(async ({ create }: never) =>
-      (create as (payload: Record<string, unknown>) => Promise<unknown>)({
+    vi.mocked(crearContratoConConsecutivo).mockImplementation(async ({ create }) =>
+      create({
         tipo: 'custom-a',
         numeroContrato: 'CUS-0001',
         contratoId: 'ct-a',
@@ -513,8 +514,8 @@ describe('CU-01 aislamiento tenant API contratos (RED)', () => {
   it.each(['COMPRA_VENTA', 'SERVICIO', 'PROVEEDOR', 'ARRENDAMIENTO', 'OTRO'])(
     'POST acepta tipo integrado %s sin buscar tipo personalizado', async (tipo) => {
       vi.mocked(prisma.cliente.findFirst).mockResolvedValue({ clienteId: 'cli-a' } as never);
-      vi.mocked(crearContratoConConsecutivo).mockImplementation(async ({ create }: never) =>
-        (create as (payload: Record<string, unknown>) => Promise<unknown>)({
+      vi.mocked(crearContratoConConsecutivo).mockImplementation(async ({ create }) =>
+        create({
           tipo,
           numeroContrato: 'CUS-0001',
           contratoId: 'ct-a',

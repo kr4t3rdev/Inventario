@@ -337,7 +337,7 @@ export async function POST(request: NextRequest) {
     if (error instanceof ActionError) return NextResponse.json({ error: error.message, code: error.code }, { status: 400 })
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: 'Datos inválidos', details: error.errors },
+        { error: 'Datos inválidos', details: error.issues },
         { status: 400 }
       )
     }

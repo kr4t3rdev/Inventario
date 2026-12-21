@@ -143,7 +143,7 @@ describe('period open strict audit — PostgreSQL', { timeout: 90_000 }, () => {
     const successfulOpening = await prisma.aperturaPeriodo.findUnique({
       where: { periodoId: successfulPeriodId },
     });
-    expect(successfulOpening?.saldoCajaInicial.toString()).toBe('125');
+    expect(successfulOpening?.saldoCajaInicial?.toString()).toBe('125');
 
     await prisma.$executeRawUnsafe(`
       CREATE FUNCTION "${functionName}"() RETURNS trigger LANGUAGE plpgsql AS $$

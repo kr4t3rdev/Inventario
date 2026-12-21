@@ -23,15 +23,16 @@ import { registrarPagoDeudaAction } from "@/features/contabilidad/actions-deudas
 import type { DeudaCash } from "@/app/models/model"
 
 const pagoSchema = z.object({
-  monto: z.coerce.number().positive("El monto debe ser mayor que 0"),
+  monto: z.coerce.number<string | number>().positive("El monto debe ser mayor que 0"),
   cuentaId: z.string().min(1, "Seleccione una cuenta bancaria"),
   tipoPagoId: z.string().min(1, "Seleccione el tipo de pago"),
   moneda: z.string().optional(),
-  tasaCambio: z.coerce.number().positive().optional(),
+  tasaCambio: z.coerce.number<string | number>().positive().optional(),
   observaciones: z.string().optional(),
 })
 
-type PagoFormValues = z.infer<typeof pagoSchema>
+type PagoFormInput = z.input<typeof pagoSchema>
+type PagoFormValues = z.output<typeof pagoSchema>
 
 interface PagoDeudaModalProps {
   deuda: DeudaCash | null
@@ -63,7 +64,7 @@ export function PagoDeudaModal({
     return Number(deuda.cuentaPorPagar.saldoPendiente)
   }, [deuda])
 
-  const form = useForm<PagoFormValues>({
+  const form = useForm<PagoFormInput, unknown, PagoFormValues>({
     resolver: zodResolver(pagoSchema),
     defaultValues: {
       monto: 0,
@@ -75,7 +76,7 @@ export function PagoDeudaModal({
 
   const montoIngresado = form.watch("monto")
   const tasaCambio = form.watch("tasaCambio")
-  const montoConvertido = montoIngresado && tasaCambio ? montoIngresado * tasaCambio : null
+  const montoConvertido = montoIngresado && tasaCambio ? Number(montoIngresado) * Number(tasaCambio) : null
 
   useEffect(() => {
     if (deuda && open) {
@@ -153,7 +154,7 @@ export function PagoDeudaModal({
                   <FormControl>
                     <Input type="number" step="0.0001" min="0" max={saldoPendiente} {...field} />
                   </FormControl>
-                  {montoIngresado > saldoPendiente && (
+                  {Number(montoIngresado) > saldoPendiente && (
                     <p className="text-xs text-red-500">Excede el saldo pendiente ({saldoPendiente.toFixed(2)})</p>
                   )}
                   <FormMessage />
@@ -248,7 +249,7 @@ export function PagoDeudaModal({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={isLoading || montoIngresado > saldoPendiente}>
+              <Button type="submit" disabled={isLoading || Number(montoIngresado) > saldoPendiente}>
                 {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Registrar Pago
               </Button>

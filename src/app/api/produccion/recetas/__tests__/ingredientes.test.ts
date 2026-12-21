@@ -26,10 +26,11 @@ vi.mock('@/lib/prisma', () => ({
 }))
 
 // Mock auth middleware
+type RecipeTestIdentity = { tenantId: string; role?: 'user'; planFeatures?: { unidades?: boolean } }
+const recipeAuth = vi.hoisted(() => ({ current: { tenantId: 'tenant-1' } as RecipeTestIdentity }))
 vi.mock('@/lib/auth-middleware', () => ({
-  withAuthPost: (handler: (...args: any[]) => unknown) =>
-    (request: any, context: any, user?: any) =>
-      handler(request, context, user ?? { tenantId: 'tenant-1' }),
+  withAuthPost: (handler: (request: NextRequest, context: object, user: RecipeTestIdentity) => Promise<Response>) =>
+    (request: NextRequest, context: object) => handler(request, context, recipeAuth.current),
   withAuth: (handler: Function) => handler,
 }))
 
@@ -101,6 +102,7 @@ function buildRecetaBase({
 
 describe('POST /api/produccion/recetas/[id]/ingredientes - Agregar Ingredientes', () => {
   beforeEach(() => {
+    recipeAuth.current = { tenantId: 'tenant-1' }
     vi.resetAllMocks()
 
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(prisma as never))
@@ -505,16 +507,13 @@ describe('POST /api/produccion/recetas/[id]/ingredientes - Agregar Ingredientes'
       RecetaIngrediente: [],
     } as any)
 
+    recipeAuth.current = { role: 'user', tenantId: 'tenant-1', planFeatures: { unidades: true } }
     const response = await setIngredientesHandler(createIngredientesRequest(recetaId, [{
       productoId,
       cantidad: 2,
       unidadSimbolo: 'caja',
       desperdicio: 0,
-    }]), { params: paramsFor(recetaId) }, {
-      role: 'user',
-      tenantId: 'tenant-1',
-      planFeatures: { unidades: true },
-    } as any)
+    }]), { params: paramsFor(recetaId) })
 
     expect(response.status).toBe(200)
     expect(prisma.recetaIngrediente.createMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -540,16 +539,13 @@ describe('POST /api/produccion/recetas/[id]/ingredientes - Agregar Ingredientes'
       }],
     } as any])
 
+    recipeAuth.current = { role: 'user', tenantId: 'tenant-1', planFeatures: {} }
     const response = await setIngredientesHandler(createIngredientesRequest('receta-123', [{
       productoId: 'prod-cereal',
       cantidad: 1,
       unidadSimbolo: 'caja',
       desperdicio: 0,
-    }]), { params: paramsFor('receta-123') }, {
-      role: 'user',
-      tenantId: 'tenant-1',
-      planFeatures: {},
-    } as any)
+    }]), { params: paramsFor('receta-123') })
 
     expect(response.status).toBe(403)
     expect(prisma.$transaction).not.toHaveBeenCalled()
@@ -762,6 +758,7 @@ describe('POST /api/produccion/recetas/[id]/ingredientes - Agregar Ingredientes'
 
 describe('DELETE /api/produccion/recetas/[id]/ingredientes - Eliminar Ingrediente', () => {
   beforeEach(() => {
+    recipeAuth.current = { tenantId: 'tenant-1' }
     vi.resetAllMocks()
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(prisma as never))
   })

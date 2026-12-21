@@ -215,6 +215,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
               // LP-1.4: el flujo POS con cliente exige facturación.
               facturacion: true,
               'ventas-factura': true,
+              'ventas-pedidos': true,
             },
           },
           create: {
@@ -236,6 +237,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
               // LP-1.4: el flujo POS con cliente exige facturación.
               facturacion: true,
               'ventas-factura': true,
+              'ventas-pedidos': true,
             },
             listPriceUsd: 0,
             finalPriceUsd: 0,
@@ -629,9 +631,9 @@ export async function run(): Promise<E2EFixtureOwnership> {
 }
 
 /**
- * @description Elimina exclusivamente las fixtures identificadas por un manifiesto generado por run.
+ * @description Bloquea la limpieza hasta disponer de una eliminación acotada y verificada.
  * @param {E2EFixtureOwnership} ownership - Identificadores opacos del tenant y usuario E2E.
- * @returns {Promise<void>} Finaliza solo después de verificar la eliminación del tenant y usuario.
+ * @returns {Promise<void>} Rechaza sin modificar la base de datos.
  */
 export async function cleanup(ownership: E2EFixtureOwnership): Promise<void> {
   const { assertDisposableDatabase } = await import('./ci/disposable-database.cjs');
@@ -639,15 +641,7 @@ export async function cleanup(ownership: E2EFixtureOwnership): Promise<void> {
   if (!ownership.tenantId.startsWith('e2e-') || !ownership.userId) {
     throw new Error('Manifiesto de fixtures E2E inválido.');
   }
-  const { createPrismaClient } = await import('../src/lib/db/create-prisma-client');
-  const client = createPrismaClient();
-  try {
-    await client.$executeRawUnsafe('DROP SCHEMA public CASCADE');
-    await client.$executeRawUnsafe('CREATE SCHEMA public');
-    console.log('[E2E] Esquema desechable eliminado; no quedan datos de la corrida.');
-  } finally {
-    await client.$disconnect();
-  }
+  throw new Error('Limpieza E2E deshabilitada: se conservan las fixtures y la base de datos.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) Promise.reject(

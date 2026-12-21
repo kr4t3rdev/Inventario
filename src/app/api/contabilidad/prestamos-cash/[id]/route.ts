@@ -188,7 +188,7 @@ export const PUT = withAuthPost(async (request: NextRequest, context: unknown, u
       return NextResponse.json({ error: error.message, code: error.code }, { status: 404 })
     }
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Parámetros inválidos', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Parámetros inválidos', details: error.issues }, { status: 400 })
     }
     console.error('Error actualizando préstamo cash:', error)
     return NextResponse.json({ error: 'Error actualizando préstamo cash' }, { status: 500 })

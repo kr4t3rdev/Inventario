@@ -693,7 +693,7 @@ describe("abrirPeriodoAction", () => {
 		TipoPeriodo.TRIMESTRAL,
 		TipoPeriodo.SEMESTRAL,
 		TipoPeriodo.ANUAL,
-	])("bloquea períodos %s hasta contar con saldos iniciales verificables", async (tipo) => {
+	] as const)("bloquea períodos %s hasta contar con saldos iniciales verificables", async (tipo) => {
 		mockPrisma.periodoContable.count.mockResolvedValue(0);
 		mockPrisma.periodoContable.create.mockResolvedValue(
 			makePeriodo({ tipo, estado: EstadoPeriodo.ABIERTO }),
@@ -1430,7 +1430,6 @@ describe("verificarOperacionesPendientesAction", () => {
 			monto: amount,
 			montoConvertido: amount,
 			moneda: "CUP",
-			functionalCurrency: "CUP",
 			tasaCambio: null,
 			...buildAppliedFxEvidence({
 				originalAmount: amount,
@@ -1472,7 +1471,6 @@ describe("verificarOperacionesPendientesAction", () => {
 					monto: 100,
 					montoConvertido: 100,
 					moneda: "CUP",
-					functionalCurrency: "CUP",
 					tasaCambio: null,
 					...evidence,
 				}],
@@ -1496,7 +1494,6 @@ describe("verificarOperacionesPendientesAction", () => {
 			monto: amount,
 			montoConvertido: amount,
 			moneda: "CUP",
-			functionalCurrency: "CUP",
 			tasaCambio: null,
 			...buildAppliedFxEvidence({
 				originalAmount: amount,
@@ -2232,7 +2229,7 @@ describe("apertura manual verificable", () => {
 
 	it("lists only the authenticated requester's rows when the user cannot approve", async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue({
-			...mockUser, role: "user", tenantRole: "dependiente", permissions: new Set(),
+			...mockUser, role: "regularUser", tenantRole: "dependiente", permissions: new Set(),
 			planFeatures: { contabilidad: true },
 		});
 		mockPrisma.aperturaPeriodoSolicitud.findMany.mockResolvedValue([{ solicitudId: "mine" }]);
@@ -2255,7 +2252,7 @@ describe("apertura manual verificable", () => {
 
 	it("allows a non-approver to read only their own just-submitted request", async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue({
-			...mockUser, role: "user", tenantRole: "dependiente", permissions: new Set(),
+			...mockUser, role: "regularUser", tenantRole: "dependiente", permissions: new Set(),
 			planFeatures: { contabilidad: true },
 		});
 		mockPrisma.aperturaPeriodoSolicitud.findFirst.mockResolvedValue({
@@ -2282,7 +2279,7 @@ describe("apertura manual verificable", () => {
 
 	it("hides another user's request from non-approvers in the same tenant", async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue({
-			...mockUser, role: "user", tenantRole: "dependiente", permissions: new Set(),
+			...mockUser, role: "regularUser", tenantRole: "dependiente", permissions: new Set(),
 			planFeatures: { contabilidad: true },
 		});
 		mockPrisma.aperturaPeriodoSolicitud.findFirst.mockResolvedValue({
@@ -2297,6 +2294,7 @@ describe("apertura manual verificable", () => {
 
 	it("rechaza propuestas sin líneas explícitas antes de consultar política o persistir", async () => {
 		const result = await solicitarAperturaManualAction({
+			idempotencyKey: "manual-opening-no-lines",
 			tipo: TipoPeriodo.MENSUAL,
 			fechaInicio: "2026-04-01T00:00:00.000Z",
 			fechaFin: "2026-04-30T23:59:59.000Z",
@@ -2318,7 +2316,7 @@ describe("apertura manual verificable", () => {
 	it("requires the dedicated approval permission", async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue({
 			...mockUser,
-			role: "user",
+			role: "regularUser",
 			tenantRole: "dependiente",
 			permissions: new Set(),
 			planFeatures: { contabilidad: true },
@@ -2406,7 +2404,7 @@ describe("apertura manual verificable", () => {
 
 	it("requires the approval permission before consuming an approved opening", async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue({
-			...mockUser, role: "user", tenantRole: "dependiente", permissions: new Set(),
+			...mockUser, role: "regularUser", tenantRole: "dependiente", permissions: new Set(),
 			planFeatures: { contabilidad: true },
 		});
 
@@ -2424,7 +2422,7 @@ describe("apertura manual verificable", () => {
 			fechaFin: new Date("2026-04-30T23:59:59.000Z"),
 			observaciones: null, categoria: "ORDINARIO", modoContable: "CAJA",
 			functionalCurrencyCode: "CUP", estado: "PENDIENTE", solicitadaPor: ACTOR,
-			aprobadaPor: null, aprobadaAt: null, hashAprobacion: null,
+			aprobadaPor: null as string | null, aprobadaAt: null as Date | null, hashAprobacion: null as string | null,
 			lineas: [
 				{ cuentaCodigo: "101", moneda: "USD", debito: "10.00", credito: "0" },
 				{ cuentaCodigo: "301", moneda: "CUP", debito: "0", credito: "20.00" },
@@ -2560,7 +2558,7 @@ describe("apertura manual verificable", () => {
 	});
 
 	it("replays a request retry with the same key and payload without creating another row", async () => {
-		const payload = {
+		const payload: Parameters<typeof solicitarAperturaManualAction>[0] = {
 			idempotencyKey: "manual-opening-retry",
 			tipo: TipoPeriodo.MENSUAL,
 			fechaInicio: "2026-04-01T00:00:00.000Z",
@@ -2607,15 +2605,16 @@ describe("apertura manual verificable", () => {
 	});
 
 	it("rejects a submission that reuses an FX evidence id across two lines", async () => {
+		const lineasConEvidenciaExterna = [
+				{ cuentaCodigo: "101", moneda: "USD", debito: "10", credito: "0", fxEvidenceId: "same-fx" },
+				{ cuentaCodigo: "102", moneda: "USD", debito: "0", credito: "10", fxEvidenceId: "same-fx" },
+			];
 		const result = await solicitarAperturaManualAction({
 			idempotencyKey: "duplicate-source-evidence",
 			tipo: TipoPeriodo.MENSUAL,
 			fechaInicio: "2026-04-01T00:00:00.000Z",
 			fechaFin: "2026-04-30T23:59:59.000Z",
-			lineas: [
-				{ cuentaCodigo: "101", moneda: "USD", debito: "10", credito: "0", fxEvidenceId: "same-fx" },
-				{ cuentaCodigo: "102", moneda: "USD", debito: "0", credito: "10", fxEvidenceId: "same-fx" },
-			],
+			lineas: lineasConEvidenciaExterna,
 		});
 		expect(expectActionFailure(result).error?.code).toBe("VALIDATION_ERROR");
 		expect(mockPrisma.aperturaPeriodoSolicitud.create).not.toHaveBeenCalled();

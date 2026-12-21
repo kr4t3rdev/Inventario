@@ -40,7 +40,7 @@ const nominaConfigSchema = z.object({
 		.default("CUP"),
 });
 
-export type NominaConfigInput = z.infer<typeof nominaConfigSchema>;
+export type NominaConfigInput = z.input<typeof nominaConfigSchema>;
 
 /**
  * @description Devuelve la NominaConfig del tenant (o null si nunca se guardó)

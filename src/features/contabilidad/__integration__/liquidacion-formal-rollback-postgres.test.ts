@@ -528,6 +528,8 @@ describe(
       auth.user = userFor(userId);
       const before = await readSnapshot();
       const resultado = await createCompraProductoAction({
+        facturaUrl: '',
+        moneda: 'CUP',
         proveedorId,
         numeroFactura: `F-${suffix}-PAGO`,
         formaPago: 'PAGO_COMPLETO',
@@ -561,6 +563,8 @@ describe(
       auth.user = userFor(ledgerFailUserId);
       const before = await readSnapshot();
       const resultado = await createCompraProductoAction({
+        facturaUrl: '',
+        moneda: 'CUP',
         proveedorId,
         numeroFactura: `F-${suffix}-PAGO-FAIL`,
         formaPago: 'PAGO_COMPLETO',

@@ -60,6 +60,37 @@ describe("API contabilidad/prestamos-cash", () => {
 		vi.mocked(scope.hasFeature).mockReturnValue(true);
 	});
 
+	it("GET devuelve detalles de parámetros inválidos sin consultar préstamos", async () => {
+		const prisma = (await import("@/lib/prisma")).default as any;
+		const { GET } = await import("../route");
+		const request = new NextRequest("http://localhost/api/contabilidad/prestamos-cash?page=0");
+		const response = await GET(request, {});
+		const body = await response.json();
+
+		expect(response.status).toBe(400);
+		expect(body.details).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: ["page"] }),
+		]));
+		expect(prisma.prestamoCash.findMany).not.toHaveBeenCalled();
+	});
+
+	it("POST devuelve detalles de datos inválidos sin crear un préstamo", async () => {
+		const prisma = (await import("@/lib/prisma")).default as any;
+		const { POST } = await import("../route");
+		const request = new NextRequest("http://localhost/api/contabilidad/prestamos-cash", {
+			method: "POST",
+			body: JSON.stringify({ clienteId: "", montoCapital: 0, cuentaBancariaId: "" }),
+		});
+		const response = await POST(request, {});
+		const body = await response.json();
+
+		expect(response.status).toBe(400);
+		expect(body.details).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: ["montoCapital"] }),
+		]));
+		expect(prisma.$transaction).not.toHaveBeenCalled();
+	});
+
 	it("GET devuelve lista vacía si no hay datos (GET no verifica módulo deshabilitado)", async () => {
 		const prisma = (await import("@/lib/prisma")).default as any;
 		prisma.prestamoCash.findMany.mockResolvedValue([]);

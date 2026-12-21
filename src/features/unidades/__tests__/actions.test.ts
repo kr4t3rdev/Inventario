@@ -13,6 +13,12 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
+import type { Prisma, Unidad } from '@/generated/prisma/client';
+
+const { queryRaw, findUnidad } = vi.hoisted(() => ({
+  queryRaw: vi.fn<(query: TemplateStringsArray | Prisma.Sql) => Promise<unknown>>(),
+  findUnidad: vi.fn<(args: Prisma.UnidadFindUniqueArgs) => Promise<Unidad | null>>(),
+}));
 
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({
@@ -22,7 +28,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     unidad: {
       findMany: vi.fn(),
-      findUnique: vi.fn(),
+      findUnique: findUnidad,
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
@@ -35,7 +41,7 @@ vi.mock('@/lib/prisma', () => ({
       count: vi.fn(),
       findMany: vi.fn(),
     },
-    $queryRaw: vi.fn(),
+    $queryRaw: queryRaw,
     $transaction: vi.fn(),
   },
 }));
@@ -57,14 +63,14 @@ const TENANT_B = 'tenant-b';
 const dimensionTransactionOrder: string[] = [];
 
 function mockProductReferenceState(hasProductReference: boolean, hasForeignProductReference = false) {
-  vi.mocked(prisma.$queryRaw).mockImplementation(async (query) => {
+  queryRaw.mockImplementation(async (query) => {
     const sql = Array.isArray(query)
       ? query.join('')
       : typeof query === 'object' && query !== null && 'sql' in query
         ? String(query.sql)
         : '';
-    if (sql.includes('FOR UPDATE')) return [{ unidadId: 'uni-1' }] as never;
-    return [{ hasProductReference, hasForeignProductReference }] as never;
+    if (sql.includes('FOR UPDATE')) return [{ unidadId: 'uni-1' }];
+    return [{ hasProductReference, hasForeignProductReference }];
   });
 }
 
@@ -96,7 +102,7 @@ const mockUserA: AuthenticatedUser = {
   tenantRole: 'manager',
 };
 
-const mockUnidadRow = {
+const mockUnidadRow: Unidad = {
   unidadId: 'uni-1',
   tenantId: TENANT_A,
   nombre: 'Kilogramo',
@@ -106,7 +112,7 @@ const mockUnidadRow = {
   updatedAt: new Date('2025-01-01'),
 };
 
-const mockUnidadRow2 = {
+const mockUnidadRow2: Unidad = {
   unidadId: 'uni-2',
   tenantId: TENANT_A,
   nombre: 'Libra',
@@ -116,7 +122,7 @@ const mockUnidadRow2 = {
   updatedAt: new Date('2025-01-01'),
 };
 
-const mockUnidadTenantB = {
+const mockUnidadTenantB: Unidad = {
   unidadId: 'uni-b1',
   tenantId: TENANT_B,
   nombre: 'Tonelada',
@@ -149,7 +155,7 @@ describe('Unidades Server Actions (tenant-scoped v2)', () => {
       }
       return Promise.all(callback as never);
     });
-    vi.mocked(prisma.$queryRaw).mockImplementation(async (query) => {
+    queryRaw.mockImplementation(async (query) => {
       const sql = Array.isArray(query)
         ? query.join('')
         : typeof query === 'object' && query !== null && 'sql' in query
@@ -157,10 +163,10 @@ describe('Unidades Server Actions (tenant-scoped v2)', () => {
           : '';
       if (sql.includes('FOR UPDATE')) {
         dimensionTransactionOrder.push('unit-lock');
-        return [{ unidadId: 'uni-1' }] as never;
+        return [{ unidadId: 'uni-1' }];
       }
       dimensionTransactionOrder.push('product-usage');
-      return [{ hasProductReference: false, hasForeignProductReference: false }] as never;
+      return [{ hasProductReference: false, hasForeignProductReference: false }];
     });
     vi.mocked(prisma.producto.findMany).mockResolvedValue([]);
     vi.mocked(prisma.unidadConversion.findMany).mockResolvedValue([]);
@@ -417,7 +423,7 @@ describe('Unidades Server Actions (tenant-scoped v2)', () => {
     it('rechecks an explicit no-op dimension inside the transaction before updating', async () => {
       vi.mocked(prisma.unidad.findUnique)
         .mockResolvedValueOnce({ ...mockUnidadRow, dimension: 'UNKNOWN' })
-        .mockResolvedValueOnce({ unidadId: 'uni-1', dimension: 'UNKNOWN' });
+        .mockResolvedValueOnce({ ...mockUnidadRow, dimension: 'UNKNOWN' });
       vi.mocked(prisma.unidad.update).mockResolvedValue({ ...mockUnidadRow, dimension: 'UNKNOWN' });
 
       const result = await updateUnidadAction({ unidadId: 'uni-1', dimension: 'UNKNOWN' });
@@ -432,7 +438,7 @@ describe('Unidades Server Actions (tenant-scoped v2)', () => {
     it('blocks a stale explicit UNKNOWN write after a concurrent classification', async () => {
       vi.mocked(prisma.unidad.findUnique)
         .mockResolvedValueOnce({ ...mockUnidadRow, dimension: 'UNKNOWN' })
-        .mockResolvedValueOnce({ unidadId: 'uni-1', dimension: 'COUNT' });
+        .mockResolvedValueOnce({ ...mockUnidadRow, dimension: 'COUNT' });
       mockProductReferenceState(true);
 
       const result = await updateUnidadAction({ unidadId: 'uni-1', dimension: 'UNKNOWN' });
@@ -451,12 +457,12 @@ describe('Unidades Server Actions (tenant-scoped v2)', () => {
         dimension: 'UNKNOWN',
       });
       let findUniqueCalls = 0;
-      vi.mocked(prisma.unidad.findUnique).mockImplementation(async () => {
+      findUnidad.mockImplementation(async () => {
         const callNumber = findUniqueCalls++;
         dimensionTransactionOrder.push('unit-reread');
         return callNumber === 0
           ? { ...mockUnidadRow, dimension: 'UNKNOWN' }
-          : { unidadId: 'uni-1', dimension: 'UNKNOWN' } as never;
+          : { ...mockUnidadRow, dimension: 'UNKNOWN' };
       });
       vi.mocked(prisma.unidad.update).mockResolvedValue({ ...mockUnidadRow, dimension: 'MASS' });
 
@@ -472,12 +478,12 @@ describe('Unidades Server Actions (tenant-scoped v2)', () => {
     it('fails closed for a foreign-tenant product reference without exposing its identity', async () => {
       mockCurrentUnitDimension('UNKNOWN');
       vi.mocked(prisma.unidad.update).mockResolvedValue({ ...mockUnidadRow, dimension: 'MASS' });
-      vi.mocked(prisma.$queryRaw)
-        .mockResolvedValueOnce([{ unidadId: 'uni-1' }] as never)
+      queryRaw
+        .mockResolvedValueOnce([{ unidadId: 'uni-1' }])
         .mockResolvedValueOnce([{
           hasProductReference: true,
           hasForeignProductReference: true,
-        }] as never);
+        }]);
 
       const result = await updateUnidadAction({ unidadId: 'uni-1', dimension: 'MASS' });
 
@@ -516,7 +522,7 @@ describe('Unidades Server Actions (tenant-scoped v2)', () => {
     it.each([
       ['known-to-known', 'MASS', 'VOLUME'],
       ['known-to-unknown', 'MASS', 'UNKNOWN'],
-    ])('blocks %s reclassification while a product uses the unit', async (_label, current, next) => {
+    ] as const)('blocks %s reclassification while a product uses the unit', async (_label, current, next) => {
       vi.mocked(prisma.unidad.findUnique).mockResolvedValue({
         ...mockUnidadRow,
         dimension: current,

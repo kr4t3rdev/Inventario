@@ -176,7 +176,7 @@ describe('Backups Server Actions', () => {
     vi.mocked(prisma.backupLog.findMany).mockResolvedValue([] as never);
     vi.mocked(prisma.backupLog.count).mockResolvedValue(0 as never);
 
-    await getBackupsAction({ type: 'full', tenantId: 'tenant-2' });
+    await getBackupsAction({ type: 'full', tenantId: 'tenant-2', limit: 50, offset: 0 });
 
     expect(prisma.backupLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { type: 'tenant', tenantId: 'tenant-1' },
@@ -201,7 +201,7 @@ describe('Backups Server Actions', () => {
     expect(results.every((result) => !result.success)).toBe(true);
     expect(prisma.backupLog.findFirst).toHaveBeenCalledTimes(5);
     for (const [call] of vi.mocked(prisma.backupLog.findFirst).mock.calls) {
-      expect(call.where).toEqual(expect.objectContaining({
+      expect(call?.where).toEqual(expect.objectContaining({
         backupLogId: 'foreign-log',
         tenantId: 'tenant-1',
         type: 'tenant',

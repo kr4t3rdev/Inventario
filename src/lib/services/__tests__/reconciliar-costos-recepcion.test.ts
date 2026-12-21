@@ -156,7 +156,9 @@ describe('reconciliarCostosRecepcionConFactura', () => {
     await expect(reconciliarCostosRecepcionConFactura(tx as any, {
       tenantId: 'tenant-1',
       ordenId: 'oc-1',
-      items: [{ productoId: 'prod-1', cantidad: 0, precioUnitario: 120 }],
+      fechaFactura: new Date('2026-01-03T00:00:00Z'),
+      moneda: 'CUP',
+      items: [{ compraDocumentoItemId: 'invoice-line-1', productoId: 'prod-1', cantidad: 0, precioUnitario: 120 }],
     })).rejects.toBeInstanceOf(ActionError)
     expect(tx.recepcionItem.findMany).not.toHaveBeenCalled()
   })

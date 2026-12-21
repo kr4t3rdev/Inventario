@@ -1296,16 +1296,6 @@ export const convertDemoToPaidPlanAction = withAction(
 		const [license, plan] = await Promise.all([
 			prisma.tenantLicense.findUnique({
 				where: { tenantLicenseId: parsed.tenantLicenseId },
-				include: {
-					tenant: {
-						include: {
-							memberships: {
-								where: { isActive: true },
-								select: { userId: true },
-							},
-						},
-					},
-				},
 			}),
 			prisma.plan.findUnique({ where: { planId: parsed.planId } }),
 		]);
@@ -1342,14 +1332,6 @@ export const convertDemoToPaidPlanAction = withAction(
 				...resolveLicensePricing(Number(plan.precio), referred, Number(plan.referralDiscountUsd)),
 			},
 		});
-
-		const userIds = license.tenant.memberships.map((membership) => membership.userId);
-		if (userIds.length > 0) {
-			await prisma.user.updateMany({
-				where: { userId: { in: userIds } },
-				data: { expiresAt: expiracion, isActive: true },
-			});
-		}
 
 		revalidatePath("/admin/licencias");
 
@@ -1428,10 +1410,10 @@ export const changePlanAction = withAction(
  * plan y, opcionalmente, registrar el pago presencial. Si el tenant es
  * referido por un gestor de ventas, acredita la comisión correspondiente
  * (idempotente); si es referido por afiliado, registra el pago sin comisión
- * de renovación. Reactiva licencias inactivas, sincroniza el `expiresAt` de
- * los usuarios del tenant e inserta un AuditLog transaccional con el diff.
+ * de renovación. Reactiva solo la licencia de la empresa y registra el cambio
+ * en un AuditLog transaccional, sin alterar la vigencia global de sus usuarios.
  * @remarks `updateLicenciaAction` acepta `expiracion` pero no expone renovación
- * con auditoría ni sincronización de usuarios; esta es la vía canónica.
+ * con auditoría; esta es la vía canónica.
  */
 export const renewLicenciaAction = withAction(
 	async (input: RenewLicenciaInput, user: AuthenticatedUser) => {
@@ -1518,14 +1500,6 @@ export const renewLicenciaAction = withAction(
 					featureOverrides: samePlan ? (license.featureOverrides ?? {}) : {},
 					...resolveLicensePricing(Number(newPlan.precio), referred, Number(newPlan.referralDiscountUsd)),
 				},
-			});
-
-			await tx.user.updateMany({
-				where: {
-					tenantMemberships: { some: { tenantId: activeMembership.tenantId, isActive: true } },
-					isActive: true,
-				} as any,
-				data: { expiresAt: newExpiracion, isActive: true },
 			});
 
 			let registeredPaymentId: string | null = null;

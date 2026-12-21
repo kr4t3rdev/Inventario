@@ -34,8 +34,8 @@ import { buildPurchaseUnitPayload } from '@/features/compras-productos/unit-sele
 const itemSchema = z.object({
   productoId: z.string().min(1, 'Seleccione un producto'),
   unidadId: z.string().optional(),
-  precioCosto: z.coerce.number().positive('El precio de costo debe ser mayor a 0'),
-  cantidad: z.coerce.number().int('La cantidad debe ser un entero').positive('La cantidad debe ser mayor a 0'),
+  precioCosto: z.coerce.number<number | ''>().positive('El precio de costo debe ser mayor a 0'),
+  cantidad: z.coerce.number<number | ''>().int('La cantidad debe ser un entero').positive('La cantidad debe ser mayor a 0'),
 })
 
 const compraDocumentoSchema = z.object({
@@ -90,6 +90,7 @@ const compraDocumentoSchema = z.object({
 )
 
 type CompraDocumentoFormValues = z.input<typeof compraDocumentoSchema>
+type CompraDocumentoOutput = z.output<typeof compraDocumentoSchema>
 
 interface CompraProductoFormProps {
   onSuccess?: () => void
@@ -127,7 +128,7 @@ export function CompraProductoForm({ onSuccess }: CompraProductoFormProps) {
   const unitConversionsEnabled = user?.role === 'admin' || user?.planFeatures?.unidades === true
   const { productos: products, isLoading: isLoadingProducts } = useProductos()
   const { vendors, isLoading: isLoadingVendors } = useVendors()
-  const form = useForm<CompraDocumentoFormValues>({
+  const form = useForm<CompraDocumentoFormValues, unknown, CompraDocumentoOutput>({
     resolver: zodResolver(compraDocumentoSchema),
     defaultValues: {
       proveedorId: '',
@@ -143,7 +144,7 @@ export function CompraProductoForm({ onSuccess }: CompraProductoFormProps) {
       descripcionCompra: '',
       fechaVencimiento: '',
       anticipoPagoId: '',
-      items: [{ productoId: '', precioCosto: '' as unknown as number, cantidad: 1 }],
+      items: [{ productoId: '', precioCosto: '', cantidad: 1 }],
     }
   })
 
@@ -367,7 +368,7 @@ export function CompraProductoForm({ onSuccess }: CompraProductoFormProps) {
   }
 
   const addItem = useCallback(() => {
-    append({ productoId: '', precioCosto: '' as unknown as number, cantidad: 1 })
+    append({ productoId: '', precioCosto: '', cantidad: 1 })
   }, [append])
 
   const removeItem = useCallback((index: number) => {
@@ -376,7 +377,7 @@ export function CompraProductoForm({ onSuccess }: CompraProductoFormProps) {
     }
   }, [fields.length, remove])
 
-  async function onSubmit(data: CompraDocumentoFormValues) {
+  async function onSubmit(data: CompraDocumentoOutput) {
     if (submittingRef.current) return
     submittingRef.current = true
     setIsLoading(true)

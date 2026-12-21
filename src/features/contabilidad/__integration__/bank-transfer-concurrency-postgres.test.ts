@@ -19,7 +19,7 @@ describe('transferencias bancarias concurrentes — PostgreSQL', { timeout: 3000
   let destination = '';
   let otherBank = '';
   const user = (): AuthenticatedUser => ({ userId: 'integration-test', tenantId, name: 'Prueba',
-    email: 'prueba@example.test', role: 'user', isActive: true, tenantRole: 'manager',
+    email: 'prueba@example.test', role: 'regularUser', isActive: true, tenantRole: 'manager',
     planFeatures: {}, permissions: new Set() });
   const input = (dest: string, amount = 70) => ({ cuentaOrigenId: origin, cuentaDestinoId: dest,
     montoOrigen: amount, motivo: 'Prueba de concurrencia' });

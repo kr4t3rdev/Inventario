@@ -26,20 +26,21 @@ import { uploadAsset, toCloudinaryAssetUploadResult } from "@/lib/upload/upload-
 import { registrarAdjuntoGastoAction, getAdjuntosGastoAction, removeAdjuntoGastoAction } from "@/features/gastosDE/adjuntos"
 import type { CloudinaryAssetUploadResult } from "@/lib/upload/cloudinary-asset"
 
-const gastosDESchema = z.object({
+export const gastosDESchema = z.object({
   tipo: z.string().max(100, 'Máximo 100 caracteres').optional(),
   conceptoId: z.string().optional(),
   elementoId: z.string().optional(),
   numeroFactura: z.string().max(50, 'Máximo 50 caracteres').optional(),
   proveedor: z.string().max(200, 'Máximo 200 caracteres').optional(),
   proveedorId: z.string().max(64).optional(),
-  monto: z.coerce.number({ invalid_type_error: 'Ingrese un monto válido' }).positive({ message: "El monto debe ser mayor a 0" }),
+  monto: z.coerce.number({ error: 'Ingrese un monto válido' }).positive({ message: "El monto debe ser mayor a 0" }),
   descripcion: z.string().min(1, 'La descripción es obligatoria').max(500, 'Máximo 500 caracteres'),
   periodo: z.string().regex(/^\d{4}-\d{2}$/, "El período debe tener formato YYYY-MM"),
   empleadoId: z.string().optional(),
 })
 
-type GastosDEFormValues = z.infer<typeof gastosDESchema>
+type GastosDEFormInput = z.input<typeof gastosDESchema>
+type GastosDEFormValues = z.output<typeof gastosDESchema>
 
 interface GastosDEFormProps {
   initialData?: { gastosDEId: string; tipo: string | null; conceptoId: string | null; elementoId: string | null; numeroFactura?: string | null; proveedor: string | null; proveedorId?: string | null; empleadoId?: string | null; monto: number; descripcion: string | null; periodo?: string }
@@ -81,7 +82,7 @@ export function GastoDEForm({ initialData, initialVendors }: GastosDEFormProps) 
     }
   }, [selectedConceptoId])
 
-  const form = useForm<GastosDEFormValues>({
+  const form = useForm<GastosDEFormInput, unknown, GastosDEFormValues>({
     resolver: zodResolver(gastosDESchema),
     defaultValues: {
       tipo: initialData?.tipo || '', conceptoId: initialData?.conceptoId || '', elementoId: initialData?.elementoId || '',
@@ -107,7 +108,7 @@ export function GastoDEForm({ initialData, initialVendors }: GastosDEFormProps) 
     let gastoId = initialData?.gastosDEId
     try {
       if (initialData) {
-        const result = await updateGastosDEAction({ gastosDEId: initialData.gastosDEId, ...data, proveedorId: data.proveedorId || null, empleadoId: data.empleadoId || null })
+        const result = await updateGastosDEAction({ gastosDEId: initialData.gastosDEId, ...data, conceptoId: data.conceptoId, elementoId: data.elementoId, proveedorId: data.proveedorId || null, empleadoId: data.empleadoId || null })
         if (!result.success) {
           sileo.error({ title: result.error?.message || 'Hubo un error al guardar el gasto.' })
           return
@@ -227,7 +228,7 @@ export function GastoDEForm({ initialData, initialVendors }: GastosDEFormProps) 
                 <Input type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/gif" onChange={(event) => setArchivo(event.target.files?.[0] ?? null)} aria-label="Adjuntar comprobante" />
                 {adjuntos.map((adjunto, index) => <div key={adjunto.publicId ?? index} className="flex items-center justify-between gap-3 text-sm"><a className="underline" href={adjunto.secureUrl} target="_blank" rel="noreferrer">{adjunto.originalFilename || 'Comprobante'}</a><Button type="button" variant="outline" onClick={async () => { const result = await removeAdjuntoGastoAction((adjunto as CloudinaryAssetUploadResult & { assetId: string }).assetId); if (result.success) setAdjuntos((items) => items.filter((_, i) => i !== index)) }}>Eliminar</Button></div>)}
               </section>
-              {watchedValues.monto && (watchedValues.tipo || watchedValues.conceptoId || watchedValues.elementoId) && (
+              {Boolean(watchedValues.monto) && (watchedValues.tipo || watchedValues.conceptoId || watchedValues.elementoId) && (
                 <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.45 }}>
                   <Card className="bg-muted/50 border-dashed"><CardContent className="pt-4">
                     <div className="flex items-center gap-2 mb-3"><Receipt className="h-4 w-4" /><h3 className="font-medium">Resumen del Gasto</h3></div>

@@ -391,7 +391,7 @@ describe('createTenantForUser duración de licencia', () => {
     vi.mocked(prisma.$transaction).mockReset();
   });
 
-  const txMocks = (licenseCreate: ReturnType<typeof vi.fn>) =>
+  const txMocks = (licenseCreate: ReturnType<typeof vi.fn>, userUpdate = vi.fn()) =>
     ({
       tenant: { create: vi.fn().mockResolvedValue({ tenantId: 'tenant-new' }) },
       tenantMembership: {
@@ -406,11 +406,25 @@ describe('createTenantForUser duración de licencia', () => {
       },
       salesAgentReferral: { create: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
       affiliateReferral: { create: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
-      user: { update: vi.fn() },
+      user: { update: userUpdate },
     }) as never;
 
   const captureExpiracion = (licenseCreate: ReturnType<typeof vi.fn>): Date =>
     licenseCreate.mock.calls[0][0].data.expiracion as Date;
+
+  it('crea la licencia sin reescribir la expiración global del usuario', async () => {
+    const licenseCreate = vi.fn();
+    const userUpdate = vi.fn();
+    vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) =>
+      callback(txMocks(licenseCreate, userUpdate)),
+    );
+
+    await createTenantForUser({ userId: 'company-user' });
+
+    expect(licenseCreate).toHaveBeenCalledOnce();
+    expect(userUpdate).toHaveBeenCalledOnce();
+    expect(userUpdate.mock.calls[0][0].data).not.toHaveProperty('expiresAt');
+  });
 
   it('usa la duración del plan (30 días) cuando no se pasa override', async () => {
     const licenseCreate = vi.fn();

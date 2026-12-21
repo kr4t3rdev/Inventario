@@ -449,3 +449,32 @@ describe('Reconciliacion gastos API - POST', () => {
     )
   })
 })
+
+describe('validación Zod 4 de reconciliación de gastos', () => {
+  it('devuelve detalles inválidos sin iniciar una transacción', async () => {
+    const { POST } = await import('../route')
+    const prisma = (await import('@/lib/prisma')).default as any
+    const { authenticateUser } = await import('@/lib/auth-middleware')
+    const { validarEscrituraPeriodo } = await import('@/lib/services/validate-period-write')
+
+    vi.mocked(authenticateUser).mockResolvedValue({
+      user: { userId: 'user-1', tenantId: 't1' },
+    } as any)
+    vi.mocked(validarEscrituraPeriodo).mockResolvedValue({
+      permitido: true,
+      modo: 'enforce',
+    })
+
+    const response = await POST(new NextRequest(
+      'http://localhost/api/contabilidad/reconciliacion/gastos',
+      { method: 'POST', body: JSON.stringify({ monto: -1 }) },
+    ))
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: expect.any(Array) }),
+    ]))
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+})

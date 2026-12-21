@@ -25,7 +25,7 @@ import {
   updateUbicacionAction,
 } from '@/features/inventario/actions-ubicaciones';
 
-const manager = {
+const manager: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>> = {
   userId: 'user-1',
   name: 'Manager',
   email: 'manager@test.com',
@@ -34,7 +34,7 @@ const manager = {
   tenantId: 'tenant-1',
   tenantRole: 'manager',
   planFeatures: { 'ubicaciones-avanzadas': true },
-} as never;
+};
 
 describe('getUbicacionesHijasAction', () => {
   beforeEach(() => {
@@ -77,7 +77,7 @@ describe('getUbicacionesHijasAction', () => {
     vi.mocked(getCurrentUser).mockResolvedValue({
       ...manager,
       planFeatures: { 'ubicaciones-avanzadas': false },
-    } as never);
+    });
 
     const response = await getUbicacionesHijasAction({ almacenId: 'alm-1' });
 

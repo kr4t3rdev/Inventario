@@ -137,7 +137,7 @@ export const GET = withAuthGet(async (request: NextRequest, _context: unknown, u
       return NextResponse.json({ error: error.message, code: error.code }, { status: 403 })
     }
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Parámetros inválidos', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Parámetros inválidos', details: error.issues }, { status: 400 })
     }
     console.error('Error listando deudas cash:', error)
     return NextResponse.json({ error: 'Error listando deudas cash' }, { status: 500 })
@@ -212,7 +212,7 @@ export const POST = withAuthPost(async (request: NextRequest, _context: unknown,
     return NextResponse.json({ deuda }, { status: 201 })
   } catch (error) {
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Parámetros inválidos', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Parámetros inválidos', details: error.issues }, { status: 400 })
     }
     console.error('Error creando deuda cash:', error)
     if (error instanceof ActionError) {
