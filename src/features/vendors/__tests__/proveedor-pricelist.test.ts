@@ -8,6 +8,7 @@
  * - getProveedor360Action compone perfil, pricelist, compras, CxP, anticipos,
  *   deudas cash, contratos y métricas, todo tenant-scoped.
  */
+import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/server-actions/get-current-user');
@@ -239,7 +240,7 @@ describe('F-3: setProveedorProductoPreferenteAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getCurrentUser).mockResolvedValue(user);
-    prisma.proveedorProducto.findFirst.mockResolvedValue({
+    vi.mocked(prisma.proveedorProducto.findFirst).mockResolvedValue({
       proveedorProductoId: 'pp-1',
       tenantId: 'tenant-1',
       productoId: 'prod-1',
@@ -267,12 +268,12 @@ describe('F-3: setProveedorProductoPreferenteAction', () => {
   });
 
   it('rechaza registro ajeno al tenant', async () => {
-    prisma.proveedorProducto.findFirst.mockResolvedValue(null as any);
+    vi.mocked(prisma.proveedorProducto.findFirst).mockResolvedValue(null);
 
     const result = await setProveedorProductoPreferenteAction('pp-ajeno');
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('NOT_FOUND');
+    expect(expectActionFailure(result).error.code).toBe('NOT_FOUND');
   });
 });
 
@@ -307,7 +308,7 @@ describe('F-3: getProveedor360Action', () => {
     const result = await getProveedor360Action('ven-1');
 
     expect(result.success).toBe(true);
-    const data = result.data as any;
+    const data = expectActionSuccess(result).data;
     expect(data.vendor.vendorId).toBe('ven-1');
     expect(data.pricelist).toHaveLength(1);
     expect(data.comprasRecientes).toHaveLength(1);
@@ -339,7 +340,7 @@ describe('F-3: getProveedor360Action', () => {
     const result = await getProveedor360Action('ven-1');
 
     expect(result.success).toBe(true);
-    const data = result.data as any;
+    const data = expectActionSuccess(result).data;
     // El total principal es solo CUP; el resto va en el desglose.
     expect(data.metricas.totalComprado12Meses).toBe(42000);
     expect(data.metricas.totalesComprado12MesesPorMoneda).toEqual([
@@ -354,6 +355,6 @@ describe('F-3: getProveedor360Action', () => {
     const result = await getProveedor360Action('ven-otro-tenant');
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('NOT_FOUND');
+    expect(expectActionFailure(result).error.code).toBe('NOT_FOUND');
   });
 });

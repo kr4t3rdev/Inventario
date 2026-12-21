@@ -23,7 +23,8 @@ const user = {
 }
 
 vi.mock('@/lib/auth-middleware', () => ({
-  withAuthGet: (handler: any) => handler,
+  withAuthGet: (handler: (request: NextRequest, context: object, identity: typeof user) => Promise<Response>) =>
+    (request: NextRequest, context: object) => handler(request, context, user),
 }))
 
 vi.mock('@/lib/prisma', () => ({
@@ -51,7 +52,7 @@ describe('GET /api/contabilidad/exchange/tasas', () => {
 
     const { GET } = await import('../route')
     const request = new NextRequest('http://localhost/api/contabilidad/exchange/tasas')
-    const response = await GET(request, {}, user)
+    const response = await GET(request, {})
     const body = await response.json()
 
     expect(response.status).toBe(200)
@@ -69,7 +70,7 @@ describe('GET /api/contabilidad/exchange/tasas', () => {
 
     const { GET } = await import('../route')
     const request = new NextRequest('http://localhost/api/contabilidad/exchange/tasas')
-    const response = await GET(request, {}, user)
+    const response = await GET(request, {})
     const body = await response.json()
 
     expect(response.status).toBe(200)
