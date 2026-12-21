@@ -1470,6 +1470,7 @@ model Session {
   id                     String   @id
   expiresAt              DateTime
   accessExpiresAt        DateTime?
+  refreshExpiresAt       DateTime?
   token                  String   @unique
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
