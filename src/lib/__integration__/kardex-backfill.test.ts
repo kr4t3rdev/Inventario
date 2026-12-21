@@ -16,7 +16,7 @@ describe('Backfill de kardex (integración)', { timeout: 60_000 }, () => {
     const [audit] = await prisma.$queryRaw<Array<{ total: bigint }>>`
       SELECT COUNT(*)::bigint AS total FROM "StockMoveLine" WHERE "tenantId" = ${tenantId}
     `
-    if (audit.total > 0n) return
+    if (audit.total > BigInt(0)) return
     await prisma.$executeRaw`DELETE FROM "StockUbicacion" WHERE "tenantId" = ${tenantId}`
     await prisma.$executeRaw`DELETE FROM "Venta" WHERE "tenantId" = ${tenantId}`
     await prisma.$executeRaw`DELETE FROM "CompraDocumentoItem" WHERE "tenantId" = ${tenantId}`

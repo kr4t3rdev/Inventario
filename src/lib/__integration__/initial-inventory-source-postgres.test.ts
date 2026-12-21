@@ -82,7 +82,7 @@ describe('fuente FIFO inicial — PostgreSQL aislado', () => {
       SELECT COUNT(*) AS count FROM "purchase_allocations"
       WHERE "tenantId" = ${tenantId} AND "inventarioInicialFuenteId" = ${sourceId}
         AND "compraDocumentoItemId" IS NULL AND "recepcionItemId" IS NULL`;
-    expect(rows[0].count).toBe(1n);
+    expect(rows[0].count).toBe(BigInt(1));
   });
 
   it('rechaza fuentes de otro tenant y asignaciones con identidad de lote incorrecta', async () => {

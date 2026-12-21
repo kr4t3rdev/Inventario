@@ -5,6 +5,7 @@
  * del guard (no el genérico de auditoría) y la operación rechazada no debe
  * dejar efectos persistidos, conservando la evidencia de auditoría.
  */
+import { expectActionFailure } from '@/test/action-response';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -73,7 +74,7 @@ async function registrarCompra(input: Record<string, unknown>) {
  * @returns {Promise<object>} Fotografía del estado persistido.
  */
 async function readSnapshot() {
-  const [documentos, lineas, stock, kardex, gastos, cxps, banco, asientos, auditorias] =
+  const [documentos, lineas, stock, kardex, gastos, cxps, banco, asientos] =
     await Promise.all([
       prisma.compraDocumento.count({ where: { tenantId } }),
       prisma.compraDocumentoItem.count({ where: { tenantId } }),
@@ -206,7 +207,7 @@ describe('compra sin período aplicable en PostgreSQL aislado', { timeout: 120_0
 
     // Diagnóstico accionable del guard, no el genérico de auditoría.
     expect(resultado.success).toBe(false);
-    expect(resultado.error?.message).toBe(
+    expect(expectActionFailure(resultado).error.message).toBe(
       'No existe un período contable para esta fecha. Crea un período primero.',
     );
 

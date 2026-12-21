@@ -53,13 +53,18 @@ const mockTx = {
 	unidad: { findFirst: vi.fn() },
 };
 
+const { updateCompraMany } = vi.hoisted(() => ({
+	updateCompraMany: vi.fn<(args: import("@/generated/prisma/client").Prisma.CompraDocumentoUpdateManyArgs) =>
+		Promise<{ count: number }>>().mockResolvedValue({ count: 1 }),
+}));
+
 vi.mock("@/lib/prisma", () => ({
 	prisma: {
 		compraDocumento: {
 			findMany: vi.fn(),
 			findFirst: vi.fn(),
 			update: vi.fn(),
-			updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+			updateMany: updateCompraMany,
 			count: vi.fn(),
 		},
 		vendor: { findFirst: vi.fn() },
@@ -183,6 +188,13 @@ const mockAnticipoMovimientoRow: AnticipoMovimiento = {
 	documentoDestinoId: "cd-1",
 	reconciliacionVentaId: null,
 	reconciliacionGastoId: null,
+	cuentaId: null,
+	tipoPagoId: null,
+	montoFuncional: null,
+	functionalCurrency: null,
+	fxEvidenceFingerprint: null,
+	valorAnticipoFuncional: null,
+	valorTesoreriaFuncional: null,
 	monto: new Prisma.Decimal(1),
 	moneda: "CUP",
 	tasaAplicada: null,
@@ -304,6 +316,9 @@ describe("ComprasProductos Server Actions", () => {
 			mockProductResponse({ id: "prod-1", tenantId: "tenant-test" });
 
 			const result = await createCompraProductoAction({
+				facturaUrl: '',
+				moneda: 'CUP',
+				numeroFactura: '',
 				proveedorId: "ven-1",
 				formaPago: "PAGO_COMPLETO",
 				estado: "PAGADA",
@@ -320,6 +335,8 @@ describe("ComprasProductos Server Actions", () => {
 			mockProductResponse({ id: "prod-1", tenantId: "tenant-test" });
 
 			const result = await createCompraProductoAction({
+				numeroFactura: '',
+				facturaUrl: '',
 				proveedorId: "ven-1",
 				formaPago: "PAGO_PARCIAL",
 				estado: "PENDIENTE",
@@ -334,7 +351,7 @@ describe("ComprasProductos Server Actions", () => {
 		it("bloquea una compra a crédito cuando el plan no permite crear CxP", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				planFeatures: { contabilidad: true, compras: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 
@@ -354,7 +371,7 @@ describe("ComprasProductos Server Actions", () => {
 		it("replays an already-created partial purchase after plan downgrade", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				planFeatures: { contabilidad: true, compras: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			mockCompraDocumentoResponse({
@@ -426,7 +443,7 @@ describe("ComprasProductos Server Actions", () => {
 				}),
 			);
 			expect(vi.mocked(applyPagoGastoWorkflow).mock.invocationCallOrder[0]).toBeLessThan(
-				emitirReconocimientoCompra.mock.invocationCallOrder[0],
+				vi.mocked(emitirReconocimientoCompra).mock.invocationCallOrder[0],
 			);
 			// El stock se consulta dentro de la transacción (tx), no con el cliente global.
 			expect(getStockTotalProducto).toHaveBeenCalledWith(
@@ -702,7 +719,7 @@ describe("ComprasProductos Server Actions", () => {
 				expect.objectContaining({ compraDocumentoId: "cd-advance", monto: 800 }),
 			);
 			expect(vi.mocked(applyAnticipoAllocations).mock.invocationCallOrder[0]).toBeLessThan(
-				emitirReconocimientoCompra.mock.invocationCallOrder[0],
+				vi.mocked(emitirReconocimientoCompra).mock.invocationCallOrder[0],
 			);
 		});
 
@@ -1175,7 +1192,7 @@ describe("ComprasProductos Server Actions", () => {
 		it("blocks Basic from switching a purchase to partial payment and creating CxP", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: "user",
+				role: "regularUser",
 				planFeatures: { contabilidad: true, compras: true, "cuentas-pagar": false },
 			} as AuthenticatedUser);
 			mockTx.compraDocumento.findFirst.mockResolvedValue({
@@ -1404,7 +1421,7 @@ describe("ComprasProductos Server Actions", () => {
 				items: [{ compraDocumentoItemId: "item-1" }],
 			});
 			mockAnticipoMovimientoResponse(null);
-			vi.mocked(prisma.compraDocumento.updateMany).mockImplementationOnce(async ({ where }) => ({
+			updateCompraMany.mockImplementationOnce(async ({ where }) => ({
 				count: where?.items?.none ? 0 : 1,
 			}));
 

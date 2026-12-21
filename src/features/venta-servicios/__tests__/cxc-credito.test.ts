@@ -4,7 +4,7 @@
  * un servicio a crédito era invisible para la cartera de cobros.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
+import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -103,7 +103,7 @@ describe('B-06: crédito en ventas de servicios genera CxC', () => {
   it('Basic cannot create legacy or mixed service sales that open a new receivable', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue({
       ...mockUser,
-      role: 'manager',
+      role: 'regularUser',
       planFeatures: { servicios: true, 'cuentas-cobrar': false },
     } as AuthenticatedUser);
 
@@ -378,7 +378,7 @@ describe('update coherente con la CxC (C-4)', () => {
   it('Basic cannot increase an existing receivable balance after downgrade', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue({
       ...mockUser,
-      role: 'manager',
+      role: 'regularUser',
       planFeatures: { servicios: true, 'cuentas-cobrar': false },
     } as AuthenticatedUser);
 
@@ -388,7 +388,7 @@ describe('update coherente con la CxC (C-4)', () => {
     } as never);
 
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('FEATURE_NOT_AVAILABLE');
+    expect(expectActionFailure(result).error.code).toBe('FEATURE_NOT_AVAILABLE');
     expect(mockTx.ventaServicios.update).not.toHaveBeenCalled();
     expect(mockTx.cuentaPorCobrar.updateMany).not.toHaveBeenCalled();
   });
