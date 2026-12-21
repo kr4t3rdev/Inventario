@@ -61,6 +61,7 @@ import {
   facturarOfertaAction,
 } from '@/features/ofertas/actions';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import type { Cliente } from '@/generated/prisma/client';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { applyAnticipoAllocations } from '@/lib/services/anticipos-workflow';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
@@ -72,7 +73,7 @@ const mockUser: AuthenticatedUser = {
   role: 'admin', isActive: true, tenantId: 'tenant-test', tenantRole: 'manager',
 };
 
-const mockCliente = {
+const mockCliente: Cliente = {
   clienteId: 'cli-1',
   tenantId: 'tenant-test',
   nombre: 'Test',
@@ -87,6 +88,21 @@ const mockCliente = {
   listaPrecioId: null,
   taxIdCliente: null,
   limiteCredito: null,
+  email: null,
+  emailSecondary: null,
+  telefonoSecondary: null,
+  fechaNacimiento: null,
+  genero: null,
+  preferenciasComunicacion: null,
+  consentimientos: null,
+  segmento: null,
+  tags: null,
+  canalPreferido: null,
+  ultimaCompra: null,
+  totalComprado: null,
+  cantidadCompras: null,
+  clv: null,
+  metadata: null,
 };
 
 describe('Ofertas Server Actions', () => {
@@ -308,9 +324,9 @@ describe('Ofertas Server Actions', () => {
 		it('bloquea facturar oferta a plazo cuando Básico no incluye CxC', async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: 'manager',
+				role: 'regularUser',
 				planFeatures: { ofertas: true, 'cuentas-cobrar': false },
-			} as AuthenticatedUser);
+			});
 
 			const result = await facturarOfertaAction({
 				ofertaId: 'of-1',
@@ -327,9 +343,11 @@ describe('Ofertas Server Actions', () => {
 		it('does not gate a workflow alias that normalizes to immediate payment', async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: 'manager',
+				role: 'regularUser',
 				planFeatures: { ofertas: true, 'cuentas-cobrar': false },
-			} as AuthenticatedUser);
+			});
+
+			vi.mocked(prisma.oferta.findFirst).mockResolvedValueOnce(null);
 
 			const result = await facturarOfertaAction({
 				ofertaId: 'of-1',
@@ -338,15 +356,15 @@ describe('Ofertas Server Actions', () => {
 			});
 
 			expect(result.success).toBe(false);
-			expect(expectActionFailure(result).error?.code).not.toBe('FEATURE_NOT_AVAILABLE');
+			expect(expectActionFailure(result).error?.code).toBe('NOT_FOUND');
 		});
 
 		it('blocks a blank maturity alias when a due date means the invoice is on credit', async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue({
 				...mockUser,
-				role: 'manager',
+				role: 'regularUser',
 				planFeatures: { ofertas: true, 'cuentas-cobrar': false },
-			} as AuthenticatedUser);
+			});
 
 			const result = await facturarOfertaAction({
 				ofertaId: 'of-1',
