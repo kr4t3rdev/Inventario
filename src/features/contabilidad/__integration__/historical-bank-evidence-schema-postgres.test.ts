@@ -104,12 +104,13 @@ it('ordena eventos concurrentes después de adquirir el lock', { timeout: 30000 
       VALUES ('e','t','b','c','p','CUP',now(),'America/Havana',1,'{}',repeat('a',64),'1','motivo','sin auditoría física','autor')`);
     await approver.query('BEGIN');
     await approver.query('SELECT 1 FROM "expedientes_recuperacion_bancaria" WHERE "expedienteId" = $1 FOR UPDATE', ['e']);
+    const revokerPID = await revoker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
     const pendingRevocation = revoker.query(`INSERT INTO "eventos_recuperacion_bancaria"
       ("eventoId", "tenantId", "expedienteId", "tipo", "actorId", "motivo") VALUES ('r','t','e','REVOCACION','revisor','motivo')`);
     // Confirmar que la segunda conexión está esperando el lock antes de aprobar.
     let waiting = false;
     for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
-      const result = await admin.query('SELECT wait_event_type = $1 AS waiting FROM pg_stat_activity WHERE pid = $2', ['Lock', revoker.processID]);
+      const result = await admin.query('SELECT wait_event_type = $1 AS waiting FROM pg_stat_activity WHERE pid = $2', ['Lock', revokerPID.rows[0].pid]);
       waiting = result.rows[0]?.waiting === true;
       if (!waiting) await new Promise((resolve) => setTimeout(resolve, 20));
     }

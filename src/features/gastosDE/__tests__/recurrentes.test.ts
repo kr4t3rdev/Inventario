@@ -7,6 +7,7 @@
  * - Los GastosDE generados nacen PENDIENTE y vinculados a la plantilla.
  * - CRUD de plantillas con diaGeneracion 1-28 y gating por feature gastos.
  */
+import { expectActionSuccess } from '@/test/action-response';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/server-actions/get-current-user');
@@ -123,7 +124,7 @@ describe('F-4: generarGastosRecurrentesAction', () => {
 
     expect(result.success).toBe(true);
     expect(mockTx.gastosDE.create).not.toHaveBeenCalled();
-    const data = result.data as any;
+    const data = expectActionSuccess(result).data;
     expect(data.generados).toBe(0);
   });
 

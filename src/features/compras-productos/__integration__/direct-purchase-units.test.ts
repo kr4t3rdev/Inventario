@@ -85,6 +85,8 @@ async function createProduct(name: string, cost = 200): Promise<ProductFixture> 
  */
 async function submitPurchase(input: PurchaseInput) {
   return createCompraProductoAction({
+    facturaUrl: '',
+    moneda: 'CUP',
     proveedorId: vendorId,
     numeroFactura: input.invoice,
     formaPago: 'PAGO_COMPLETO',
@@ -308,6 +310,8 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
 
   const comprarCredito = (productoId: string, cantidad: number, precioCosto: number, codigoLote?: string) =>
     createCompraProductoAction({
+      facturaUrl: '',
+      moneda: 'CUP',
       proveedorId: vendorId, numeroFactura: randomUUID(), formaPago: 'PAGO_PARCIAL',
       estado: 'PENDIENTE', items: [{ productoId, cantidad, precioCosto, codigoLote }],
     });

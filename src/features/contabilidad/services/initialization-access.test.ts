@@ -8,12 +8,12 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 function user(overrides: Partial<AuthenticatedUser> = {}): AuthenticatedUser {
   return {
-    userId: 'u1', name: 'QA', email: 'qa@example.test', role: 'user', isActive: true,
+    userId: 'u1', name: 'QA', email: 'qa@example.test', role: 'regularUser', isActive: true,
     tenantId: 'tenant-a', tenantRole: 'manager',
     permissions: new Set(['financiero.apertura.aprobar']),
     planFeatures: { contabilidad: true },
     ...overrides,
-  } as AuthenticatedUser;
+  };
 }
 
 describe('acceso a la inicialización contable', () => {
@@ -101,7 +101,7 @@ describe('acceso a la inicialización contable', () => {
     [{ deudaCash: true }, 'deudas-cash'],
     [{ prestamoCash: true }, 'prestamos-cash'],
     [{ multiMoneda: true }, 'multi-moneda'],
-  ] as const)('requiere la feature %s', (section) => {
+  ] as const)('requiere la feature para %j (%s)', (...[section, _feature]) => {
     expect(() => assertInitializationPlanFeatures(user(), section))
       .toThrowError(expect.objectContaining({ code: 'FEATURE_NOT_AVAILABLE' }));
   });

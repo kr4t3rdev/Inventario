@@ -16,7 +16,10 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { planFeatures: { 'prestamos-cash': true, 'anticipos': true } } })
 }));
 
-function payloadBase() {
+function payloadBase(
+  monedaPrincipal: { estado: 'CONFIGURADA'; moneda: string } | { estado: 'AUSENTE'; moneda: null } =
+    { estado: 'CONFIGURADA', moneda: 'CUP' },
+) {
   return {
     success: true,
     data: {
@@ -28,7 +31,7 @@ function payloadBase() {
         ],
       },
       monedas: [{ codigo: 'CUP', esPrincipal: true }, { codigo: 'USD', esPrincipal: false }],
-      monedaPrincipal: { estado: 'CONFIGURADA', moneda: 'CUP' },
+      monedaPrincipal,
       prestamosStats: { montoPendienteCobro: { CUP: 500 } },
       resumenAnticipos: { resumen: { porMoneda: { CUP: { total: 200 } } } },
       conteos: { ventas: { pending: 0 }, servicios: { pending: 0 }, gastos: { pending: 0 } },
@@ -154,8 +157,7 @@ describe('ResumenFinanciero — Rediseño Fase 4', () => {
   });
 
   it('no presenta CUP como moneda configurada cuando la política está ausente', async () => {
-    const p = payloadBase();
-    p.data.monedaPrincipal = { estado: 'AUSENTE', moneda: null };
+    const p = payloadBase({ estado: 'AUSENTE', moneda: null });
     getResumenCompletoAction.mockResolvedValue(p);
     render(<ResumenFinanciero periodo="enero" page={1} limit={10} />);
 

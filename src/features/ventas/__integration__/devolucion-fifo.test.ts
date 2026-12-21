@@ -316,7 +316,9 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
       user: userCtx,
     });
     expect(repetida.repetida).toBe(true);
-    expect(repetida.devolucionId).toBe(concurrentes[0].value.devolucionId);
+    const primera = concurrentes[0];
+    if (primera.status === 'rejected') throw primera.reason;
+    expect(repetida.devolucionId).toBe(primera.value.devolucionId);
 
     const asignacionesRestantes = await prisma.purchaseAllocation.findMany({
       where: { tenantId, ventaItemId: venta.items[0].id },

@@ -42,8 +42,8 @@ const mockUser: AuthenticatedUser = {
 
 const deniedUser: AuthenticatedUser = {
   ...mockUser,
-  role: 'user',
-  tenantRole: 'member',
+  role: 'regularUser',
+  tenantRole: 'dependiente',
   permissions: new Set<string>(),
 };
 
@@ -75,13 +75,13 @@ describe('Acciones del borrador de inicialización', () => {
       borrador: { fechaCorte: '2026-11-01', monedaFuncional: 'CUP' },
       usuarioId: 'u1',
     });
-    expect(result.data).toMatchObject({ idempotencyKey: 'draft-1', estado: 'BORRADOR' });
+    expect(expectActionSuccess(result).data).toMatchObject({ idempotencyKey: 'draft-1', estado: 'BORRADOR' });
   });
 
   it('no guarda secciones que el plan del tenant no incluye', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue({
       ...mockUser,
-      role: 'user',
+      role: 'regularUser',
       permissions: new Set(['financiero.apertura.aprobar']),
       planFeatures: { contabilidad: true },
     } as AuthenticatedUser);

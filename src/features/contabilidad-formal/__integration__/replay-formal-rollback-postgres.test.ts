@@ -427,7 +427,7 @@ describe('rollback fisico formal del replay gobernado en PostgreSQL aislado', { 
 			const intentos = await prisma.$queryRawUnsafe<Array<{ ultimo: bigint }>>(
 				`SELECT last_value AS "ultimo" FROM public."${failpointCounter}"`,
 			);
-			expect(Number(intentos[0]?.ultimo ?? 0n)).toBe(2);
+			expect(Number(intentos[0]?.ultimo ?? BigInt(0))).toBe(2);
 
 			const after = await readSnapshot(fixture.tenantId);
 			// Nada del libro quedo a medias: ni el asiento ya contabilizado ni el

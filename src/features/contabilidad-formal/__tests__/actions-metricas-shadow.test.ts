@@ -23,7 +23,7 @@ const auditor: AuthenticatedUser = {
 	userId: 'user-1',
 	tenantId: 'tenant-1',
 	tenantRole: 'manager',
-	role: 'user',
+	role: 'regularUser',
 	isActive: true,
 	name: 'Contador',
 	email: 'contabilidad@example.com',

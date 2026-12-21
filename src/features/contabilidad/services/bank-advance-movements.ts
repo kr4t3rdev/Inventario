@@ -17,7 +17,10 @@ interface BankAdvanceScope {
  * @returns Movimientos fechados por el asiento original, sin aplicaciones de anticipos.
  */
 export async function readBankAdvanceMovements(
-  client: Pick<Prisma.TransactionClient, 'anticipoMovimiento' | 'asiento'>,
+  client: {
+    anticipoMovimiento: Pick<Prisma.TransactionClient['anticipoMovimiento'], 'findMany'>;
+    asiento: Pick<Prisma.TransactionClient['asiento'], 'findMany'>;
+  },
   scope: BankAdvanceScope,
 ) {
   const rows = await client.anticipoMovimiento.findMany({

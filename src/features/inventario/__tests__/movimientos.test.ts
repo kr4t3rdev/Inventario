@@ -71,7 +71,7 @@ describe('registrarMovimiento', () => {
     const store = createStore();
     store.stockMoveLine.upsert.mockResolvedValue({ id: 'move-1' });
     const input = {
-      tenantId: 'tenant-1', productoId: 'producto-1', tipoOrigen: 'COMPRA',
+      tenantId: 'tenant-1', productoId: 'producto-1', tipoOrigen: 'COMPRA' as const,
       origenId: 'recepcion-1', tipoUbicacion: 'almacen' as const, ubicacionId: 'alm-1',
       cantidad: 2, costoUnitario: 100, secuencia: 'ITEM-0', creadoPorId: 'user-1',
     };

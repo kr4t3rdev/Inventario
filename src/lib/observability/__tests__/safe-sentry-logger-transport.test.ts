@@ -7,7 +7,7 @@ const envelopes: unknown[] = [];
 Sentry.init({
   dsn: 'https://public@example.ingest.sentry.io/1',
   transport: () => ({
-    send: async (envelope) => {
+    send: async (envelope: unknown) => {
       envelopes.push(envelope);
       return { statusCode: 200 };
     },

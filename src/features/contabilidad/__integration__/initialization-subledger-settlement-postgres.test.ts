@@ -1,3 +1,4 @@
+import type { RolCuenta } from '@/generated/prisma/client';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -57,7 +58,7 @@ async function seedRate(tasa: string, fechaVigencia: Date) {
   return row;
 }
 
-async function roleAccountId(tenantId: string, rol: string) {
+async function roleAccountId(tenantId: string, rol: RolCuenta) {
   return (await prisma.cuentaRolTenant.findUniqueOrThrow({
     where: { tenantId_rol: { tenantId, rol } },
   })).cuentaId;
@@ -70,7 +71,7 @@ async function settlementAsiento(tenantId: string, origenTipo: string) {
   });
 }
 
-function lineSummary(lineas: Array<{ cuentaId: string; debe: unknown; haber: unknown }>) {
+function lineSummary(lineas: ReadonlyArray<Pick<Awaited<ReturnType<typeof settlementAsiento>>['lineas'][number], 'cuentaId' | 'debe' | 'haber'>>) {
   return lineas.map((line) => ({
     cuentaId: line.cuentaId,
     debe: line.debe.toString(),

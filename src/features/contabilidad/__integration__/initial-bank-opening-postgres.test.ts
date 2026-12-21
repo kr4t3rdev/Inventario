@@ -39,7 +39,7 @@ function actor(): AuthenticatedUser {
 		userId,
 		name: 'Manual opening integration approver',
 		email,
-		role: 'user',
+		role: 'regularUser',
 		isActive: true,
 		tenantId: activeTenantId,
 		tenantRole: 'manager',

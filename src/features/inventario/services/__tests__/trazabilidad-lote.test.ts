@@ -2,6 +2,7 @@
  * @description Pruebas de la construcción del documento de origen de trazabilidad del lote.
  */
 import { describe, expect, it } from 'vitest';
+import { Prisma } from '@/generated/prisma/client';
 
 import {
 	construirOrigenTrazabilidad,
@@ -29,11 +30,11 @@ const recepcion = {
 	},
 };
 
-const asignaciones = [
+const asignaciones: NonNullable<RegistroLoteTrazabilidad['allocations']> = [
 	{
 		id: 'alloc-1',
 		cantidad: 6,
-		costoUnitarioSnapshot: 100,
+		costoUnitarioSnapshot: new Prisma.Decimal(100),
 		ventaItem: {
 			id: 'item-1',
 			cantidad: 6,

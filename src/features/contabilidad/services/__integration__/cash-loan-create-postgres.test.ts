@@ -75,12 +75,13 @@ type DebtCreateOverrides = {
  */
 function createLoan(overrides: CreateOverrides) {
   const tenantId = overrides.tenantId ?? tenantAId;
-  const user = {
+  const user: AuthenticatedUser = {
+    name: 'Actor de prueba', email: 'actor@example.test', role: 'regularUser', isActive: true,
     userId: overrides.userId ?? userAId,
     tenantId,
     tenantRole: 'manager',
     planFeatures: { 'prestamos-cash': true },
-  } as AuthenticatedUser;
+  };
 
   return withTestTenant(tenantId, () =>
     AccountingCashOperationsMutationService.createCashLoan({
@@ -106,12 +107,13 @@ function createLoan(overrides: CreateOverrides) {
  */
 function createDebt(overrides: DebtCreateOverrides) {
   const tenantId = overrides.tenantId ?? tenantAId;
-  const user = {
+  const user: AuthenticatedUser = {
+    name: 'Actor de prueba', email: 'actor@example.test', role: 'regularUser', isActive: true,
     userId: overrides.userId ?? userDebtId,
     tenantId,
     tenantRole: 'manager',
     planFeatures: { 'deudas-cash': true },
-  } as AuthenticatedUser;
+  };
 
   return withTestTenant(tenantId, () =>
     AccountingCashOperationsMutationService.createCashDebt({
