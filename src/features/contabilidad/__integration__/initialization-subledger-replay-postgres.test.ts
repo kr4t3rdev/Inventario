@@ -1,3 +1,4 @@
+import type { RolCuenta } from '@/generated/prisma/client';
 import { readExternalSettlementLedgerAtCutoff } from '../services/external-settlement-ledger-at-cutoff';
 import { readExternalSubledgerAtCutoff } from '../services/external-subledger-at-cutoff';
 import { readVerifiedBankBalanceAtCutoff } from '../services/verified-bank-balance-at-cutoff';
@@ -14,6 +15,10 @@ import { reconcileInitialSubledgerSettlements } from '@/features/contabilidad/se
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
 assertDisposableDatabase(process.env);
+
+function expectNonNullPaymentCurrency(): never {
+  throw new Error('El pago inicial debe conservar la moneda');
+}
 
 const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
@@ -65,7 +70,7 @@ async function seedRate(tasa: string, fechaVigencia: Date) {
   return row;
 }
 
-async function roleAccountId(tenantId: string, rol: string) {
+async function roleAccountId(tenantId: string, rol: RolCuenta) {
   return (await prisma.cuentaRolTenant.findUniqueOrThrow({
     where: { tenantId_rol: { tenantId, rol } },
   })).cuentaId;
@@ -78,7 +83,7 @@ async function settlementAsiento(tenantId: string, origenTipo: string) {
   });
 }
 
-function lineSummary(lineas: Array<{ cuentaId: string; debe: unknown; haber: unknown }>) {
+function lineSummary(lineas: ReadonlyArray<Pick<Awaited<ReturnType<typeof settlementAsiento>>['lineas'][number], 'cuentaId' | 'debe' | 'haber'>>) {
   return lineas.map((line) => ({
     cuentaId: line.cuentaId,
     debe: line.debe.toString(),
@@ -315,16 +320,16 @@ describe('replay y conciliación de liquidaciones iniciales — PostgreSQL', { t
             id: row.reconciliacionId, cuentaId: row.cuentaPorCobrarId!, tipo: 'CXC' as const,
             moneda: row.moneda, montoOriginal: row.monto.toString(),
             montoFuncional: row.montoConvertido!.toString(), fecha: row.fechaReconciliacion,
-            creadoEn: row.createdAt, tasaCambio: row.tasaCambio, rateEffectiveAt: row.rateEffectiveAt,
+            creadoEn: row.createdAt, tasaCambio: row.tasaCambio?.toString() ?? null, rateEffectiveAt: row.rateEffectiveAt,
             fxProvenanceKind: row.fxProvenanceKind, fxProvenanceSource: row.fxProvenanceSource,
             fxCatalogRateId: row.fxCatalogRateId, fxEvidenceFingerprint: row.fxEvidenceFingerprint,
             fxEvidenceVersion: row.fxEvidenceVersion,
           })),
           ...pagos.map((row) => ({
             id: row.pagoCuentaPorPagarId, cuentaId: row.cuentaPorPagarId, tipo: 'CXP' as const,
-            moneda: row.moneda, montoOriginal: row.monto.toString(),
+            moneda: row.moneda ?? expectNonNullPaymentCurrency(), montoOriginal: row.monto.toString(),
             montoFuncional: row.montoFuncional!.toString(), fecha: row.fechaPago,
-            creadoEn: row.createdAt, tasaCambio: row.tasaCambio, rateEffectiveAt: row.rateEffectiveAt,
+            creadoEn: row.createdAt, tasaCambio: row.tasaCambio?.toString() ?? null, rateEffectiveAt: row.rateEffectiveAt,
             fxProvenanceKind: row.fxProvenanceKind, fxProvenanceSource: row.fxProvenanceSource,
             fxCatalogRateId: row.fxCatalogRateId, fxEvidenceFingerprint: row.fxEvidenceFingerprint,
             fxEvidenceVersion: row.fxEvidenceVersion,
@@ -523,7 +528,7 @@ describe('replay y conciliación de liquidaciones iniciales — PostgreSQL', { t
     });
     expect(cobroParcial.success).toBe(true);
     let prestamo = await prisma.prestamoCash.findFirstOrThrow({ where: { tenantId } });
-    expect(prestamo.cashInterestPrincipalRemaining.toString()).toBe('60');
+    expect(prestamo.cashInterestPrincipalRemaining?.toString()).toBe('60');
     expect(prestamo.estado).toBe('ACTIVO');
     expect((await prisma.cuentaPorCobrar.findFirstOrThrow({ where: { tenantId } })).estado).toBe('PARCIAL');
 
@@ -537,7 +542,7 @@ describe('replay y conciliación de liquidaciones iniciales — PostgreSQL', { t
     });
     expect(cobroFinal.success).toBe(true);
     prestamo = await prisma.prestamoCash.findFirstOrThrow({ where: { tenantId } });
-    expect(prestamo.cashInterestPrincipalRemaining.toString()).toBe('0');
+    expect(prestamo.cashInterestPrincipalRemaining?.toString()).toBe('0');
     expect(prestamo.estado).toBe('PAGADO');
     expect((await prisma.cuentaPorCobrar.findFirstOrThrow({ where: { tenantId } })).estado).toBe('PAGADA');
 
