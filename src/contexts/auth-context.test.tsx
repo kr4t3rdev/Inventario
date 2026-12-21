@@ -40,9 +40,18 @@ function Probe() {
   );
 }
 
+const defaultLoginPayload = {
+  user: { email: 'test@example.com', role: 'admin' },
+  redirectTo: '/onboarding',
+};
+
 describe('AuthProvider', () => {
+  let loginPayload: typeof defaultLoginPayload & { onboardingToken?: string };
+
   beforeEach(() => {
     vi.clearAllMocks();
+    loginPayload = defaultLoginPayload;
+    sessionStorage.removeItem('onboardingToken');
     window.history.pushState({}, '', '/');
     global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -50,10 +59,7 @@ describe('AuthProvider', () => {
         return new Response(JSON.stringify({ error: 'No autenticado' }), { status: 401 });
       }
       if (url === '/api/auth/login') {
-        return new Response(JSON.stringify({
-          user: { email: 'test@example.com', role: 'admin' },
-          redirectTo: '/onboarding',
-        }), {
+        return new Response(JSON.stringify(loginPayload), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -91,17 +97,17 @@ describe('AuthProvider', () => {
   });
 
   it('stores the onboardingToken in sessionStorage before navigating to /onboarding', async () => {
-    sessionStorage.removeItem('onboardingToken');
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+    loginPayload = {
       user: { email: 'pending@example.com', role: 'regularUser' },
       redirectTo: '/onboarding',
       onboardingToken: 'onboarding-token-123',
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }));
-    const user = userEvent.setup();
+    };
+    let tokenAtNavigation: string | null = null;
+    push.mockImplementationOnce(() => { tokenAtNavigation = sessionStorage.getItem('onboardingToken'); });
 
+    // A session probe must not consume the mocked login response.
+    expect((await fetch('/api/auth/me')).status).toBe(401);
+    const user = userEvent.setup();
     render(
       <AuthProvider initialUser={null}>
         <Probe />
@@ -110,7 +116,7 @@ describe('AuthProvider', () => {
     await user.click(screen.getByRole('button', { name: 'login' }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith('/onboarding'));
-    expect(sessionStorage.getItem('onboardingToken')).toBe('onboarding-token-123');
+    expect(tokenAtNavigation).toBe('onboarding-token-123');
   });
 
   it('does not overwrite sessionStorage when login returns no onboardingToken', async () => {
@@ -130,13 +136,10 @@ describe('AuthProvider', () => {
   });
 
   it('falls back safely when login returns a redirect outside the allowlist', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+    loginPayload = {
       user: { email: 'test@example.com', role: 'admin' },
       redirectTo: 'https://attacker.test/phishing',
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }));
+    };
     const user = userEvent.setup();
 
     render(
