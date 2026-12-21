@@ -99,6 +99,7 @@ import {
   initializeBankAccountsAction,
 } from '@/features/contabilidad/actions-cuentas-bancarias';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import type { CuentaBancaria } from '@/generated/prisma/client';
 
 const txClient = {
   cuentaBancaria: { create: vi.fn(), count: vi.fn() },
@@ -126,7 +127,8 @@ const mockUser: AuthenticatedUser = {
   tenantRole: 'manager',
 };
 
-const mockCuenta = {
+const mockCuenta: CuentaBancaria = {
+  cuentaContableInicialId: null,
   cuentaId: 'c1',
   tenantId: 't1',
   nombreCuenta: null,
@@ -172,7 +174,7 @@ describe('Cuentas Bancarias Actions', () => {
     });
     vi.mocked(runIdempotentInitialization).mockImplementation(async (_input, execute) => ({
       replayed: false,
-      resultado: await execute(txClient as never),
+      resultado: await execute(txClient as never, 'inicializacion-fixture'),
     }));
     vi.mocked(emitirInyeccionCapital).mockResolvedValue({ estado: 'CONTABILIZADO', asientoId: 'as-cap-1' });
     vi.mocked(persistInitialInventory).mockResolvedValue({ count: 0, totalFuncional: '0', fuentes: [], filas: [] });
@@ -778,10 +780,10 @@ describe('Cuentas Bancarias Actions', () => {
     it('rechaza inventario cuando el plan no incluye productos antes de leer o crear datos', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue({
         ...mockUser,
-        role: 'user',
+        role: 'regularUser',
         permissions: new Set(['financiero.apertura.aprobar']),
         planFeatures: { contabilidad: true },
-      } as AuthenticatedUser);
+      });
       const result = await initializeBankAccountsAction({
         idempotencyKey: 'inventory-feature-gate',
         fechaCorte: '2026-11-01',
