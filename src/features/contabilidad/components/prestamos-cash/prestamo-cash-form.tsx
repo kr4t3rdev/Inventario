@@ -22,17 +22,18 @@ interface TasasActualesData {
 
 const prestamoSchema = z.object({
   clienteId: z.string().min(1, "Seleccione un cliente"),
-  montoCapital: z.coerce.number().positive("El monto debe ser mayor que cero"),
+  montoCapital: z.coerce.number<number | undefined>().positive("El monto debe ser mayor que cero"),
   moneda: z.string().min(1, "Seleccione la moneda"),
   tasaInteres: z.number().min(0, "Indique una tasa, incluso si es 0"),
   tasaInteresMoratorio: z.number().min(0, "Indique una tasa, incluso si es 0"),
-  tasaCambioAlCrear: z.coerce.number().positive().optional(),
+  tasaCambioAlCrear: z.coerce.number<number>().positive().optional(),
   fechaVencimiento: z.string().optional(),
   observaciones: z.string().optional(),
-  cuentaBancariaId: z.string({ required_error: "Seleccione una cuenta bancaria" }).min(1, "Seleccione una cuenta bancaria"),
+  cuentaBancariaId: z.string({ error: "Seleccione una cuenta bancaria" }).min(1, "Seleccione una cuenta bancaria"),
 })
 
-type PrestamoFormValues = z.infer<typeof prestamoSchema>
+type PrestamoFormInput = z.input<typeof prestamoSchema>
+type PrestamoFormValues = z.output<typeof prestamoSchema>
 
 /**
  * @description Panel reactivo con el resumen financiero del préstamo.
@@ -105,7 +106,7 @@ export function PrestamoCashForm({
   const monedaPrincipal = tasasData?.monedaPrincipal?.codigo ?? "CUP"
   const tasas = tasasData?.tasas ?? []
 
-  const form = useForm<PrestamoFormValues>({
+  const form = useForm<PrestamoFormInput, unknown, PrestamoFormValues>({
     resolver: zodResolver(prestamoSchema),
     defaultValues: {
       montoCapital: 0,

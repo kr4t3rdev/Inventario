@@ -20,21 +20,21 @@ import {
 } from "@/features/empleados/actions"
 import { Users, Loader2 } from "lucide-react"
 
-const empleadoSchema = z.object({
+export const empleadoSchema = z.object({
   nombre: z.string({
-    required_error: 'El campo Nombre no ha sido rellenado',
+    error: 'El campo Nombre no ha sido rellenado',
   }),
   apellido: z.string({
-    required_error: 'El campo Apellido no ha sido rellenado',
+    error: 'El campo Apellido no ha sido rellenado',
   }),
   telefono: z.string({
-    required_error: 'El campo Teléfono no ha sido rellenado',
+    error: 'El campo Teléfono no ha sido rellenado',
   }),
   cargo: z.string({
-    required_error: 'El campo Cargo no ha sido rellenado',
+    error: 'El campo Cargo no ha sido rellenado',
   }),
   ci: z.string({
-    required_error: 'El campo Carné de identidad no ha sido rellenado',
+    error: 'El campo Carné de identidad no ha sido rellenado',
   }).min(11, "El carné debe tener 11 dígitos"),
   email: z.string().email('Escribe un correo válido').optional().or(z.literal('')),
   banco: z.string().max(100).optional(),

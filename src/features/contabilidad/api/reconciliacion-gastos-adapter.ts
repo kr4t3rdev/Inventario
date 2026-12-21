@@ -21,7 +21,7 @@ import { guardAccountingWriteInTransaction } from '@/features/contabilidad/servi
 
 export const reconciliacionGastoSchema = z.object({
   tipoGasto: z.enum(['salario', 'gastoDE', 'compra'], {
-    errorMap: () => ({ message: 'Tipo de gasto debe ser: salario, gastoDE o compra' }),
+    error: 'Tipo de gasto debe ser: salario, gastoDE o compra',
   }),
   pgId: z.string().optional(),
   gastosDEId: z.string().optional(),

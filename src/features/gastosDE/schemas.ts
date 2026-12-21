@@ -22,7 +22,7 @@ export const gastosDEUpdateSchema = z.object({
   elementoId: z.string().optional().nullable().transform((v) => (v === '' ? null : v)),
   proveedor: z.string().min(1).optional(),
   proveedorId: z.string().min(1).optional().nullable(),
-  monto: z.coerce.number().positive().optional(),
+  monto: z.coerce.number<number>().positive().optional(),
   descripcion: z.string().min(1).optional(),
   numeroFactura: z.string().optional().nullable(),
   // '' (valor del select "Sin empleado asociado") se normaliza a null:
@@ -31,4 +31,5 @@ export const gastosDEUpdateSchema = z.object({
   periodo: z.string().optional(),
 });
 export type GastosDEInput = z.infer<typeof gastosDESchema>;
-export type GastosDEUpdateInput = z.infer<typeof gastosDEUpdateSchema>;
+// La acción recibe un parche parcial antes de normalizar las relaciones.
+export type GastosDEUpdateInput = z.input<typeof gastosDEUpdateSchema>;

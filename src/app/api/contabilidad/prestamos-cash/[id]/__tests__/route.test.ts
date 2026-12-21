@@ -40,6 +40,25 @@ describe('web cash loan detail tenant and edit access', () => {
     mocks.requireFeature.mockImplementation(() => undefined);
   });
 
+  it('rechaza datos inválidos con detalles y sin actualizar el préstamo', async () => {
+    const { PUT } = await import('../route');
+    const response = await PUT(
+      new NextRequest('http://localhost/api/contabilidad/prestamos-cash/loan-1', {
+        method: 'PUT',
+        body: JSON.stringify({ tasaInteres: -1 }),
+      }),
+      { params: Promise.resolve({ id: 'loan-1' }) },
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ['tasaInteres'] }),
+    ]));
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it('scopes detail lookup to the authenticated tenant', async () => {
     mocks.findFirst.mockResolvedValue(null);
     const { GET } = await import('../route');

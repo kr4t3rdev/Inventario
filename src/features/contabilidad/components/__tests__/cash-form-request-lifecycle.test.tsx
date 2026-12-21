@@ -260,6 +260,7 @@ describe('cash create form request lifecycle', () => {
       const submit = screen.getByRole('button', { name: 'Registrar Pago' });
       fireEvent.click(submit);
       await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+      expect(action.mock.calls[0][0].monto).toBe(0.0123);
       await waitFor(() => expect(submit).not.toBeDisabled());
       const firstKey = action.mock.calls[0][0].idempotencyKey;
       expect(firstKey).toEqual(expect.any(String));

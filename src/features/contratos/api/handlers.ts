@@ -54,19 +54,13 @@ const contratoUpdateSchema = z.object({
   // CTF-2: estado, numeroContrato, fechaAprobacion y aprobadoPor no son
   // escribibles por el cliente. El ciclo de vida solo cambia por la máquina de
   // estados y la numeración la genera el servidor (consecutivo por tenant).
-}).refine(
-  (data) => {
-    if (data.tipo) {
-      if ((data.tipo === 'COMPRA_VENTA' || data.tipo === 'SERVICIO') && data.clienteId === null && data.clienteId !== undefined) return false
-      if (data.tipo === 'SUMINISTROS' && data.vendorId === null && data.vendorId !== undefined) return false
-    }
-    return true
-  },
-  (data) => {
-    if (data.tipo === 'SUMINISTROS') return { message: 'El campo Proveedor es requerido para contratos de tipo SUMINISTROS', path: ['vendorId'] }
-    return { message: 'El campo Cliente es requerido para contratos de tipo COMPRA_VENTA o SERVICIO', path: ['clienteId'] }
+}).superRefine((data, context) => {
+  if (data.tipo === 'SUMINISTROS' && data.vendorId === null) {
+    context.addIssue({ code: 'custom', message: 'El campo Proveedor es requerido para contratos de tipo SUMINISTROS', path: ['vendorId'] })
+  } else if ((data.tipo === 'COMPRA_VENTA' || data.tipo === 'SERVICIO') && data.clienteId === null) {
+    context.addIssue({ code: 'custom', message: 'El campo Cliente es requerido para contratos de tipo COMPRA_VENTA o SERVICIO', path: ['clienteId'] })
   }
-)
+})
 
 const bulkStatusSchema = z.object({
   ids: z.array(z.string()),
@@ -231,7 +225,7 @@ export async function createContratoHandler(request: NextRequest): Promise<Respo
     const accessResponse = contratosAccessErrorResponse(error)
     if (accessResponse) return accessResponse
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Validation error', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Validation error', details: error.issues }, { status: 400 })
     }
     return NextResponse.json({ error: 'Failed to create contrato' }, { status: 500 })
   }
@@ -340,7 +334,7 @@ export async function updateContratoHandler(request: NextRequest, { params }: { 
     const accessResponse = contratosAccessErrorResponse(error)
     if (accessResponse) return accessResponse
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Validation error', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Validation error', details: error.issues }, { status: 400 })
     }
     return NextResponse.json({ error: 'Error al actualizar contrato' }, { status: 500 })
   }
@@ -433,7 +427,7 @@ export async function bulkUpdateContratoStatusHandler(req: NextRequest): Promise
     console.error('Error in bulk status update:', error)
     const accessResponse = contratosAccessErrorResponse(error)
     if (accessResponse) return accessResponse
-    if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid data', details: error.errors }, { status: 400 })
+    if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid data', details: error.issues }, { status: 400 })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
@@ -467,7 +461,7 @@ export async function bulkDeleteContratosHandler(req: NextRequest): Promise<Resp
     console.error('Error in bulk delete:', error)
     const accessResponse = contratosAccessErrorResponse(error)
     if (accessResponse) return accessResponse
-    if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid data', details: error.errors }, { status: 400 })
+    if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid data', details: error.issues }, { status: 400 })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
@@ -756,7 +750,7 @@ export async function createContratoFirmaHandler(request: NextRequest, { params 
       body = contratoFirmaSchema.parse(await request.json())
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return NextResponse.json({ error: 'Validation error', details: error.errors }, { status: 400 })
+        return NextResponse.json({ error: 'Validation error', details: error.issues }, { status: 400 })
       }
       throw error
     }
@@ -778,7 +772,7 @@ export async function createContratoFirmaHandler(request: NextRequest, { params 
     const accessResponse = contratosAccessErrorResponse(error)
     if (accessResponse) return accessResponse
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: 'Validation error', details: error.errors }, { status: 400 })
+      return NextResponse.json({ error: 'Validation error', details: error.issues }, { status: 400 })
     }
     return NextResponse.json({ error: 'Error al crear firma' }, { status: 500 })
   }

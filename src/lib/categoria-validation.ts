@@ -299,7 +299,7 @@ export class CategoriaValidator {
 				};
 			}
 
-			const errors: CategoriaValidationError[] = result.error.errors.map(
+			const errors: CategoriaValidationError[] = result.error.issues.map(
 				(zodError) => ({
 					code: CategoriaErrorCode.INVALID_INPUT,
 					message: zodError.message,
@@ -341,7 +341,7 @@ export class CategoriaValidator {
 				};
 			}
 
-			const errors: CategoriaValidationError[] = result.error.errors.map(
+			const errors: CategoriaValidationError[] = result.error.issues.map(
 				(zodError) => ({
 					code: CategoriaErrorCode.INVALID_INPUT,
 					message: zodError.message,

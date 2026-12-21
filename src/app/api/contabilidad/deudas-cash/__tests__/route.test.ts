@@ -112,6 +112,56 @@ describe("API contabilidad/deudas-cash", () => {
 		vi.stubEnv("PERIODO_GUARD_ENABLED", "false");
 	});
 
+	it("GET devuelve detalles para parámetros inválidos sin consultar deudas", async () => {
+		const prisma = (await import("@/lib/prisma")).default as any;
+		const { GET } = await import("../route");
+		const request = new NextRequest("http://localhost/api/contabilidad/deudas-cash?page=0");
+		const response = await GET(request, {});
+		const body = await response.json();
+
+		expect(response.status).toBe(400);
+		expect(body.details).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: ["page"] }),
+		]));
+		expect(prisma.deudaCash.findMany).not.toHaveBeenCalled();
+	});
+
+	it("POST devuelve detalles para datos inválidos sin crear deudas", async () => {
+		const { AccountingCashOperationsMutationService } = await import(
+			"@/features/contabilidad/services/accounting-cash-operations-mutation-service"
+		);
+		const { POST } = await import("../route");
+		const request = new NextRequest("http://localhost/api/contabilidad/deudas-cash", {
+			method: "POST",
+			body: JSON.stringify({ proveedorId: "", montoCapital: 0, cuentaBancariaId: "" }),
+		});
+		const response = await POST(request, {});
+		const body = await response.json();
+
+		expect(response.status).toBe(400);
+		expect(body.details).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: ["montoCapital"] }),
+		]));
+		expect(AccountingCashOperationsMutationService.createCashDebt).not.toHaveBeenCalled();
+	});
+
+	it("PUT detalle rechaza datos inválidos con detalles y sin escribir", async () => {
+		const prisma = (await import("@/lib/prisma")).default as any;
+		const { PUT } = await import("../[id]/route");
+		const request = new NextRequest("http://localhost/api/contabilidad/deudas-cash/d-1", {
+			method: "PUT",
+			body: JSON.stringify({ tasaInteres: -1 }),
+		});
+		const response = await PUT(request, { params: Promise.resolve({ id: "d-1" }) });
+		const body = await response.json();
+
+		expect(response.status).toBe(400);
+		expect(body.details).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: ["tasaInteres"] }),
+		]));
+		expect(prisma.deudaCash.update).not.toHaveBeenCalled();
+	});
+
 	it("PUT detalle rechaza edición después de downgrade", async () => {
 		const { hasFeature } = await import("@/lib/services/tenant-scope");
 		const prisma = (await import("@/lib/prisma")).default as any;
@@ -449,7 +499,7 @@ describe("API contabilidad/deudas-cash", () => {
 			"@/lib/services/validate-period-write"
 		);
 		const replay = { id: "deuda-race-winner" };
-		vi.mocked(extraerFechaDeBody).mockReturnValue(undefined);
+		vi.mocked(extraerFechaDeBody).mockReturnValue(null);
 		vi.mocked(validarEscrituraPeriodo).mockResolvedValue({
 			permitido: false,
 			error: { message: "Período cerrado", code: "PERIODO_CERRADO" },
@@ -494,6 +544,25 @@ describe("API contabilidad/deudas-cash", () => {
 });
 
 describe("API contabilidad/deudas-cash/[id]/pagar", () => {
+	it("rechaza pagos inválidos con detalles y sin registrar el pago", async () => {
+		const { AccountingCashOperationsMutationService } = await import(
+			"@/features/contabilidad/services/accounting-cash-operations-mutation-service"
+		);
+		const { POST } = await import("../[id]/pagar/route");
+		const request = new NextRequest("http://localhost/api/contabilidad/deudas-cash/d-1/pagar", {
+			method: "POST",
+			body: JSON.stringify({ monto: -1, cuentaId: "cuenta", tipoPagoId: "tipo" }),
+		});
+		const response = await POST(request, { params: Promise.resolve({ id: "d-1" }) });
+		const body = await response.json();
+
+		expect(response.status).toBe(400);
+		expect(body.details).toEqual(expect.arrayContaining([
+			expect.objectContaining({ path: ["monto"] }),
+		]));
+		expect(AccountingCashOperationsMutationService.registerCashDebtPayment).not.toHaveBeenCalled();
+	});
+
 	const mockContext = { params: Promise.resolve({ id: "d-1" }) };
 	const payment = {
 		monto: 0.0123,

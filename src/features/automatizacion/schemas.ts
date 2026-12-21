@@ -8,9 +8,9 @@ import { z } from 'zod';
 export const triggerAutomatizacionSchema = z.object({
   nombre: z.string().min(1),
   evento: z.enum(['COMPRA_COMPLETADA', 'CUMPLEANOS', 'TIER_ALCANZADO', 'CHURN_RISK', 'CARRITO_ABANDONADO', 'MISION_COMPLETADA']),
-  condiciones: z.record(z.unknown()).default({}),
+  condiciones: z.record(z.string(), z.unknown()).default({}),
   accion: z.enum(['EMAIL', 'SMS', 'PUSH', 'CUPON', 'PUNTOS_BONUS']),
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
   canal: z.string().min(1),
   delayMinutos: z.number().min(0).default(0),
   activo: z.boolean().default(true),

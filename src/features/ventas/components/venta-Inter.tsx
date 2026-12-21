@@ -14,15 +14,15 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 
-const ventaSchema = z.object({
+export const ventaSchema = z.object({
   productoId: z.string({
-    required_error: "Seleccione un producto",
+    error: "Seleccione un producto",
   }),
   cantidad: z.coerce.number().positive({
     message: "La cantidad debe ser mayor a 0",
   }),
   puntoDeVentaId: z.string({
-    required_error: "Seleccione un punto de venta",
+    error: "Seleccione un punto de venta",
   }),  
 })
 

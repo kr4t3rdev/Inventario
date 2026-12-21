@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { cloudinaryAssetSchema } from '@/lib/upload/cloudinary-asset';
 
 export const vendorSchema = z.object({
-  nombre: z.string({ required_error: 'El nombre es requerido' }).min(1, 'El nombre es requerido'),
+  nombre: z.string({ error: 'El nombre es requerido' }).min(1, 'El nombre es requerido'),
   direccion: z.string().optional().nullable(),
   telefono: z.string().optional().nullable(),
   contacto: z.string().optional().nullable(),

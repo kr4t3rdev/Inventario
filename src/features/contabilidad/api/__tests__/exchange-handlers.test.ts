@@ -101,6 +101,35 @@ describe('exchange-handlers', () => {
     })
   })
 
+  it.each([
+    ['convertCurrency', { monto: -1, monedaOrigen: 'USD', monedaDestino: 'CUP' }, 'monto'],
+    ['createMoneda', { codigo: '', nombre: 'Peso', simbolo: '$' }, 'codigo'],
+    ['updateMoneda', { nombre: '' }, 'nombre'],
+    ['createTasa', { monedaOrigenId: 'USD', tasa: -1 }, 'tasa'],
+  ] as const)('%s devuelve detalles y no ejecuta operaciones con datos inválidos', async (
+    name, body, field,
+  ) => {
+    const handlers = await import('../exchange-handlers')
+    const request = new NextRequest('http://localhost/api/exchange', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    const response = name === 'updateMoneda'
+      ? await handlers.updateMoneda(request, { params: Promise.resolve({ codigo: 'USD' }) })
+      : await handlers[name](request)
+    const result = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(result.code).toBe('VALIDATION_ERROR')
+    expect(result.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: [field] }),
+    ]))
+    expect(prismaMock.moneda.findUnique).not.toHaveBeenCalled()
+    expect(prismaMock.transaccionMoneda.create).not.toHaveBeenCalled()
+    expect(exchangeProviderMock.exchangeRateProvider.getCurrency).not.toHaveBeenCalled()
+    expect(exchangeProviderMock.exchangeRateProvider.createRate).not.toHaveBeenCalled()
+  })
+
   it('converts currencies through the shared contract and persists the transaction', async () => {
     exchangeProviderMock.exchangeRateProvider.getCurrency.mockImplementation(async (codigo: string) => ({
       codigo,
