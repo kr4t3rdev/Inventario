@@ -332,6 +332,10 @@ doc/ReportFilters.md
 doc/ReportResult.md
 doc/ReportStatistics.md
 doc/ReportTotals.md
+doc/RestockCancelRequest.md
+doc/RestockCancelResponse.md
+doc/RestockListResponse.md
+doc/RestockSummary.md
 doc/Sale.md
 doc/SaleCancelRequest.md
 doc/SaleCreateRequest.md
@@ -703,6 +707,10 @@ lib/model/report_filters.dart
 lib/model/report_result.dart
 lib/model/report_statistics.dart
 lib/model/report_totals.dart
+lib/model/restock_cancel_request.dart
+lib/model/restock_cancel_response.dart
+lib/model/restock_list_response.dart
+lib/model/restock_summary.dart
 lib/model/sale.dart
 lib/model/sale_cancel_request.dart
 lib/model/sale_create_request.dart
@@ -1056,6 +1064,10 @@ test/report_filters_test.dart
 test/report_result_test.dart
 test/report_statistics_test.dart
 test/report_totals_test.dart
+test/restock_cancel_request_test.dart
+test/restock_cancel_response_test.dart
+test/restock_list_response_test.dart
+test/restock_summary_test.dart
 test/sale_cancel_request_test.dart
 test/sale_create_request_test.dart
 test/sale_item_request_test.dart

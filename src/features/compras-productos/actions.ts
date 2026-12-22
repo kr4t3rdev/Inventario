@@ -21,6 +21,7 @@ import {
   recalcularAgregadosFacturadosDeOrden,
   reconciliarCostosRecepcionConFactura,
 } from '@/lib/services/reconciliar-costos-recepcion';
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { getStockTotalProducto } from '@/lib/services/stock-ubicacion-queries';
 import { recordCostChange, CostChangeReason } from '@/lib/cost-history-utils';
 import { hasUnrevertedAnticipoExecution } from '@/lib/services/anticipos-guards';
@@ -199,15 +200,20 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
         }
       }
 
-      // La compra directa lee saldo y costo después de tomar los locks, y los
-      // conserva hasta publicar costo y existencias. Mismo orden para compras multilínea.
-      if (!parsed.ordenCompraId) {
-        for (const productoId of [...productos.keys()].sort()) {
-          await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
-          const actual = await tx.producto.findFirst({ where: { id: productoId, tenantId } });
-          if (!actual) throw new ActionError(`Producto ${productoId} no encontrado`, 'NOT_FOUND');
-          productos.set(productoId, actual);
-        }
+      // Recepción y factura siguen orden OC → productos. La compra directa
+      // comparte el mismo bloqueo de producto con reposiciones y FIFO.
+      if (parsed.ordenCompraId) {
+        const locked = await tx.ordenCompra.updateMany({
+          where: { id: parsed.ordenCompraId, tenantId },
+          data: { updatedAt: new Date() },
+        });
+        if (locked.count === 0) throw new ActionError('Orden de compra no encontrada', 'NOT_FOUND');
+      }
+      for (const productoId of [...productos.keys()].sort()) {
+        await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
+        const actual = await tx.producto.findFirst({ where: { id: productoId, tenantId } });
+        if (!actual) throw new ActionError(`Producto ${productoId} no encontrado`, 'NOT_FOUND');
+        productos.set(productoId, actual);
       }
 
       const unidades = new Map<string, any>();
@@ -332,28 +338,16 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
       const total = itemsNormalizados.reduce((sum, item) => sum + item.totalLinea, 0);
       const cantidadTotal = itemsNormalizados.reduce((sum, item) => sum + item.cantidad, 0);
       if (
-        usaUnidades &&
-        (!Number.isSafeInteger(total) || total > 2_147_483_647 ||
-          !Number.isSafeInteger(cantidadTotal) || cantidadTotal > 2_147_483_647 ||
-          total % cantidadTotal !== 0)
+        !Number.isSafeInteger(total) || total > 2_147_483_647 ||
+        !Number.isSafeInteger(cantidadTotal) || cantidadTotal > 2_147_483_647
       ) {
         throw new ActionError(
-          'El costo promedio de la compra no se puede representar exactamente en el registro contable actual',
+          'El total o la cantidad de la compra excede el contrato de centavos enteros',
           'VALIDATION_ERROR',
         );
       }
 
       if (parsed.ordenCompraId) {
-        // Un UPDATE neutro toma el lock de la fila y serializa facturas y
-        // recepciones concurrentes antes de verificar cantidades disponibles.
-        const locked = await tx.ordenCompra.updateMany({
-          where: { id: parsed.ordenCompraId, tenantId },
-          data: { updatedAt: new Date() },
-        });
-        if (locked.count === 0) {
-          throw new ActionError('Orden de compra no encontrada', 'NOT_FOUND');
-        }
-
         const ordenVinculada: Prisma.OrdenCompraGetPayload<{
           include: { items: { include: { recepciones: true } } };
         }> | null = await tx.ordenCompra.findFirst({
@@ -471,12 +465,12 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
 
       for (const [productoId, agregado] of agregados) {
         const producto = productos.get(productoId);
-        const stockAntes = await getStockTotalProducto(tx, { productoId });
+        const stockAntes = await getStockTotalProducto(tx, { tenantId, productoId });
         const montoDiferencia = diferenciasRecepcion?.get(productoId) ?? 0;
         const precioCostoNuevo = parsed.ordenCompraId
           ? stockAntes > 0
             // Equivale a distribuir el delta unitario sin exceder el stock restante.
-            ? Math.round(producto.precioCosto + montoDiferencia / Math.max(agregado.cantidad, stockAntes))
+            ? new Prisma.Decimal(producto.precioCosto).plus(new Prisma.Decimal(montoDiferencia).div(Math.max(agregado.cantidad, stockAntes))).toDecimalPlaces(4).toNumber()
             : producto.precioCosto
           : calcularPrecioCostoCompra({
               stockAntes,
@@ -486,7 +480,7 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
             }).precioCostoNuevo;
         await tx.producto.update({
           where: { id: producto.id },
-          data: { precioCosto: precioCostoNuevo },
+          data: { precioCosto: precioCostoNuevo, stock: stockAntes + (parsed.ordenCompraId ? 0 : agregado.cantidad) },
         });
 
         if (precioCostoNuevo !== producto.precioCosto) {
@@ -563,9 +557,7 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
             productoId: primeraLinea.productoId,
           vendorId: parsed.proveedorId,
             cantidad: cantidadTotal,
-            precioUnitario: usaUnidades
-              ? total / cantidadTotal
-              : Math.round(total / cantidadTotal),
+            precioUnitario: new Prisma.Decimal(total).div(cantidadTotal).toDecimalPlaces(4),
           total,
           fechaCompra: now,
           descripcion: `Compra #${compra.compraDocumentoId}`,
@@ -958,6 +950,13 @@ export const anularCompraProductoAction = withAction(async (input: { id: string;
   }
 
   const resultado = await prisma.$transaction(async (tx: any) => {
+    if (!compra.ordenCompraId) {
+      await lockInventoryProducts(tx, tenantId, compra.items.map(item => item.productoId));
+      if (await tx.purchaseAllocation.count({ where: { tenantId, loteId: null,
+        compraDocumentoItemId: { in: compra.items.map(item => item.compraDocumentoItemId) } } })) {
+        throw new ActionError('No se puede anular una compra con unidades consumidas por FIFO.', 'HAS_FIFO_HISTORY');
+      }
+    }
     // CAS: marcar ANULADA primero evita que dos anulaciones concurrentes
     // reviertan el stock dos veces.
     const marcada = await tx.compraDocumento.updateMany({

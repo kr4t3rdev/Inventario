@@ -5,16 +5,19 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { serializePrismaData } from "@/lib/prisma-utils";
 import { requireTenant, requirePermission, requireFeature } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
 import { registrarMovimiento } from "@/features/inventario/movimientos";
+import { getStockTotalProducto } from "@/lib/services/stock-ubicacion-queries";
 import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
 import { executeProductInstanceCreationWorkflow } from "@/lib/restock-utils";
 import { recordCostChange, CostChangeReason } from "@/lib/cost-history-utils";
-import { buildPersistedAccountingAmount } from "@/features/contabilidad/services/accounting-reconciliation-service";
+import { buildAppliedFxEvidence } from "@/features/contabilidad/domain/fx-evidence";
 import { emitirEventoLiquidacion } from "@/features/contabilidad-formal/services/settlement-posting-service";
 import { restockSchema } from "./schemas";
+import { anularRestockAutorizado } from "./services/restock-reversal";
 import type { RestockInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import type {
@@ -85,7 +88,12 @@ export const restockProductoAction = withAction(
 				tipoRestock,
 			} = parsed;
 
-			if (formaPago?.toUpperCase() === "PAGO_PARCIAL") {
+			const formaPagoFinal = formaPago ?? "PAGO_COMPLETO";
+			const estadoFinal = formaPagoFinal === "PAGO_PARCIAL" ? "PENDIENTE" : "PAGADA";
+			if (estado !== undefined && estado !== estadoFinal) {
+				throw new ActionError("El estado de la compra no coincide con su modalidad de pago.", "INCONSISTENT_PAYMENT_STATE");
+			}
+			if (formaPagoFinal === "PAGO_PARCIAL") {
 				requireFeature(user, "cuentas-pagar", "crear cuentas por pagar desde restock");
 			}
 
@@ -108,6 +116,15 @@ export const restockProductoAction = withAction(
 						if (!previous.resultado) throw new Error("Resultado de reposición ausente");
 						return previous.resultado as unknown as typeof actionResult;
 					}
+					const policy = await tx.tenantAccountingPolicy.findUnique({
+						where: { tenantId }, select: { functionalCurrencyCode: true },
+					});
+					if (!policy) {
+						throw new ActionError("Configura la moneda funcional antes de reponer productos.", "MONEDA_FUNCIONAL_NO_CONFIGURADA");
+					}
+					if (moneda && monedaOriginal && moneda.trim().toUpperCase() !== monedaOriginal.trim().toUpperCase()) {
+						throw new ActionError("La moneda de origen es contradictoria", "INCONSISTENT_CONVERSION");
+					}
 					// Mismo lock que la compra directa: leer saldo y costo solo después de tomarlo.
 					await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
 					// ── 1. Verificar existencia del producto ──
@@ -126,6 +143,7 @@ export const restockProductoAction = withAction(
 					}
 
 					// ── 2. Ejecutar workflow de instancia ──
+					const stockAntes = await getStockTotalProducto(tx, { tenantId, productoId });
 					const forceNewInstance = tipoRestock === "nueva_instancia";
 					const forceSumStock = !forceNewInstance;
 
@@ -137,7 +155,7 @@ export const restockProductoAction = withAction(
 							codigoInterno: producto.codigoInterno,
 							precioCosto: producto.precioCosto,
 							precioVenta: producto.precioVenta,
-							stock: producto.stock,
+							stock: stockAntes,
 							stockMinimo: producto.stockMinimo,
 							fotos: producto.fotos || [],
 							categoriaId: producto.categoriaId,
@@ -153,6 +171,8 @@ export const restockProductoAction = withAction(
 						forceSumStock,
 					});
 
+					const hojas: Array<{ id: string; delta: number }> = [];
+					const onDetalleDelta = (id: string, delta: number) => hojas.push({ id, delta });
 					let updatedProducto: typeof producto | null = null;
 					let newProductInstance: typeof producto | null = null;
 					let gastoCompra: Awaited<ReturnType<typeof tx.gastoCompra.create>>;
@@ -197,7 +217,7 @@ export const restockProductoAction = withAction(
 
 						const targetProducto = newProductInstance;
 						const costPrice = precioCosto ?? targetProducto.precioCosto;
-						const totalCost = cantidad * costPrice;
+						const totalCost = new Prisma.Decimal(costPrice).times(cantidad).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 
 						// GastoCompra asociado a la nueva instancia
 						gastoCompra = await tx.gastoCompra.create({
@@ -227,8 +247,8 @@ export const restockProductoAction = withAction(
 									cantidad,
 									precioUnitario: costPrice,
 									total: totalCost,
-									formaPago: formaPago || "PAGO_COMPLETO",
-									estado: estado || "PAGADA",
+									formaPago: formaPagoFinal,
+									estado: estadoFinal,
 									tipoOperacion: "RESTOCK",
 									descripcion:
 										descripcion || `Restock - ${targetProducto.nombre}`,
@@ -244,18 +264,20 @@ export const restockProductoAction = withAction(
 							productoId: targetProducto.id,
 							tipoUbicacion: "almacen",
 							ubicacionId: targetProducto.almacenId!,
-							modo: "set",
-							valor: targetProducto.stock,
+							modo: "increment",
+							delta: cantidad,
+							onDetalleDelta,
 						});
 
 						// ── Flujo de pagos para nueva instancia ──
 						const targetProductoFinal = targetProducto;
 
 						await handlePaymentInTransaction(tx, {
-							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
+							formaPagoFinal,
 							cuentaIdParam,
 							totalCost,
-							monedaOriginal,
+							monedaOriginal: monedaOriginal ?? moneda,
+							functionalCurrency: policy.functionalCurrencyCode,
 							montoOriginal,
 							tasaCambio,
 							montoConvertido,
@@ -275,15 +297,15 @@ export const restockProductoAction = withAction(
 					} else {
 						// ── 3b. Actualizar stock del producto original ──
 						const updateData: Record<string, unknown> = {
-							stock: { increment: cantidad },
+							stock: stockAntes + cantidad,
 						};
 						if (precioCosto !== undefined) {
 							updateData.precioCosto =
 								workflowResult.originalProductUpdate.newPrecioCosto;
 						}
 						if (precioVenta !== undefined) {
-							updateData.precioVenta =
-								workflowResult.originalProductUpdate.newPrecioVenta;
+							updateData.precioVenta = new Prisma.Decimal(workflowResult.originalProductUpdate.newPrecioVenta)
+								.toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 						}
 
 						updatedProducto = await tx.producto.update({
@@ -304,6 +326,7 @@ export const restockProductoAction = withAction(
 							ubicacionId: producto.almacenId!,
 							modo: "increment",
 							delta: cantidad,
+							onDetalleDelta,
 						});
 
 						// Registrar cambio de precio en historial
@@ -333,7 +356,7 @@ export const restockProductoAction = withAction(
 						}
 
 						const costPrice = precioCosto ?? producto.precioCosto;
-						const totalCost = cantidad * costPrice;
+						const totalCost = new Prisma.Decimal(costPrice).times(cantidad).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 
 						// GastoCompra
 						gastoCompra = await tx.gastoCompra.create({
@@ -362,8 +385,8 @@ export const restockProductoAction = withAction(
 									cantidad,
 									precioUnitario: costPrice,
 									total: totalCost,
-									formaPago: formaPago || "PAGO_COMPLETO",
-									estado: estado || "PAGADA",
+									formaPago: formaPagoFinal,
+									estado: estadoFinal,
 									tipoOperacion: "RESTOCK",
 									descripcion: descripcion || `Restock - ${producto.nombre}`,
 									fechaCompra: now,
@@ -375,10 +398,11 @@ export const restockProductoAction = withAction(
 
 						// ── Flujo de pagos ──
 						await handlePaymentInTransaction(tx, {
-							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
+							formaPagoFinal,
 							cuentaIdParam,
 							totalCost,
-							monedaOriginal,
+							monedaOriginal: monedaOriginal ?? moneda,
+							functionalCurrency: policy.functionalCurrencyCode,
 							montoOriginal,
 							tasaCambio,
 							montoConvertido,
@@ -397,11 +421,43 @@ export const restockProductoAction = withAction(
 					}
 
 					const productoFinal = (updatedProducto ?? newProductInstance)!;
-					await registrarMovimiento(tx, {
+					if (hojas.length !== 1 || hojas[0].delta !== cantidad) {
+						throw new ActionError("No se pudo verificar la hoja de reposición.", "STOCK_DETALLE_INCONSISTENTE");
+					}
+					const movimiento = await registrarMovimiento(tx, {
 						tenantId, productoId: productoFinal.id, tipoOrigen: "COMPRA",
 						origenId: gastoCompra.gastoCompraId, tipoUbicacion: "almacen",
-						ubicacionId: productoFinal.almacenId, cantidad,
-						costoUnitario: gastoCompra.precioUnitario, creadoPorId: user.userId, createdAt: now,
+						ubicacionId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id, cantidad,
+						costoUnitario: Number(gastoCompra.precioUnitario), creadoPorId: user.userId, createdAt: now,
+					});
+					if (!compraProducto) throw new Error("Compra de reposición ausente");
+					const detalle = await tx.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId: productoFinal.id,
+						almacenId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id } });
+					await tx.lote.create({
+						data: {
+							tenantId, productoId: productoFinal.id,
+							restockId: compraProducto.compraProductoId,
+							codigo: `RESTOCK-${compraProducto.compraProductoId}`,
+							cantidadInicial: cantidad, cantidadDisponible: cantidad,
+							// El gasto ya registra el costo unitario en moneda funcional, no el promedio ni la moneda de pago.
+							costoRestock: gastoCompra.precioUnitario,
+							monedaRestock: policy.functionalCurrencyCode,
+							restockReversalSnapshot: {
+								version: 1, sourceProductId: producto.id, movimientoId: movimiento.id,
+								ubicacionId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id,
+								hoja: { id: detalle.id, cantidad: detalle.cantidad, reservada: detalle.cantidadReservada,
+									disponible: detalle.cantidadDisponible, updatedAt: detalle.updatedAt.toISOString() },
+								before: newProductInstance ? null : {
+									stock: stockAntes, precioCosto: producto.precioCosto, precioVenta: producto.precioVenta,
+								},
+								after: {
+									stock: productoFinal.stock, precioCosto: productoFinal.precioCosto, precioVenta: productoFinal.precioVenta,
+									updatedAt: productoFinal.updatedAt.toISOString(), unidadId: productoFinal.unidadId,
+									productoPadreId: productoFinal.productoPadreId,
+								},
+							},
+							createdAt: now,
+						},
 					});
 					const actionResult = {
 						producto: productoFinal,
@@ -412,10 +468,10 @@ export const restockProductoAction = withAction(
 							precioVenta: workflowResult.weightedAverages.sellingPrice.weightedAverage,
 						},
 						restockDetails: {
-							cantidadAnterior: producto.stock,
+							cantidadAnterior: stockAntes,
 							cantidadNueva: productoFinal.stock,
 							cantidadAgregada: cantidad,
-							costoTotal: gastoCompra.total,
+							costoTotal: Number(gastoCompra.total),
 							...(workflowResult.reason ? { reason: workflowResult.reason } : {}),
 						},
 					};
@@ -443,6 +499,7 @@ interface PaymentParams {
 	formaPagoFinal: string;
 	cuentaIdParam?: string;
 	totalCost: number;
+	functionalCurrency: string;
 	monedaOriginal?: string;
 	montoOriginal?: number;
 	tasaCambio?: number;
@@ -467,13 +524,14 @@ interface PaymentParams {
  * - PAGO_PARCIAL: crea CuentaPorPagar.
  */
 async function handlePaymentInTransaction(
-	tx: any,
+	tx: Prisma.TransactionClient,
 	params: PaymentParams,
 ): Promise<void> {
 	const {
 		formaPagoFinal,
 		cuentaIdParam,
 		totalCost,
+		functionalCurrency,
 		monedaOriginal,
 		montoOriginal,
 		tasaCambio,
@@ -489,6 +547,32 @@ async function handlePaymentInTransaction(
 		compraProductoId,
 		tenantId,
 	} = params;
+
+	const currency = (monedaOriginal ?? functionalCurrency).trim().toUpperCase();
+	const foreign = currency !== functionalCurrency;
+	if (foreign && (montoOriginal == null || tasaCambio == null)) {
+		throw new ActionError("Se requiere importe original y tasa de cambio", "FX_EVIDENCE_REQUIRED");
+	}
+	if (foreign && !(await tx.moneda.findUnique({ where: { codigo: currency }, select: { isActive: true } }))?.isActive) {
+		throw new ActionError("La moneda de origen no está disponible", "FX_CURRENCY_INVALID");
+	}
+	const originalAmount = montoOriginal ?? totalCost;
+	// CxP conserva la tasa a 10 decimales y el valor funcional a 4.
+	const rate = foreign ? Number(tasaCambio!.toFixed(10)) : 1;
+	const matchesCost = (amount: number) => Number.isFinite(amount) && new Prisma.Decimal(amount).toDecimalPlaces(4).eq(totalCost);
+	if (rate <= 0 || (!foreign && tasaCambio != null && tasaCambio !== 1)
+		|| !matchesCost(new Prisma.Decimal(originalAmount).times(rate).toNumber())
+		|| (foreign && !matchesCost(new Prisma.Decimal(originalAmount).times(tasaCambio!).toNumber()))
+		|| (montoConvertido != null && !matchesCost(montoConvertido))) {
+		throw new ActionError("El monto convertido no coincide con el costo de reposición", "INCONSISTENT_CONVERSION");
+	}
+	const { rateEffectiveAt, ...evidence } = buildAppliedFxEvidence({
+		originalAmount, originalCurrency: currency, functionalCurrency,
+		exchangeRate: rate, convertedAmount: totalCost, rateEffectiveAt: now, source: "restock-payment",
+	});
+	const conversion = { montoConvertido: totalCost, tasaCambio: rate, fxEvidence: {
+		...evidence, ...(rateEffectiveAt ? { rateEffectiveAt: new Date(rateEffectiveAt) } : {}),
+	} };
 
 	const canRun =
 		!!tx.tipoPago?.findFirst &&
@@ -509,10 +593,10 @@ async function handlePaymentInTransaction(
 			});
 
 			if (tipoPago) {
-				cuentaId = tipoPago.cuentaDefecto;
+				cuentaId = tipoPago.cuentaDefecto ?? undefined;
 				if (!cuentaId) {
 					const fallback = await tx.cuentaBancaria.findFirst({
-						where: { isActive: true, tenantId },
+						where: { isActive: true, tenantId, moneda: functionalCurrency },
 						orderBy: { createdAt: "asc" },
 						select: { cuentaId: true },
 					});
@@ -529,7 +613,7 @@ async function handlePaymentInTransaction(
 		}
 
 		const cuentaBancaria = await tx.cuentaBancaria.findUnique({
-			where: { cuentaId },
+			where: { cuentaId, tenantId },
 			select: { cuentaId: true, isActive: true, tipoCuenta: true, moneda: true },
 		});
 
@@ -540,41 +624,17 @@ async function handlePaymentInTransaction(
 			);
 		}
 
+		if (cuentaBancaria.moneda !== functionalCurrency) {
+			throw new ActionError("La cuenta debe estar en la moneda funcional", "PAYMENT_ACCOUNT_CURRENCY_MISMATCH");
+		}
+
 		const tipoPagoData = await tx.tipoPago.findFirst({
 			where: { isActive: true, tenantId },
 			orderBy: { createdAt: "asc" },
 			select: { tipoId: true },
 		});
 
-		const isForeignCurrency = monedaOriginal && monedaOriginal !== "CUP";
-
-		const reconciliacionMonto = isForeignCurrency ? montoOriginal! : totalCost;
-		const reconciliacionMoneda = isForeignCurrency ? monedaOriginal! : "CUP";
-		const reconciliacionTasaCambio = isForeignCurrency
-			? (tasaCambio ?? null)
-			: null;
-		const conversion = buildPersistedAccountingAmount(
-			Number(reconciliacionMonto),
-			reconciliacionMoneda,
-			reconciliacionTasaCambio ?? undefined,
-			now,
-		);
-		if (
-			isForeignCurrency &&
-			montoConvertido != null &&
-			conversion.montoConvertido != null &&
-			Math.abs(montoConvertido - conversion.montoConvertido) >
-				Math.max(0.01, Math.abs(conversion.montoConvertido) * 0.000001)
-		) {
-			throw new ActionError(
-				"El monto convertido no coincide con la tasa de cambio aplicada",
-				"INCONSISTENT_CONVERSION",
-			);
-		}
-
-		const saldoADescontar = isForeignCurrency
-			? (conversion.montoConvertido ?? montoConvertido ?? totalCost)
-			: totalCost;
+		const saldoADescontar = conversion.montoConvertido;
 
 		const reconciliacion = await tx.reconciliacionGasto.create({
 			data: {
@@ -583,14 +643,14 @@ async function handlePaymentInTransaction(
 				cuentaId,
 				tipoPagoId: tipoPagoData?.tipoId ?? "",
 				gastoCompraId,
-				monto: reconciliacionMonto,
+				monto: originalAmount,
 				montoBanco: String(saldoADescontar),
 				monedaBanco: cuentaBancaria.moneda,
 				fechaReconciliacion: now,
-				moneda: reconciliacionMoneda,
+				moneda: currency,
 				tasaCambio: conversion.tasaCambio,
 				montoConvertido: conversion.montoConvertido,
-				...(conversion.fxEvidence ?? {}),
+				...conversion.fxEvidence,
 				descripcion: `Restock pagado - ${productoNombre}`,
 				periodo,
 				estado: "PAGADA",
@@ -600,7 +660,7 @@ async function handlePaymentInTransaction(
 		});
 
 		await tx.cuentaBancaria.update({
-			where: { cuentaId },
+			where: { cuentaId, tenantId, isActive: true, moneda: functionalCurrency },
 			data: { saldo: { decrement: saldoADescontar } },
 		});
 
@@ -616,10 +676,7 @@ async function handlePaymentInTransaction(
 			},
 		);
 	} else if (formaPagoFinal === "PAGO_PARCIAL" && canRun) {
-		const isForeignCurrency = monedaOriginal && monedaOriginal !== "CUP";
-
-		const deudaMonto = isForeignCurrency ? montoOriginal! : totalCost;
-		const deudaMoneda = isForeignCurrency ? monedaOriginal! : "CUP";
+		const { functionalCurrency: monedaFuncional, ...fxEvidence } = conversion.fxEvidence;
 
 		const cuentaPorPagar = await tx.cuentaPorPagar.create({
 			data: {
@@ -628,10 +685,16 @@ async function handlePaymentInTransaction(
 				gastoCompraId,
 				proveedorId: vendorId,
 				proveedorNombre: vendorNombre,
-				montoDeuda: deudaMonto,
+				montoDeuda: originalAmount,
+				montoDeudaFuncional: conversion.montoConvertido,
+				montoPagadoFuncional: 0,
+				monedaOriginal: currency,
+				monedaFuncional,
+				tasaCambio: conversion.tasaCambio,
+				...fxEvidence,
 				montoPagado: 0,
-				saldoPendiente: deudaMonto,
-				moneda: deudaMoneda,
+				saldoPendiente: originalAmount,
+				moneda: currency,
 				fechaEmision: now,
 				estado: "PENDIENTE",
 				tenantId,
@@ -649,3 +712,11 @@ async function handlePaymentInTransaction(
 		}
 	}
 }
+
+
+export const anularRestockAction = withAction(async (input: { id: string; motivo: string }, user: AuthenticatedUser) => {
+  const resultado = await anularRestockAutorizado(input, user);
+  revalidatePath("/busy/products");
+  revalidatePath("/busy/compras-productos");
+  return resultado;
+});

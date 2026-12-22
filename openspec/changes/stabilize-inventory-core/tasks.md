@@ -53,15 +53,27 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 
 - [x] 2.1 Reutilizar la corrección de #608 para SKU estable en reposición normal; no volver a portar `25f0794d1` ni la suma/Kardex duplicados de Server, salvo regresión demostrada.
-- [ ] 2.2 Fijar la política de SKU nulo y lote interno vs lote comercial. Mantener `nueva_instancia` de main hasta decisión explícita; alta de variante y reposición son operaciones distintas. Verificar clientes y contratos.
+- [x] 2.2 Política conservadora: SKU nulo no identifica ni agrupa; lote interno no equivale a lote comercial. Conservar `nueva_instancia` explícita, corrigiendo duplicación de código interno; no copiar códigos únicos. Verificar contrato web y modelo (evidencia-identidad-lotes.md).
 - [ ] 2.3 Caracterizar y portar selectivamente la procedencia de `4ff3bcde7` sobre Prisma 7. Probar una compra de reposición → un lote → asignación FIFO histórica → devolución/reverso sin duplicación; rollback si falla lote/contabilidad. Diseñar una migración nueva sobre las restricciones vigentes y probar upgrade, no copiar SQL existente.
+  - [x] 2.3a Esquema RESTOCK aditivo y fuente exclusiva: FK tenant/compra/producto/lote, costo y moneda persistidos, no mezclar fuentes; validar upgrade 239→241.
+  - [ ] 2.3b Integrar creación de lote, consumo FIFO y valoración/reversión; no activar escritor antes del consumidor.
+  - [x] 2.3c Corregir pagos y deuda RESTOCK según moneda funcional, evidencia FX e identidad de cuenta, con regresiones PostgreSQL.
+  - [x] 2.3d Validar coherencia de modalidad/estado/pago RESTOCK y rechazo sin efectos.
+  - [ ] 2.3e Definir y probar reversión operativa física y financiera antes de desplegar el escritor; mantener protección de anulación ficticia.
+    - [x] 2.3e.1 Persistir snapshot prospectivo de reversión con estado anterior/posterior y Kardex por hoja; no reconstruir históricos.
+    - [x] 2.3e.2 Validar elegibilidad bajo bloqueo y detectar incluso efectos neto cero; no exponer todavía acción.
+    - [x] 2.3e.3 Motor interno de compensación física y financiera serializable, guard SQL, rollback y doble anulación.
+    - [x] 2.3e.4 Endurecer prueba persistida por hoja y terminalidad financiera, diagnóstico de anulación y acción web/móvil existente con permisos; PG y contratos de rutas.
+    - [ ] 2.3e.5 Certificar recorrido navegador/móvil y contrato v1/SDK, pruebas integrales y staging dentro del bloque 6.
 - [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
+  - [x] 2.4a Diagnóstico SQL de solo lectura por compra, con vínculos explícitos, alertas de gasto/Kardex/lote/FIFO, aislamiento por tenant y pruebas sintéticas.
+  - [ ] 2.4b Ejecutar diagnóstico sobre copia representativa anonimizada; evaluar evidencia y proponer tratamiento de casos ambiguos sin cambiar datos.
 
 ## 3. P0-02 — Certificación de ventas y FIFO
 
-- [ ] 3.1 Caracterizar venta de dos SKU con lectura posterior, descuento exacto, rollback de segunda línea, duplicados, cantidad inválida, conversión y venta individual.
-- [ ] 3.2 Comparar POS, pedido, oferta y móvil, facturas y reportes. Verificar que no se sume cabecera más líneas y que el coste histórico use asignaciones, incluidas devoluciones posteriores al corte.
-- [ ] 3.3 Detectar ventas sin detalle. Reconstruir solo si hay evidencia verificable; listar las irrecuperables. No imputar precios o costes actuales a un documento histórico.
+- [x] 3.1 Caracterizar venta de dos SKU con lectura posterior, descuento exacto, rollback de segunda línea, duplicados, cantidad inválida, conversión y venta individual.
+- [x] 3.2 Comparar POS, pedido, oferta y móvil, facturas y reportes (matriz focal; certificación monetaria/E2E pendiente en 4 y 6). Verificar que no se sume cabecera más líneas y que el coste histórico use asignaciones, incluidas devoluciones posteriores al corte.
+- [x] 3.3 Detectar ventas sin detalle. Reconstruir solo si hay evidencia verificable; listar las irrecuperables. No imputar precios o costes actuales a un documento histórico.
 
 ## 4. P0-03 — Concurrencia transversal y precisión separada
 

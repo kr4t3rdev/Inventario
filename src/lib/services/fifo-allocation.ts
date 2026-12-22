@@ -1,3 +1,4 @@
+import { lockInventoryProducts } from './inventory-product-lock';
 /**
  * @description Servicio de asignación FIFO (First In, First Out) para inventario.
  *
@@ -150,6 +151,37 @@ interface InitialInventorySourceIdentity {
 	};
 }
 
+const RESTOCK_LOT_SELECT = {
+	id: true, tenantId: true, productoId: true, restockId: true, cantidadInicial: true,
+	monedaRestock: true, costoRestock: true, createdAt: true,
+	restock: { select: { tenantId: true, productoId: true, tipoOperacion: true, deletedAt: true } },
+} as const;
+
+type RestockAllocationIdentity = {
+	restockId: string | null;
+	loteId: string | null;
+	cantidad: number;
+	costoUnitarioSnapshot: Prisma.Decimal | null;
+	fifoMonedaOrigen: string | null;
+	fifoFechaFuente: Date | null;
+	loteRestock: Prisma.LoteGetPayload<{ select: typeof RESTOCK_LOT_SELECT }> | null;
+	ventaItem: { productoId: string };
+};
+
+/** La huella sola no certifica que la unidad proceda del producto vendido. */
+function isRestockSourceValid(alloc: RestockAllocationIdentity, tenantId: string): boolean {
+	const lot = alloc.loteRestock;
+	return Boolean(lot && lot.id === alloc.loteId && lot.restockId === alloc.restockId &&
+		lot.tenantId === tenantId && lot.productoId === alloc.ventaItem?.productoId &&
+		lot.restock?.tenantId === tenantId && lot.restock.productoId === lot.productoId &&
+		lot.restock.tipoOperacion === "RESTOCK" && lot.restock.deletedAt === null &&
+		Number.isSafeInteger(alloc.cantidad) && alloc.cantidad > 0 && lot.cantidadInicial >= alloc.cantidad &&
+		lot.costoRestock != null && alloc.costoUnitarioSnapshot != null &&
+		Number(alloc.costoUnitarioSnapshot) === Number(lot.costoRestock) &&
+		alloc.fifoMonedaOrigen === lot.monedaRestock &&
+		alloc.fifoFechaFuente?.getTime() === lot.createdAt.getTime());
+}
+
 const FIFO_EVIDENCE_SOURCE = "fifo-allocation";
 const INITIAL_INVENTORY_EVIDENCE_SOURCE = "initial-inventory";
 
@@ -163,9 +195,12 @@ const INITIAL_INVENTORY_EVIDENCE_SOURCE = "initial-inventory";
 function buildInitialInventorySnapshot(
 	source: InitialInventorySourceIdentity,
 	quantity: number,
+	remainingQuantity: number,
+	remainingFunctional: Prisma.Decimal,
 ): FifoSnapshotFields | null {
 	if (!isInitialInventoryEvidenceValid(source) || source.cantidad <= 0 ||
-		quantity <= 0 || quantity > source.cantidad) return null;
+		quantity <= 0 || quantity > remainingQuantity || remainingQuantity > source.cantidad ||
+		remainingFunctional.lt(0)) return null;
 	const evidence = source.evidencia as Record<string, unknown>;
 	const sourceCurrency = source.moneda.trim().toUpperCase();
 	const functionalCurrency = source.monedaFuncional.trim().toUpperCase();
@@ -173,11 +208,8 @@ function buildInitialInventorySnapshot(
 	const rawRate = evidence.tasaCambio;
 	const rate = sameCurrency ? null : typeof rawRate === "string" ? Number(rawRate) : null;
 	const amount = new Prisma.Decimal(source.costoUnitario).times(quantity).toNumber();
-	const functionalAmount = new Prisma.Decimal(source.montoFuncional)
-		.times(quantity)
-		.div(source.cantidad)
-		.toDecimalPlaces(4)
-		.toNumber();
+	const functionalAmount = remainingFunctional.times(quantity).div(remainingQuantity)
+		.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 	// Una fuente de costo cero entre monedas no necesita conversión: 0 en
 	// cualquier tasa es 0. La evidencia FX registra ese caso como
 	// ZERO_AMOUNT (sin tasa ni fecha) en vez de inventar una tasa 1.
@@ -278,8 +310,9 @@ function buildFifoSnapshot(input: {
 	const isZeroConversion = amount === 0 && (input.functionalAmount ?? 0) === 0;
 	if (!sameCurrency && (context.rate === null || context.rateDate === null) && !isZeroConversion) return null;
 	const rawConvertedAmount = input.functionalAmount ??
-		(sameCurrency ? amount : amount * (context.rate as number));
-	if (!Number.isFinite(rawConvertedAmount) || rawConvertedAmount < 0) return null;
+		(sameCurrency ? amount : new Prisma.Decimal(amount).times(context.rate as number).toNumber());
+	if (!Number.isFinite(rawConvertedAmount) || rawConvertedAmount < 0 ||
+		(sameCurrency && roundFifoAmount(rawConvertedAmount) !== roundFifoAmount(amount))) return null;
 	try {
 		const evidence = buildAppliedFxEvidence({
 			originalAmount: amount,
@@ -322,7 +355,7 @@ function validateFifoSnapshot(
 		!allocation.fifoFechaFuente || !allocation.fifoMonedaFuncional?.trim() ||
 		allocation.fifoCostoFuncional == null || !allocation.fifoEvidenciaFx ||
 		allocation.fifoMonedaFuncional.trim().toUpperCase() !== functionalCurrency) return null;
-	const originalAmount = Number(allocation.costoUnitarioSnapshot) * allocation.cantidad;
+	const originalAmount = new Prisma.Decimal(allocation.costoUnitarioSnapshot).times(allocation.cantidad).toNumber();
 	if (!Number.isFinite(originalAmount) || originalAmount < 0) return null;
 	try {
 		const evidence = JSON.parse(allocation.fifoEvidenciaFx) as Record<string, unknown>;
@@ -332,6 +365,7 @@ function validateFifoSnapshot(
 			(rawExchangeRate !== null && (typeof rawExchangeRate !== 'number' || !Number.isFinite(rawExchangeRate)))) return null;
 		const sourceCurrency = allocation.fifoMonedaOrigen.trim().toUpperCase();
 		const sameCurrency = sourceCurrency === functionalCurrency;
+		if (sameCurrency && roundFifoAmount(rawConvertedAmount) !== roundFifoAmount(originalAmount)) return null;
 		const rate = sameCurrency ? null : rawExchangeRate as number;
 		const rateDate = sameCurrency || typeof evidence.rateEffectiveAt !== 'string' || !evidence.rateEffectiveAt
 			? null : new Date(evidence.rateEffectiveAt);
@@ -360,7 +394,16 @@ function validateFifoSnapshot(
 			(sameCurrency && (rate !== null || allocation.fifoTasaCambio !== null || allocation.fifoFechaTasa !== null))) return null;
 		if (roundFifoAmount(rawConvertedAmount) !== Number(allocation.fifoCostoFuncional) ||
 			(rate !== null && roundFifoRate(rate) !== Number(allocation.fifoTasaCambio))) return null;
-		if (Object.entries(expected).some(([key, value]) => evidence[key] !== value)) return null;
+		if (Object.entries(expected).some(([key, value]) => evidence[key] !== value)) {
+			// Compatibilidad estricta: la huella anterior podía usar el producto
+			// binario de JS. No admite diferencias en la escala monetaria.
+			const legacyAmount = Number(allocation.costoUnitarioSnapshot) * allocation.cantidad;
+			if (legacyAmount === originalAmount || roundFifoAmount(legacyAmount) !== roundFifoAmount(originalAmount)) return null;
+			const legacy = buildAppliedFxEvidence({ originalAmount: legacyAmount, originalCurrency: sourceCurrency,
+				functionalCurrency, exchangeRate: rate, convertedAmount: rawConvertedAmount, rateEffectiveAt: rateDate,
+				fxCatalogRateId: rateId, source: evidenceSource });
+			if (Object.entries(legacy).some(([key, value]) => evidence[key] !== value)) return null;
+		}
 		return {
 			fifoMonedaFuncional: functionalCurrency,
 			fifoCostoFuncional: Number(allocation.fifoCostoFuncional),
@@ -436,6 +479,22 @@ export async function allocateFifoForVentaItem(
 	const { tenantId, ventaItemId, productoId, cantidad } = params;
 
 	if (cantidad <= 0) return;
+	await lockInventoryProducts(tx, tenantId, [productoId]);
+
+	// Bloquear los lotes técnicos antes de leer sus asignaciones vigentes.
+	// La disponibilidad base no se decrementa por venta: FIFO resta allocations.
+	const restockLots = await tx.$queryRaw<Array<{
+		id: string; restockId: string; costoRestock: Prisma.Decimal; monedaRestock: string;
+		createdAt: Date; cantidadDisponible: number;
+	}>>`
+		SELECT l.id, l."restockId", l."costoRestock", l."monedaRestock", l."createdAt",
+			LEAST(l."cantidadDisponible", c.cantidad) AS "cantidadDisponible"
+		FROM "Lote" l JOIN "CompraProducto" c ON c."compraProductoId" = l."restockId"
+			AND c."tenantId" = l."tenantId" AND c."productoId" = l."productoId"
+		WHERE l."tenantId" = ${tenantId} AND l."productoId" = ${productoId}
+			AND l."cantidadDisponible" > 0 AND c."tipoOperacion" = 'RESTOCK'
+			AND c.estado <> 'ANULADA' AND c."deletedAt" IS NULL
+		ORDER BY l.id FOR UPDATE OF l`;
 
 	// 1. Obtener CompraDocumentoItem del producto ordenadas por fecha ASC.
 	// Las compras anuladas devolvieron su stock: no pueden alimentar el FIFO.
@@ -545,6 +604,7 @@ export async function allocateFifoForVentaItem(
 	}
 	const receiptLots = receiptItems.flatMap((receiptItem) => receiptItem.lotes);
 	lots.push(...receiptLots.map((lot) => ({ ...lot, compraItemId: null })));
+	lots.push(...restockLots.map(lot => ({ ...lot, compraItemId: null, fechaVencimiento: null })));
 	const compareLots = (
 		a: { id: string; fechaVencimiento: Date | null; createdAt: Date },
 		b: { id: string; fechaVencimiento: Date | null; createdAt: Date },
@@ -607,7 +667,8 @@ export async function allocateFifoForVentaItem(
 					tenantId,
 					inventarioInicialFuenteId: { in: initialSources.map((source) => source.id) },
 				},
-				_sum: { cantidad: true },
+				_sum: { cantidad: true, fifoCostoFuncional: true },
+				_count: { _all: true, fifoCostoFuncional: true },
 			})
 		: [];
 
@@ -617,12 +678,13 @@ export async function allocateFifoForVentaItem(
 			allocatedMap.set(alloc.compraDocumentoItemId, alloc._sum.cantidad ?? 0);
 		}
 	}
-	const allocatedByInitialSource = new Map<string, number>();
+	const allocatedByInitialSource = new Map<string, { quantity: number; value: Prisma.Decimal | null }>();
 	for (const alloc of previousInitialAllocations) {
 		if (alloc.inventarioInicialFuenteId) {
 			allocatedByInitialSource.set(
 				alloc.inventarioInicialFuenteId,
-				alloc._sum.cantidad ?? 0,
+				{ quantity: alloc._sum.cantidad ?? 0, value: alloc._count._all === alloc._count.fifoCostoFuncional
+					? new Prisma.Decimal(alloc._sum.fifoCostoFuncional ?? 0) : null },
 			);
 		}
 	}
@@ -697,6 +759,7 @@ export async function allocateFifoForVentaItem(
 	// 3. Construir fuentes físicas FIFO. Los items de una OC con recepciones
 	// trazadas no duplican stock: su fuente física son los lotes recibidos.
 	type AllocationSource =
+		| { kind: "restock"; date: Date; lot: (typeof restockLots)[number] }
 		| { kind: "initial"; date: Date; source: InitialInventorySourceIdentity }
 		| { kind: "purchase"; date: Date; item: (typeof purchaseItems)[number] }
 		| {
@@ -711,6 +774,7 @@ export async function allocateFifoForVentaItem(
 				}>;
 			};
 	const sources: AllocationSource[] = [];
+	for (const lot of restockLots) sources.push({ kind: "restock", date: lot.createdAt, lot });
 	for (const source of initialSources as InitialInventorySourceIdentity[]) {
 		sources.push({ kind: "initial", date: source.fechaCorte, source });
 	}
@@ -735,7 +799,7 @@ export async function allocateFifoForVentaItem(
 	sources.sort((a, b) => {
 		const byDate = a.date.getTime() - b.date.getTime();
 		if (byDate !== 0) return byDate;
-		const priority = { initial: 0, purchase: 1, receipt: 2 };
+		const priority = { initial: 0, purchase: 1, receipt: 2, restock: 3 };
 		return priority[a.kind] - priority[b.kind];
 	});
 
@@ -745,6 +809,7 @@ export async function allocateFifoForVentaItem(
 		tenantId: string;
 		compraDocumentoItemId: string | null;
 		inventarioInicialFuenteId?: string;
+		restockId?: string;
 		recepcionItemId?: string;
 		ventaItemId: string;
 		loteId?: string;
@@ -765,12 +830,29 @@ export async function allocateFifoForVentaItem(
 
 	for (const source of sources) {
 		if (remaining <= 0) break;
+		if (source.kind === "restock") {
+			const lot = source.lot;
+			const available = Math.max(0, lot.cantidadDisponible - (allocatedByLot.get(lot.id) ?? 0));
+			if (available <= 0) continue;
+			const toAllocate = Math.min(remaining, available);
+			const context = await resolveFifoRateContext(tx, tenantId, lot.monedaRestock, lot.createdAt);
+			const snapshot = context && buildFifoSnapshot({
+				amount: lot.costoRestock.times(toAllocate).toNumber(),
+				sourceCurrency: lot.monedaRestock, context,
+			});
+			allocations.push({
+				tenantId, ventaItemId, compraDocumentoItemId: null, restockId: lot.restockId, loteId: lot.id,
+				cantidad: toAllocate, costoUnitarioSnapshot: lot.costoRestock,
+				fifoMonedaOrigen: lot.monedaRestock, fifoFechaFuente: lot.createdAt,
+				...(snapshot ?? {}),
+			});
+			remaining -= toAllocate;
+			continue;
+		}
 		if (source.kind === "initial") {
 			const initial = source.source;
-			const sourceAvailable = Math.max(
-				0,
-				initial.cantidad - (allocatedByInitialSource.get(initial.id) ?? 0),
-			);
+			const used = allocatedByInitialSource.get(initial.id);
+			const sourceAvailable = Math.max(0, initial.cantidad - (used?.quantity ?? 0));
 			const lotAvailable = Math.max(
 				0,
 				initial.lote.cantidadDisponible - (allocatedByLot.get(initial.lote.id) ?? 0) -
@@ -779,7 +861,8 @@ export async function allocateFifoForVentaItem(
 			const available = Math.min(sourceAvailable, lotAvailable);
 			if (available <= 0) continue;
 			const toAllocate = Math.min(remaining, available);
-			const snapshot = buildInitialInventorySnapshot(initial, toAllocate);
+			const snapshot = used?.value === null ? null : buildInitialInventorySnapshot(initial, toAllocate,
+				sourceAvailable, new Prisma.Decimal(initial.montoFuncional).minus(used?.value ?? 0));
 			allocations.push({
 				tenantId,
 				compraDocumentoItemId: null,
@@ -1058,10 +1141,11 @@ export async function allocateFifoForSale(
 	ventaId: string,
 ): Promise<void> {
 	const ventaItems = await tx.ventaItem.findMany({
-		where: { ventaId },
+		where: { ventaId, venta: { tenantId } },
 		select: { id: true, productoId: true, cantidad: true },
 	});
 
+	await lockInventoryProducts(tx, tenantId, ventaItems.map(item => item.productoId));
 	for (const item of ventaItems) {
 		await allocateFifoForVentaItem(tx, {
 			tenantId,
@@ -1097,6 +1181,9 @@ export async function getCostoFifoVentaValorado(
 		select: {
 			tenantId: true,
 			ventaItemId: true,
+			restockId: true,
+			loteId: true,
+			loteRestock: { select: RESTOCK_LOT_SELECT },
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1206,6 +1293,15 @@ export async function getCostoFifoVentaValorado(
 		const cantidad = asignacion.cantidad;
 		if (!Number.isSafeInteger(cantidad) || cantidad <= 0) { fuenteNoVerificable = true; continue; }
 		cantidadTotal += cantidad;
+		if (asignacion.restockId != null) {
+			if (!isRestockSourceValid(asignacion, tenantId) || !monedaFuncional) {
+				fuenteNoVerificable = true; continue;
+			}
+			const snapshot = validateFifoSnapshot(asignacion, monedaFuncional);
+			if (!snapshot) { fuenteNoVerificable = true; continue; }
+			costoCapturado = costoCapturado.add(snapshot.amountFunctional);
+			continue;
+		}
 		if (asignacion.inventarioInicialFuenteId != null) {
 			const source = asignacion.inventarioInicialFuente;
 			if (!source || source.id !== asignacion.inventarioInicialFuenteId ||
@@ -1442,6 +1538,10 @@ export async function restaurarAllocacionesFifo(
 		where: { tenantId, ventaItemId },
 		select: {
 			id: true,
+			restockId: true,
+			loteId: true,
+			loteRestock: { select: RESTOCK_LOT_SELECT },
+			ventaItem: { select: { productoId: true } },
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1530,6 +1630,17 @@ export async function restaurarAllocacionesFifo(
 	let functionalCurrency: string | null | undefined;
 	for (const alloc of allocations) {
 		if (remainingToValidate <= 0) break;
+		if (alloc.restockId != null) {
+			functionalCurrency ??= await monedaFuncionalDelTenant(tx, tenantId);
+			if (!isRestockSourceValid(alloc, tenantId) || !functionalCurrency) {
+				throw new Error('PROCEDENCIA_FIFO_NO_VERIFICABLE');
+			}
+			const snapshot = validateFifoSnapshot(alloc, functionalCurrency);
+			if (!snapshot) throw new Error('PROCEDENCIA_FIFO_NO_VERIFICABLE');
+			verifiedSnapshots.set(alloc.id, snapshot);
+			remainingToValidate -= Math.min(remainingToValidate, alloc.cantidad);
+			continue;
+		}
 		if (alloc.inventarioInicialFuenteId != null) {
 			const source = alloc.inventarioInicialFuente;
 			functionalCurrency ??= await monedaFuncionalDelTenant(tx, tenantId);
@@ -1634,11 +1745,11 @@ export async function restaurarAllocacionesFifo(
 		const montoFuncionalDevuelto = snapshot
 			? devolver >= alloc.cantidad
 				? snapshot.amountFunctional
-				: roundFifoAmount(snapshot.amountFunctional * devolver / alloc.cantidad)
+				: new Prisma.Decimal(snapshot.amountFunctional).times(devolver).div(alloc.cantidad).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP).toNumber()
 			: undefined;
 		const snapshotRestante = snapshot && cantidadRestante > 0
 			? buildFifoSnapshot({
-				amount: costoUnitario * cantidadRestante,
+				amount: new Prisma.Decimal(costoUnitario).times(cantidadRestante).toNumber(),
 				sourceCurrency: alloc.fifoMonedaOrigen!.trim().toUpperCase(),
 				context: {
 					functionalCurrency: snapshot.fifoMonedaFuncional,
@@ -1646,7 +1757,7 @@ export async function restaurarAllocacionesFifo(
 					rateDate: snapshot.rateDate,
 					rateId: snapshot.rateId,
 				},
-				functionalAmount: snapshot.amountFunctional - (montoFuncionalDevuelto ?? 0),
+				functionalAmount: new Prisma.Decimal(snapshot.amountFunctional).minus(montoFuncionalDevuelto ?? 0).toNumber(),
 				// Una asignación de fuente inicial se valida después contra
 				// 'initial-inventory': sin este origen el snapshot restante
 				// se firmaría 'fifo-allocation' y dejaría de ser verificable.
@@ -1669,7 +1780,7 @@ export async function restaurarAllocacionesFifo(
 				},
 			});
 		}
-		costoTotal += devolver * costoUnitario;
+		costoTotal = new Prisma.Decimal(costoTotal).plus(new Prisma.Decimal(costoUnitario).times(devolver)).toNumber();
 		restaurado += devolver;
 		restante -= devolver;
 
@@ -1696,10 +1807,10 @@ export async function restaurarAllocacionesFifo(
 			...(snapshot ? { montoFuncional: 0 } : {}),
 			...(esEstimada ? { verificable: false } : {}),
 		};
-		fuente.costo += devolver * costoUnitario;
+		fuente.costo = new Prisma.Decimal(fuente.costo).plus(new Prisma.Decimal(costoUnitario).times(devolver)).toNumber();
 		fuente.cantidad += devolver;
 		if (snapshot && montoFuncionalDevuelto !== undefined) {
-			fuente.montoFuncional = (fuente.montoFuncional ?? 0) + montoFuncionalDevuelto;
+			fuente.montoFuncional = new Prisma.Decimal(fuente.montoFuncional ?? 0).plus(montoFuncionalDevuelto).toNumber();
 		}
 		fuentes.set(clave, fuente);
 	}
@@ -1714,13 +1825,14 @@ export async function restaurarAllocacionesFifo(
  */
 function allocationSourceDate(allocation: {
 	compraDocumentoItem: { createdAt: Date } | null;
+	loteRestock?: { createdAt: Date } | null;
 	inventarioInicialFuente: { fechaCorte: Date } | null;
 	recepcionItem: {
 		recepcion: { fecha: Date };
 		ordenItem: { createdAt: Date };
 	} | null;
 }): Date {
-	return allocation.inventarioInicialFuente?.fechaCorte ??
+	return allocation.loteRestock?.createdAt ?? allocation.inventarioInicialFuente?.fechaCorte ??
 		allocation.compraDocumentoItem?.createdAt ??
 		allocation.recepcionItem?.recepcion.fecha ??
 		allocation.recepcionItem?.ordenItem.createdAt ??

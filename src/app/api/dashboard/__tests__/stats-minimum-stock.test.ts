@@ -152,7 +152,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 		const data = await response.json();
 
 		expect(response.status).toBe(200);
@@ -225,7 +225,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 		const data = await response.json();
 
 		expect(response.status).toBe(200);
@@ -286,7 +286,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 		const data = await response.json();
 
 		expect(response.status).toBe(200);
@@ -321,7 +321,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats?ubicacionId=almacen1&tipoUbicacion=almacen",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 
 		expect(response.status).toBe(200);
 
@@ -341,7 +341,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 		const data = await response.json();
 
 		expect(response.status).toBe(200);
@@ -367,7 +367,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 		const data = await response.json();
 
 		expect(response.status).toBe(200);
@@ -429,7 +429,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 		const data = await response.json();
 
 		expect(response.status).toBe(200);
@@ -451,7 +451,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		const request = new NextRequest(
 			"http://localhost:3000/api/dashboard/stats",
 		);
-		const response = await GET(request);
+		const response = await GET(request, { params: Promise.resolve({}) });
 		const data = await response.json();
 
 		expect(response.status).toBe(500);

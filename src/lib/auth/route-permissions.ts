@@ -276,6 +276,8 @@ const MOBILE_WRITE_ROUTE_RULES: readonly MobileRouteRule[] = [
   { method: 'POST', path: /^\/api\/mobile\/(?:v1\/)?mermas$/, key: 'inventario.mermas.registrar' },
   { method: 'DELETE', path: /^\/api\/mobile\/(?:v1\/)?mermas\/[^/]+$/, key: 'inventario.mermas.eliminar' },
   { method: 'POST', path: /^\/api\/mobile\/(?:v1\/)?purchases$/, key: 'compras.compras.gestionar' },
+  { method: 'POST', path: /^\/api\/mobile\/(?:v1\/)?purchases\/[^/]+\/cancel$/, key: 'compras.compras.gestionar' },
+  { method: 'POST', path: /^\/api\/mobile\/v1\/compras\/restock\/[^/]+\/cancel$/, key: 'compras.compras.gestionar' },
   { method: 'POST', path: /^\/api\/mobile\/(?:v1\/)?services$/, key: 'operaciones.servicios.crear' },
   { method: 'DELETE', path: /^\/api\/mobile\/(?:v1\/)?services\/[^/]+$/, key: 'operaciones.servicios.eliminar' },
   { method: 'POST', path: /^\/api\/mobile\/(?:v1\/)?transfers$/, key: 'inventario.transferencias.gestionar' },

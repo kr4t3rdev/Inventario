@@ -1,3 +1,4 @@
+import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import type { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
@@ -53,7 +54,7 @@ export async function revertirStockMerma(tx: MovimientoTx, m: MermaMovimiento) {
 		throw new ActionError('Compensación de merma incompatible', 'STOCK_DETALLE_INCONSISTENTE');
 	const activos = movimientos.filter(x => !x.secuencia.startsWith('REV-') && !movimientos.some(r => corresponde(x, r)));
 	if (activos.some(x => !exacta.test(x.secuencia) || x.productoId !== m.productoId || x.tipoUbicacion !== 'almacen' ||
-		x.ubicacionId !== m.almacenId || !x.ubicacionHijaId || !Number.isSafeInteger(x.cantidad) || x.cantidad >= 0 || x.costoUnitario < 0 || x.costoTotal !== x.cantidad * x.costoUnitario) ||
+		x.ubicacionId !== m.almacenId || !x.ubicacionHijaId || !Number.isSafeInteger(x.cantidad) || x.cantidad >= 0 || x.costoUnitario < 0 || !costoMovimientoConsistente(x.cantidad, x.costoUnitario, x.costoTotal)) ||
 		activos.reduce((sum, x) => sum - x.cantidad, 0) !== m.cantidad)
 		throw new ActionError('Trazabilidad de merma inconsistente', 'STOCK_DETALLE_INCONSISTENTE');
 	for (const x of activos.sort((a,b) => a.ubicacionHijaId!.localeCompare(b.ubicacionHijaId!))) {

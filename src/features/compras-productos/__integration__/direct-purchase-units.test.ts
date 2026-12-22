@@ -609,7 +609,7 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
     const movement = await prisma.stockMoveLine.findFirst({
       where: { tenantId, productoId: product.id, tipoOrigen: 'COMPRA', origenId: document!.compraDocumentoId },
     });
-    expect({ quantity: movement?.cantidad, unitCost: movement?.costoUnitario, total: movement?.costoTotal })
+    expect({ quantity: movement?.cantidad, unitCost: Number(movement?.costoUnitario), total: Number(movement?.costoTotal) })
       .toEqual({ quantity: 24, unitCost: 500, total: 12000 });
     expect((await prisma.producto.findUnique({ where: { id: product.id } }))?.precioCosto).toBe(500);
     expect(await prisma.productoCostHistory.count({ where: { productoId: product.id, newPrecioCosto: 500 } }))
@@ -617,8 +617,22 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
     const expense = await prisma.gastoCompra.findUnique({
       where: { gastoCompraId: document!.gastoCompraId! },
     });
-    expect({ quantity: expense?.cantidad, unitPrice: expense?.precioUnitario, total: expense?.total })
+    expect({ quantity: expense?.cantidad, unitPrice: Number(expense?.precioUnitario), total: Number(expense?.total) })
       .toEqual({ quantity: 24, unitPrice: 500, total: 12000 });
+  });
+
+  it('preserva el promedio fraccionario de una compra multilínea con unidades explícitas', async () => {
+    const a = await createProduct('multi-decimal-a'), b = await createProduct('multi-decimal-b');
+    const result = await createCompraProductoAction({ facturaUrl: '', moneda: 'CUP', proveedorId: vendorId,
+      numeroFactura: randomUUID(), formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+      items: [{ productoId: a.id, cantidad: 1, precioCosto: 100, unidadId: baseUnitId },
+        { productoId: b.id, cantidad: 1, precioCosto: 101, unidadId: baseUnitId }] });
+    expect(result.success).toBe(true);
+    const doc = await prisma.compraDocumento.findUniqueOrThrow({ where: { compraDocumentoId: result.success ? result.data!.compraDocumentoId : '' } });
+    const expense = await prisma.gastoCompra.findUniqueOrThrow({ where: { gastoCompraId: doc.gastoCompraId! } });
+    expect(Number(expense.precioUnitario)).toBe(100.5);
+    expect(Number(expense.total)).toBe(201);
+    expect(doc.total).toBe(201);
   });
 
   it('keeps the legacy no-unit purchase path in stock units without trace snapshots', async () => {
@@ -639,7 +653,7 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
     expect((await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: product.id } }))?.cantidad)
       .toBe(3);
     const expense = await prisma.gastoCompra.findUnique({ where: { gastoCompraId: document!.gastoCompraId! } });
-    expect({ quantity: expense?.cantidad, unitPrice: expense?.precioUnitario, total: expense?.total })
+    expect({ quantity: expense?.cantidad, unitPrice: Number(expense?.precioUnitario), total: Number(expense?.total) })
       .toEqual({ quantity: 3, unitPrice: 400, total: 1200 });
   });
 

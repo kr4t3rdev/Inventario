@@ -1,3 +1,5 @@
+import { Prisma } from '@/generated/prisma/client';
+
 interface CalcularPrecioCostoCompraInput {
   stockAntes: number
   precioCostoActual: number
@@ -32,20 +34,20 @@ export function calcularPrecioCostoCompra(
 
   if (stockAntes <= 0) {
     return {
-      precioCostoNuevo: costoUnitario,
+      precioCostoNuevo: new Prisma.Decimal(costoUnitario).toDecimalPlaces(4).toNumber(),
       metodoCosto: 'PRIMERA_COMPRA'
     }
   }
 
-  const valorInventarioAnterior = stockAntes * precioCostoActual
-  const valorCompraNueva = cantidadCompra * costoUnitario
+  const valorInventarioAnterior = new Prisma.Decimal(precioCostoActual).times(stockAntes)
+  const valorCompraNueva = new Prisma.Decimal(costoUnitario).times(cantidadCompra)
   const stockTotal = stockAntes + cantidadCompra
 
   if (!Number.isFinite(stockTotal) || stockTotal <= 0) {
     throw new Error('INVALID_STOCK_TOTAL')
   }
 
-  const precioCostoNuevo = (valorInventarioAnterior + valorCompraNueva) / stockTotal
+  const precioCostoNuevo = valorInventarioAnterior.plus(valorCompraNueva).div(stockTotal).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP).toNumber()
   if (!Number.isFinite(precioCostoNuevo) || precioCostoNuevo <= 0) {
     throw new Error('INVALID_PRECIO_COSTO_RESULT')
   }

@@ -216,6 +216,42 @@ describe('Traslados R2 con PostgreSQL', () => {
 		expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', deletedAt: null });
 	});
 
+	it('recepciones cruzadas concurrentes conservan los dos documentos y los saldos', async () => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		const inversa = await prisma.transferencia.create({ data: {
+			tenantId, productoId, origenId: destinoId, destinoId: origenId, cantidad: 4, estado: 'EN_TRANSITO', costoUnitario: 100,
+		} });
+		const holder = new Client({ connectionString: dbUrl });
+		await holder.connect();
+		const suffix = randomUUID().replaceAll('-', ''), key = Math.floor(Math.random() * 1000000000);
+		const fn = 'cross_barrier_' + suffix, tr = 'cross_trigger_' + suffix;
+		let pending: Promise<unknown>[] = [];
+		try {
+			await holder.query(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+				IF NEW."tenantId" = TG_ARGV[0] AND NEW."cantidad" < OLD."cantidad" THEN PERFORM pg_advisory_xact_lock(${key}); END IF; RETURN NEW; END; $$`);
+			expect(tenantId).toMatch(/^[a-zA-Z0-9_-]+$/);
+			await holder.query(`CREATE TRIGGER ${tr} AFTER UPDATE ON "StockUbicacion" FOR EACH ROW EXECUTE FUNCTION ${fn}('${tenantId}')`);
+			await holder.query('SELECT pg_advisory_lock($1)', [key]);
+			pending = [f.transferenciaId, inversa.transferenciaId].map(transferenciaId =>
+				completarTransferenciaAction({ transferenciaId, claveRecepcion: randomUUID() }));
+			await vi.waitFor(async () => {
+				const { rows } = await holder.query(`SELECT count(*)::int n FROM pg_stat_activity WHERE datname = current_database()
+					AND wait_event_type = 'Lock' AND (query LIKE '%"StockUbicacion"%' OR query LIKE '%"Producto"%')`);
+				expect(rows[0].n).toBe(2);
+			}, { timeout: 4000 });
+			await holder.query('SELECT pg_advisory_unlock($1)', [key]);
+			expect(await Promise.all(pending)).toEqual([expect.objectContaining({ success: true }), expect.objectContaining({ success: true })]);
+			expect(await f.saldos()).toEqual([14, 16]);
+			expect(await prisma.transferencia.count({ where: { tenantId, productoId, estado: 'COMPLETADA' } })).toBe(2);
+		} finally {
+			await holder.query('SELECT pg_advisory_unlock_all()');
+			await Promise.allSettled(pending);
+			await holder.query(`DROP TRIGGER IF EXISTS ${tr} ON "StockUbicacion"; DROP FUNCTION IF EXISTS ${fn}()`);
+			await holder.end();
+		}
+	});
+
 	it('#04 conserva el saldo y el Kardex de la única edición ganadora', async () => {
 		const f = await fixture('COMPLETADA');
 		const [primera, segunda] = await carrera(f.transferenciaId, () => f.editar(6), () => f.editar(7));

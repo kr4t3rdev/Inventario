@@ -1,3 +1,4 @@
+import { Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
 import { getAuthenticatedContext } from '@/lib/api/client'
 import { ServerActionError } from '@/lib/api/errors'
@@ -88,7 +89,7 @@ export async function getRF(
       (acc: number, v: any) => acc + (v?.producto?.precioVenta ?? 0) * v.cantidad,
       0
     )
-    const gastosCompras = comprasData.reduce((acc: number, c: { total: number }) => acc + c.total, 0)
+    const gastosCompras = comprasData.reduce((acc, c) => acc.plus(c.total), new Prisma.Decimal(0)).toNumber()
     const gastosSalarios = salariosData.reduce(
       (acc: number, e: { salarioBases: number }) => acc + e.salarioBases,
       0
@@ -97,11 +98,7 @@ export async function getRF(
       (acc: number, s: { monto: number }) => acc + s.monto,
       0
     )
-    const gastosMermas = mermasData.reduce(
-      (acc: number, m: { costoTotal: number | null; cantidad: number }) =>
-        acc + (m.costoTotal ?? 0) * m.cantidad,
-      0
-    )
+    const gastosMermas = mermasData.reduce((acc, m) => acc.plus(m.costoTotal ?? 0), new Prisma.Decimal(0)).toNumber()
 
     const totalIngresos = ingresosVentas
     const totalGastos = gastosCompras + gastosSalarios + gastosServicios + gastosMermas

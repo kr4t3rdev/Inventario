@@ -6,6 +6,7 @@ import {
   assertDisposableDatabaseIdentity,
 } from '../../../../scripts/ci/disposable-database.mjs';
 import { facturarOfertaWorkflow } from '../services/facturar-oferta-workflow';
+import { seedPlanContable, seedPlantillasGlobales } from '@/features/contabilidad-formal/services/seed-plan-contable';
 
 assertDisposableDatabase(process.env);
 
@@ -90,12 +91,49 @@ describe('facturación de oferta y Kardex — PostgreSQL', () => {
       where: { tenantId, tipoOrigen: 'VENTA', origenId: result.ventaId },
       orderBy: { secuencia: 'asc' },
     });
-    expect(moves).toMatchObject([
+    expect(moves.map(m => ({ ...m, costoUnitario: Number(m.costoUnitario) }))).toMatchObject([
       { productoId, tipoUbicacion: 'punto_venta', ubicacionId: puntoDeVentaId,
         secuencia: 'ITEM-0', cantidad: -2, costoUnitario: 70, creadoPorId: usuarioId },
       { productoId, tipoUbicacion: 'punto_venta', ubicacionId: puntoDeVentaId,
         secuencia: 'ITEM-1', cantidad: -1, costoUnitario: 70, creadoPorId: usuarioId },
     ]);
+  });
+
+  it('factura dos SKU y devenga su costo FIFO histórico exacto', async () => {
+    const a = await fixture(), b = await fixture();
+    const items = [a.params.items[0], b.params.items[1]];
+    const oferta = await prisma.oferta.create({ data: { tenantId, clienteId, numeroOferta: randomUUID(), subtotal: 300, total: 300, items: { create: items } } });
+    await prisma.moneda.upsert({ where: { codigo: 'CUP' }, create: { codigo: 'CUP', nombre: 'Peso', simbolo: 'CUP' }, update: {} });
+    await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: 'CUP', updatedBy: usuarioId } });
+    await prisma.$transaction(tx => seedPlanContable(tx as never, tenantId));
+    await seedPlantillasGlobales(prisma as never);
+    await prisma.tenantLicense.create({ data: { tenantId, activa: true, expiracion: new Date(Date.now() + 86_400_000),
+      features: { 'contabilidad-formal': true, 'ventas-pos': true, facturacion: true } } });
+    const prev = process.env.CONTABILIDAD_FORMAL_MODE;
+    process.env.CONTABILIDAD_FORMAL_MODE = 'enforce';
+    try {
+      const result = await prisma.$transaction(tx => facturarOfertaWorkflow(tx, { ...a.params, ofertaId: oferta.id, items }));
+      expect(await prisma.venta.findUniqueOrThrow({ where: { ventaId: result.ventaId } }))
+        .toMatchObject({ estado: 'FACTURADA', costoVentaFecha: expect.any(Date), cantidad: 3, total: 300 });
+      expect(await prisma.ventaItem.count({ where: { ventaId: result.ventaId } })).toBe(2);
+      expect(await prisma.factura.count({ where: { tenantId, ventaId: result.ventaId } })).toBe(1);
+      expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: a.stockId } })).toMatchObject({ cantidad: 8 });
+      expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: b.stockId } })).toMatchObject({ cantidad: 9 });
+      const costo = await prisma.asiento.findFirstOrThrow({ where: { tenantId, origenTipo: 'venta_costo', origenId: result.ventaId }, include: { lineas: true } });
+      expect(costo.lineas.reduce((sum, linea) => sum + Number(linea.debe), 0)).toBe(180);
+      expect(costo.lineas.reduce((sum, linea) => sum + Number(linea.haber), 0)).toBe(180);
+    } finally { if (prev === undefined) delete process.env.CONTABILIDAD_FORMAL_MODE; else process.env.CONTABILIDAD_FORMAL_MODE = prev; }
+  });
+
+  it('segunda línea sin existencia no deja primera línea, documentos ni FIFO', async () => {
+    const a = await fixture(), b = await fixture();
+    const items = [a.params.items[0], b.params.items[1]];
+    await prisma.stockUbicacion.update({ where: { id: b.stockId }, data: { cantidad: 0, cantidadDisponible: 0 } });
+    await expect(prisma.$transaction(tx => facturarOfertaWorkflow(tx, { ...a.params, items }))).rejects.toThrow();
+    expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: a.stockId } })).toMatchObject({ cantidad: 10 });
+    expect(await prisma.venta.count({ where: { tenantId, ofertaId: a.params.ofertaId } })).toBe(0);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: a.productoId } })).toBe(0);
+    expect(await prisma.purchaseAllocation.count({ where: { tenantId, ventaItem: { productoId: a.productoId } } })).toBe(0);
   });
 
   it('revierte salida, Kardex y documentos si falla la facturación tras asignar FIFO', async () => {

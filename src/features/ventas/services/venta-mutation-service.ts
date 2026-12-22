@@ -1,3 +1,4 @@
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
@@ -57,6 +58,7 @@ async function aplicarEfectosInventario(
   },
 ) {
   const { tenantId, ventaId, puntoDeVentaId, itemsData, userId } = params;
+  await lockInventoryProducts(tx, tenantId, itemsData.map(item => item.productoId));
   for (const [itemIdx, item] of itemsData.entries()) {
     const producto = await tx.producto.findUnique({
       where: { id: item.productoId },

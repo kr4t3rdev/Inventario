@@ -22,11 +22,23 @@ import com.tcp.mobile.v1.apis.ComprasApi
 import com.tcp.mobile.v1.models.ApiError
 import com.tcp.mobile.v1.models.GetComprasDetailResponse
 import com.tcp.mobile.v1.models.GetComprasListResponse
+import com.tcp.mobile.v1.models.RestockCancelRequest
+import com.tcp.mobile.v1.models.RestockCancelResponse
+import com.tcp.mobile.v1.models.RestockListResponse
 
 class ComprasApiTest : ShouldSpec() {
     init {
         // uncomment below to create an instance of ComprasApi
         //val apiInstance = ComprasApi()
+
+        // to test mobileCancelRestock
+        should("test mobileCancelRestock") {
+            // uncomment below to test mobileCancelRestock
+            //val id : kotlin.String = id_example // kotlin.String | 
+            //val restockCancelRequest : RestockCancelRequest =  // RestockCancelRequest | 
+            //val result : RestockCancelResponse = apiInstance.mobileCancelRestock(id, restockCancelRequest)
+            //result shouldBe ("TODO")
+        }
 
         // to test mobileGetComprasById
         should("test mobileGetComprasById") {
@@ -40,6 +52,16 @@ class ComprasApiTest : ShouldSpec() {
         should("test mobileListCompras") {
             // uncomment below to test mobileListCompras
             //val result : GetComprasListResponse = apiInstance.mobileListCompras()
+            //result shouldBe ("TODO")
+        }
+
+        // to test mobileListRestocks
+        should("test mobileListRestocks") {
+            // uncomment below to test mobileListRestocks
+            //val productoId : kotlin.String = productoId_example // kotlin.String | 
+            //val page : kotlin.Int = 56 // kotlin.Int | 
+            //val limit : kotlin.Int = 56 // kotlin.Int | 
+            //val result : RestockListResponse = apiInstance.mobileListRestocks(productoId, page, limit)
             //result shouldBe ("TODO")
         }
 

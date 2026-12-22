@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
-import { requireFeature, requireTenant, requirePermission } from "@/lib/services/tenant-scope";
+import { requireFeature, requireTenant, requirePermission, hasPermission } from "@/lib/services/tenant-scope";
 import { ProductoService } from "./services/producto-service";
 import { stockUbicacionQuerySchema } from "./schemas";
 import type { StockUbicacionQuery } from "./schemas";
@@ -120,9 +120,9 @@ export const getRestockHistoryAction = withAction(
 		// para calcular correctamente el precio anterior de cada registro
 		const [allRecords, rawHistory, totalItems, summary, costHistory] =
 			await Promise.all([
-				// Todos los registros sin paginar (para calcular precioCostoAnterior)
+				// Solo registros activos para la secuencia de precios vigente.
 				prisma.gastoCompra.findMany({
-					where: { productoId, tenantId },
+					where: { productoId, tenantId, deletedAt: null },
 					orderBy: { createdAt: "asc" },
 					select: {
 						gastoCompraId: true,
@@ -146,19 +146,20 @@ export const getRestockHistoryAction = withAction(
 							},
 						},
 						vendor: { select: { nombre: true, contacto: true } },
+						compraProducto: { select: { tenantId: true, compraProductoId: true, tipoOperacion: true, estado: true, deletedAt: true } },
 					},
 				}),
 				prisma.gastoCompra.count({
 					where: { productoId, tenantId },
 				}),
 				prisma.gastoCompra.aggregate({
-					where: { productoId, tenantId },
+					where: { productoId, tenantId, deletedAt: null },
 					_count: { productoId: true },
 					_sum: { cantidad: true, total: true },
 				}),
 				// Historial de cambios de precio para detectar priceChanges
 				prisma.productoCostHistory.findMany({
-					where: { productoId },
+					where: { productoId, producto: { tenantId } },
 					orderBy: { changedAt: "asc" },
 					select: {
 						reason: true,
@@ -174,7 +175,7 @@ export const getRestockHistoryAction = withAction(
 		for (let i = 1; i < allRecords.length; i++) {
 			precioAnteriorMap.set(
 				allRecords[i].gastoCompraId,
-				allRecords[i - 1].precioUnitario,
+				Number(allRecords[i - 1].precioUnitario),
 			);
 		}
 
@@ -186,7 +187,7 @@ export const getRestockHistoryAction = withAction(
 				precioAnteriorMap.get(record.gastoCompraId) ?? 0;
 			const precioCambio =
 				precioCostoAnterior !== 0 &&
-				record.precioUnitario !== precioCostoAnterior;
+				Number(record.precioUnitario) !== precioCostoAnterior;
 
 			// Determinar tipo de operación según si hubo cambio de precio
 			let tipoOperacion: RestockHistoryItem["tipoOperacion"] =
@@ -195,15 +196,19 @@ export const getRestockHistoryAction = withAction(
 				tipoOperacion = "restock_price_change";
 			}
 
+			const compra = record.compraProducto?.tenantId === tenantId && record.compraProducto.tipoOperacion === "RESTOCK" ? record.compraProducto : null;
 			return {
 				id: record.gastoCompraId,
+				compraRestockId: compra?.compraProductoId,
+				estadoRestock: compra?.estado,
+				puedeAnular: !!compra && compra.estado === "PENDIENTE" && !compra.deletedAt && !record.deletedAt && hasPermission(user, "compras.compras.gestionar"),
 				fecha: record.createdAt.toISOString(),
 				cantidad: record.cantidad,
 				precioCostoAnterior,
-				precioCostoNuevo: record.precioUnitario,
+				precioCostoNuevo: Number(record.precioUnitario),
 				precioVentaAnterior: record.producto?.precioVenta ?? 0,
 				precioVentaNuevo: record.producto?.precioVenta ?? 0,
-				totalCompra: record.total,
+				totalCompra: Number(record.total),
 				descripcion: record.descripcion,
 				tipoOperacion,
 				vendor: {
@@ -216,7 +221,7 @@ export const getRestockHistoryAction = withAction(
 		const totalPages = Math.ceil(totalItems / limit);
 		const totalRestocks = summary._count.productoId || 0;
 		const totalQuantityAdded = summary._sum.cantidad || 0;
-		const totalCostSpent = summary._sum.total || 0;
+		const totalCostSpent = Number(summary._sum.total ?? 0);
 
 		return {
 			history,

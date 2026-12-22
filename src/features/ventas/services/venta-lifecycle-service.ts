@@ -1,3 +1,5 @@
+import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -5,7 +7,7 @@ import { ActionError } from '@/lib/server-actions';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
-import { registrarMovimiento, revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
+import { registrarMovimiento, revertirMovimientosDeOrigen, getMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
 import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
@@ -86,6 +88,7 @@ async function reverseReconciliations(
 
 const ANULAR_SELECT = {
   ventaId: true,
+  cantidad: true,
   tenantId: true,
   estado: true,
   puntoDeVentaId: true,
@@ -151,6 +154,7 @@ export const VentaLifecycleService = {
 
       // Validación de disponibilidad en el momento de la entrega (sin reserva).
       // Se guarda el costo leído dentro de la tx para que el kardex no derive.
+      await lockInventoryProducts(tx, tenantId, venta.items.map(item => item.productoId));
       const costosEnTx = new Map<string, number>();
       for (const item of venta.items) {
         const producto = await tx.producto.findUnique({
@@ -736,58 +740,32 @@ export const VentaLifecycleService = {
         });
       }
 
+      const esperadas = new Map<string, number>();
       for (const item of currentVenta.items) {
-        if (currentVenta.puntoDeVentaId) {
-          await upsertStockUbicacion(tx, {
-            tenantId: item.producto.tenantId,
-            productoId: item.productoId,
-            tipoUbicacion: 'punto_venta',
-            ubicacionId: currentVenta.puntoDeVentaId,
-            modo: 'increment',
-            delta: item.cantidad,
-          });
-        } else if (item.producto?.almacenId) {
-          await upsertStockUbicacion(tx, {
-            productoId: item.productoId,
-            tipoUbicacion: 'almacen',
-            ubicacionId: item.producto.almacenId,
-            modo: 'increment',
-            delta: item.cantidad,
-          });
-        }
+        if (item.producto.tenantId !== tenantId) throw new ActionError('Producto de venta no verificable', 'KARDEX_NO_CERTIFICADO');
+        esperadas.set(item.productoId, (esperadas.get(item.productoId) ?? 0) + item.cantidad);
       }
-
-      // Reversión del kardex con el costo histórico de las líneas originales;
-      // ventas legacy sin kardex se compensan con el costo actual del producto.
-      const compensadas = await revertirMovimientosDeOrigen(tx, {
-        tenantId,
-        tipoOrigen: 'VENTA',
-        origenId: venta.ventaId,
-        creadoPorId: user.userId,
-      });
-
-      if (compensadas.length === 0) {
-        for (const [itemIdx, item] of currentVenta.items.entries()) {
-          const ubicacion = currentVenta.puntoDeVentaId
-            ? { tipoUbicacion: 'punto_venta', ubicacionId: currentVenta.puntoDeVentaId }
-            : item.producto?.almacenId
-              ? { tipoUbicacion: 'almacen', ubicacionId: item.producto.almacenId }
-              : null;
-          if (!ubicacion) continue;
-          await registrarMovimiento(tx, {
-            tenantId,
-            productoId: item.productoId,
-            tipoOrigen: 'VENTA',
-            origenId: venta.ventaId,
-            tipoUbicacion: ubicacion.tipoUbicacion,
-            ubicacionId: ubicacion.ubicacionId,
-            cantidad: item.cantidad,
-            costoUnitario: item.producto.precioCosto,
-            secuencia: `REV-ITEM-${itemIdx}`,
-            creadoPorId: user.userId,
-          });
-        }
+      await lockInventoryProducts(tx, tenantId, [...esperadas.keys()]);
+      const filtros = { tenantId, tipoOrigen: 'VENTA' as const, origenId: venta.ventaId };
+      const movimientos = await getMovimientosDeOrigen(tx, filtros);
+      const observadas = new Map<string, number>();
+      for (const m of movimientos) {
+        if (!esperadas.has(m.productoId) || m.secuencia.startsWith('REV-') || m.cantidad >= 0 ||
+          m.costoUnitario < 0 || !costoMovimientoConsistente(m.cantidad, m.costoUnitario, m.costoTotal) ||
+          (m.tipoUbicacion !== 'punto_venta' && (m.tipoUbicacion !== 'almacen' || !m.ubicacionHijaId)))
+          throw new ActionError('Kardex original de venta no verificable', 'KARDEX_NO_CERTIFICADO');
+        observadas.set(m.productoId, (observadas.get(m.productoId) ?? 0) - m.cantidad);
       }
+      if ([...esperadas].some(([id, cantidad]) => observadas.get(id) !== cantidad) ||
+        (currentVenta.cantidad > 0 && esperadas.size === 0))
+        throw new ActionError('La venta carece de Kardex completo; requiere revisión histórica', 'KARDEX_NO_CERTIFICADO');
+      for (const m of movimientos) {
+        if (m.tipoUbicacion === 'punto_venta' && !await tx.puntoDeVenta.findFirst({ where: { tenantId, pvId: m.ubicacionId }, select: { pvId: true } }))
+          throw new ActionError('Ubicación histórica no verificable', 'KARDEX_NO_CERTIFICADO');
+        await upsertStockUbicacion(tx, { tenantId, productoId: m.productoId, tipoUbicacion: m.tipoUbicacion as 'almacen' | 'punto_venta',
+          ubicacionId: m.ubicacionId, ubicacionHijaId: m.ubicacionHijaId, modo: 'increment', delta: -m.cantidad });
+      }
+      await revertirMovimientosDeOrigen(tx, { ...filtros, creadoPorId: user.userId });
 
       await tx.purchaseAllocation.deleteMany({
         where: {

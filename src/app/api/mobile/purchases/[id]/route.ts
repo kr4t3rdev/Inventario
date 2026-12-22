@@ -76,16 +76,27 @@ export async function DELETE(request: Request, context: RouteContext) {
     const { id } = await context.params;
     const existing = await prisma.compraProducto.findFirst({
       where: { compraProductoId: id, tenantId, deletedAt: null },
-      select: { compraProductoId: true },
+      select: { compraProductoId: true, tipoOperacion: true, gastoCompraId: true, cuentaPorPagarId: true },
     });
     if (!existing) {
       return errorResponse('Compra no encontrada', 404, 'NOT_FOUND');
     }
 
-    await prisma.compraProducto.update({
-      where: { compraProductoId: id },
+    // Este endpoint nunca revierte inventario, Kardex ni contabilidad.
+    if (existing.tipoOperacion === 'RESTOCK') {
+      return errorResponse('La reposición requiere una reversión de inventario y contabilidad; no puede eliminarse aquí.', 409, 'HAS_INVENTORY_IMPACT');
+    }
+    if (existing.gastoCompraId || existing.cuentaPorPagarId) {
+      return errorResponse('La compra tiene impacto contable y requiere reversión.', 409, 'HAS_IMPACT');
+    }
+    const updated = await prisma.compraProducto.updateMany({
+      where: { compraProductoId: id, tenantId, deletedAt: null, tipoOperacion: { not: 'RESTOCK' },
+        gastoCompraId: null, cuentaPorPagarId: null },
       data: { deletedAt: new Date() },
     });
+    if (updated.count !== 1) {
+      return errorResponse('La compra cambió durante la eliminación.', 409, 'CONFLICT');
+    }
     return successResponse({ success: true, compraId: id });
   } catch (error) {
     console.error('Error eliminando compra (mobile):', error);

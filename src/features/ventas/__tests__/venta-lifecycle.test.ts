@@ -11,6 +11,7 @@ vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 vi.mock('@/features/inventario/movimientos', () => ({
 	registrarMovimiento: vi.fn(),
 	revertirMovimientosDeOrigen: vi.fn().mockResolvedValue([{ id: 'm1' }]),
+	getMovimientosDeOrigen: vi.fn().mockResolvedValue([{ id: 'm1', productoId: 'prod-1', cantidad: -2, costoUnitario: 300, costoTotal: -600, tipoUbicacion: 'punto_venta', ubicacionId: 'pv-1', secuencia: 'ITEM-0' }]),
 }));
 vi.mock('@/lib/services/fifo-allocation', () => ({
 	allocateFifoForSale: vi.fn(),
@@ -44,6 +45,7 @@ const { mockTx } = vi.hoisted(() => {
 		},
 		cliente: { findFirst: vi.fn() },
 		producto: { findUnique: vi.fn() },
+		puntoDeVenta: { findFirst: vi.fn().mockResolvedValue({ pvId: 'pv-1' }) },
 		stockUbicacion: { findUnique: vi.fn() },
 		serieFacturacion: {
 			findFirst: vi.fn(),

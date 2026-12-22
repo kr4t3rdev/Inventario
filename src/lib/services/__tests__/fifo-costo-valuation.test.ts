@@ -13,7 +13,7 @@ vi.mock('@/features/contabilidad/services/exchange-rate-provider', () => ({
 
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
-import { getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
+import { getCostoFifoVentaValorado, isPersistedFifoAllocationSnapshotValid } from '@/lib/services/fifo-allocation';
 
 describe('getCostoFifoVentaValorado', () => {
 	const txMock = {
@@ -35,6 +35,18 @@ describe('getCostoFifoVentaValorado', () => {
 		vi.clearAllMocks();
 		txMock.tenantAccountingPolicy.findUnique.mockResolvedValue({ functionalCurrencyCode: 'CUP' });
 		vi.mocked(exchangeRateProvider.getRateAsOf).mockResolvedValue(null);
+	});
+
+	it('acepta una huella histórica binaria solo si conserva el valor decimal de la misma moneda', () => {
+		const amount = 0.1 * 3;
+		const fx = buildAppliedFxEvidence({ originalAmount: amount, originalCurrency: 'CUP', functionalCurrency: 'CUP',
+			convertedAmount: amount, exchangeRate: null, source: 'fifo-allocation' });
+		const alloc = { cantidad: 3, costoUnitarioSnapshot: 0.1, fifoMonedaOrigen: 'CUP', fifoFechaFuente: fechaCompra,
+			fifoMonedaFuncional: 'CUP', fifoCostoFuncional: 0.3, fifoTasaCambio: null, fifoFechaTasa: null,
+			fifoEvidenciaFx: JSON.stringify({ ...fx, rawConvertedAmount: amount, rawExchangeRate: null }) };
+		expect(isPersistedFifoAllocationSnapshotValid(alloc, 'CUP')).toBe(true);
+		expect(isPersistedFifoAllocationSnapshotValid({ ...alloc, fifoCostoFuncional: 9,
+			fifoEvidenciaFx: JSON.stringify({ ...fx, rawConvertedAmount: 9, rawExchangeRate: null }) }, 'CUP')).toBe(false);
 	});
 
 	it('devuelve null cuando la venta no tiene asignaciones FIFO', async () => {

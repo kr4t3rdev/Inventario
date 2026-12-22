@@ -1,6 +1,7 @@
 /**
  * @description Tests unitarios para Server Actions de mermas.
  */
+import { Prisma } from '@/generated/prisma/client';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 
@@ -103,7 +104,7 @@ const mockMermaRow = {
   creadoPorId: 'user-1',
   createdAt: new Date(),
   updatedAt: new Date(),
-  costoTotal: 5000,
+  costoTotal: new Prisma.Decimal(5000),
   producto: { id: 'prod-1', nombre: 'Producto Test' },
 };
 

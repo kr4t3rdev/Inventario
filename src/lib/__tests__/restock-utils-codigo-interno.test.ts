@@ -22,8 +22,8 @@ const baseProduct = {
   stockMinimo: 5,
 };
 
-describe('restock-utils - propagación de codigoInterno', () => {
-  it('determineProductInstanceNeed debe conservar codigoInterno en newInstanceData', () => {
+describe('restock-utils - identidad de codigoInterno', () => {
+  it('determineProductInstanceNeed no debe duplicar codigoInterno en newInstanceData', () => {
     const result = determineProductInstanceNeed({
       currentProduct: baseProduct,
       newCostPrice: 120,
@@ -31,11 +31,11 @@ describe('restock-utils - propagación de codigoInterno', () => {
 
     expect(result.needsNewInstance).toBe(true);
     if (result.needsNewInstance) {
-      expect(result.newInstanceData.codigoInterno).toBe('12345678901');
+      expect(result.newInstanceData.codigoInterno).toBeNull();
     }
   });
 
-  it('executeProductInstanceCreationWorkflow debe mantener codigoInterno en nueva instancia', () => {
+  it('executeProductInstanceCreationWorkflow no debe duplicar codigoInterno en nueva instancia', () => {
     const result = executeProductInstanceCreationWorkflow({
       currentProduct: baseProduct,
       restockQuantity: 5,
@@ -44,7 +44,7 @@ describe('restock-utils - propagación de codigoInterno', () => {
     });
 
     expect(result.needsNewInstance).toBe(true);
-    expect(result.newInstance?.data.codigoInterno).toBe('12345678901');
+    expect(result.newInstance?.data.codigoInterno).toBeNull();
     expect(result.newInstance?.stock).toBe(5);
   });
 });

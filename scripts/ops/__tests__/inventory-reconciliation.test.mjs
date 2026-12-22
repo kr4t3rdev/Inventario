@@ -1,6 +1,7 @@
-import { deepEqual, equal, ok } from 'node:assert/strict';
+import { deepEqual, equal, ok, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -45,7 +46,7 @@ before(() => {
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     SELECT :'a' || '-' || n, :'a', n, 100, 150, qty, :'a' || '-cat', :'a' || '-wh', now(),
-      NULL, false FROM (VALUES ('ok', 10), ('broken', 8), ('orphan', 0), ('vale-product', 0)) x(n, qty);
+      NULL, false FROM (VALUES ('ok', 12), ('pos-only', 4), ('broken', 8), ('orphan', 0), ('vale-product', 0)) x(n, qty);
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     VALUES (:'b' || '-secret', :'b', 'Ajeno', 100, 150, 90, :'b' || '-cat',
@@ -63,6 +64,7 @@ before(() => {
       "ubicacionId", cantidad, "cantidadReservada", "cantidadDisponible", "updatedAt")
     VALUES (:'a' || '-s1', :'a', :'a' || '-ok', 'almacen', :'a' || '-wh', 10, 2, 8, now()),
       (:'a' || '-s2', :'a', :'a' || '-ok', 'punto_venta', :'a' || '-pos', 2, 0, 2, now()),
+      (:'a' || '-s-pos', :'a', :'a' || '-pos-only', 'punto_venta', :'a' || '-pos', 4, 0, 4, now()),
       (:'a' || '-s3', :'a', :'a' || '-broken', 'almacen', :'a' || '-wh', 6, 2, 5, now()),
       (:'b' || '-s1', :'b', :'b' || '-secret', 'almacen', :'b' || '-wh', 90, 0, 90, now());
     INSERT INTO "Ubicacion" (id, "tenantId", "almacenId", nombre, tipo, "updatedAt")
@@ -92,6 +94,33 @@ before(() => {
       :'a' || '-vendor', 'PAGO_COMPLETO', state, 'RESTOCK'
     FROM (VALUES ('buy', 'child', 'PAGADA'), ('void', 'child', 'ANULADA'),
       ('variant-buy', 'variant', 'PAGADA')) x(n,p,state);
+    INSERT INTO "Vendor" ("vendorId","tenantId",nombre,"updatedAt")
+    VALUES (:'b' || '-vendor',:'b','Proveedor ajeno',now());
+    INSERT INTO "Producto" (id,"tenantId",nombre,"precioCosto","precioVenta",stock,"categoriaId","almacenId","updatedAt")
+    SELECT :'a' || '-' || n,:'a','Mismo nombre',999,150,10,:'a' || '-cat',:'a' || '-wh',now()
+    FROM (VALUES ('restock-root'),('restock-ambiguous')) v(n);
+    INSERT INTO "GastoCompra" ("gastoCompraId","tenantId","productoId","vendorId",cantidad,"precioUnitario",total,"updatedAt")
+    SELECT :'a' || '-' || n || '-gasto',:'a',:'a' || '-restock-root',:'a' || '-vendor',3,80,240,now()
+    FROM (VALUES ('legacy-direct'),('mapped'),('bad-lot')) v(n);
+    INSERT INTO "GastoCompra" ("gastoCompraId","tenantId","productoId","vendorId",cantidad,"precioUnitario",total,"updatedAt")
+    VALUES (:'b' || '-gasto',:'b',:'b' || '-secret',:'b' || '-vendor',3,80,240,now());
+    INSERT INTO "CompraProducto" ("compraProductoId","tenantId","productoId","numeroFactura","facturaUrl",
+      cantidad,"precioUnitario",total,"updatedAt","proveedorId","formaPago",estado,"tipoOperacion","gastoCompraId")
+    SELECT :'a' || '-' || n,:'a',CASE WHEN n='foreign-product' THEN :'b' || '-secret' ELSE :'a' || '-restock-root' END,
+      '', '',3,80,240,now(),:'a' || '-vendor','PAGO_COMPLETO','PAGADA','RESTOCK',
+      CASE WHEN n='foreign-expense' THEN :'b' || '-gasto'
+        WHEN n='foreign-product' THEN NULL ELSE :'a' || '-' || n || '-gasto' END
+    FROM (VALUES ('legacy-direct'),('mapped'),('bad-lot'),('foreign-expense'),('foreign-product')) v(n);
+    INSERT INTO "CompraProducto" ("compraProductoId","tenantId","productoId","numeroFactura","facturaUrl",
+      cantidad,"precioUnitario",total,"updatedAt","proveedorId","formaPago",estado,"tipoOperacion")
+    VALUES (:'b' || '-restock-secret',:'b',:'b' || '-secret','','',3,80,240,now(),:'b' || '-vendor','PAGO_COMPLETO','PAGADA','RESTOCK');
+    INSERT INTO "Lote" (id,"tenantId","productoId",codigo,"cantidadInicial","cantidadDisponible","restockId","monedaRestock","costoRestock","updatedAt")
+    SELECT :'a' || '-' || n || '-lot',:'a',:'a' || '-restock-root','RESTOCK-' || n,qty,qty,:'a' || '-' || n,'CUP',cost,now()
+    FROM (VALUES ('mapped',3,80),('bad-lot',2,90)) v(n,qty,cost);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen","origenId",
+      "tipoUbicacion","ubicacionId",cantidad,"costoUnitario","costoTotal")
+    SELECT :'a' || '-' || n || '-move',:'a',:'a',:'a' || '-restock-root','COMPRA',:'a' || '-' || n || '-gasto',
+      'almacen',:'a' || '-wh',3,80,240 FROM (VALUES ('legacy-direct'),('mapped')) v(n);
     INSERT INTO "ValeSalida" ("valeSalidaId", "tenantId", concepto, estado, "updatedAt")
     SELECT :'a' || '-' || n, :'a', n, state, now()
     FROM (VALUES ('vale-ok','COMPLETADA'), ('vale-legacy','COMPLETADA'), ('vale-partial','COMPLETADA'),
@@ -149,20 +178,21 @@ before(() => {
     INSERT INTO "Merma" ("mermaId","tenantId","productoId","almacenId",cantidad,"costoTotal","updatedAt")
     SELECT :'a' || '-' || n, :'a', :'a' || '-vale-product',
       CASE WHEN n = 'merma-foreign' THEN :'b' || '-wh' ELSE :'a' || '-wh' END,
-      3, 300, now() FROM (VALUES ('merma-ok'),('merma-legacy'),('merma-missing'),('merma-foreign')) v(n);
+      3, CASE WHEN n = 'merma-ok' THEN 300.375 ELSE 300 END, now() FROM (VALUES ('merma-ok'),('merma-legacy'),('merma-missing'),('merma-foreign')) v(n);
     INSERT INTO "Merma" ("mermaId","tenantId","productoId","almacenId",cantidad,"updatedAt")
     VALUES (:'b' || '-merma-secret', :'b', :'b' || '-secret', :'b' || '-wh', 1, now());
     INSERT INTO "AjusteInventario" (id,"tenantId","productoId","tipoUbicacion","ubicacionId", motivo,
       "cantidadTeorica","cantidadContada",diferencia,"costoUnitario","costoTotal",estado,"origenMermaId")
     SELECT :'a' || '-' || n || '-mirror', :'a', :'a' || '-vale-product', 'almacen', :'a' || '-wh',
-      'PERDIDA', 10, 7, -3, 100, -300, estado, :'a' || '-' || n
+      'PERDIDA', 10, 7, -3, CASE WHEN n = 'merma-ok' THEN 100.125 ELSE 100 END,
+      CASE WHEN n = 'merma-ok' THEN -300.375 ELSE -300 END, estado, :'a' || '-' || n
     FROM (VALUES ('merma-ok','APLICADO'),('merma-legacy','APLICADO'),
       ('merma-reversed','ANULADO'),('merma-bad-rev','ANULADO')) v(n,estado);
     INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
       "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
     SELECT :'a' || '-' || n || '-' || seq, :'a', :'a', :'a' || '-vale-product', 'MERMA',
       :'a' || '-' || n, 'almacen', :'a' || '-wh', :'a' || '-leaf', qty, cost, qty*cost, seq
-    FROM (VALUES ('merma-ok','SALIDA-0-HOJA-0',-3,100), ('merma-legacy','SALIDA-0',-3,100),
+    FROM (VALUES ('merma-ok','SALIDA-0-HOJA-0',-3,100.125), ('merma-legacy','SALIDA-0',-3,100),
       ('merma-reversed','SALIDA-0-HOJA-0',-3,100),('merma-reversed','REV-SALIDA-0-HOJA-0',3,100),
       ('merma-bad-rev','SALIDA-0-HOJA-0',-3,100),('merma-bad-rev','REV-SALIDA-0-HOJA-0',3,99),
       ('merma-orphan','SALIDA-0-HOJA-0',-3,100)) v(n,seq,qty,cost);
@@ -245,6 +275,15 @@ test('mantiene físico y disponible separados, no suma el detalle ni pierde sign
     [10, 2, 8, 10, 10]);
   deepEqual(wh.alertas, []);
   deepEqual([pos.fisico, pos.kardex_observado, pos.apertura_observada], [2, 2, false]);
+});
+
+test('la proyección legacy es global y no inventa saldo faltante en el almacén por defecto', () => {
+  const rows = report().ubicaciones.filter(x => x.producto_id === tenant + '-pos-only');
+  equal(rows.length, 1);
+  equal(rows[0].tipo_ubicacion, 'punto_venta');
+  equal(rows[0].stock_legado_total, 4);
+  equal(rows[0].stock_fisico_total, 4);
+  deepEqual(rows[0].alertas, []);
 });
 
 test('reporta divergencias sin tratar un Kardex incompleto como saldo certificado', () => {
@@ -363,4 +402,142 @@ test('conteos: valida referencias, pasadas, espejos y movimientos por línea sin
   equal(result.historialCertificado, false);
   ok(!JSON.stringify(result.conteos).includes(other));
   deepEqual(report('ausente-' + suffix).conteos, []);
+});
+
+test('reposiciones: inventario de compras activas e históricas con vínculos explícitos, sin inferir fuentes', () => {
+  const result = report();
+  const r = name => result.reposiciones.find(x => x.compra_id === tenant + '-' + name);
+  equal(result.totalReposiciones, 8);
+  equal(result.reposicionesActivasSinLote, 5);
+  equal(result.reposicionesConAlertas, 7);
+  deepEqual(r('mapped').alertas, []);
+  deepEqual([r('mapped').lote_id,r('mapped').moneda_lote,r('mapped').costo_lote],
+    [tenant + '-mapped-lot','CUP',80]);
+  deepEqual(r('legacy-direct').alertas, ['RESTOCK_SIN_LOTE']);
+  deepEqual([r('legacy-direct').sku,r('legacy-direct').padre_id,r('legacy-direct').gasto_id,
+    r('legacy-direct').cantidad_kardex,r('legacy-direct').lote_id],
+    [null,null,tenant + '-legacy-direct-gasto',3,null]);
+  equal(r('buy').padre_id, tenant + '-ok');
+  equal(r('variant-buy').es_variante, true);
+  equal(r('void').activa, false);
+  ok(r('void').alertas.includes('REPOSICION_INACTIVA'));
+  ok(r('bad-lot').alertas.includes('LOTE_DATOS_DISTINTOS'));
+  ok(r('bad-lot').alertas.includes('KARDEX_SIN_EVIDENCIA'));
+  ok(r('foreign-product').alertas.includes('PRODUCTO_NO_VINCULADO'));
+  equal(r('foreign-product').producto_id, null);
+  ok(r('foreign-expense').alertas.includes('GASTO_NO_VINCULADO'));
+  equal(r('foreign-expense').gasto_id, null);
+  equal(result.historialCertificado, false);
+  ok(!JSON.stringify(result.reposiciones).includes(other));
+  ok(!JSON.stringify(result.reposiciones).includes(tenant + '-restock-ambiguous'));
+  equal(report(other).totalReposiciones, 1);
+  deepEqual(report('ausente-' + suffix).reposiciones, []);
+});
+
+test('reposiciones: detecta sobreasignación y Kardex neto correcto con costo incorrecto sin reparar datos', () => {
+  psql(['-v', 'a=' + tenant], `
+    BEGIN;
+    INSERT INTO "PuntoDeVenta" ("pvId","tenantId",nombre,"updatedAt")
+    VALUES (:'a' || '-restock-pos',:'a','POS',now());
+    INSERT INTO "Venta" ("ventaId","tenantId","puntoDeVentaId",cantidad,total,"updatedAt")
+    VALUES (:'a' || '-restock-sale',:'a',:'a' || '-restock-pos',4,600,now());
+    INSERT INTO venta_items (id,"ventaId","productoId",cantidad,"precioUnitario",total,"updatedAt")
+    VALUES (:'a' || '-restock-item',:'a' || '-restock-sale',:'a' || '-restock-root',4,150,600,now());
+    INSERT INTO purchase_allocations (id,"tenantId","ventaItemId","restockId","loteId",cantidad,
+      "costoUnitarioSnapshot","fifoMonedaOrigen","fifoFechaFuente","updatedAt")
+    SELECT :'a' || '-allocation',:'a',:'a' || '-restock-item',:'a' || '-mapped',id,4,80,'CUP',"createdAt",now()
+    FROM "Lote" WHERE id=:'a' || '-mapped-lot';
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen","origenId",
+      "tipoUbicacion","ubicacionId",cantidad,"costoUnitario","costoTotal")
+    VALUES (:'a' || '-bad-lot-move',:'a',:'a',:'a' || '-restock-root','COMPRA',:'a' || '-bad-lot-gasto',
+      'almacen',:'a' || '-wh',3,81,243);
+    COMMIT;
+  `);
+  const snapshot = () => psql(['-v', 'a=' + tenant], `
+    SELECT json_build_array(
+      (SELECT json_agg(c ORDER BY c."compraProductoId") FROM "CompraProducto" c WHERE c."tenantId"=:'a'),
+      (SELECT json_agg(l ORDER BY l.id) FROM "Lote" l WHERE l."tenantId"=:'a'),
+      (SELECT json_agg(a ORDER BY a.id) FROM purchase_allocations a WHERE a."tenantId"=:'a'),
+      (SELECT json_agg(m ORDER BY m.id) FROM "StockMoveLine" m WHERE m."tenantId"=:'a')
+    );
+  `);
+  const before = snapshot();
+  const rows = report().reposiciones;
+  const result = rows.find(r => r.compra_id === tenant + '-mapped');
+  deepEqual(result.alertas, ['FIFO_EXCEDE_CAPACIDAD']);
+  deepEqual(rows.find(r => r.compra_id === tenant + '-bad-lot').alertas, ['KARDEX_DATOS_DISTINTOS','LOTE_DATOS_DISTINTOS']);
+  deepEqual([result.cantidad_kardex, result.cantidad_asignada_observada, result.capacidad_base_lote], [3,4,3]);
+  equal(snapshot(), before);
+});
+
+test('reposiciones: no certifica asignaciones con huella válida pero producto de venta distinto', () => {
+  psql(['-v', 'a=' + tenant], `
+    BEGIN;
+    INSERT INTO venta_items (id,"ventaId","productoId",cantidad,"precioUnitario",total,"updatedAt")
+    VALUES (:'a' || '-wrong-item',:'a' || '-restock-sale',:'a' || '-restock-ambiguous',1,150,150,now());
+    INSERT INTO purchase_allocations (id,"tenantId","ventaItemId","restockId","loteId",cantidad,
+      "costoUnitarioSnapshot","fifoMonedaOrigen","fifoFechaFuente","updatedAt")
+    SELECT :'a' || '-wrong-allocation',:'a',:'a' || '-wrong-item',:'a' || '-mapped',id,1,80,'CUP',"createdAt",now()
+    FROM "Lote" WHERE id=:'a' || '-mapped-lot';
+    COMMIT;
+  `);
+  const r = report().reposiciones.find(x => x.compra_id === tenant + '-mapped');
+  ok(r.alertas.includes('FIFO_PROCEDENCIA_INCOMPATIBLE'));
+  equal(r.cantidad_asignada_observada, 5);
+});
+
+
+test('ventas: identifica cabecera legacy sin detalle sin señalar venta de servicios', () => {
+  psql(['-v', 'a=' + tenant], `
+    INSERT INTO "PuntoDeVenta" ("pvId","tenantId",nombre,"updatedAt") VALUES (:'a'||'-audit-sale-pv',:'a','POS',now());
+    INSERT INTO "Venta" ("ventaId","tenantId","productoId",cantidad,total,"puntoDeVentaId","updatedAt")
+      VALUES (:'a'||'-audit-legacy',:'a',:'a'||'-ok',2,200,:'a'||'-audit-sale-pv',now()),
+             (:'a'||'-audit-services',:'a',NULL,0,200,:'a'||'-audit-sale-pv',now());
+  `);
+  const rows = report().ventas;
+  deepEqual(rows.find(v => v.venta_id === tenant + '-audit-legacy').alertas, ['VENTA_SIN_DETALLE']);
+  deepEqual(rows.find(v => v.venta_id === tenant + '-audit-services').alertas, []);
+});
+
+
+test('conciliación QA de disponible exige huella, no cambia físico/reserva y es idempotente', () => {
+  const reconcile = fileURLToPath(new URL('../inventory-availability-reconcile-qa.sql', import.meta.url));
+  // GitHub's local client URL forwards to a bridge IP. Run the guarded
+  // mutation through loopback INSIDE the disposable PostgreSQL service,
+  // rather than weakening the SQL's local-only restriction.
+  const container = process.env.INVENTORY_QA_PG_CONTAINER;
+  const run = extra => {
+    const vars = ['-v', 'tenant_id=' + tenant, ...extra];
+    if (!container) return JSON.parse(psql([...vars, '-f', reconcile]));
+    ok(process.env.CI === 'true' && /^[a-f0-9]{64}$/.test(container));
+    equal(url.hostname, '127.0.0.1');
+    equal(url.port, '5432');
+    equal(url.pathname, '/tcp_test_ci');
+    equal(decodeURIComponent(url.username), 'test');
+    const inside = (args, input) => execFileSync('docker', [
+      'exec', '-i', '-e', 'PGPASSWORD', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
+      '-h', '127.0.0.1', '-U', 'test', '-d', 'tcp_test_ci', ...args,
+    ], { input, encoding: 'utf8', env: { PATH: process.env.PATH, PGPASSWORD: decodeURIComponent(url.password) } }).trim();
+    assertDisposableDatabaseIdentity(JSON.parse(inside(['-c', "SELECT json_build_object('databaseName', current_database(), 'roleName', current_user, 'serverPort', inet_server_port())"])), process.env);
+    return JSON.parse(inside([...vars, '-f', '-'], readFileSync(reconcile, 'utf8')));
+  };
+  const broken = () => report().ubicaciones.find(x => x.producto_id === tenant + '-broken');
+  const initial = broken();
+  const plan = run([]);
+  equal(plan.candidates, 1);
+  equal(plan.applied, 0);
+  equal(broken().disponible, 5);
+  throws(() => run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=incorrecta']));
+  equal(broken().disponible, 5);
+  const result = run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=' + plan.fingerprint]);
+  equal(result.applied, 1);
+  deepEqual([broken().fisico, broken().reservado, broken().disponible], [initial.fisico, initial.reservado, 4]);
+  equal(report(other).ubicaciones[0].disponible, 90);
+  equal(run([]).candidates, 0);
+  throws(() => run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=' + plan.fingerprint]));
+  psql(['-v', 'a=' + tenant], `UPDATE "StockUbicacion" SET "cantidadReservada"=5
+    WHERE "tenantId"=:'a' AND "productoId"=:'a'||'-pos-only'`);
+  const invalid = run([]);
+  equal(invalid.candidates, 0);
+  equal(invalid.invalid, 1);
 });

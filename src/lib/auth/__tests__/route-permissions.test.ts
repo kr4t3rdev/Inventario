@@ -126,6 +126,19 @@ describe('route-permissions mobile (PG-05 mobile)', () => {
     );
   });
 
+  it('autoriza solo el listado y la compensación explícita RESTOCK v1 con gestión de compras', () => {
+    expect(getMobilePermissionKey('/api/mobile/v1/compras/restock', 'GET')).toBe('compras.compras.gestionar');
+    expect(getMobilePermissionKey('/api/mobile/v1/compras/restock/c1/cancel', 'POST')).toBe('compras.compras.gestionar');
+    for (const [path, method] of [
+      ['/api/mobile/v1/compras/restock', 'POST'],
+      ['/api/mobile/v1/compras/restock/c1/cancel', 'DELETE'],
+      ['/api/mobile/v1/compras/restock/c1/cancel', 'GET'],
+      ['/api/mobile/v1/compras/restock/c1/other', 'POST'],
+    ]) {
+      expect(getMobilePermissionKey(path, method)).toBe('__mobile_method_not_allowed__');
+    }
+  });
+
   it('distingue create/update/cancel dentro del grupo sales (PG-05 hallazgo #2)', () => {
     expect(getMobilePermissionKey('/api/mobile/v1/sales/create', 'POST')).toBe('ventas.venta.registrar');
     expect(getMobilePermissionKey('/api/mobile/v1/sales/abc123/update', 'PATCH')).toBe('ventas.venta.editar');

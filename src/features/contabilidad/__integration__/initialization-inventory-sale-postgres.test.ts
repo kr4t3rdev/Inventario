@@ -27,8 +27,11 @@ import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/f
 import { recolectarCandidatos } from '@/features/contabilidad-formal/services/replay-source-collector';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
+import { VentaReadService } from '@/features/ventas/services/venta-read-service';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { createTransferenciaAction } from '@/features/transferencias/actions';
+import { createAjusteAction } from '@/features/inventario/actions-ajustes';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
@@ -325,6 +328,8 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
       await prisma.inventarioInicialFuente.deleteMany({ where: { tenantId } });
       await prisma.lote.deleteMany({ where: { tenantId } });
       await prisma.stockUbicacion.deleteMany({ where: { tenantId } });
+      await prisma.ajusteInventario.deleteMany({ where: { tenantId } });
+      await prisma.transferencia.deleteMany({ where: { tenantId } });
       await prisma.producto.deleteMany({ where: { tenantId } });
       await prisma.ubicacion.deleteMany({ where: { tenantId } });
       await prisma.almacen.deleteMany({ where: { tenantId } });
@@ -528,6 +533,55 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     expect(Number(devolucion2.costoFifoFuncional)).toBe(25);
   });
 
+  it('0.10 por tres unidades mantiene huella válida antes y después de una devolución parcial', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId, '0.10', '3')));
+    const sale = await makeSale(tenantId, user.userId, pv.pvId, cliente.clienteId, producto.id, 3);
+    await prisma.$transaction(tx => allocateFifoForSale(tx, tenantId, sale.venta.ventaId));
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId)).toMatchObject({ montoFuncional: 0.3 });
+    const returned = await DevolucionVentaService.registrar({ input: { ventaId: sale.venta.ventaId,
+      items: [{ ventaItemId: sale.venta.items[0].id, cantidad: 1 }], motivo: 'Parcial decimal', preferenciaFinanciera: 'SALDO_FAVOR',
+      idempotencyKey: randomUUID() }, user: { ...user, role: 'admin', tenantId } as AuthenticatedUser });
+    const item = await prisma.devolucionVentaItem.findFirstOrThrow({ where: { devolucionId: returned.devolucionId } });
+    expect(Number(item.costoUnitarioDevolucion)).toBe(0.1);
+    const remaining = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId: sale.venta.items[0].id } });
+    expect(Number(remaining.fifoCostoFuncional)).toBe(0.2);
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId)).toMatchObject({ montoFuncional: 0.2 });
+  });
+
+  it('no certifica una conversión en la misma moneda con valor funcional manipulado', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId, '100')));
+    const sale = await makeSale(tenantId, user.userId, pv.pvId, cliente.clienteId, producto.id, 1);
+    await prisma.$transaction(tx => allocateFifoForSale(tx, tenantId, sale.venta.ventaId));
+    const alloc = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId: sale.venta.items[0].id } });
+    await prisma.purchaseAllocation.update({ where: { id: alloc.id }, data: {
+      fifoCostoFuncional: 900, fifoEvidenciaFx: JSON.stringify({ ...JSON.parse(alloc.fifoEvidenciaFx!), rawConvertedAmount: 900 }),
+    } });
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId)).toMatchObject({ montoFuncional: null });
+  });
+
+  it('tres ventas independientes conservan exactamente el valor funcional de la fuente inicial', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
+    const req = inventoryRequest(tenantId, producto.id, almacen.almacenId, '1', '3');
+    const foreign = { ...req.inventario[0], moneda: 'USD', tasaCambio: '0.33335' };
+    req.inventario[0] = foreign;
+    expectActionSuccess(await initialize(req));
+    const initial = await prisma.inventarioInicialFuente.findFirstOrThrow({ where: { tenantId } });
+    expect(Number(initial.montoFuncional)).toBe(1.0001);
+    for (let i = 0; i < 3; i++) {
+      const sale = await makeSale(tenantId, user.userId, pv.pvId, cliente.clienteId, producto.id, 1);
+      await prisma.$transaction(tx => allocateFifoForSale(tx, tenantId, sale.venta.ventaId));
+      expect((await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId))?.montoFuncional).not.toBeNull();
+    }
+    const totals = await prisma.purchaseAllocation.aggregate({ where: { tenantId, inventarioInicialFuenteId: initial.id }, _sum: { cantidad: true, fifoCostoFuncional: true } });
+    expect(totals._sum.cantidad).toBe(3);
+    expect(Number(totals._sum.fifoCostoFuncional)).toBe(Number(initial.montoFuncional));
+  });
+
   it('una venta consume una fuente inicial de costo decimal sin perder los centavos', async () => {
     const { tenantId, user } = await makeTenant();
     const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
@@ -547,7 +601,7 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     expect(Number(alloc[0].fifoCostoFuncional)).toBe(51);
   });
 
-  it('la devolución de una fuente decimal conserva los centavos en el costo auditado', async () => {
+  it.each([1, 2])('la devolución de %s unidades a 25.50 conserva los centavos en costo y Kardex', async cantidad => {
     const { tenantId, user } = await makeTenant();
     const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
     const request = inventoryRequest(tenantId, producto.id, almacen.almacenId, '25.50');
@@ -564,7 +618,7 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     const result = await DevolucionVentaService.registrar({
       input: {
         ventaId: sale.venta.ventaId,
-        items: [{ ventaItemId: sale.venta.items[0].id, cantidad: 1 }],
+        items: [{ ventaItemId: sale.venta.items[0].id, cantidad }],
         motivo: 'Devolución decimal',
         preferenciaFinanciera: 'SALDO_FAVOR',
         idempotencyKey: randomUUID(),
@@ -575,6 +629,8 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     const item = await prisma.devolucionVentaItem.findFirstOrThrow({ where: { devolucionId: result.devolucionId } });
     // 25.50, no 26: el redondeo a entero falseaba el costo auditado.
     expect(Number(item.costoUnitarioDevolucion)).toBe(25.5);
+    const movimientos = await prisma.stockMoveLine.findMany({ where: { tenantId, origenId: result.devolucionId, tipoOrigen: 'VENTA' } });
+    expect(movimientos.reduce((sum, m) => sum + Number(m.costoTotal), 0)).toBe(25.5 * cantidad);
   });
 
   it('una fila de costo cero en moneda extranjera sin tasa no exige FX', async () => {
@@ -726,6 +782,118 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     );
     expect(valorado?.montoFuncional).toBe(25);
     expect(valorado?.fuentesSinTasa).toEqual([]);
+  });
+
+  it.each(['POS', 'traslado', 'ajuste'] as const)('venta vs %s no consume dos veces la última unidad disponible', async rival => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId)));
+    await prisma.$transaction(async tx => {
+      await upsertStockUbicacion(tx, { tenantId, productoId: producto.id, tipoUbicacion: 'almacen', ubicacionId: almacen.almacenId, modo: 'increment', delta: -1 });
+      await upsertStockUbicacion(tx, { tenantId, productoId: producto.id, tipoUbicacion: 'punto_venta', ubicacionId: pv.pvId, modo: 'increment', delta: 1 });
+    });
+    const banco = await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId } });
+    await prisma.tipoPago.create({ data: { tenantId, nombre: 'Efectivo', requiereCuenta: true, cuentaDefecto: banco.cuentaId } });
+    const turno = await prisma.turnoPuntoVenta.create({ data: { tenantId, puntoDeVentaId: pv.pvId, fondoInicialCup: 0,
+      fondoInicialUsd: 0, estado: 'ABIERTO', tipo: 'NORMAL' } });
+    const userCtx = { userId: user.userId, role: 'admin', tenantId, isActive: true, planFeatures: { 'ventas-pos': true, 'turnos-pos': true } } as unknown as AuthenticatedUser;
+    const vender = () => withTestTenant(tenantId, () => VentaMutationService.create({ user: userCtx, input: {
+      puntoDeVentaId: pv.pvId, turnoId: turno.id, metodoPago: 'EFECTIVO', montoEfectivo: 500, montoRecibidoEfectivo: 500,
+      cuentaBancariaId: banco.cuentaId, items: [{ productoId: producto.id, cantidad: 1, precioUnitario: 500 }],
+    } as never }));
+    const competidor = rival === 'POS' ? vender().then(() => true, () => false)
+      : rival === 'traslado' ? createTransferenciaAction({ productos: [{ productoId: producto.id, cantidad: 1 }], tipoOrigen: 'punto_venta',
+        origenId: pv.pvId, tipoDestino: 'almacen', destinoId: almacen.almacenId, estado: 'COMPLETADA' }).then(r => r.success)
+      : createAjusteAction({ productoId: producto.id, tipoUbicacion: 'punto_venta', ubicacionId: pv.pvId, cantidadContada: 0, motivo: 'PERDIDA' }).then(r => r.success);
+    const results = await Promise.all([vender().then(() => true, () => false), competidor]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const ventas = await prisma.venta.count({ where: { tenantId } });
+    expect(ventas).toBe(rival === 'POS' || results[0] ? 1 : 0);
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: producto.id, ubicacionId: pv.pvId } })).toMatchObject({ cantidad: 0, cantidadDisponible: 0 });
+    expect(await prisma.purchaseAllocation.count({ where: { tenantId } })).toBe(ventas);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, tipoOrigen: 'VENTA' } })).toBe(ventas);
+  });
+
+  it('POS real de dos SKU: detalle, saldo, FIFO y total se conservan por línea', async () => {
+    const { tenantId, user } = await makeTenant();
+    const a = await makeInventorySetup(tenantId), b = await makeInventorySetup(tenantId);
+    const request = inventoryRequest(tenantId, a.producto.id, a.almacen.almacenId);
+    request.inventario.push({ ...request.inventario[0], referenciaFila: 'fila-2', productoId: b.producto.id,
+      almacenId: b.almacen.almacenId, loteCodigo: 'LOTE-INICIAL-2', costoUnitario: '60' });
+    expectActionSuccess(await initialize(request));
+    for (const { producto, almacen } of [a,b]) {
+      await prisma.$transaction(async tx => {
+        await upsertStockUbicacion(tx, { tenantId, productoId: producto.id, tipoUbicacion: 'almacen', ubicacionId: almacen.almacenId, modo: 'increment', delta: -2 });
+        await upsertStockUbicacion(tx, { tenantId, productoId: producto.id, tipoUbicacion: 'punto_venta', ubicacionId: a.pv.pvId, modo: 'increment', delta: 2 });
+      });
+    }
+    const banco = await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId } });
+    await prisma.tipoPago.create({ data: { tenantId, nombre: 'Efectivo', requiereCuenta: true, cuentaDefecto: banco.cuentaId } });
+    const turno = await prisma.turnoPuntoVenta.create({ data: { tenantId, puntoDeVentaId: a.pv.pvId, fondoInicialCup: 0,
+      fondoInicialUsd: 0, estado: 'ABIERTO', tipo: 'NORMAL' } });
+    const userCtx = { userId: user.userId, role: 'admin', tenantId, isActive: true, planFeatures: { 'ventas-pos': true, 'turnos-pos': true } } as unknown as AuthenticatedUser;
+    const venta = await withTestTenant(tenantId, () => VentaMutationService.create({ user: userCtx, input: {
+      puntoDeVentaId: a.pv.pvId, turnoId: turno.id, metodoPago: 'EFECTIVO', montoEfectivo: 1500, montoRecibidoEfectivo: 1500,
+      cuentaBancariaId: banco.cuentaId, items: [{ productoId: a.producto.id, cantidad: 2, precioUnitario: 500 },
+        { productoId: b.producto.id, cantidad: 1, precioUnitario: 500 }],
+    } as never })) as { ventaId: string };
+    const leida = await VentaReadService.getById({ tenantId, ventaId: venta.ventaId });
+    expect(leida).toMatchObject({ cantidad: 3, total: 1500 });
+    expect(leida.items).toHaveLength(2);
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, venta.ventaId)).toMatchObject({ cantidad: 3, montoFuncional: 110 });
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: a.producto.id, ubicacionId: a.pv.pvId } })).toMatchObject({ cantidad: 0 });
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: b.producto.id, ubicacionId: a.pv.pvId } })).toMatchObject({ cantidad: 1 });
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: venta.ventaId, tipoOrigen: 'VENTA' } })).toBe(2);
+  });
+
+  it('lectura conserva cabecera legacy y no expone el nombre de un producto ajeno', async () => {
+    const { tenantId } = await makeTenant();
+    const a = await makeInventorySetup(tenantId);
+    const otro = await makeTenant();
+    const b = await makeInventorySetup(otro.tenantId);
+    const original = await prisma.venta.create({ data: { tenantId, productoId: a.producto.id, cantidad: 2, total: 200, puntoDeVentaId: a.pv.pvId } });
+    const incorrecta = await prisma.venta.create({ data: { tenantId, productoId: b.producto.id, cantidad: 2, total: 200, puntoDeVentaId: a.pv.pvId } });
+    expect(await VentaReadService.getById({ tenantId, ventaId: original.ventaId })).toMatchObject({ cantidad: 2, total: 200, productoId: a.producto.id, producto: { id: a.producto.id } });
+    expect(await VentaReadService.getById({ tenantId, ventaId: incorrecta.ventaId })).toMatchObject({ productoId: null, producto: null });
+  });
+
+  it('devolución no mueve inventario a un PV distinto del Kardex original', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId)));
+    const { venta, ventaCreada, userCtx } = await makeRealSale(tenantId, user, producto, almacen, pv, 2);
+    const otro = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: randomUUID() } });
+    await prisma.venta.update({ where: { ventaId: venta.ventaId }, data: { puntoDeVentaId: otro.pvId } });
+    await prisma.turnoPuntoVenta.create({ data: { tenantId, puntoDeVentaId: otro.pvId, fondoInicialCup: 1000, fondoInicialUsd: 0, estado: 'ABIERTO', tipo: 'NORMAL' } });
+    await expect(DevolucionVentaService.registrar({ user: userCtx, input: { ventaId: venta.ventaId,
+      items: [{ ventaItemId: ventaCreada.items[0].id, cantidad: 1 }], motivo: 'Prueba', idempotencyKey: randomUUID(),
+      preferenciaFinanciera: 'REEMBOLSO_EFECTIVO' } })).rejects.toMatchObject({ code: 'KARDEX_NO_CERTIFICADO' });
+    expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId: producto.id, ubicacionId: otro.pvId } })).toBe(0);
+    expect(await prisma.devolucionVenta.count({ where: { tenantId, ventaId: venta.ventaId } })).toBe(0);
+  });
+
+  it('anulación repone la ubicación histórica del Kardex aunque la cabecera haya cambiado', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId)));
+    const { venta, userCtx } = await makeRealSale(tenantId, user, producto, almacen, pv, 2);
+    const otro = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: randomUUID() } });
+    await prisma.venta.update({ where: { ventaId: venta.ventaId }, data: { puntoDeVentaId: otro.pvId } });
+    await withTestTenant(tenantId, () => VentaLifecycleService.anularVentaPorEstado({ ventaId: venta.ventaId, motivo: 'Prueba', user: userCtx }));
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: producto.id, ubicacionId: pv.pvId } })).toMatchObject({ cantidad: 2, cantidadDisponible: 2 });
+    expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId: producto.id, ubicacionId: otro.pvId } })).toBe(0);
+  });
+
+  it('anulación de venta histórica sin Kardex no crea stock con costo actual', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId)));
+    const { venta } = await makeSale(tenantId, user.userId, pv.pvId, cliente.clienteId, producto.id, 1);
+    const userCtx = { userId: user.userId, role: 'admin', tenantId, isActive: true, planFeatures: { 'ventas-pos': true } } as unknown as AuthenticatedUser;
+    await expect(withTestTenant(tenantId, () => VentaLifecycleService.anularVentaPorEstado({ ventaId: venta.ventaId, motivo: 'Histórica', user: userCtx })))
+      .rejects.toMatchObject({ code: 'KARDEX_NO_CERTIFICADO' });
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: venta.ventaId } })).toBe(0);
+    expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId: producto.id, ubicacionId: pv.pvId } })).toBe(0);
   });
 
   it('el recorrido real: la venta del servicio de mutación descuenta stock, asigna FIFO y se devuelve', async () => {

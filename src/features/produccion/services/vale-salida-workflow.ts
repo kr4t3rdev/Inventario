@@ -195,7 +195,7 @@ export async function anularValeWorkflow(tenantId: string, userId: string, id: s
         restorations.push({
           productoId: product.id, tipoUbicacion: item.sourceTipoUbicacion,
           ubicacionId: warehouse.almacenId, ubicacionHijaId: original.ubicacionHijaId,
-          cantidad: -original.cantidad, costoUnitario: original.costoUnitario, secuencia: original.secuencia,
+          cantidad: -original.cantidad, costoUnitario: original.costoUnitario.toNumber(), secuencia: original.secuencia,
         });
       }
     }

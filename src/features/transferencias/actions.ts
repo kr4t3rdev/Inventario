@@ -5,6 +5,8 @@
  */
 "use server";
 
+import { Prisma } from '@/generated/prisma/client';
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
@@ -140,8 +142,8 @@ export const getTransferenciasAction = withAction(
 				productoCodigoInterno: t.producto.codigoInterno,
 				cantidad: t.cantidad,
 				cantidadRecibida: t.cantidadRecibida,
-				costoUnitario: t.costoUnitario,
-				costoTotal: t.costoTotal,
+				costoUnitario: t.costoUnitario == null ? null : Number(t.costoUnitario),
+				costoTotal: t.costoTotal == null ? null : Number(t.costoTotal),
 				tipoTransferencia,
 				origenNombre,
 				destinoNombre,
@@ -276,12 +278,13 @@ export const createTransferenciaAction = withAction(
 				result = await prisma.$transaction(async (tx: any) => {
 					const transferenciasCreadas = [];
 					const numeroTransferencia = await generarNumeroTransferencia(tx, tenantId);
+					await lockInventoryProducts(tx, tenantId, productosValidados.map(({ producto }) => producto.id));
 
 					for (const [
 						idx,
 						{ producto, cantidad },
 					] of productosValidados.entries()) {
-						const costoTotal = cantidad * producto.precioCosto;
+						const costoTotal = new Prisma.Decimal(producto.precioCosto).times(cantidad).toNumber();
 						const data: any = {
 							tenantId,
 							productoId: producto.id,
@@ -449,6 +452,19 @@ export const updateTransferenciaAction = withAction(
 				puntoDeVentaDestinoId: tipoDestino === "punto_venta" ? destinoId : null,
 			});
 			if (existing.estado === "COMPLETADA") await validarReferenciasTraslado(tx, tenantId, existing);
+			if (existing.estado === "COMPLETADA" || productoCambio)
+				await lockInventoryProducts(tx, tenantId, [oldProductoId, productoId]);
+			const precioNuevo = productoCambio
+				? Number((await tx.producto.findFirst({ where: { id: productoId, tenantId }, select: { precioCosto: true } }))?.precioCosto)
+				: null;
+			if (precioNuevo !== null && (!Number.isFinite(precioNuevo) || precioNuevo < 0))
+				throw new ActionError("Costo del producto no verificable", "COSTO_MOVIMIENTO_INVALIDO");
+			const actualizarCosto = async (costo: number | null) => {
+				if ((!cantidadCambio && !productoCambio) || costo === null) return;
+				const actualizacion = await tx.transferencia.updateMany({ where: { tenantId, transferenciaId, deletedAt: null },
+					data: { costoUnitario: costo, costoTotal: new Prisma.Decimal(costo).times(cantidad).toNumber() } });
+				if (actualizacion.count !== 1) throw new ActionError("Transferencia modificada", "CONFLICT");
+			};
 
 			// Solo resincronizar stock si la transferencia estaba COMPLETADA
 			if (existing.estado === "COMPLETADA") {
@@ -463,7 +479,8 @@ export const updateTransferenciaAction = withAction(
 				});
 				if (trazas) {
 					const indice = siguienteIndiceKardex(originales.map(m => m.secuencia));
-					const costo = trazas.find(m => m.cantidad < 0)?.costoUnitario ?? existing.costoUnitario ?? 0;
+					const costo = precioNuevo ?? trazas.find(m => m.cantidad < 0)?.costoUnitario ?? Number(existing.costoUnitario ?? 0);
+					await actualizarCosto(costo);
 					await compensarTrazasTraslado(tx, tenantId, transferenciaId, user.userId,
 						trazas.filter(m => m.cantidad < 0 ? syncOrigen : syncDestino));
 					if (syncOrigen) await moverStockTraslado(tx, tenantId, transferenciaId, user.userId, productoId,
@@ -514,9 +531,10 @@ export const updateTransferenciaAction = withAction(
 				}
 
 				// Kardex: compensar el documento original y registrar la nueva versión.
-				const costoKardex =
+				const costoKardex = precioNuevo ??
 					originales.find((m) => m.secuencia.startsWith("SALIDA"))
-						?.costoUnitario ?? existing.costoUnitario ?? 0;
+						?.costoUnitario ?? Number(existing.costoUnitario ?? 0);
+				await actualizarCosto(costoKardex);
 
 				await revertirMovimientosDeOrigen(tx, {
 					tenantId,
@@ -554,6 +572,8 @@ export const updateTransferenciaAction = withAction(
 					secuencia: `ENTRADA-${indice}`,
 					creadoPorId: user.userId,
 				});
+			} else {
+				await actualizarCosto(precioNuevo ?? (existing.costoUnitario == null ? null : Number(existing.costoUnitario)));
 			}
 
 			const updated = await tx.transferencia.findUnique({
@@ -941,6 +961,7 @@ export const completarTransferenciaAction = withAction(
 			}
 
 			await validarReferenciasTraslado(tx, tenantId, transferencia);
+			await lockInventoryProducts(tx, tenantId, [productoId]);
 
 			// Sincronizar StockUbicacion con el delta de esta recepción
 			const origenEsAlmacen = !!origenId;
@@ -966,7 +987,7 @@ export const completarTransferenciaAction = withAction(
 				movimientosPrevios.map((m) => m.secuencia),
 			);
 
-			const costoUnitario = transferencia.costoUnitario ?? transferencia.producto.precioCosto;
+			const costoUnitario = Number(transferencia.costoUnitario ?? transferencia.producto.precioCosto);
 			const origen = { tipoUbicacion: tipoOrigen, ubicacionId: origenUbicacionId };
 			const destino = { tipoUbicacion: tipoDestino, ubicacionId: destinoUbicacionId };
 			// No mezclar una recepción legacy con otra certificada: el historial

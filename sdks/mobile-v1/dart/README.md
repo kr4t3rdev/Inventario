@@ -188,8 +188,10 @@ Class | Method | HTTP request | Description
 *ClientsApi* | [**mobileGetClientsById**](doc//ClientsApi.md#mobilegetclientsbyid) | **GET** /clients/{id} | Consultar cliente
 *ClientsApi* | [**mobilePostClientsCreate**](doc//ClientsApi.md#mobilepostclientscreate) | **POST** /clients/create | Crear cliente
 *ClientsApi* | [**mobilePutClientsById**](doc//ClientsApi.md#mobileputclientsbyid) | **PUT** /clients/{id} | Editar cliente
+*ComprasApi* | [**mobileCancelRestock**](doc//ComprasApi.md#mobilecancelrestock) | **POST** /compras/restock/{id}/cancel | Compensar reposición pendiente
 *ComprasApi* | [**mobileGetComprasById**](doc//ComprasApi.md#mobilegetcomprasbyid) | **GET** /compras/{id} | Detalle de compra
 *ComprasApi* | [**mobileListCompras**](doc//ComprasApi.md#mobilelistcompras) | **GET** /compras | Listar compras
+*ComprasApi* | [**mobileListRestocks**](doc//ComprasApi.md#mobilelistrestocks) | **GET** /compras/restock | Listar reposiciones
 *ContratosApi* | [**mobileGetContratosById**](doc//ContratosApi.md#mobilegetcontratosbyid) | **GET** /contratos/{id} | Detalle de contrato
 *ContratosApi* | [**mobileListContratos**](doc//ContratosApi.md#mobilelistcontratos) | **GET** /contratos | Listar contratos
 *DashboardApi* | [**mobileGetDashboardDailyAverage**](doc//DashboardApi.md#mobilegetdashboarddailyaverage) | **GET** /dashboard/daily-average | Consultar promedio diario de ingresos
@@ -554,6 +556,10 @@ Class | Method | HTTP request | Description
  - [ReportResult](doc//ReportResult.md)
  - [ReportStatistics](doc//ReportStatistics.md)
  - [ReportTotals](doc//ReportTotals.md)
+ - [RestockCancelRequest](doc//RestockCancelRequest.md)
+ - [RestockCancelResponse](doc//RestockCancelResponse.md)
+ - [RestockListResponse](doc//RestockListResponse.md)
+ - [RestockSummary](doc//RestockSummary.md)
  - [Sale](doc//Sale.md)
  - [SaleCancelRequest](doc//SaleCancelRequest.md)
  - [SaleCreateRequest](doc//SaleCreateRequest.md)

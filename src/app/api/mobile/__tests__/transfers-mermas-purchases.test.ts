@@ -1,3 +1,4 @@
+import { Prisma } from '@/generated/prisma/client';
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 import { NextRequest } from 'next/server';
 
@@ -6,7 +7,7 @@ const { prismaMock } = vi.hoisted(() => {
     stockMoveLine: { findMany: vi.fn(async () => []) },
     transferencia: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
     merma: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), delete: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
-    compraProducto: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+    compraProducto: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     producto: { findUnique: vi.fn(), findFirst: vi.fn(async () => ({ id: "p1" })) },
     almacen: { findFirst: vi.fn(async () => ({ almacenId: "a1" })) },
     puntoDeVenta: { findFirst: vi.fn(async () => ({ pvId: "pv1" })) },
@@ -338,6 +339,20 @@ describe('Mobile API: transfers, mermas & purchases', () => {
     });
   });
 
+  it('compra legacy móvil conserva precio 100.50 y total 301.50 como números', async () => {
+    prismaMock.vendor.findFirst.mockResolvedValue({ vendorId: 'v1' });
+    prismaMock.producto.findFirst.mockResolvedValue({ id: 'p1' });
+    prismaMock.compraProducto.create.mockResolvedValue({ ...compraRow, precioUnitario: new Prisma.Decimal(100.5), total: new Prisma.Decimal(301.5) });
+    const response = await createPurchase(new NextRequest('http://localhost/api/mobile/purchases', {
+      method: 'POST', body: JSON.stringify({ proveedorId: 'v1', productoId: 'p1', cantidad: 3, precioUnitario: 100.5 }),
+    }));
+    expect(response.status).toBe(201);
+    expect(prismaMock.compraProducto.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ precioUnitario: 100.5, cantidad: 3, total: 301.5 }),
+    }));
+    expect(await response.json()).toMatchObject({ precioUnitario: 100.5, total: 301.5 });
+  });
+
   it('DELETE /api/mobile/transfers/[id] cancela idempotentemente', async () => {
     (prismaMock.transferencia.findFirst as Mock).mockResolvedValue({
       transferenciaId: 't1',
@@ -373,14 +388,37 @@ describe('Mobile API: transfers, mermas & purchases', () => {
     expect(prismaMock.merma.delete).toHaveBeenCalledWith({ where: { mermaId: 'm1' } });
   });
 
-  it('DELETE /api/mobile/purchases/[id] soft-delete', async () => {
-    (prismaMock.compraProducto.findFirst as Mock).mockResolvedValue({ compraProductoId: 'c1' });
-    (prismaMock.compraProducto.update as Mock).mockResolvedValue({});
-
+  it('DELETE /api/mobile/purchases/[id] soft-delete solo registro regular sin impacto', async () => {
+    prismaMock.compraProducto.findFirst.mockResolvedValue({ compraProductoId: 'c1', tipoOperacion: 'REGULAR', gastoCompraId: null, cuentaPorPagarId: null });
+    prismaMock.compraProducto.updateMany.mockResolvedValue({ count: 1 });
     const response = await deletePurchase(new NextRequest('http://localhost/api/mobile/purchases/c1'), ctx('c1'));
-    const data = await response.json();
-
     expect(response.status).toBe(200);
-    expect(data).toEqual({ success: true, compraId: 'c1' });
+    expect(await response.json()).toEqual({ success: true, compraId: 'c1' });
+    expect(prismaMock.compraProducto.updateMany).toHaveBeenCalledWith({
+      where: { compraProductoId: 'c1', tenantId: 'tenant-1', deletedAt: null, tipoOperacion: { not: 'RESTOCK' }, gastoCompraId: null, cuentaPorPagarId: null },
+      data: { deletedAt: expect.any(Date) },
+    });
+  });
+
+  it.each([
+    { tipoOperacion: 'RESTOCK', gastoCompraId: null, cuentaPorPagarId: null },
+    { tipoOperacion: 'RESTOCK', gastoCompraId: 'g1', cuentaPorPagarId: 'p1' },
+    { tipoOperacion: 'REGULAR', gastoCompraId: 'g1', cuentaPorPagarId: null },
+  ])('rechaza borrar compra con impacto sin lanzar reversión', async compra => {
+    prismaMock.compraProducto.findFirst.mockResolvedValue({ compraProductoId: 'c1', ...compra });
+    prismaMock.compraProducto.update.mockResolvedValue({});
+    const response = await deletePurchase(new NextRequest('http://localhost/api/mobile/purchases/c1'), ctx('c1'));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: compra.tipoOperacion === 'RESTOCK' ? 'HAS_INVENTORY_IMPACT' : 'HAS_IMPACT' });
+    expect(prismaMock.compraProducto.update).not.toHaveBeenCalled();
+    expect(prismaMock.compraProducto.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rechaza borrado si cambia el alcance o impacto entre la lectura y el CAS', async () => {
+    prismaMock.compraProducto.findFirst.mockResolvedValue({ compraProductoId: 'c1', tipoOperacion: 'REGULAR', gastoCompraId: null, cuentaPorPagarId: null });
+    prismaMock.compraProducto.updateMany.mockResolvedValue({ count: 0 });
+    const response = await deletePurchase(new NextRequest('http://localhost/api/mobile/purchases/c1'), ctx('c1'));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'CONFLICT' });
   });
 });

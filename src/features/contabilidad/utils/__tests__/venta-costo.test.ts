@@ -154,6 +154,15 @@ describe("calcularCostoVenta", () => {
 });
 
 describe('calcularDetalleCostoVenta', () => {
+  it('no resucita costo actual de líneas totalmente devueltas ni de unidades devueltas parcialmente', () => {
+    const venta = { ventaId: 'devuelta', cantidad: 5, producto: null, items: [
+      { id: '1', cantidad: 2, producto: { precioCosto: 900 }, allocations: [], devoluciones: [{ cantidad: 2 }] },
+      { id: '2', cantidad: 3, producto: { precioCosto: 100 }, devoluciones: [{ cantidad: 1 }],
+        allocations: [{ id: 'a', cantidad: 2, costoUnitarioSnapshot: 0.1, compraDocumentoItem: null }] },
+    ] };
+    expect(calcularDetalleCostoVenta(venta)).toEqual({ historical: 0.2, estimated: 0, overAllocatedCost: 0, purchaseTrace: [] });
+  });
+
   it('separa costo FIFO histórico y fallback estimado en una venta parcialmente cubierta', () => {
     const venta: VentaParaCosto = {
       ventaId: 'v1',

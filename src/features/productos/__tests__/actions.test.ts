@@ -8,7 +8,8 @@ import { expectActionFailure, expectActionSuccess } from "@/test/action-response
 // Mockeamos dependencias ANTES de importar el módulo
 vi.mock("@/lib/server-actions/get-current-user");
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/generated/prisma/client", () => {
+vi.mock("@/generated/prisma/client", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/generated/prisma/client")>();
 	class MockPrismaClientKnownRequestError extends Error {
 		code: string;
 		constructor(
@@ -31,6 +32,7 @@ vi.mock("@/generated/prisma/client", () => {
 return {
 			EstadoPeriodo,
 			Prisma: {
+				Decimal: actual.Prisma.Decimal,
 				PrismaClientKnownRequestError: MockPrismaClientKnownRequestError,
 				PrismaClientValidationError: class extends Error {
 					constructor(message: string, clientVersion: string) {
@@ -635,7 +637,11 @@ describe("Productos Server Actions", () => {
 				createMany: vi.fn().mockResolvedValue({ count: 1 }),
 				update: vi.fn(),
 			},
-			stockMoveLine: { upsert: vi.fn() },
+			stockMoveLine: { upsert: vi.fn().mockResolvedValue({ id: "movimiento-1" }) },
+			tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: "CUP" }) },
+			moneda: { findUnique: vi.fn().mockResolvedValue({ isActive: true }) },
+			lote: { create: vi.fn() },
+			stockUbicacionDetalle: { findFirstOrThrow: vi.fn().mockResolvedValue({ id: "detalle-1", cantidad: 55, cantidadReservada: 0, cantidadDisponible: 55, updatedAt: new Date() }) },
 			producto: {
 				findUnique: vi.fn(),
 				update: vi.fn(),
@@ -666,6 +672,7 @@ describe("Productos Server Actions", () => {
 				create: vi.fn(),
 			},
 			stockUbicacion: {
+				findMany: vi.fn().mockResolvedValue([{ productoId: "prod-1", cantidad: 50 }]),
 				upsert: vi.fn(),
 			},
 		};
@@ -673,6 +680,9 @@ describe("Productos Server Actions", () => {
 		beforeEach(() => {
 			vi.clearAllMocks();
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(upsertStockUbicacion).mockImplementation(async (_tx, opts) => {
+				if (opts.modo === "increment") opts.onDetalleDelta?.("hoja-1", opts.delta);
+			});
 			mockTx.producto.findUnique.mockResolvedValue(mockProductoCompleto);
 			mockTransaction(undefined);
 			vi.mocked(executeProductInstanceCreationWorkflow).mockReturnValue(
@@ -770,6 +780,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 			});
 			mockTx.reconciliacionGasto.create.mockResolvedValue({});
@@ -791,7 +802,7 @@ describe("Productos Server Actions", () => {
 			expect(expectActionSuccess(result).data!.gastoCompra.cantidad).toBe(5);
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { stock: { increment: 5 } },
+				data: { stock: 55 },
 				include: expect.any(Object),
 			});
 			expect(upsertStockUbicacion).toHaveBeenCalledWith(
@@ -836,6 +847,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "BANCOS",
 			});
@@ -956,7 +968,8 @@ describe("Productos Server Actions", () => {
 			mockTx.gastoCompra.create.mockResolvedValue({
 				...mockGastoCompra,
 				gastoCompraId: "gasto-usd-1",
-				total: 250, // 5 * 50 USD
+				precioUnitario: 1200,
+				total: 6000, // 5 * 50 USD * 24 CUP/USD
 			});
 			mockTx.compraProducto.create.mockResolvedValue({
 				compraProductoId: "compra-usd-1",
@@ -967,6 +980,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "EFECTIVO",
 			});
@@ -981,7 +995,7 @@ describe("Productos Server Actions", () => {
 				gastoCompra: {
 					...mockGastoCompra,
 					gastoCompraId: "gasto-usd-1",
-					total: 250,
+					total: 6000,
 				},
 				newProductInstance: null,
 				compraProducto: { compraProductoId: "compra-usd-1" },
@@ -992,7 +1006,7 @@ describe("Productos Server Actions", () => {
 				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 5,
-				precioCosto: 50,
+				precioCosto: 1200,
 				formaPago: "PAGO_COMPLETO",
 				moneda: "USD",
 				tasaCambio: 24,
@@ -1048,6 +1062,7 @@ describe("Productos Server Actions", () => {
 			mockTx.tipoPago.findFirst.mockResolvedValue({ tipoId: "tipo-1", cuentaDefecto: "cuenta-1" });
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "BANCOS",
 			});
@@ -1083,6 +1098,7 @@ describe("Productos Server Actions", () => {
 			mockTx.tipoPago.findFirst.mockResolvedValue({ tipoId: "tipo-1", cuentaDefecto: "cuenta-1" });
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "BANCOS",
 			});
@@ -1125,7 +1141,7 @@ describe("Productos Server Actions", () => {
 				precioVenta: 180,
 				vendorId: "vendor-1",
 				almacenId: "almacen-1",
-				codigoInterno: "12345678901",
+				codigoInterno: null,
 				categoriaId: "cat-1",
 				categoria: { catId: "cat-1", nombre: "Categoría Test" },
 				unidad: { unidadId: "unidad-1", simbolo: "u" },
@@ -1146,7 +1162,7 @@ describe("Productos Server Actions", () => {
 					data: {
 						nombre: "Producto Test",
 						descripcion: null,
-						codigoInterno: "12345678901",
+						codigoInterno: null,
 						precioCosto: 120,
 						precioVenta: 180,
 						stock: 5,
@@ -1200,6 +1216,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 			});
 			mockTx.reconciliacionGasto.create.mockResolvedValue({});
@@ -1233,7 +1250,9 @@ describe("Productos Server Actions", () => {
 			// El producto retornado debe ser la nueva instancia
 			expect(expectActionSuccess(result).data!.producto.id).toBe("prod-new-1");
 			// Debe haber creado la nueva instancia
-			expect(mockTx.producto.create).toHaveBeenCalled();
+			expect(mockTx.producto.create).toHaveBeenCalledWith(expect.objectContaining({
+				data: expect.objectContaining({ codigoInterno: null, productoPadreId: "prod-1" }),
+			}));
 			// NO debe haber actualizado el original
 			expect(mockTx.producto.update).not.toHaveBeenCalled();
 		});

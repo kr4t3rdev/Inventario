@@ -30,6 +30,8 @@ export interface VentaItemParaCosto {
   cantidad: number;
   producto: { precioCosto: number } | null;
   allocations: AllocationParaCosto[];
+  /** Solo devoluciones REGISTRADAS de la misma empresa. */
+  devoluciones?: { cantidad: number }[];
 }
 
 export interface VentaParaCosto {
@@ -71,7 +73,7 @@ export function calcularDetalleCostoVenta(venta: VentaParaCosto): DetalleCostoVe
 
   return venta.items.reduce<DetalleCostoVenta>((detail, item) => {
     const allocations = item.allocations ?? [];
-    let remainingQuantity = item.cantidad;
+    let remainingQuantity = Math.max(0, item.cantidad - (item.devoluciones ?? []).reduce((sum, d) => sum + d.cantidad, 0));
     let historical = 0;
     let overAllocatedCost = 0;
     const trace: PurchaseTraceEntry[] = [];
@@ -81,23 +83,23 @@ export function calcularDetalleCostoVenta(venta: VentaParaCosto): DetalleCostoVe
       const unitCost = allocation.costoUnitarioSnapshot != null
         ? Number(allocation.costoUnitarioSnapshot)
         : allocation.compraDocumentoItem?.precioUnitario ?? 0;
-      historical += usedQuantity * unitCost;
-      overAllocatedCost += excessQuantity * unitCost;
+      historical = new Prisma.Decimal(historical).plus(new Prisma.Decimal(unitCost).times(usedQuantity)).toNumber();
+      overAllocatedCost = new Prisma.Decimal(overAllocatedCost).plus(new Prisma.Decimal(unitCost).times(excessQuantity)).toNumber();
       remainingQuantity -= usedQuantity;
       if (usedQuantity > 0 && allocation.compraDocumentoItem?.compraDocumentoId) {
         trace.push({
           compraDocumentoId: allocation.compraDocumentoItem.compraDocumentoId,
           cantidad: usedQuantity,
           precioUnitario: unitCost,
-          total: usedQuantity * unitCost,
+          total: new Prisma.Decimal(unitCost).times(usedQuantity).toNumber(),
         });
       }
     }
 
     return {
-      historical: detail.historical + historical,
-      estimated: detail.estimated + remainingQuantity * (item.producto?. precioCosto ?? 0),
-      overAllocatedCost: detail.overAllocatedCost + overAllocatedCost,
+      historical: new Prisma.Decimal(detail.historical).plus(historical).toNumber(),
+      estimated: new Prisma.Decimal(detail.estimated).plus(new Prisma.Decimal(item.producto?.precioCosto ?? 0).times(remainingQuantity)).toNumber(),
+      overAllocatedCost: new Prisma.Decimal(detail.overAllocatedCost).plus(overAllocatedCost).toNumber(),
       purchaseTrace: [...detail.purchaseTrace, ...trace],
     };
   }, { historical: 0, estimated: 0, overAllocatedCost: 0, purchaseTrace: [] });
@@ -112,6 +114,6 @@ export function calcularDetalleCostoVenta(venta: VentaParaCosto): DetalleCostoVe
 export function calcularCostoVenta(ventas: VentaParaCosto[]): number {
   return ventas.reduce((total, venta) => {
     const detail = calcularDetalleCostoVenta(venta);
-    return total + detail.historical + detail.estimated;
+    return new Prisma.Decimal(total).plus(detail.historical).plus(detail.estimated).toNumber();
   }, 0);
 }

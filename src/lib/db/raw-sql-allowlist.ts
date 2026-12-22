@@ -17,6 +17,18 @@ export interface RawSqlAllowlistEntry {
  */
 export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   {
+    file: 'src/lib/services/inventory-product-lock.ts',
+    occurrences: 1,
+    reason: 'Serializa escritores de stock y asignaciones FIFO en orden estable.',
+    tenantGuarantee: 'Cada lock filtra tenant autenticado e identidad de producto parametrizados.',
+  },
+  {
+    file: 'src/lib/services/fifo-allocation.ts',
+    occurrences: 1,
+    reason: 'Lock de lotes RESTOCK en orden estable antes de sumar asignaciones FIFO vigentes.',
+    tenantGuarantee: 'SQL parametrizado por tenant y producto; compra y lote unidos por identidad compuesta.',
+  },
+  {
     file: 'prisma/seed/backfill-tipos-pago-tenant.ts',
     occurrences: 1,
     reason: 'Lee TipoPago legacy sin tenantId antes de completar su backfill.',
@@ -245,6 +257,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     occurrences: 1,
     reason: 'Serializa reposiciones y compras antes de leer stock y precios.',
     tenantGuarantee: 'Lock parametrizado por productoId y tenantId resuelto con requireTenant.',
+  },
+  {
+    file: 'src/features/productos/services/restock-reversal-eligibility.ts',
+    occurrences: 4,
+    reason: 'Bloquea producto, compra, lote, gasto, deuda y saldos físicos antes de verificar elegibilidad de compensación RESTOCK.',
+    tenantGuarantee: 'Todos los locks parametrizan tenantId y producto/compra; los joins verifican identidad tenant-scoped y la función no se expone como acción.',
   },
   {
     file: 'src/features/productos/actions-unidad-conversiones.ts',
