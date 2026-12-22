@@ -6,6 +6,7 @@ import { revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import { calcularUnidadesMovidas } from '@/features/transferencias/lib/stock-pv';
 import { mapTransferencia } from '../route';
 import { requirePermission } from '@/lib/services/tenant-scope';
+import { validarReferenciasTraslado } from '@/features/transferencias/lib/validar-referencias';
 
 export const dynamic = 'force-dynamic';
 
@@ -165,6 +166,7 @@ export async function DELETE(request: Request, context: RouteContext) {
         cantidadRecibida: existing.cantidadRecibida ?? null,
       });
       if (cantidadMovida > 0) {
+        await validarReferenciasTraslado(tx, tenantId, existing);
         const tipoOrigen = existing.origenId ? ('almacen' as const) : ('punto_venta' as const);
         const tipoDestino = existing.destinoId ? ('almacen' as const) : ('punto_venta' as const);
         const origenUbicacionId = existing.origenId || existing.puntoDeVentaOrigenId;
@@ -200,6 +202,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     return successResponse({ success: true, transferenciaId: id });
   } catch (error) {
     const code = (error as { code?: string })?.code;
+    if (code === 'NOT_FOUND') return errorResponse('Transferencia no encontrada o sin referencias verificables', 404, 'NOT_FOUND');
     if (code === 'FORBIDDEN') return errorResponse('No tienes permisos para cancelar transferencias', 403, 'FORBIDDEN');
     if (code === 'TRANSFER_CONFLICT') {
       console.warn('Conflicto al cancelar transferencia (mobile):', id);

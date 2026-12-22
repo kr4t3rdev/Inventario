@@ -32,8 +32,10 @@ const mockTx = {
     findFirst: vi.fn(),
     count: vi.fn(),
   },
-  producto: { update: vi.fn(), findUnique: vi.fn() },
-  stockMoveLine: {
+  producto: { findFirst: vi.fn(async () => ({ id: 'prod-1' })), update: vi.fn(), findUnique: vi.fn() },
+  almacen: { findFirst: vi.fn(async () => ({ almacenId: 'alm-1' })) },
+	puntoDeVenta: { findFirst: vi.fn(async () => ({ pvId: 'pv-1' })) },
+	stockMoveLine: {
     upsert: vi.fn(),
     findMany: vi.fn(),
     count: vi.fn(),

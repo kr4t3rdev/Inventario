@@ -42,4 +42,10 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 - GREEN: se totaliza por producto para validar admisibilidad, conservando cada línea/documento y el guard atómico del débito. [3,3] pendiente o completada rechaza con cero documentos nuevos/movimientos; [2,3] completa dos documentos, cuatro movimientos [-3,-2,2,3], saldo 15, reserva 15, disponible 0.
 - 20/20 PostgreSQL, 100/100 unitarias, tipos y lint verdes. No se reserva stock para solicitudes pendientes ni se garantiza disponibilidad entre solicitudes distintas; la recepción protege el disponible. Sin migración ni escrituras productivas.
 
-Siguiente corte: referencias históricas y matriz de hojas exactas. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
+### 3b.iv — Referencias históricas (base cfde0bb18 / #647)
+- RED PostgreSQL: documento existente con destino PV de otro tenant admite recepción; completado con origen PV ajeno admite edición y cancelaciones web/móvil. Cuatro fallos reproducidos con datos sintéticos (20 regresiones previas verdes); no implica que existan casos en producción.
+- GREEN: tras CAS, guard transaccional verifica producto y ambos extremos dentro del tenant, exactamente un tipo de ubicación por extremo y origen distinto de destino. Edición valida nuevo documento y anterior si va a compensar stock; recepción y reversión validan original. NOT_FOUND/HTTP404 con rollback completo. Cancelación sin movimiento e idempotencia se conservan.
+- 25/25 PostgreSQL (incluida caracterización extremos ambiguos), 100/100 unitarias; documento, saldos y Kardex intactos, sin crear stock asociado al PV ajeno. Un fixture unitario antiguo semánticamente inválido (sin destino) se hizo válido; sin debilitar asserts. Sin migraciones ni escrituras productivas.
+- No se repara información heredada automáticamente ni se certifican las lecturas. La anulación por hoja exacta permanece pendiente.
+
+Siguiente corte: lectores de documentos históricos y movimientos/reversión por hoja exacta. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.

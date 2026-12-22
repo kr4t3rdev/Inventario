@@ -31,6 +31,7 @@ import type {
 	RechazarTransferenciaInput,
 } from "./schemas";
 import { calcularUnidadesMovidas } from "./lib/stock-pv";
+import { validarReferenciasTraslado } from "./lib/validar-referencias";
 import { siguienteIndiceKardex } from "./lib/kardex-secuencia";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
@@ -435,19 +436,6 @@ export const updateTransferenciaAction = withAction(
 			return { message: "Sin cambios", transferencia: existing as any };
 		}
 
-		// Las referencias nuevas deben pertenecer al mismo tenant antes de
-		// modificar el documento o compensar sus movimientos.
-		if (productoCambio) {
-			const producto = await prisma.producto.findUnique({ where: { id: productoId }, select: { tenantId: true } });
-			if (producto?.tenantId !== tenantId) throw new ActionError("Producto no encontrado", "NOT_FOUND");
-		}
-		for (const [cambio, tipo, id] of [[origenCambio, tipoOrigen, origenId], [destinoCambio, tipoDestino, destinoId]] as const) {
-			if (!cambio) continue;
-			const ubicacion = tipo === "almacen"
-				? await prisma.almacen.findFirst({ where: { almacenId: id, tenantId } })
-				: await prisma.puntoDeVenta.findFirst({ where: { pvId: id, tenantId } });
-			if (!ubicacion) throw new ActionError("Ubicación no encontrada", "NOT_FOUND");
-		}
 
 		const result = await prisma.$transaction(async (tx: any) => {
 			const updateData: Record<string, unknown> = {
@@ -483,6 +471,15 @@ export const updateTransferenciaAction = withAction(
 			});
 			if (claim.count !== 1)
 				throw new ActionError("La transferencia cambió; vuelve a cargarla e inténtalo de nuevo", "CONFLICT");
+
+			await validarReferenciasTraslado(tx, tenantId, {
+				productoId,
+				origenId: tipoOrigen === "almacen" ? origenId : null,
+				puntoDeVentaOrigenId: tipoOrigen === "punto_venta" ? origenId : null,
+				destinoId: tipoDestino === "almacen" ? destinoId : null,
+				puntoDeVentaDestinoId: tipoDestino === "punto_venta" ? destinoId : null,
+			});
+			if (existing.estado === "COMPLETADA") await validarReferenciasTraslado(tx, tenantId, existing);
 
 			// Solo resincronizar stock si la transferencia estaba COMPLETADA
 			if (existing.estado === "COMPLETADA") {
@@ -689,6 +686,7 @@ export const deleteTransferenciaAction = withAction(
 			// divergan. (PENDIENTE/APROBADA/EN_TRANSITO nunca movieron stock)
 			const cantidadMovida = calcularUnidadesMovidas(current);
 			if (cantidadMovida > 0) {
+				await validarReferenciasTraslado(tx, tenantId, current);
 				const tipoOrigen = current.origenId
 					? ("almacen" as const)
 					: ("punto_venta" as const);
@@ -978,6 +976,8 @@ export const completarTransferenciaAction = withAction(
 					"CONFLICT",
 				);
 			}
+
+			await validarReferenciasTraslado(tx, tenantId, transferencia);
 
 			// Sincronizar StockUbicacion con el delta de esta recepción
 			const origenEsAlmacen = !!origenId;
