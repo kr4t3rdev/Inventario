@@ -35,35 +35,42 @@ kardex AS (
     AND m."createdAt" <= corte.ts AT TIME ZONE 'UTC'
   GROUP BY m."productoId", m."tipoUbicacion", m."ubicacionId"
 ),
-claves AS (
+claves_fuentes AS (
   SELECT "productoId", "tipoUbicacion", "ubicacionId" FROM saldos
   UNION SELECT "productoId", "tipoUbicacion", "ubicacionId" FROM detalle
   UNION SELECT "productoId", "tipoUbicacion", "ubicacionId" FROM kardex
-  UNION SELECT id, 'almacen', "almacenId" FROM productos WHERE stock <> 0
-),
-ubicaciones AS (
+), claves AS (
+  SELECT * FROM claves_fuentes
+  -- Producto.stock is a compatibility total, not proof of stock in its default warehouse.
+  UNION SELECT p.id, 'almacen', p."almacenId" FROM productos p WHERE p.stock <> 0
+    AND NOT EXISTS (SELECT 1 FROM claves_fuentes f WHERE f."productoId" = p.id)
+), saldos_totales AS (
+  SELECT "productoId", sum(cantidad::bigint) AS total FROM saldos GROUP BY "productoId"
+), ubicaciones AS (
   SELECT p.id AS producto_id, p.sku, p."unidadId" AS unidad_base_id,
     c."tipoUbicacion" AS tipo_ubicacion, c."ubicacionId" AS ubicacion_id,
     s.cantidad AS fisico, s."cantidadReservada" AS reservado,
     s."cantidadDisponible" AS disponible, d.cantidad AS detalle_fisico,
     k.cantidad AS kardex_observado, s.cantidad - k.cantidad AS delta_kardex,
     coalesce(k.apertura, false) AS apertura_observada,
-    CASE WHEN c."tipoUbicacion" = 'almacen' AND c."ubicacionId" = p."almacenId"
-      THEN p.stock END AS stock_legado_almacen,
+    p.stock AS stock_legado_total, st.total AS stock_fisico_total,
     array_remove(ARRAY[
       CASE WHEN s."productoId" IS NULL THEN 'SALDO_NO_REGISTRADO' END,
       CASE WHEN s."cantidadDisponible"::bigint <> s.cantidad::bigint - s."cantidadReservada"
         OR s.cantidad < 0 OR s."cantidadReservada" < 0 OR s."cantidadReservada" > s.cantidad
         THEN 'DISPONIBLE_INCONSISTENTE' END,
       CASE WHEN d.cantidad > s.cantidad THEN 'DETALLE_EXCEDE_AGREGADO' END,
-      CASE WHEN c."tipoUbicacion" = 'almacen' AND c."ubicacionId" = p."almacenId"
-        AND p.stock <> s.cantidad THEN 'PROYECCION_LEGADA_DISTINTA' END,
+      CASE WHEN st.total IS NOT NULL AND p.stock <> st.total AND s."productoId" IS NOT NULL
+        AND row_number() OVER (PARTITION BY p.id ORDER BY (s."productoId" IS NOT NULL) DESC,
+          (c."tipoUbicacion" = 'almacen' AND c."ubicacionId" = p."almacenId") DESC NULLS LAST,
+          c."tipoUbicacion", c."ubicacionId") = 1 THEN 'PROYECCION_LEGADA_DISTINTA' END,
       CASE WHEN k.cantidad <> s.cantidad THEN 'KARDEX_OBSERVADO_DISTINTO' END
     ], NULL) AS alertas
   FROM claves c JOIN productos p ON p.id = c."productoId"
   LEFT JOIN saldos s USING ("productoId", "tipoUbicacion", "ubicacionId")
   LEFT JOIN detalle d USING ("productoId", "tipoUbicacion", "ubicacionId")
   LEFT JOIN kardex k USING ("productoId", "tipoUbicacion", "ubicacionId")
+  LEFT JOIN saldos_totales st ON st."productoId" = p.id
 ),
 -- Señales de revisión, no equivalencias entre productos ni evidencia de lote ausente.
 candidatos AS (

@@ -1,6 +1,7 @@
-import { deepEqual, equal, ok } from 'node:assert/strict';
+import { deepEqual, equal, ok, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -45,7 +46,7 @@ before(() => {
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     SELECT :'a' || '-' || n, :'a', n, 100, 150, qty, :'a' || '-cat', :'a' || '-wh', now(),
-      NULL, false FROM (VALUES ('ok', 10), ('broken', 8), ('orphan', 0), ('vale-product', 0)) x(n, qty);
+      NULL, false FROM (VALUES ('ok', 12), ('pos-only', 4), ('broken', 8), ('orphan', 0), ('vale-product', 0)) x(n, qty);
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     VALUES (:'b' || '-secret', :'b', 'Ajeno', 100, 150, 90, :'b' || '-cat',
@@ -63,6 +64,7 @@ before(() => {
       "ubicacionId", cantidad, "cantidadReservada", "cantidadDisponible", "updatedAt")
     VALUES (:'a' || '-s1', :'a', :'a' || '-ok', 'almacen', :'a' || '-wh', 10, 2, 8, now()),
       (:'a' || '-s2', :'a', :'a' || '-ok', 'punto_venta', :'a' || '-pos', 2, 0, 2, now()),
+      (:'a' || '-s-pos', :'a', :'a' || '-pos-only', 'punto_venta', :'a' || '-pos', 4, 0, 4, now()),
       (:'a' || '-s3', :'a', :'a' || '-broken', 'almacen', :'a' || '-wh', 6, 2, 5, now()),
       (:'b' || '-s1', :'b', :'b' || '-secret', 'almacen', :'b' || '-wh', 90, 0, 90, now());
     INSERT INTO "Ubicacion" (id, "tenantId", "almacenId", nombre, tipo, "updatedAt")
@@ -273,6 +275,15 @@ test('mantiene físico y disponible separados, no suma el detalle ni pierde sign
     [10, 2, 8, 10, 10]);
   deepEqual(wh.alertas, []);
   deepEqual([pos.fisico, pos.kardex_observado, pos.apertura_observada], [2, 2, false]);
+});
+
+test('la proyección legacy es global y no inventa saldo faltante en el almacén por defecto', () => {
+  const rows = report().ubicaciones.filter(x => x.producto_id === tenant + '-pos-only');
+  equal(rows.length, 1);
+  equal(rows[0].tipo_ubicacion, 'punto_venta');
+  equal(rows[0].stock_legado_total, 4);
+  equal(rows[0].stock_fisico_total, 4);
+  deepEqual(rows[0].alertas, []);
 });
 
 test('reporta divergencias sin tratar un Kardex incompleto como saldo certificado', () => {
@@ -486,4 +497,47 @@ test('ventas: identifica cabecera legacy sin detalle sin señalar venta de servi
   const rows = report().ventas;
   deepEqual(rows.find(v => v.venta_id === tenant + '-audit-legacy').alertas, ['VENTA_SIN_DETALLE']);
   deepEqual(rows.find(v => v.venta_id === tenant + '-audit-services').alertas, []);
+});
+
+
+test('conciliación QA de disponible exige huella, no cambia físico/reserva y es idempotente', () => {
+  const reconcile = fileURLToPath(new URL('../inventory-availability-reconcile-qa.sql', import.meta.url));
+  // GitHub's local client URL forwards to a bridge IP. Run the guarded
+  // mutation through loopback INSIDE the disposable PostgreSQL service,
+  // rather than weakening the SQL's local-only restriction.
+  const container = process.env.INVENTORY_QA_PG_CONTAINER;
+  const run = extra => {
+    const vars = ['-v', 'tenant_id=' + tenant, ...extra];
+    if (!container) return JSON.parse(psql([...vars, '-f', reconcile]));
+    ok(process.env.CI === 'true' && /^[a-f0-9]{64}$/.test(container));
+    equal(url.hostname, '127.0.0.1');
+    equal(url.port, '5432');
+    equal(url.pathname, '/tcp_test_ci');
+    equal(decodeURIComponent(url.username), 'test');
+    const inside = (args, input) => execFileSync('docker', [
+      'exec', '-i', '-e', 'PGPASSWORD', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
+      '-h', '127.0.0.1', '-U', 'test', '-d', 'tcp_test_ci', ...args,
+    ], { input, encoding: 'utf8', env: { PATH: process.env.PATH, PGPASSWORD: decodeURIComponent(url.password) } }).trim();
+    assertDisposableDatabaseIdentity(JSON.parse(inside(['-c', "SELECT json_build_object('databaseName', current_database(), 'roleName', current_user, 'serverPort', inet_server_port())"])), process.env);
+    return JSON.parse(inside([...vars, '-f', '-'], readFileSync(reconcile, 'utf8')));
+  };
+  const broken = () => report().ubicaciones.find(x => x.producto_id === tenant + '-broken');
+  const initial = broken();
+  const plan = run([]);
+  equal(plan.candidates, 1);
+  equal(plan.applied, 0);
+  equal(broken().disponible, 5);
+  throws(() => run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=incorrecta']));
+  equal(broken().disponible, 5);
+  const result = run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=' + plan.fingerprint]);
+  equal(result.applied, 1);
+  deepEqual([broken().fisico, broken().reservado, broken().disponible], [initial.fisico, initial.reservado, 4]);
+  equal(report(other).ubicaciones[0].disponible, 90);
+  equal(run([]).candidates, 0);
+  throws(() => run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=' + plan.fingerprint]));
+  psql(['-v', 'a=' + tenant], `UPDATE "StockUbicacion" SET "cantidadReservada"=5
+    WHERE "tenantId"=:'a' AND "productoId"=:'a'||'-pos-only'`);
+  const invalid = run([]);
+  equal(invalid.candidates, 0);
+  equal(invalid.invalid, 1);
 });

@@ -65,6 +65,8 @@ jobs:
         run: pnpm run test:integration
 
       - name: Inventory reconciliation (PostgreSQL)
+        env:
+          INVENTORY_QA_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           psql --version
           node --test scripts/ops/__tests__/inventory-reconciliation.test.mjs
