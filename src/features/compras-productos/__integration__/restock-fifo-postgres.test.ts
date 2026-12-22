@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '@/lib/prisma';
-import { allocateFifoForVentaItem, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
+import { allocateFifoForVentaItem, getCostoFifoVentaValorado, restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
 assertDisposableDatabase(process.env);
@@ -94,6 +94,45 @@ describe('Fuente FIFO de reposiciones — PostgreSQL', () => {
     expect(await getCostoFifoVentaValorado(prisma, tenantId, falsa.ventaId)).toMatchObject({
       montoFuncional: null, cantidad: 1, fuentesSinTasa: ['PROCEDENCIA_FIFO_NO_VERIFICABLE'],
     });
+  });
+
+
+  it('devuelve primero la factura más antigua y restaura la capacidad RESTOCK una sola vez', async () => {
+    const { id } = await producto();
+    const factura = await prisma.compraDocumento.create({ data: { tenantId, proveedorId,
+      formaPago: 'PARCIAL', estado: 'RECIBIDA', moneda: 'CUP', fechaCompra: fecha(1),
+      items: { create: { tenantId, productoId: id, cantidad: 1, precioUnitario: 100, totalLinea: 100, createdAt: fecha(1) } },
+    }, include: { items: true } });
+    const reposicion = await fuente(id, 3, 80, 2);
+    const v = await venta(id, 3);
+    await asignar(id, v.items[0].id, 3);
+    const devolver = () => prisma.$transaction(tx => restaurarAllocacionesFifo(tx, { tenantId, ventaItemId: v.items[0].id, cantidad: 1 }));
+    expect(await devolver()).toMatchObject({ restaurado: 1, costoTotal: 100 });
+    expect(await prisma.purchaseAllocation.count({ where: { ventaItemId: v.items[0].id, compraDocumentoItemId: factura.items[0].compraDocumentoItemId } })).toBe(0);
+    expect(await devolver()).toMatchObject({ restaurado: 1, costoTotal: 80 });
+    const restante = await prisma.purchaseAllocation.findFirstOrThrow({ where: { ventaItemId: v.items[0].id } });
+    expect(restante).toMatchObject({ restockId: reposicion.compra.compraProductoId, cantidad: 1 });
+    expect(Number(restante.fifoCostoFuncional)).toBe(80);
+    const nueva = await venta(id, 3);
+    await asignar(id, nueva.items[0].id, 3);
+    const nuevas = await prisma.purchaseAllocation.findMany({ where: { ventaItemId: nueva.items[0].id, restockId: reposicion.compra.compraProductoId } });
+    expect(nuevas.map(a => a.cantidad)).toEqual([2]);
+    expect((await prisma.lote.findUniqueOrThrow({ where: { id: reposicion.lote.id } })).cantidadDisponible).toBe(3);
+  });
+
+  it('impide restaurar una asignación RESTOCK de otro producto aunque tenga snapshot válido', async () => {
+    const { id } = await producto();
+    const otro = await producto();
+    await fuente(id, 3, 80, 2);
+    const original = await venta(id, 1);
+    await asignar(id, original.items[0].id, 1);
+    const asignacion = await prisma.purchaseAllocation.findFirstOrThrow({ where: { ventaItemId: original.items[0].id } });
+    const falsa = await venta(otro.id, 1);
+    const { id: _id, createdAt: _created, updatedAt: _updated, ...evidencia } = asignacion;
+    const falsificada = await prisma.purchaseAllocation.create({ data: { ...evidencia, ventaItemId: falsa.items[0].id } });
+    await expect(prisma.$transaction(tx => restaurarAllocacionesFifo(tx, { tenantId, ventaItemId: falsa.items[0].id, cantidad: 1 })))
+      .rejects.toThrow('PROCEDENCIA_FIFO_NO_VERIFICABLE');
+    expect(await prisma.purchaseAllocation.findUnique({ where: { id: falsificada.id } })).toMatchObject({ cantidad: 1 });
   });
 
 });
