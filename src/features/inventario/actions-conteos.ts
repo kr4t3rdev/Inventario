@@ -54,25 +54,23 @@ export const iniciarConteoAction = withAction(
 			}
 		}
 
-		const activo = await prisma.conteoInventario.findFirst({
-			where: {
-				tenantId,
-				tipoUbicacion: parsed.tipoUbicacion,
-				ubicacionId: parsed.ubicacionId,
-				ubicacionHijaId: parsed.ubicacionHijaId ?? null,
-				estado: { in: ['BORRADOR', 'CONTEO_1', 'CONTEO_2'] },
-			},
-			select: { id: true },
-		});
-		if (activo) {
-			throw new ActionError(
-				'Ya existe un conteo activo en esta ubicación.',
-				'CONTEO_ACTIVO',
-			);
-		}
-
-		return prisma.$transaction(async (tx: any) => {
+		// Check y creación deben compartir una transacción serializable:
+		// dos aperturas con lecturas vacías no pueden confirmar ambas.
+		return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
 			await validarUbicacionConteo(tx, tenantId, parsed.tipoUbicacion, parsed.ubicacionId, parsed.ubicacionHijaId);
+			const activo = await tx.conteoInventario.findFirst({
+				where: {
+					tenantId,
+					tipoUbicacion: parsed.tipoUbicacion,
+					ubicacionId: parsed.ubicacionId,
+					...(parsed.ubicacionHijaId ? {
+						OR: [{ ubicacionHijaId: null }, { ubicacionHijaId: parsed.ubicacionHijaId }],
+					} : {}),
+					estado: { in: ['BORRADOR', 'CONTEO_1', 'CONTEO_2'] },
+				},
+				select: { id: true },
+			});
+			if (activo) throw new ActionError('Ya existe un conteo activo que cubre esta ubicación.', 'CONTEO_ACTIVO');
 			const conteo = await tx.conteoInventario.create({
 				data: {
 					tenantId,
@@ -127,6 +125,11 @@ export const iniciarConteoAction = withAction(
 			}
 
 			return conteo;
+		}, { isolationLevel: 'Serializable' }).catch((error: unknown) => {
+			if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
+				throw new ActionError('La ubicación cambió durante la apertura; vuelve a consultar los conteos.', 'CONFLICT');
+			}
+			throw error;
 		});
 	},
 );

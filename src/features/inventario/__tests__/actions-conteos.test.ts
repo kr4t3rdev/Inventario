@@ -10,6 +10,7 @@ const { mockTx } = vi.hoisted(() => ({
 		puntoDeVenta: { findFirst: vi.fn() },
 		ubicacion: { findFirst: vi.fn().mockResolvedValue({ id: 'hoja-a1' }) },
 		conteoInventario: {
+			findFirst: vi.fn().mockResolvedValue(null),
 			create: vi.fn(),
 			updateMany: vi.fn().mockResolvedValue({ count: 1 }),
 			findFirstOrThrow: vi.fn(),

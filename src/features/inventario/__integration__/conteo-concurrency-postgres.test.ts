@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { cancelarConteoAction, conciliarConteoAction, iniciarConteoAction, registrarConteoAction } from '@/features/inventario/actions-conteos';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
@@ -16,8 +17,8 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/prisma', async (importOriginal) => {
   const { prisma: real } = await importOriginal<typeof import('@/lib/prisma')>();
-  return {
-    prisma: new Proxy(real, {
+  function conBarrera<T extends Pick<typeof real, 'conteoInventario'>>(client: T): T {
+    return new Proxy(client, {
       get(target, key) {
         if (key !== 'conteoInventario') return Reflect.get(target, key, target);
         const model = target.conteoInventario;
@@ -33,6 +34,15 @@ vi.mock('@/lib/prisma', async (importOriginal) => {
             };
           },
         });
+      },
+    });
+  }
+  return {
+    prisma: new Proxy(conBarrera(real), {
+      get(target, key) {
+        if (key !== '$transaction') return Reflect.get(target, key, target);
+        return (callback: (tx: Prisma.TransactionClient) => unknown, options?: { isolationLevel?: 'Serializable' }) =>
+          real.$transaction(tx => Promise.resolve(callback(conBarrera(tx))), options);
       },
     }),
   };
@@ -69,7 +79,7 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     ({ almacenId } = await prisma.almacen.create({ data: { tenantId, nombre } }));
     control.user = {
       userId, tenantId, name: nombre, email: `${nombre}@test.local`, role: 'regularUser',
-      tenantRole: 'manager', isActive: true, planFeatures: { 'conteo-fisico': true },
+      tenantRole: 'manager', isActive: true, planFeatures: { 'conteo-fisico': true, 'ubicaciones-avanzadas': true },
     };
   });
 
@@ -237,6 +247,39 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     expect(await conciliarConteoAction({ conteoId, finales: [] }))
       .toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
     expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+  });
+
+  it.each(['misma hoja', 'almacén y hoja'])('dos aperturas concurrentes con alcance %s no crean conteos superpuestos', async alcance => {
+    const ubicacion = await prisma.almacen.create({ data: { tenantId, nombre: randomUUID() } });
+    const hoja = await prisma.ubicacion.create({ data: { tenantId, almacenId: ubicacion.almacenId, nombre: 'Hoja', tipo: 'HOJA' } });
+    const base = { tipoUbicacion: 'almacen' as const, ubicacionId: ubicacion.almacenId };
+    const gateA = detenerTrasLectura();
+    const a = iniciarConteoAction({ ...base, ubicacionHijaId: hoja.id });
+    await gateA.lectura;
+    const gateB = detenerTrasLectura();
+    const b = iniciarConteoAction(alcance === 'misma hoja' ? { ...base, ubicacionHijaId: hoja.id } : base);
+    await gateB.lectura;
+    gateA.liberar();
+    gateB.liberar();
+    const resultados = await Promise.all([a, b]);
+    expect(resultados.map(r => r.success).sort()).toEqual([false, true]);
+    expect(resultados.find(r => !r.success)?.error.code).toMatch(/CONFLICT|CONTEO_ACTIVO/);
+    expect(await prisma.conteoInventario.count({ where: { tenantId, ubicacionId: ubicacion.almacenId } })).toBe(1);
+  });
+
+  it('un conteo agregado activo excluye la apertura por hoja y viceversa, pero hojas distintas pueden coexistir', async () => {
+    const ubicacion = await prisma.almacen.create({ data: { tenantId, nombre: randomUUID() } });
+    const [a, b] = await Promise.all(['A', 'B'].map(nombre => prisma.ubicacion.create({
+      data: { tenantId, almacenId: ubicacion.almacenId, nombre, tipo: 'HOJA' },
+    })));
+    const base = { tipoUbicacion: 'almacen' as const, ubicacionId: ubicacion.almacenId };
+    const abierto = expectActionSuccess(await iniciarConteoAction(base)).data;
+    expect(await iniciarConteoAction({ ...base, ubicacionHijaId: a.id })).toMatchObject({ success: false, error: { code: 'CONTEO_ACTIVO' } });
+    await cancelarConteoAction({ conteoId: abierto.id });
+    expect((await iniciarConteoAction({ ...base, ubicacionHijaId: a.id })).success).toBe(true);
+    expect(await iniciarConteoAction(base)).toMatchObject({ success: false, error: { code: 'CONTEO_ACTIVO' } });
+    expect((await iniciarConteoAction({ ...base, ubicacionHijaId: b.id })).success).toBe(true);
+    expect(await prisma.conteoInventario.count({ where: { tenantId, ubicacionId: ubicacion.almacenId, estado: 'BORRADOR' } })).toBe(2);
   });
 
 });
