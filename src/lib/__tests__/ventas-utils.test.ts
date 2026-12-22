@@ -11,6 +11,21 @@ const baseVenta = {
 } as unknown as Venta;
 
 describe('flattenVentas — costoFifo por línea', () => {
+  it('no estima FIFO para una línea parcialmente cubierta y distingue la devuelta completa', () => {
+    const [parcial, devuelta] = flattenVentas([{ ...baseVenta, items: [
+      { id: 'i1', productoId: 'p1', cantidad: 3, precioUnitario: 100, total: 300, allocations: [{ cantidad: 1, costoUnitarioSnapshot: 20 }], devoluciones: [] },
+      { id: 'i2', productoId: 'p2', cantidad: 1, precioUnitario: 100, total: 100, allocations: [], devoluciones: [{ cantidad: 1 }] },
+    ] }] as unknown as Venta[]);
+    expect(parcial.costoFifo).toBeNull();
+    expect(devuelta.costoFifo).toBe(0);
+  });
+
+  it('venta legacy conserva total persistido aunque el catálogo haya cambiado', () => {
+    const [linea] = flattenVentas([{ ...baseVenta, productoId: 'p1', cantidad: 2, total: 200,
+      producto: { id: 'p1', nombre: 'Producto', precioVenta: 900 }, items: [] }] as unknown as Venta[]);
+    expect(linea).toMatchObject({ cantidad: 2, precioUnitario: 100, totalLinea: 200 });
+  });
+
   it('suma cantidad × costo de lote de cada allocation', () => {
     const ventas = [
       {

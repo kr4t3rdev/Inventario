@@ -75,14 +75,21 @@ export function flattenVentas(ventas?: Venta[]): VentaLinea[] {
         const ventaTotal = Number(venta.total ?? 0)
         const ventaDevueltaCompleta = totalDevuelto > 0 && ventaTotal > 0 && totalDevuelto >= ventaTotal
 
-        const costoFifo = Array.isArray(allocations) && allocations.length > 0
+        const devolucionesLinea = (item as { devoluciones?: Array<{ cantidad: number }> }).devoluciones
+        const pendiente = Array.isArray(devolucionesLinea)
+          ? cantidad - devolucionesLinea.reduce((sum, d) => sum + d.cantidad, 0)
+          : null
+        const cubierta = allocations?.reduce((sum, a) => sum + Number(a.cantidad ?? 0), 0) ?? 0
+        const costoFifo = pendiente !== null && (pendiente < 0 || cubierta !== pendiente)
+          ? null
+          : Array.isArray(allocations) && allocations.length > 0
           ? allocations.reduce(
               (sum, alloc) => sum + Number(alloc.cantidad ?? 0) * Number(
                 alloc.costoUnitarioSnapshot ?? alloc.compraDocumentoItem?.precioUnitario ?? 0,
               ),
               0,
             )
-          : ventaDevueltaCompleta
+          : pendiente === 0 || (pendiente === null && ventaDevueltaCompleta)
             ? 0
             : null
 
@@ -111,10 +118,10 @@ export function flattenVentas(ventas?: Venta[]): VentaLinea[] {
     if (!venta.productoId) return
 
     const cantidad = Number(venta.cantidad ?? 0)
-    const precioUnitario = Number(
-      venta.producto?.precioVenta ?? (cantidad > 0 ? Number(venta.total ?? 0) / cantidad : 0),
-    )
-    const totalLinea = Number(venta.producto ? cantidad * precioUnitario : venta.total ?? precioUnitario * cantidad)
+    // La cabecera persiste el total neto. Reconstruir únicamente el bruto
+    // documentado (sin consultar un precio de catálogo mutable).
+    const totalLinea = Number(venta.total ?? 0) + descuentoTotal
+    const precioUnitario = cantidad > 0 ? totalLinea / cantidad : 0
 
     lineas.push({
       id: venta.ventaId,
