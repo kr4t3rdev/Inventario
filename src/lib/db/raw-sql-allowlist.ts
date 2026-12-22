@@ -156,6 +156,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'baseWhere y joins parten de venta/producto previamente scoped al tenant.',
   },
   {
+    file: 'src/features/inventario/actions-conteos.ts',
+    occurrences: 1,
+    reason: 'Lee y bloquea saldos físicos para impedir conciliar un teórico obsoleto sin emitir escrituras de stock.',
+    tenantGuarantee: 'SELECT parametrizado por tenantId autenticado, tipo y ubicación previamente validados.',
+  },
+  {
     file: 'src/features/gastosDE/actions.ts',
     occurrences: 4,
     reason: 'Detección de capacidad mock y locks FOR UPDATE en borrados.',

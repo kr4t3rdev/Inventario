@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
+import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { cancelarConteoAction, conciliarConteoAction, iniciarConteoAction, registrarConteoAction } from '@/features/inventario/actions-conteos';
 import { anularAjusteAction, createAjusteAction } from '@/features/inventario/actions-ajustes';
+import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import {
   assertDisposableDatabase, assertDisposableDatabaseIdentity,
@@ -48,7 +52,7 @@ vi.mock('@/lib/prisma', async (importOriginal) => {
     }),
   };
 });
-assertDisposableDatabase(process.env);
+const dbUrl = assertDisposableDatabase(process.env);
 
 function detenerTrasLectura() {
   let leida!: () => void;
@@ -105,19 +109,20 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     await prisma.$disconnect();
   });
 
-  async function fixture(conteo2 = 12) {
+  async function fixture(conteo2 = 12, aislado = false) {
+    const ubicacionId = aislado ? (await prisma.almacen.create({ data: { tenantId, nombre: randomUUID() } })).almacenId : almacenId;
     const producto = await prisma.producto.create({ data: {
-      tenantId, nombre, categoriaId, almacenId, stock: 10, precioCosto: 100, precioVenta: 200,
+      tenantId, nombre, categoriaId, almacenId: ubicacionId, stock: 10, precioCosto: 100, precioVenta: 200,
     } });
     const stock = await prisma.stockUbicacion.create({ data: {
-      tenantId, productoId: producto.id, tipoUbicacion: 'almacen', ubicacionId: almacenId,
+      tenantId, productoId: producto.id, tipoUbicacion: 'almacen', ubicacionId,
       cantidad: 10, cantidadDisponible: 10,
     } });
     const conteo = await prisma.conteoInventario.create({ data: {
-      tenantId, tipoUbicacion: 'almacen', ubicacionId: almacenId, estado: 'CONTEO_2',
+      tenantId, tipoUbicacion: 'almacen', ubicacionId, estado: 'CONTEO_2',
       lineas: { create: { tenantId, productoId: producto.id, teorico: 10, conteo1: 12, conteo2 } },
     } });
-    return { conteoId: conteo.id, stockId: stock.id, productoId: producto.id };
+    return { conteoId: conteo.id, stockId: stock.id, productoId: producto.id, ubicacionId };
   }
 
   async function balance(conteoId: string, stockId: string) {
@@ -351,6 +356,94 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     expect((await f.saldo()).cantidad).toBe(7);
     expect(await prisma.ajusteInventario.findUniqueOrThrow({ where: { id: ajuste.id } })).toMatchObject({ estado: 'APLICADO' });
     expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: ajuste.id, secuencia: { startsWith: 'REV-' } } })).toBe(0);
+  });
+
+  async function movimientoDuranteConteo(f: { productoId: string; ubicacionId: string }, delta: number) {
+    await prisma.$transaction(async tx => {
+      const datos = { tenantId, productoId: f.productoId, tipoUbicacion: 'almacen' as const, ubicacionId: f.ubicacionId };
+      await upsertStockUbicacion(tx, { ...datos, modo: 'increment', delta });
+      await registrarMovimiento(tx, { ...datos, tipoOrigen: 'VENTA', origenId: randomUUID(),
+        cantidad: delta, costoUnitario: 100, secuencia: 'ITEM-0', creadoPorId: userId });
+    });
+  }
+
+  it.each([7, 10])('rechaza conciliación con stock que cambió durante el conteo (final %s)', async fin => {
+    const f = await fixture(12, true);
+    await movimientoDuranteConteo(f, -3);
+    const r = await conciliarConteoAction({ conteoId: f.conteoId, finales: [{ productoId: f.productoId, contadoFinal: fin }] });
+    expect(r).toMatchObject({ success: false, error: { code: 'CONTEO_OBSOLETO' } });
+    expect(await balance(f.conteoId, f.stockId)).toEqual({ estado: 'CONTEO_2', saldo: 7, ajustes: 0, kardex: [] });
+    expect(await prisma.conteoLinea.findFirstOrThrow({ where: { conteoId: f.conteoId } })).toMatchObject({ contadoFinal: null, ajusteId: null });
+  });
+
+  it('rechaza saldo cambiado y repuesto durante el conteo aunque el neto sea cero', async () => {
+    const f = await fixture(12, true);
+    await movimientoDuranteConteo(f, -2);
+    await movimientoDuranteConteo(f, 2);
+    expect(await conciliarConteoAction({ conteoId: f.conteoId, finales: [] }))
+      .toMatchObject({ success: false, error: { code: 'CONTEO_OBSOLETO' } });
+    expect(await balance(f.conteoId, f.stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+  });
+
+  it('la venta que gana tras lectura de la cabecera invalida la conciliación no confirmada', async () => {
+    const f = await fixture(12, true);
+    const gate = detenerTrasLectura();
+    const tardia = conciliarConteoAction({ conteoId: f.conteoId, finales: [] });
+    await gate.lectura;
+    try { await movimientoDuranteConteo(f, -3); } finally { gate.liberar(); }
+    expect(await tardia).toMatchObject({ success: false, error: { code: 'CONTEO_OBSOLETO' } });
+    expect(await balance(f.conteoId, f.stockId)).toEqual({ estado: 'CONTEO_2', saldo: 7, ajustes: 0, kardex: [] });
+  });
+
+  it('si el escritor de stock ya tiene la fila bloqueada, la conciliación espera y verifica el saldo confirmado', async () => {
+    const f = await fixture(12, true);
+    let liberar!: () => void;
+    let lista!: () => void;
+    const escrita = new Promise<void>(resolve => { lista = resolve; });
+    const continuar = new Promise<void>(resolve => { liberar = resolve; });
+    const venta = prisma.$transaction(async tx => {
+      const datos = { tenantId, productoId: f.productoId, tipoUbicacion: 'almacen' as const, ubicacionId: f.ubicacionId };
+      await upsertStockUbicacion(tx, { ...datos, modo: 'increment', delta: -3 });
+      await registrarMovimiento(tx, { ...datos, tipoOrigen: 'VENTA', origenId: randomUUID(), cantidad: -3,
+        costoUnitario: 100, secuencia: 'ITEM-0', creadoPorId: userId });
+      lista();
+      await continuar;
+    });
+    await escrita;
+    const observador = new Client({ connectionString: dbUrl });
+    await observador.connect();
+    const conciliacion = conciliarConteoAction({ conteoId: f.conteoId, finales: [] });
+    let bloqueado = false;
+    try {
+      for (let i = 0; i < 100 && !bloqueado; i++) {
+        const { rows } = await observador.query(`SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%"StockUbicacion"%FOR UPDATE%'`);
+        bloqueado = rows[0].n > 0;
+        if (!bloqueado) await wait(20);
+      }
+    } finally { liberar(); await observador.end(); }
+    await venta;
+    expect(bloqueado).toBe(true);
+    expect(await conciliacion).toMatchObject({ success: false, error: { code: 'CONTEO_OBSOLETO' } });
+    expect(await balance(f.conteoId, f.stockId)).toEqual({ estado: 'CONTEO_2', saldo: 7, ajustes: 0, kardex: [] });
+  });
+
+  it('detecta diferencia física aunque un escritor legacy no registrara Kardex', async () => {
+    const f = await fixture(12, true);
+    await prisma.$transaction(tx => upsertStockUbicacion(tx, { tenantId, productoId: f.productoId,
+      tipoUbicacion: 'almacen', ubicacionId: f.ubicacionId, modo: 'increment', delta: -3 }));
+    expect(await conciliarConteoAction({ conteoId: f.conteoId, finales: [] }))
+      .toMatchObject({ success: false, error: { code: 'CONTEO_OBSOLETO' } });
+    expect(await balance(f.conteoId, f.stockId)).toEqual({ estado: 'CONTEO_2', saldo: 7, ajustes: 0, kardex: [] });
+  });
+
+  it('conciliación de sobrante desde saldo ausente reclama cero y escribe una sola entrada', async () => {
+    const f = await fixture(12, true);
+    await prisma.stockUbicacion.delete({ where: { id: f.stockId } });
+    await prisma.conteoLinea.updateMany({ where: { conteoId: f.conteoId }, data: { teorico: 0, conteo1: 3, conteo2: 3 } });
+    expect((await conciliarConteoAction({ conteoId: f.conteoId, finales: [] })).success).toBe(true);
+    const saldo = await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId, ubicacionId: f.ubicacionId } });
+    expect(await balance(f.conteoId, saldo.id)).toEqual({ estado: 'AJUSTADO', saldo: 3, ajustes: 1, kardex: [3] });
   });
 
 });
