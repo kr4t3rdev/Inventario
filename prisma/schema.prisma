@@ -905,8 +905,8 @@ model StockMoveLine {
   ubicacionHijaId  String?
   ubicacionHijaKey String                @default("")
   cantidad         Int
-  costoUnitario    Int
-  costoTotal       Int
+  costoUnitario    Decimal @db.Decimal(20, 4)
+  costoTotal       Decimal @db.Decimal(20, 4)
   secuencia        String               @default("0")
   creadoPorId      String?
   createdAt        DateTime             @default(now())

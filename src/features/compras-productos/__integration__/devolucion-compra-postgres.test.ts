@@ -129,7 +129,7 @@ it('registra y contabiliza una devolución parcial de una compra pagada', async 
   expect(completed).toMatchObject({ estado: 'COMPLETADA', montoImputado: 0, saldoAFavor: 10 });
   expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stockId } }))
     .toMatchObject({ cantidad: 9 });
-  expect(await prisma.stockMoveLine.findMany({ where: movementFilter }))
+  expect((await prisma.stockMoveLine.findMany({ where: movementFilter })).map(m => ({ ...m, costoUnitario: Number(m.costoUnitario) })))
     .toMatchObject([{ cantidad: -1, costoUnitario: 10 }]);
   const payable = await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { cuentaPorPagarId } });
   expect(payable.estado).toBe('PAGADA');

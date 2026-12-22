@@ -8,7 +8,8 @@ import { expectActionFailure, expectActionSuccess } from "@/test/action-response
 // Mockeamos dependencias ANTES de importar el módulo
 vi.mock("@/lib/server-actions/get-current-user");
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/generated/prisma/client", () => {
+vi.mock("@/generated/prisma/client", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/generated/prisma/client")>();
 	class MockPrismaClientKnownRequestError extends Error {
 		code: string;
 		constructor(
@@ -31,6 +32,7 @@ vi.mock("@/generated/prisma/client", () => {
 return {
 			EstadoPeriodo,
 			Prisma: {
+				Decimal: actual.Prisma.Decimal,
 				PrismaClientKnownRequestError: MockPrismaClientKnownRequestError,
 				PrismaClientValidationError: class extends Error {
 					constructor(message: string, clientVersion: string) {

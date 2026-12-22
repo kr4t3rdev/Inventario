@@ -609,7 +609,7 @@ describe('F-1 direct purchase unit conversion — disposable PostgreSQL', () => 
     const movement = await prisma.stockMoveLine.findFirst({
       where: { tenantId, productoId: product.id, tipoOrigen: 'COMPRA', origenId: document!.compraDocumentoId },
     });
-    expect({ quantity: movement?.cantidad, unitCost: movement?.costoUnitario, total: movement?.costoTotal })
+    expect({ quantity: movement?.cantidad, unitCost: Number(movement?.costoUnitario), total: Number(movement?.costoTotal) })
       .toEqual({ quantity: 24, unitCost: 500, total: 12000 });
     expect((await prisma.producto.findUnique({ where: { id: product.id } }))?.precioCosto).toBe(500);
     expect(await prisma.productoCostHistory.count({ where: { productoId: product.id, newPrecioCosto: 500 } }))

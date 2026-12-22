@@ -72,7 +72,7 @@ describe('Vales de salida: saldo, documento y Kardex PostgreSQL', () => {
     expect(await prisma.valeSalida.findUniqueOrThrow({ where: { valeSalidaId: id } })).toMatchObject({ estado: 'anulada' });
     const moves = await movimientos();
     expect(moves.map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-2,-1,1,2]);
-    expect(moves.every(m => m.costoUnitario === 70)).toBe(true);
+    expect(moves.every(m => Number(m.costoUnitario) === 70)).toBe(true);
   });
 
   it('restituye cada hoja original, no General, y revierte cuando una segunda línea agota saldo', async () => {

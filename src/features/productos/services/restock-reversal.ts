@@ -35,7 +35,7 @@ export async function anularRestockInterno({ tenantId, compraId, userId, motivo 
           if (lote?.restockReversalSnapshot && lote.cantidadDisponible === 0 && cerrada.gastoCompra?.deletedAt &&
             cerrada.cuentaPorPagar?.deletedAt && movimientos.length === 2 && original && inverso &&
             inverso.secuencia === 'REV-' + original.secuencia && original.cantidad === cerrada.cantidad &&
-            inverso.cantidad === -original.cantidad && inverso.costoUnitario === original.costoUnitario &&
+            inverso.cantidad === -original.cantidad && inverso.costoUnitario.eq(original.costoUnitario) &&
             inverso.ubicacionId === original.ubicacionId && inverso.ubicacionHijaId === original.ubicacionHijaId)
             return resultado;
           throw new ActionError('Anulación histórica sin evidencia verificable', 'RESTOCK_NOT_REVERSIBLE');
@@ -62,7 +62,7 @@ export async function anularRestockInterno({ tenantId, compraId, userId, motivo 
         await recordCostChange(tx, { productoId: compra.productoId, oldPrecioCosto: snapshot.after.precioCosto,
           newPrecioCosto: valores.precioCosto, oldPrecioVenta: snapshot.after.precioVenta, newPrecioVenta: valores.precioVenta,
           reason: CostChangeReason.CORRECTION, changedBy: userId, notes: 'Anulación RESTOCK ' + compraId });
-        await revertirMovimientoKardex(tx, { ...movimiento, tipoOrigen: 'COMPRA', creadoPorId: userId, createdAt: now });
+        await revertirMovimientoKardex(tx, { ...movimiento, costoUnitario: movimiento.costoUnitario.toNumber(), tipoOrigen: 'COMPRA', creadoPorId: userId, createdAt: now });
         await tx.lote.update({ where: { tenantId, id: lote.id }, data: { cantidadDisponible: 0 } });
         // Conservar deuda original/moneda y enlaces; el saldo deja de ser exigible por deletedAt.
         await tx.cuentaPorPagar.update({ where: { tenantId, cuentaPorPagarId: deuda.cuentaPorPagarId }, data: { deletedAt: now } });

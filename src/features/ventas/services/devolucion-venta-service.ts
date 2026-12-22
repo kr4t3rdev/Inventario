@@ -1,4 +1,5 @@
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
+import { repartirCostoMovimiento } from '@/features/inventario/costo-movimiento';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
@@ -281,16 +282,13 @@ export const DevolucionVentaService = {
           fuentesCostoDevuelto.push(...fuentes);
           if (restaurado !== item.cantidad) coberturaFifoCompleta = false;
           // El costo auditado conserva los centavos (25.50, no 26): el
-          // promedio ponderado se calcula con Decimal a 4 decimales. El
-          // kardex sigue con su escala entera existente.
+          // promedio ponderado se calcula con Decimal a 4 decimales.
+          // El Kardex conserva el total original, incluso si el promedio no termina.
           const costoUnitarioDevolucion =
             restaurado > 0
               ? new Prisma.Decimal(costoTotal).div(restaurado).toDecimalPlaces(4)
               : new Prisma.Decimal(origen.producto.precioCosto);
-          const costoUnitario =
-            restaurado > 0
-              ? Math.round(costoTotal / restaurado)
-              : origen.producto.precioCosto;
+          const valorKardex = restaurado === item.cantidad ? costoTotal : costoUnitarioDevolucion.times(item.cantidad).toNumber();
 
           const ubicacion = original
             ? { tipoUbicacion: original.tipoUbicacion as 'punto_venta' | 'almacen', ubicacionId: original.ubicacionId, ubicacionHijaId: original.ubicacionHijaId }
@@ -329,6 +327,7 @@ export const DevolucionVentaService = {
             modo: 'increment',
             delta: item.cantidad,
           });
+          for (const [n, porcion] of repartirCostoMovimiento(item.cantidad, valorKardex).entries()) {
             await registrarMovimiento(tx, {
               tenantId,
               productoId: origen.productoId,
@@ -337,11 +336,11 @@ export const DevolucionVentaService = {
               tipoUbicacion: ubicacion.tipoUbicacion,
               ubicacionId: ubicacion.ubicacionId,
               ...(ubicacion.ubicacionHijaId ? { ubicacionHijaId: ubicacion.ubicacionHijaId } : {}),
-              cantidad: item.cantidad,
-              costoUnitario,
-              secuencia: `ITEM-${idx}`,
+              ...porcion,
+              secuencia: n === 0 ? `ITEM-${idx}` : `ITEM-${idx}-COSTO-${n}`,
               creadoPorId: user.userId,
             });
+          }
         }
 
         // 3) Nota de crédito (solo con feature de facturación y cliente,

@@ -1,3 +1,4 @@
+import { repartirCostoMovimiento } from '@/features/inventario/costo-movimiento';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -102,6 +103,20 @@ describe('registrarMovimiento', () => {
       }),
     ).rejects.toThrow('La cantidad del movimiento debe ser distinta de cero');
 
+    expect(store.stockMoveLine.upsert).not.toHaveBeenCalled();
+  });
+
+  it('reparte el residuo de valor entre unidades sin perder 0.0001', () => {
+    expect(repartirCostoMovimiento(3, 5)).toEqual([
+      { cantidad: 1, costoUnitario: 1.6666 }, { cantidad: 2, costoUnitario: 1.6667 },
+    ]);
+  });
+
+  it('rechaza valores no representables antes de escribir', async () => {
+    const store = createStore();
+    await expect(registrarMovimiento(store, { tenantId: 'tenant-1', productoId: 'producto-1',
+      tipoOrigen: 'COMPRA', origenId: 'compra-1', tipoUbicacion: 'almacen', ubicacionId: 'alm-1',
+      cantidad: 2, costoUnitario: Number.MAX_SAFE_INTEGER })).rejects.toThrow('excede la precisión');
     expect(store.stockMoveLine.upsert).not.toHaveBeenCalled();
   });
 

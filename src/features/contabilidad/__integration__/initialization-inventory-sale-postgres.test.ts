@@ -601,7 +601,7 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     expect(Number(alloc[0].fifoCostoFuncional)).toBe(51);
   });
 
-  it('la devolución de una fuente decimal conserva los centavos en el costo auditado', async () => {
+  it.each([1, 2])('la devolución de %s unidades a 25.50 conserva los centavos en costo y Kardex', async cantidad => {
     const { tenantId, user } = await makeTenant();
     const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
     const request = inventoryRequest(tenantId, producto.id, almacen.almacenId, '25.50');
@@ -618,7 +618,7 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     const result = await DevolucionVentaService.registrar({
       input: {
         ventaId: sale.venta.ventaId,
-        items: [{ ventaItemId: sale.venta.items[0].id, cantidad: 1 }],
+        items: [{ ventaItemId: sale.venta.items[0].id, cantidad }],
         motivo: 'Devolución decimal',
         preferenciaFinanciera: 'SALDO_FAVOR',
         idempotencyKey: randomUUID(),
@@ -629,6 +629,8 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     const item = await prisma.devolucionVentaItem.findFirstOrThrow({ where: { devolucionId: result.devolucionId } });
     // 25.50, no 26: el redondeo a entero falseaba el costo auditado.
     expect(Number(item.costoUnitarioDevolucion)).toBe(25.5);
+    const movimientos = await prisma.stockMoveLine.findMany({ where: { tenantId, origenId: result.devolucionId, tipoOrigen: 'VENTA' } });
+    expect(movimientos.reduce((sum, m) => sum + Number(m.costoTotal), 0)).toBe(25.5 * cantidad);
   });
 
   it('una fila de costo cero en moneda extranjera sin tasa no exige FX', async () => {

@@ -120,8 +120,8 @@ describe('Reversión del ajuste de inventario', () => {
 		const hojas = await prisma.stockUbicacionDetalle.findMany({ where: { tenantId, productoId } });
 		expect(hojas.map((h) => [h.ubicacionHijaId, h.cantidad])).toEqual(expect.arrayContaining([[general, 5], [estante, 5]]));
 		expect((await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).cantidad).toBe(10);
-		expect(await prisma.stockMoveLine.findFirst({ where: { tenantId, origenId: ajuste.id, secuencia: 'REV-AJUSTE-0' } }))
-			.toMatchObject({ ubicacionHijaId: estante, cantidad: 2, costoUnitario: 100 });
+		const movimiento = await prisma.stockMoveLine.findFirstOrThrow({ where: { tenantId, origenId: ajuste.id, secuencia: 'REV-AJUSTE-0' } });
+		expect({ ...movimiento, costoUnitario: Number(movimiento.costoUnitario) }).toMatchObject({ ubicacionHijaId: estante, cantidad: 2, costoUnitario: 100 });
 	});
 	it('revierte el estado y el asiento físico si la hoja no tiene saldo para anular', async () => {
 		const { ajuste, saldo, productoId } = await crearAjuste(3, estante);
