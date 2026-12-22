@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { push, replace, refresh, toastMock, toastError } = vi.hoisted(() => ({
   push: vi.fn(),
@@ -19,6 +19,13 @@ vi.mock('sonner', () => ({
   toast: Object.assign(toastMock, { error: toastError }),
 }));
 
+// Track the real session promises; the 401 retry can outlive a render.
+vi.mock('@/lib/auth/browser-session-check', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/auth/browser-session-check')>();
+  return { ...actual, checkBrowserSession: vi.fn(actual.checkBrowserSession) };
+});
+
+import { checkBrowserSession } from '@/lib/auth/browser-session-check';
 import { AuthProvider, useAuth } from './auth-context';
 
 function Probe() {
@@ -47,6 +54,18 @@ const defaultLoginPayload = {
 
 describe('AuthProvider', () => {
   let loginPayload: typeof defaultLoginPayload & { onboardingToken?: string };
+  const originalFetch = global.fetch;
+  const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+  afterEach(async () => {
+    cleanup();
+    // Drain the actual in-flight session checks before the next test installs
+    // its own fetch spy. No artificial delay and no bypass of session renewal.
+    await Promise.allSettled(vi.mocked(checkBrowserSession).mock.results.map(result => result.value));
+    global.fetch = originalFetch;
+    if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility);
+    else Reflect.deleteProperty(document, 'visibilityState');
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
