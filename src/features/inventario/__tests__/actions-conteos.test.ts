@@ -6,6 +6,9 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const { mockTx } = vi.hoisted(() => ({
 	mockTx: {
+		almacen: { findFirst: vi.fn().mockResolvedValue({ almacenId: 'alm-1' }) },
+		puntoDeVenta: { findFirst: vi.fn() },
+		ubicacion: { findFirst: vi.fn().mockResolvedValue({ id: 'hoja-a1' }) },
 		conteoInventario: {
 			create: vi.fn(),
 			updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -43,7 +46,9 @@ vi.mock('@/lib/prisma', () => ({
 	},
 }));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
-	upsertStockUbicacion: vi.fn(),
+	upsertStockUbicacion: vi.fn(async (_tx, opts) => {
+		opts.onDetalleDelta?.('hoja-general', opts.delta);
+	}),
 }));
 
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
@@ -111,7 +116,7 @@ describe('iniciarConteoAction', () => {
 			...manager,
 			planFeatures: { 'conteo-fisico': true, 'ubicaciones-avanzadas': true },
 		} as any);
-		vi.mocked(prisma.ubicacion.findFirst).mockResolvedValue({ id: 'hoja-a1' } as any);
+		mockTx.ubicacion.findFirst.mockResolvedValue({ id: 'hoja-a1' });
 		mockTx.stockUbicacionDetalle.findMany.mockResolvedValue([
 			{ productoId: 'prod-1', cantidad: 6 },
 		]);
@@ -286,15 +291,14 @@ describe('conciliarConteoAction', () => {
 		vi.clearAllMocks();
 		vi.mocked(getCurrentUser).mockResolvedValue(manager);
 		vi.mocked(prisma.conteoInventario.findFirst).mockResolvedValue(conteoEn2 as any);
+		mockTx.producto.findMany.mockResolvedValue([{ id: 'prod-1', precioCosto: 100 }, { id: 'prod-2', precioCosto: 100 }]);
 	});
 
 	it('concilia diferencias y genera ajustes con movimiento de kardex', async () => {
-		mockTx.conteoLinea.findMany
-			.mockResolvedValueOnce([
-				{ id: 'l-1', productoId: 'prod-1', teorico: 10, conteo1: 9, conteo2: 8 },
-				{ id: 'l-2', productoId: 'prod-2', teorico: 3, conteo1: 3, conteo2: 3 },
-			])
-			.mockResolvedValueOnce([]);
+		mockTx.conteoLinea.findMany.mockResolvedValue([
+				{ tenantId: 'tenant-1', id: 'l-1', productoId: 'prod-1', teorico: 10, conteo1: 9, conteo2: 8 },
+				{ tenantId: 'tenant-1', id: 'l-2', productoId: 'prod-2', teorico: 3, conteo1: 3, conteo2: 3 },
+			]);
 		mockTx.ajusteInventario.create.mockResolvedValue({ id: 'aj-1' } as any);
 
 		const result = await conciliarConteoAction({
@@ -333,7 +337,7 @@ describe('conciliarConteoAction', () => {
 
 	it('sin varianzas pasa a AJUSTADO sin crear ajustes', async () => {
 		mockTx.conteoLinea.findMany.mockResolvedValue([
-			{ id: 'l-1', productoId: 'prod-1', teorico: 10, conteo1: 10, conteo2: 10 },
+			{ tenantId: 'tenant-1', id: 'l-1', productoId: 'prod-1', teorico: 10, conteo1: 10, conteo2: 10 },
 		]);
 
 		const result = await conciliarConteoAction({
@@ -347,7 +351,7 @@ describe('conciliarConteoAction', () => {
 
 	it('rechaza líneas sin final cuando las dos capturas difieren', async () => {
 		mockTx.conteoLinea.findMany.mockResolvedValue([
-			{ id: 'l-1', productoId: 'prod-1', teorico: 10, conteo1: 9, conteo2: 8 },
+			{ tenantId: 'tenant-1', id: 'l-1', productoId: 'prod-1', teorico: 10, conteo1: 9, conteo2: 8 },
 		]);
 
 		const result = await conciliarConteoAction({

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
-import { cancelarConteoAction, conciliarConteoAction, registrarConteoAction } from '@/features/inventario/actions-conteos';
+import { cancelarConteoAction, conciliarConteoAction, iniciarConteoAction, registrarConteoAction } from '@/features/inventario/actions-conteos';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import {
   assertDisposableDatabase, assertDisposableDatabaseIdentity,
@@ -181,4 +181,62 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
       conteoId, finales: [{ productoId, contadoFinal: 12 }],
     })).data).toMatchObject({ ajustes: 1, estado: 'AJUSTADO' });
   });
+  it.each(['duplicado', 'fuera'])('rechaza final %s sin aplicar ajustes', async (caso) => {
+    const { conteoId, stockId, productoId } = await fixture();
+    const finales = [{ productoId, contadoFinal: 12 },
+      { productoId: caso === 'duplicado' ? productoId : randomUUID(), contadoFinal: 13 }];
+    const result = await conciliarConteoAction({ conteoId, finales });
+    expect(result).toMatchObject({ success: false, error: {
+      code: caso === 'duplicado' ? 'PRODUCTO_DUPLICADO' : 'PRODUCTO_FUERA_CONTEO',
+    } });
+    expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+  });
+
+  it('registra cada salida por la hoja realmente descontada y conserva reservas', async () => {
+    const { conteoId, stockId, productoId } = await fixture();
+    const general = await prisma.ubicacion.create({ data: { tenantId, almacenId, nombre: 'Hoja prueba A', tipo: 'HOJA' } });
+    const estante = await prisma.ubicacion.create({ data: { tenantId, almacenId, nombre: 'Hoja prueba B', tipo: 'HOJA' } });
+    const hojas = [general.id, estante.id].sort();
+    await prisma.stockUbicacionDetalle.createMany({ data: hojas.map((ubicacionHijaId, i) => ({
+      tenantId, almacenId, productoId, ubicacionHijaId, cantidad: 5,
+      cantidadReservada: i === 0 ? 2 : 0, cantidadDisponible: i === 0 ? 3 : 5,
+    })) });
+    await prisma.stockUbicacion.update({ where: { id: stockId }, data: { cantidadReservada: 2, cantidadDisponible: 8 } });
+    const result = await conciliarConteoAction({ conteoId, finales: [{ productoId, contadoFinal: 4 }] });
+    expect(result.success).toBe(true);
+    const detalle = await prisma.stockUbicacionDetalle.findMany({ where: { tenantId, productoId }, orderBy: { ubicacionHijaId: 'asc' } });
+    expect(detalle.map(h => [h.cantidad, h.cantidadReservada])).toEqual([[2, 2], [2, 0]]);
+    const movs = await prisma.stockMoveLine.findMany({ where: { tenantId, origenId: conteoId }, orderBy: { ubicacionHijaId: 'asc' } });
+    expect(movs.map(m => [m.ubicacionHijaId, m.cantidad, m.costoUnitario])).toEqual(hojas.map(id => [id, -3, 100]));
+    expect(movs.every(m => /-HOJA-\d+$/.test(m.secuencia))).toBe(true);
+  });
+
+  it.each(['inicio', 'conciliación'])('rechaza %s en PV de otra empresa', async operacion => {
+    const otro = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+    const pv = await prisma.puntoDeVenta.create({ data: { tenantId: otro.tenantId, nombre: 'PV ajeno' } });
+    try {
+      const ubicacion = { tipoUbicacion: 'punto_venta' as const, ubicacionId: pv.pvId };
+      if (operacion === 'inicio') {
+        expect(await iniciarConteoAction(ubicacion)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+      } else {
+        const { conteoId, stockId, productoId } = await fixture();
+        await prisma.conteoInventario.update({ where: { id: conteoId }, data: ubicacion });
+        expect(await conciliarConteoAction({ conteoId, finales: [{ productoId, contadoFinal: 12 }] }))
+          .toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+        expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+      }
+    } finally {
+      await prisma.puntoDeVenta.delete({ where: { pvId: pv.pvId } });
+      await prisma.tenant.delete({ where: { tenantId: otro.tenantId } });
+    }
+  });
+
+  it('rechaza la conciliación histórica con una referencia a producto inexistente incluso sin varianza', async () => {
+    const { conteoId, stockId } = await fixture();
+    await prisma.conteoLinea.updateMany({ where: { conteoId }, data: { productoId: randomUUID(), conteo1: 10, conteo2: 10 } });
+    expect(await conciliarConteoAction({ conteoId, finales: [] }))
+      .toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+    expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+  });
+
 });

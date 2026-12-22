@@ -40,7 +40,9 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.4b.iii Mermas: diagnóstico histórico de solo lectura, incluyendo anulaciones con evidencia.
   - [ ] 1.3b.4b.iv Validar las mermas históricas sobre copia representativa anonimizada.
   - [x] 1.3b.5a Ajustes manuales: origen del documento, CAS de saldo, referencias del tenant y reversión exacta por hoja.
-  - [ ] 1.3b.5b Conteos físicos: autoridad, referencias, trazabilidad por hoja y carreras con ajustes/ventas; caracterizar históricos.
+  - [ ] 1.3b.5b Conteos físicos:
+    - [x] Conciliación: ubicación y productos del tenant, finales no ambiguos y Kardex por hoja real (evidencia-ajustes-conteos-p0-01.md).
+    - [ ] Aperturas concurrentes, carreras con ajustes/ventas, capturas y diagnóstico histórico.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

@@ -18,6 +18,19 @@ import {
 	type RegistrarConteoInput,
 } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import type { Prisma } from '@/generated/prisma/client';
+
+async function validarUbicacionConteo(tx: Pick<Prisma.TransactionClient, 'almacen' | 'puntoDeVenta' | 'ubicacion'>,
+	tenantId: string, tipo: 'almacen' | 'punto_venta', ubicacionId: string, hojaId?: string | null) {
+	const ubicacion = tipo === 'almacen'
+		? await tx.almacen.findFirst({ where: { tenantId, almacenId: ubicacionId }, select: { almacenId: true } })
+		: await tx.puntoDeVenta.findFirst({ where: { tenantId, pvId: ubicacionId }, select: { pvId: true } });
+	if (!ubicacion) throw new ActionError('Ubicación no encontrada', 'NOT_FOUND');
+	if (hojaId && (tipo !== 'almacen' || !await tx.ubicacion.findFirst({
+		where: { id: hojaId, tenantId, almacenId: ubicacionId, children: { none: {} } },
+		select: { id: true },
+	}))) throw new ActionError('Ubicación hija no encontrada', 'NOT_FOUND');
+}
 
 /**
  * @description Inicia un conteo físico en una ubicación: crea el documento
@@ -39,16 +52,6 @@ export const iniciarConteoAction = withAction(
 					'UBICACION_HIJA_REQUIERE_ALMACEN',
 				);
 			}
-			const hoja = await prisma.ubicacion.findFirst({
-				where: {
-					id: parsed.ubicacionHijaId,
-					tenantId,
-					almacenId: parsed.ubicacionId,
-					children: { none: {} },
-				},
-				select: { id: true },
-			});
-			if (!hoja) throw new ActionError('Ubicación hija no encontrada', 'NOT_FOUND');
 		}
 
 		const activo = await prisma.conteoInventario.findFirst({
@@ -69,6 +72,7 @@ export const iniciarConteoAction = withAction(
 		}
 
 		return prisma.$transaction(async (tx: any) => {
+			await validarUbicacionConteo(tx, tenantId, parsed.tipoUbicacion, parsed.ubicacionId, parsed.ubicacionHijaId);
 			const conteo = await tx.conteoInventario.create({
 				data: {
 					tenantId,
@@ -254,13 +258,31 @@ export const conciliarConteoAction = withAction(
 				throw new ActionError('El conteo cambió de estado antes de conciliar.', 'ESTADO_INVALIDO');
 			}
 
+			await validarUbicacionConteo(tx, tenantId, tipoUbicacion, conteo.ubicacionId, conteo.ubicacionHijaId);
 			const lineas = await tx.conteoLinea.findMany({
 				where: { conteoId: conteo.id },
 			});
+			const productos = await tx.producto.findMany({
+				where: { tenantId, id: { in: lineas.map((linea: { productoId: string }) => linea.productoId) } },
+				select: { id: true, precioCosto: true },
+			});
+			const precios = new Map<string, number>(productos.map((p: { id: string; precioCosto: number }) => [p.id, p.precioCosto]));
+			if (lineas.some((linea: { tenantId: string; productoId: string }) =>
+				linea.tenantId !== tenantId || !precios.has(linea.productoId))) {
+				throw new ActionError('El conteo contiene referencias de producto inválidas.', 'NOT_FOUND');
+			}
 
 			const finalesPorProducto = new Map(
 				parsed.finales.map((f) => [f.productoId, f.contadoFinal]),
 			);
+
+			if (finalesPorProducto.size !== parsed.finales.length) {
+				throw new ActionError('Cada producto debe aparecer una sola vez.', 'PRODUCTO_DUPLICADO');
+			}
+			const idsEsperados = new Set(lineas.map((linea: { productoId: string }) => linea.productoId));
+			if ([...finalesPorProducto.keys()].some(id => !idsEsperados.has(id))) {
+				throw new ActionError('El valor final incluye un producto fuera del conteo.', 'PRODUCTO_FUERA_CONTEO');
+			}
 
 			for (const linea of lineas) {
 				let fin = finalesPorProducto.get(linea.productoId);
@@ -287,11 +309,7 @@ export const conciliarConteoAction = withAction(
 				const diferencia = fin - linea.teorico;
 				if (diferencia === 0) continue;
 
-				const producto = await tx.producto.findUnique({
-					where: { id: linea.productoId },
-					select: { precioCosto: true },
-				});
-				const costoUnitario = producto?.precioCosto ?? 0;
+				const costoUnitario = precios.get(linea.productoId)!;
 
 				const ajuste = await tx.ajusteInventario.create({
 					data: {
@@ -317,6 +335,7 @@ export const conciliarConteoAction = withAction(
 					data: { ajusteId: ajuste.id },
 				});
 
+				const hojas: Array<{ ubicacionHijaId: string | null; cantidad: number }> = [];
 				await upsertStockUbicacion(tx, {
 					tenantId,
 					productoId: linea.productoId,
@@ -325,21 +344,26 @@ export const conciliarConteoAction = withAction(
 					ubicacionHijaId: conteo.ubicacionHijaId,
 					modo: 'increment',
 					delta: diferencia,
+					onDetalleDelta: (ubicacionHijaId, cantidad) => hojas.push({ ubicacionHijaId, cantidad }),
 				});
-
-				await registrarMovimiento(tx, {
-					tenantId,
-					productoId: linea.productoId,
-					tipoOrigen: 'CONTEO',
-					origenId: conteo.id,
-					tipoUbicacion,
-					ubicacionId: conteo.ubicacionId,
-					ubicacionHijaId: conteo.ubicacionHijaId,
-					cantidad: diferencia,
-					costoUnitario,
-					secuencia: `CONTEO-${linea.id}`,
-					creadoPorId: user.userId,
-				});
+				if (tipoUbicacion === 'punto_venta') hojas.push({ ubicacionHijaId: null, cantidad: diferencia });
+				if (hojas.reduce((sum, hoja) => sum + hoja.cantidad, 0) !== diferencia) {
+					throw new ActionError('Trazabilidad del conteo incompleta.', 'STOCK_DETALLE_INCONSISTENTE');
+				}
+				for (const [n, hoja] of hojas.entries()) {
+					await registrarMovimiento(tx, {
+						tenantId,
+						productoId: linea.productoId,
+						tipoOrigen: 'CONTEO',
+						origenId: conteo.id,
+						tipoUbicacion,
+						ubicacionId: conteo.ubicacionId,
+						...hoja,
+						costoUnitario,
+						secuencia: `CONTEO-${linea.id}-HOJA-${n}`,
+						creadoPorId: user.userId,
+					});
+				}
 
 				ajustes++;
 			}
