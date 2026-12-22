@@ -452,10 +452,22 @@ export const updateTransferenciaAction = withAction(
 				puntoDeVentaDestinoId: tipoDestino === "punto_venta" ? destinoId : null,
 			});
 			if (existing.estado === "COMPLETADA") await validarReferenciasTraslado(tx, tenantId, existing);
+			if (existing.estado === "COMPLETADA" || productoCambio)
+				await lockInventoryProducts(tx, tenantId, [oldProductoId, productoId]);
+			const precioNuevo = productoCambio
+				? Number((await tx.producto.findFirst({ where: { id: productoId, tenantId }, select: { precioCosto: true } }))?.precioCosto)
+				: null;
+			if (precioNuevo !== null && (!Number.isFinite(precioNuevo) || precioNuevo < 0))
+				throw new ActionError("Costo del producto no verificable", "COSTO_MOVIMIENTO_INVALIDO");
+			const actualizarCosto = async (costo: number | null) => {
+				if ((!cantidadCambio && !productoCambio) || costo === null) return;
+				const actualizacion = await tx.transferencia.updateMany({ where: { tenantId, transferenciaId, deletedAt: null },
+					data: { costoUnitario: costo, costoTotal: new Prisma.Decimal(costo).times(cantidad).toNumber() } });
+				if (actualizacion.count !== 1) throw new ActionError("Transferencia modificada", "CONFLICT");
+			};
 
 			// Solo resincronizar stock si la transferencia estaba COMPLETADA
 			if (existing.estado === "COMPLETADA") {
-				await lockInventoryProducts(tx, tenantId, [oldProductoId, productoId]);
 				const syncOrigen = origenCambio || cantidadCambio || productoCambio;
 				const syncDestino = destinoCambio || cantidadCambio || productoCambio;
 
@@ -467,7 +479,8 @@ export const updateTransferenciaAction = withAction(
 				});
 				if (trazas) {
 					const indice = siguienteIndiceKardex(originales.map(m => m.secuencia));
-					const costo = trazas.find(m => m.cantidad < 0)?.costoUnitario ?? Number(existing.costoUnitario ?? 0);
+					const costo = precioNuevo ?? trazas.find(m => m.cantidad < 0)?.costoUnitario ?? Number(existing.costoUnitario ?? 0);
+					await actualizarCosto(costo);
 					await compensarTrazasTraslado(tx, tenantId, transferenciaId, user.userId,
 						trazas.filter(m => m.cantidad < 0 ? syncOrigen : syncDestino));
 					if (syncOrigen) await moverStockTraslado(tx, tenantId, transferenciaId, user.userId, productoId,
@@ -518,9 +531,10 @@ export const updateTransferenciaAction = withAction(
 				}
 
 				// Kardex: compensar el documento original y registrar la nueva versión.
-				const costoKardex =
+				const costoKardex = precioNuevo ??
 					originales.find((m) => m.secuencia.startsWith("SALIDA"))
 						?.costoUnitario ?? Number(existing.costoUnitario ?? 0);
+				await actualizarCosto(costoKardex);
 
 				await revertirMovimientosDeOrigen(tx, {
 					tenantId,
@@ -558,6 +572,8 @@ export const updateTransferenciaAction = withAction(
 					secuencia: `ENTRADA-${indice}`,
 					creadoPorId: user.userId,
 				});
+			} else {
+				await actualizarCosto(precioNuevo ?? (existing.costoUnitario == null ? null : Number(existing.costoUnitario)));
 			}
 
 			const updated = await tx.transferencia.findUnique({

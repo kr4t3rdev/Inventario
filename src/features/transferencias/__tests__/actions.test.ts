@@ -24,7 +24,7 @@ const mockTx = {
 		findUnique: vi.fn(),
 		count: vi.fn(),
 	},
-	producto: { findFirst: vi.fn(async () => ({ id: 'prod-1' })), update: vi.fn() },
+	producto: { findFirst: vi.fn(async () => ({ id: 'prod-1', precioCosto: 123.45 })), update: vi.fn() },
 	almacen: { findFirst: vi.fn(async () => ({ almacenId: 'alm-1' })) },
 	puntoDeVenta: { findFirst: vi.fn(async () => ({ pvId: 'pv-1' })) },
 	stockMoveLine: {
@@ -818,6 +818,12 @@ describe("Transferencias Server Actions", () => {
 		});
 
 		expect(result.success).toBe(true);
+		expect(mockTx.transferencia.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+			data: { costoUnitario: 123.45, costoTotal: 617.25 },
+		}));
+		expect(mockTx.stockMoveLine.upsert).toHaveBeenCalledWith(expect.objectContaining({
+			create: expect.objectContaining({ productoId: 'prod-B', costoUnitario: 123.45 }),
+		}));
 
 		const { upsertStockUbicacion } = await import(
 			"@/lib/services/stock-ubicacion-service"

@@ -1,3 +1,4 @@
+import { Prisma } from '@/generated/prisma/client';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import prisma from '@/lib/prisma';
@@ -15,8 +16,8 @@ export function mapCompra(c: any) {
     proveedorId: c.proveedorId,
     productoId: c.productoId,
     cantidad: c.cantidad,
-    precioUnitario: c.precioUnitario,
-    total: c.total,
+    precioUnitario: Number(c.precioUnitario),
+    total: Number(c.total),
     descripcion: c.descripcion,
     estado: c.estado,
     createdAt: c.createdAt.toISOString(),
@@ -99,7 +100,9 @@ export async function POST(request: Request) {
     const cantidad = typeof body.cantidad === 'number' && Number.isFinite(body.cantidad) ? body.cantidad : 0;
     const precioUnitario =
       typeof body.precioUnitario === 'number' && Number.isFinite(body.precioUnitario) ? body.precioUnitario : 0;
-    if (!proveedorId || !productoId || cantidad <= 0 || precioUnitario < 0) {
+    if (!proveedorId || !productoId || !Number.isSafeInteger(cantidad) || cantidad <= 0 || cantidad > 2147483647 ||
+      typeof body.precioUnitario !== 'number' || !Number.isFinite(body.precioUnitario) || precioUnitario < 0 ||
+      new Prisma.Decimal(precioUnitario).decimalPlaces() > 4) {
       return errorResponse('Datos inválidos', 400, 'VALIDATION_ERROR');
     }
 
@@ -114,7 +117,10 @@ export async function POST(request: Request) {
       return errorResponse('Producto no encontrado', 404, 'NOT_FOUND');
     }
 
-    const total = Math.round(precioUnitario * cantidad);
+    const totalDecimal = new Prisma.Decimal(precioUnitario).times(cantidad);
+    if (totalDecimal.times(10000).gt(Number.MAX_SAFE_INTEGER) || !new Prisma.Decimal(totalDecimal.toNumber()).eq(totalDecimal))
+      return errorResponse('Valor de compra fuera del rango permitido', 400, 'VALIDATION_ERROR');
+    const total = totalDecimal.toNumber();
     const descripcion =
       typeof body.descripcion === 'string' && body.descripcion.trim() ? body.descripcion.trim() : null;
 
@@ -124,7 +130,7 @@ export async function POST(request: Request) {
         proveedorId,
         productoId,
         cantidad,
-        precioUnitario: Math.round(precioUnitario),
+        precioUnitario,
         total,
         descripcion,
         numeroFactura: '',

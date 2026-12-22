@@ -8,7 +8,7 @@ import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { restockProductoAction, anularRestockAction } from '../actions-restock';
 import { createCompraProductoAction, anularCompraProductoAction } from '@/features/compras-productos/actions';
-import { createTransferenciaAction, deleteTransferenciaAction } from '@/features/transferencias/actions';
+import { createTransferenciaAction, deleteTransferenciaAction, updateTransferenciaAction } from '@/features/transferencias/actions';
 import { createMermaAction, deleteMermaAction } from '@/features/mermas/actions';
 import { createAjusteAction, anularAjusteAction } from '@/features/inventario/actions-ajustes';
 import { getRestockHistoryAction } from '../actions-stock';
@@ -240,6 +240,9 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
       tipoOrigen: 'almacen', origenId: almacenId, tipoDestino: 'almacen', destinoId: dest.almacenId, estado: 'COMPLETADA' }));
     const t = await prisma.transferencia.findFirstOrThrow({ where: { tenantId, productoId: id } });
     expect(Number(t.costoUnitario)).toBe(100.5); expect(Number(t.costoTotal)).toBe(100.5);
+    expectActionSuccess(await updateTransferenciaAction({ transferenciaId: t.transferenciaId, productoId: id, cantidad: 2,
+      tipoOrigen: 'almacen', origenId: almacenId, tipoDestino: 'almacen', destinoId: dest.almacenId }));
+    expect(Number((await prisma.transferencia.findUniqueOrThrow({ where: { transferenciaId: t.transferenciaId } })).costoTotal)).toBe(201);
     expectActionSuccess(await deleteTransferenciaAction(t.transferenciaId));
     const m = expectActionSuccess(await createMermaAction({ productoId: id, cantidad: 1, almacenId, motivo: 'PERDIDA' })).data;
     expect(Number((await prisma.merma.findUniqueOrThrow({ where: { mermaId: m.mermaId } })).costoTotal)).toBe(100.5);
