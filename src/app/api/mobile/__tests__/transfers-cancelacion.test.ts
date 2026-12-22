@@ -12,6 +12,7 @@ import { NextRequest } from 'next/server';
 
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock: any = {
+    $queryRaw: vi.fn(async () => []),
     stockMoveLine: { findMany: vi.fn(async () => []) },
     transferencia: { findFirst: vi.fn(), updateMany: vi.fn() },
     producto: { findFirst: vi.fn(async () => ({ id: "p1" })) },
