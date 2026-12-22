@@ -14,6 +14,8 @@
 import { mapearMotivoLegacy, registrarMovimiento } from '@/features/inventario/movimientos';
 import { emitirReconocimientoMerma } from '@/features/contabilidad-formal/services/inventory-adjustment-posting-service';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import type { Prisma } from '@/generated/prisma/client';
+import { ActionError } from '@/lib/server-actions';
 import type { PostingTx } from '@/features/contabilidad-formal/services/posting-engine';
 
 /** Parámetros de negocio del alta de merma (validados por el llamador). */
@@ -26,8 +28,6 @@ export interface RegistrarMermaParams {
 	creadoPorId: string;
 	/** Costo unitario vigente del producto al momento de la merma. */
 	costoUnitario: number;
-	/** `cantidadDisponible` de la ubicación antes del decremento (para el espejo). */
-	stockDisponibleAntes: number;
 }
 
 /** Opciones de proyección que se propagan al `merma.create`. */
@@ -36,10 +36,21 @@ export interface RegistrarMermaCreateOptions {
 	select?: Record<string, unknown>;
 }
 
-type MermaTx = Parameters<typeof registrarMovimiento>[0] & {
+type MermaTx = Parameters<typeof registrarMovimiento>[0] & Pick<Prisma.TransactionClient, 'stockUbicacion'> & {
 	merma: { create: (args: Record<string, unknown>) => Promise<unknown> };
 	ajusteInventario: { create: (args: Record<string, unknown>) => Promise<unknown> };
 };
+
+/** El saldo físico posterior se lee bajo el bloqueo que tomó el débito. */
+export async function leerFisicoMerma(tx: Pick<Prisma.TransactionClient, 'stockUbicacion'>,
+	tenantId: string, productoId: string, almacenId: string): Promise<number> {
+	const saldo = await tx.stockUbicacion.findUnique({
+		where: { tenantId, productoId_tipoUbicacion_ubicacionId: { productoId, tipoUbicacion: 'almacen', ubicacionId: almacenId } },
+		select: { cantidad: true },
+	});
+	if (!saldo) throw new ActionError('Saldo físico de la merma no encontrado', 'STOCK_DETALLE_INCONSISTENTE');
+	return saldo.cantidad;
+}
 
 /**
  * @description Registra una merma y todos sus efectos derivados dentro de la
@@ -56,7 +67,7 @@ export async function registrarMermaEnTransaccion<
 	params: RegistrarMermaParams,
 	createOptions: RegistrarMermaCreateOptions = {},
 ): Promise<M> {
-	const { tenantId, productoId, cantidad, motivo, almacenId, creadoPorId, costoUnitario, stockDisponibleAntes } =
+	const { tenantId, productoId, cantidad, motivo, almacenId, creadoPorId, costoUnitario } =
 		params;
 
 	const creada = (await tx.merma.create({
@@ -104,6 +115,7 @@ export async function registrarMermaEnTransaccion<
 
 	// Puente legacy: la merma produce su AjusteInventario espejo
 	// (documento unificado de valorización; no duplica kardex).
+	const fisicoPosterior = await leerFisicoMerma(tx, tenantId, productoId, almacenId);
 	const ajuste = await tx.ajusteInventario.create({
 		data: {
 			tenantId,
@@ -111,8 +123,8 @@ export async function registrarMermaEnTransaccion<
 			tipoUbicacion: 'almacen',
 			ubicacionId: almacenId,
 			motivo: mapearMotivoLegacy(motivo),
-			cantidadTeorica: stockDisponibleAntes,
-			cantidadContada: stockDisponibleAntes - cantidad,
+			cantidadTeorica: fisicoPosterior + cantidad,
+			cantidadContada: fisicoPosterior,
 			diferencia: -cantidad,
 			costoUnitario,
 			costoTotal: -cantidad * costoUnitario,

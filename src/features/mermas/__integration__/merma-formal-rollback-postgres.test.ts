@@ -31,7 +31,7 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-const { createMermaAction, deleteMermaAction } = await import('@/features/mermas/actions');
+const { createMermaAction, deleteMermaAction, updateMermaAction } = await import('@/features/mermas/actions');
 
 const suffix = randomUUID().replaceAll('-', '');
 const tenantId = `formal_merma_${suffix}`;
@@ -176,6 +176,8 @@ describe(
         create: { codigo: 'CUP', nombre: 'Peso cubano', simbolo: 'CUP' },
         update: {},
       });
+      await prisma.moneda.upsert({ where: { codigo: 'USD' },
+        create: { codigo: 'USD', nombre: 'Dólar estadounidense', simbolo: '$' }, update: {} });
       await prisma.tenantAccountingPolicy.create({
         data: { tenantId, functionalCurrencyCode: 'CUP', updatedBy: userId },
       });
@@ -438,5 +440,40 @@ describe(
         await prisma.tasaCambio.delete({ where: { tasaId: tasa.tasaId } });
       }
     });
+    async function productoReserva() {
+      const base = await prisma.producto.findUniqueOrThrow({ where: { id: productoId } });
+      const p = await prisma.producto.create({ data: { tenantId, nombre: randomUUID(), categoriaId: base.categoriaId,
+        almacenId, stock: 20, precioCosto: 100, precioVenta: 150 } });
+      await prisma.stockUbicacion.create({ data: { tenantId, productoId: p.id, tipoUbicacion: 'almacen',
+        ubicacionId: almacenId, cantidad: 20, cantidadReservada: 5, cantidadDisponible: 15 } });
+      const creada = await registrarMerma({ productoId: p.id, cantidad: 2, motivo: 'Merma con reserva', almacenId });
+      expect(creada.success).toBe(true);
+      const id = (creada as { data?: { mermaId?: string } }).data?.mermaId as string;
+      return { id, productoId: p.id };
+    }
+
+    it('el espejo de alta con reservas refleja físico antes/después y no disponible', async () => {
+      const f = await productoReserva();
+      const espejo = await prisma.ajusteInventario.findFirstOrThrow({ where: { tenantId, origenMermaId: f.id, estado: 'APLICADO' } });
+      expect(espejo).toMatchObject({ cantidadTeorica: 20, cantidadContada: 18, diferencia: -2 });
+      expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId, ubicacionId: almacenId } }))
+        .toMatchObject({ cantidad: 18, cantidadReservada: 5, cantidadDisponible: 13 });
+    });
+
+    it('dos ediciones sucesivas conservan la última salida Kardex y el espejo físico', async () => {
+      const f = await productoReserva();
+      for (const cantidad of [3, 4]) expect((await updateMermaAction({ mermaId: f.id, cantidad })).success).toBe(true);
+      const movimientos = await prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'MERMA', origenId: f.id } });
+      expect(movimientos.reduce((sum, m) => sum + m.cantidad, 0)).toBe(-4);
+      expect(movimientos).toHaveLength(5);
+      const espejo = await prisma.ajusteInventario.findFirstOrThrow({ where: { tenantId, origenMermaId: f.id, estado: 'APLICADO' } });
+      expect(espejo).toMatchObject({ cantidadTeorica: 20, cantidadContada: 16, diferencia: -4 });
+      expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId, ubicacionId: almacenId } }))
+        .toMatchObject({ cantidad: 16, cantidadReservada: 5, cantidadDisponible: 11 });
+      expect((await deleteMermaAction(f.id)).success).toBe(true);
+      const final = await prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'MERMA', origenId: f.id } });
+      expect(final.reduce((sum, m) => sum+m.cantidad,0)).toBe(0);
+    });
+
   },
 );

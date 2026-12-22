@@ -175,7 +175,7 @@ describe('Mobile API: transfers, mermas & purchases', () => {
 
   it('POST /api/mobile/mermas crea y devuelve 201', async () => {
     (prismaMock.producto.findUnique as Mock).mockResolvedValue({ id: 'p1', tenantId: 'tenant-1', precioCosto: 50, almacenId: 'a1' });
-    (prismaMock.stockUbicacion.findUnique as Mock).mockResolvedValue({ cantidadDisponible: 10 });
+    (prismaMock.stockUbicacion.findUnique as Mock).mockResolvedValue({ cantidadDisponible: 10, cantidad: 8 });
     (prismaMock.merma.create as Mock).mockResolvedValue(mermaRow);
 
     const request = new NextRequest('http://localhost/api/mobile/mermas', {
@@ -207,7 +207,7 @@ describe('Mobile API: transfers, mermas & purchases', () => {
 
   it('POST /api/mobile/mermas crea con trazabilidad completa (creadoPor, kardex, espejo) y notifica', async () => {
     (prismaMock.producto.findUnique as Mock).mockResolvedValue({ id: 'p1', tenantId: 'tenant-1', precioCosto: 50, almacenId: 'a1' });
-    (prismaMock.stockUbicacion.findUnique as Mock).mockResolvedValue({ cantidadDisponible: 10 });
+    (prismaMock.stockUbicacion.findUnique as Mock).mockResolvedValue({ cantidadDisponible: 10, cantidad: 8 });
     (prismaMock.merma.create as Mock).mockResolvedValue(mermaRow);
 
     const request = new NextRequest('http://localhost/api/mobile/mermas', {
@@ -275,7 +275,7 @@ describe('Mobile API: transfers, mermas & purchases', () => {
 
   it('POST /api/mobile/mermas rechaza cantidades fraccionales con 400', async () => {
     (prismaMock.producto.findUnique as Mock).mockResolvedValue({ id: 'p1', tenantId: 'tenant-1', precioCosto: 50, almacenId: 'a1' });
-    (prismaMock.stockUbicacion.findUnique as Mock).mockResolvedValue({ cantidadDisponible: 10 });
+    (prismaMock.stockUbicacion.findUnique as Mock).mockResolvedValue({ cantidadDisponible: 10, cantidad: 8 });
 
     const request = new NextRequest('http://localhost/api/mobile/mermas', {
       method: 'POST',
