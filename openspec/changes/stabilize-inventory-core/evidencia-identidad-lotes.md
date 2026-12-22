@@ -12,3 +12,13 @@ RED PostgreSQL 17: la prueba con código interno real y SKU no nulo falla al con
 - No copiar `4ff3bcde7` entero: retira `nueva_instancia` y reemplaza una regla de fuentes SQL. El nuevo lote interno debe vincular la compra, tenant y producto, uno por compra; fecha y costo unitario histórico en moneda funcional, sin doble conversión. No implica lote comercial ni vencimiento.
 - Próximo corte: esquema aditivo, FK compuesto, exclusión de fuentes incompatibles, preservación estricta de las tres fuentes anteriores y de los controles de factura-recepción. Migración primero en copia desechable con prueba de upgrade; no reconstruir histórico por nombre o SKU nulo.
 - Posteriormente: crear lote + consumo FIFO + retorno como recorrido coherente, comprobar reintento, rollback y no descontar disponibilidad dos veces. Revisar anulación de CompraProducto y exclusión de lotes anulados antes de integración. No activar el escritor de lotes nuevo sin consumidor FIFO listo.
+
+## Corte identidad 02 — contrato de procedencia RESTOCK
+
+Base abf5db9eb. RED de contrato: en PostgreSQL con 239 migraciones, las cuatro columnas de procedencia no existían. GREEN inicial con migración 20261222174500: FK compuesto tenant/compra/producto, un lote por compra, costo y moneda persistidos, FK tenant/compra/lote en asignación, cuatro fuentes mutuamente excluyentes conservando literalmente las tres cláusulas anteriores. Guardas impiden asignar lote RESTOCK como compra directa y mutar evidencia de procedencia.
+
+RED adicional: en la base actualizada era posible crear lote RESTOCK para compra REGULAR y una fuente de apertura que apuntara al mismo lote. Segunda migración 20261222174600 conserva el historial de la primera y bloquea ambas rutas, además de reclasificación de compra vinculada. No se añadió backfill, ni se activó ningún escritor de lotes nuevo.
+
+- Upgrade real 239 → 241 sobre PostgreSQL 17 desechable, 0 migraciones fallidas, segundo migrate deploy sin pendientes. Prisma validate y generate 7.10.1 aprobados; después de pruebas, las filas persistentes de lotes y asignaciones legacy mantienen restockId nulo.
+- 6/6 pruebas de esquema e integridad (tres RED de alcance), 25/25 PG incluyendo compra/recepción, apertura, reposición y devoluciones previas; 66/66 unitarias FIFO más 3/3 AS-03; tipos focales y lint aprobados.
+- El esquema aún no consume RESTOCK ni prueba su flujo de negocio: pendiente escritor y asignador, valoración histórica, devolución y anulación. No desplegar escritor aislado. Los resultados no autorizan ejecutar ninguna migración sobre producción.
