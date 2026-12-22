@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockPrisma = vi.hoisted(() => ({
+  producto: { findMany: vi.fn() },
   venta: {
     findMany: vi.fn(),
     findFirst: vi.fn(),
@@ -31,6 +32,17 @@ describe('VentaReadService', () => {
         orderBy: { createdAt: 'desc' },
       }),
     );
+  });
+
+  it('enriches only legacy products belonging to the tenant', async () => {
+    mockPrisma.venta.findMany.mockResolvedValue([{ ventaId: 'v1', total: 100, items: [], productoId: 'own' },
+      { ventaId: 'v2', total: 200, items: [], productoId: 'other' }]);
+    mockPrisma.producto.findMany.mockResolvedValue([{ id: 'own', nombre: 'Producto propio', precioCosto: 50 }]);
+    const result = await VentaReadService.list('tenant-1');
+    expect(mockPrisma.producto.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'tenant-1', id: { in: ['own', 'other'] } },
+    }));
+    expect(result).toMatchObject([{ productoId: 'own', producto: { nombre: 'Producto propio' } }, { productoId: null, producto: null }]);
   });
 
   it('applies read filters for sales list', async () => {
