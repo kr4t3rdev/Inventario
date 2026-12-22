@@ -533,6 +533,55 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     expect(Number(devolucion2.costoFifoFuncional)).toBe(25);
   });
 
+  it('0.10 por tres unidades mantiene huella válida antes y después de una devolución parcial', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId, '0.10', '3')));
+    const sale = await makeSale(tenantId, user.userId, pv.pvId, cliente.clienteId, producto.id, 3);
+    await prisma.$transaction(tx => allocateFifoForSale(tx, tenantId, sale.venta.ventaId));
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId)).toMatchObject({ montoFuncional: 0.3 });
+    const returned = await DevolucionVentaService.registrar({ input: { ventaId: sale.venta.ventaId,
+      items: [{ ventaItemId: sale.venta.items[0].id, cantidad: 1 }], motivo: 'Parcial decimal', preferenciaFinanciera: 'SALDO_FAVOR',
+      idempotencyKey: randomUUID() }, user: { ...user, role: 'admin', tenantId } as AuthenticatedUser });
+    const item = await prisma.devolucionVentaItem.findFirstOrThrow({ where: { devolucionId: returned.devolucionId } });
+    expect(Number(item.costoUnitarioDevolucion)).toBe(0.1);
+    const remaining = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId: sale.venta.items[0].id } });
+    expect(Number(remaining.fifoCostoFuncional)).toBe(0.2);
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId)).toMatchObject({ montoFuncional: 0.2 });
+  });
+
+  it('no certifica una conversión en la misma moneda con valor funcional manipulado', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId, '100')));
+    const sale = await makeSale(tenantId, user.userId, pv.pvId, cliente.clienteId, producto.id, 1);
+    await prisma.$transaction(tx => allocateFifoForSale(tx, tenantId, sale.venta.ventaId));
+    const alloc = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId: sale.venta.items[0].id } });
+    await prisma.purchaseAllocation.update({ where: { id: alloc.id }, data: {
+      fifoCostoFuncional: 900, fifoEvidenciaFx: JSON.stringify({ ...JSON.parse(alloc.fifoEvidenciaFx!), rawConvertedAmount: 900 }),
+    } });
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId)).toMatchObject({ montoFuncional: null });
+  });
+
+  it('tres ventas independientes conservan exactamente el valor funcional de la fuente inicial', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
+    const req = inventoryRequest(tenantId, producto.id, almacen.almacenId, '1', '3');
+    const foreign = { ...req.inventario[0], moneda: 'USD', tasaCambio: '0.33335' };
+    req.inventario[0] = foreign;
+    expectActionSuccess(await initialize(req));
+    const initial = await prisma.inventarioInicialFuente.findFirstOrThrow({ where: { tenantId } });
+    expect(Number(initial.montoFuncional)).toBe(1.0001);
+    for (let i = 0; i < 3; i++) {
+      const sale = await makeSale(tenantId, user.userId, pv.pvId, cliente.clienteId, producto.id, 1);
+      await prisma.$transaction(tx => allocateFifoForSale(tx, tenantId, sale.venta.ventaId));
+      expect((await getCostoFifoVentaValorado(prisma, tenantId, sale.venta.ventaId))?.montoFuncional).not.toBeNull();
+    }
+    const totals = await prisma.purchaseAllocation.aggregate({ where: { tenantId, inventarioInicialFuenteId: initial.id }, _sum: { cantidad: true, fifoCostoFuncional: true } });
+    expect(totals._sum.cantidad).toBe(3);
+    expect(Number(totals._sum.fifoCostoFuncional)).toBe(Number(initial.montoFuncional));
+  });
+
   it('una venta consume una fuente inicial de costo decimal sin perder los centavos', async () => {
     const { tenantId, user } = await makeTenant();
     const { almacen, producto, pv, cliente } = await makeInventorySetup(tenantId);
