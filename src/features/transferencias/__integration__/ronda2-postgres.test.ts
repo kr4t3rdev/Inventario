@@ -18,7 +18,7 @@ const dbUrl = assertDisposableDatabase(process.env);
 describe('Traslados R2 con PostgreSQL', () => {
 	const nombre = `r02-traslado-${randomUUID()}`;
 	let tenantId: string, userId: string, categoriaId: string;
-	let origenId: string, destinoId: string, origenHoja: string, destinoHoja: string;
+	let origenId: string, destinoId: string, origenHoja: string, destinoHoja: string, pvOrigen: string, pvDestino: string;
 
 	beforeAll(async () => {
 		const [identity] = await prisma.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`
@@ -29,6 +29,8 @@ describe('Traslados R2 con PostgreSQL', () => {
 		({ catId: categoriaId } = await prisma.categoria.create({ data: { tenantId, nombre } }));
 		({ almacenId: origenId } = await prisma.almacen.create({ data: { tenantId, nombre: 'Origen' } }));
 		({ almacenId: destinoId } = await prisma.almacen.create({ data: { tenantId, nombre: 'Destino' } }));
+		({ pvId: pvOrigen } = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: 'PV origen' } }));
+		({ pvId: pvDestino } = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: 'PV destino' } }));
 		({ id: origenHoja } = await prisma.ubicacion.create({ data: { tenantId, almacenId: origenId, nombre: 'General', tipo: 'HOJA' } }));
 		({ id: destinoHoja } = await prisma.ubicacion.create({ data: { tenantId, almacenId: destinoId, nombre: 'General', tipo: 'HOJA' } }));
 		auth.user = { userId, tenantId, name: nombre, email: `${nombre}@test.local`, role: 'admin', tenantRole: 'manager', isActive: true };
@@ -47,6 +49,7 @@ describe('Traslados R2 con PostgreSQL', () => {
 			await prisma.stockUbicacion.deleteMany({ where });
 			await prisma.producto.deleteMany({ where });
 			await prisma.ubicacion.deleteMany({ where });
+			await prisma.puntoDeVenta.deleteMany({ where });
 			await prisma.almacen.deleteMany({ where });
 			await prisma.categoria.deleteMany({ where });
 			await prisma.tenant.delete({ where });
@@ -315,5 +318,83 @@ describe('Traslados R2 con PostgreSQL', () => {
 			expect(response.status).toBe(200);
 			expect(await f.saldos()).toEqual([20, 10]);
 		} finally { auth.user = anterior; }
+	});
+
+	it.each([
+		['almacen', 'almacen'], ['almacen', 'punto_venta'],
+		['punto_venta', 'almacen'], ['punto_venta', 'punto_venta'],
+	] as const)('matriz %s → %s: apertura, reservas, traslado y reversión', async (tipoOrigen, tipoDestino) => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		const origen = tipoOrigen === 'almacen' ? origenId : pvOrigen;
+		const destino = tipoDestino === 'almacen' ? destinoId : pvDestino;
+		for (const [tipo, ubicacionId, cantidad, reservada] of [
+			[tipoOrigen, origen, 20, 5], [tipoDestino, destino, 10, 2],
+		] as const) {
+			const data = { cantidad, cantidadReservada: reservada, cantidadDisponible: cantidad - reservada };
+			if (tipo === 'almacen') {
+				await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId, ubicacionId }, data });
+				await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId, almacenId: ubicacionId }, data });
+			} else {
+				await prisma.stockUbicacion.create({ data: { tenantId, productoId, tipoUbicacion: tipo, ubicacionId, ...data } });
+			}
+		}
+		const result = await createTransferenciaAction({ productos: [{ productoId, cantidad: 4 }], tipoOrigen, origenId: origen,
+			tipoDestino, destinoId: destino, estado: 'COMPLETADA' });
+		expect(result.success).toBe(true);
+		if (!result.success) throw new Error(result.error.message);
+		const id = result.data!.transferencias[0].transferenciaId;
+		const saldos = () => Promise.all([origen,destino].map(ubicacionId =>
+			prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId } })));
+		expect(await saldos()).toMatchObject([
+			{ cantidad: 16, cantidadReservada: 5, cantidadDisponible: 11 },
+			{ cantidad: 14, cantidadReservada: 2, cantidadDisponible: 12 },
+		]);
+		const movimientos = () => prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'TRANSFERENCIA', origenId: id } });
+		expect((await movimientos()).map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-4,4]);
+		expect((await deleteTransferenciaAction(id)).success).toBe(true);
+		expect(await saldos()).toMatchObject([
+			{ cantidad: 20, cantidadReservada: 5, cantidadDisponible: 15 },
+			{ cantidad: 10, cantidadReservada: 2, cantidadDisponible: 8 },
+		]);
+		expect((await movimientos()).map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-4,-4,4,4]);
+		// El mismo recorrido con recepción parcial y cancelación móvil.
+		await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: {
+			origenId: tipoOrigen === 'almacen' ? origen : null,
+			puntoDeVentaOrigenId: tipoOrigen === 'punto_venta' ? origen : null,
+			destinoId: tipoDestino === 'almacen' ? destino : null,
+			puntoDeVentaDestinoId: tipoDestino === 'punto_venta' ? destino : null,
+		} });
+		expect((await completarTransferenciaAction({ transferenciaId: f.transferenciaId, cantidadRecibida: 4,
+			claveRecepcion: randomUUID() })).success).toBe(true);
+		expect(await f.documento()).toMatchObject({ estado: 'PARCIAL', cantidadRecibida: 4 });
+		expect(await saldos()).toMatchObject([
+			{ cantidad: 16, cantidadReservada: 5, cantidadDisponible: 11 },
+			{ cantidad: 14, cantidadReservada: 2, cantidadDisponible: 12 },
+		]);
+		const cancel = await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, {
+			method: 'DELETE',
+		}), { params: Promise.resolve({ id: f.transferenciaId }) });
+		expect(cancel.status).toBe(200);
+		expect(await saldos()).toMatchObject([
+			{ cantidad: 20, cantidadReservada: 5, cantidadDisponible: 15 },
+			{ cantidad: 10, cantidadReservada: 2, cantidadDisponible: 8 },
+		]);
+		expect((await f.kardex()).map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-4,-4,4,4]);
+	});
+
+	it('no crea una transferencia pendiente desde PV si el disponible es menor que la proyección histórica', async () => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		await prisma.stockUbicacion.create({ data: { tenantId, productoId, tipoUbicacion: 'punto_venta',
+			ubicacionId: pvOrigen, cantidad: 20, cantidadReservada: 18, cantidadDisponible: 2 } });
+		await prisma.transferencia.create({ data: { tenantId, productoId, origenId,
+			puntoDeVentaDestinoId: pvOrigen, cantidad: 20, estado: 'COMPLETADA' } });
+		const before = await prisma.transferencia.count({ where: { tenantId, productoId } });
+		expect(await createTransferenciaAction({ productos: [{ productoId, cantidad: 3 }], tipoOrigen: 'punto_venta', origenId: pvOrigen,
+			tipoDestino: 'almacen', destinoId, estado: 'PENDIENTE' })).toMatchObject({
+			success: false, error: { code: 'STOCK_INSUFICIENTE' },
+		});
+		expect(await prisma.transferencia.count({ where: { tenantId, productoId } })).toBe(before);
 	});
 });

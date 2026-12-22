@@ -4,7 +4,7 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 
 | Entrada | Estado y permisos localizados | Físico/reserva | Kardex y control | Evidencia/pendiente |
 |---|---|---|---|---|
-| Web `createTransferenciaAction` | PENDIENTE o COMPLETADA; tenant y producto/origen/destino; guard gestión añadido en 3b.i | Almacén lee disponible; PV reconstruye entradas menos salidas/ventas; solo COMPLETADA mueve | Transacción, correlativo único, SALIDA/ENTRADA | **Pendiente:** PV con apertura/reserva; repetición de SKU |
+| Web `createTransferenciaAction` | PENDIENTE o COMPLETADA; tenant y producto/origen/destino; guard gestión añadido en 3b.i | Almacén/PV leen StockUbicacion.cantidadDisponible; solo COMPLETADA mueve | Transacción, correlativo único, SALIDA/ENTRADA | Matriz cuatro topologías; **pendiente:** repetición de SKU |
 | Web `aprobarTransferenciaAction` | PENDIENTE→APROBADA, permiso aprobar | No reserva ni mueve | CAS del estado | Caracterización pendiente: confirmar si negocio requiere reservar |
 | Web `despacharTransferenciaAction` | APROBADA→EN_TRANSITO, gestión | No reserva ni mueve | CAS del estado | Caracterización pendiente |
 | Web `completarTransferenciaAction` | APROBADA/EN_TRANSITO/PARCIAL→PARCIAL/COMPLETADA, gestión | Débito de disponible; incremento destino; conserva reserva | CAS datos/version, clave de recepción, SALIDA/ENTRADA por entrega | R02 #06 + prueba real 17 reservadas de 20: recibir 4 rechaza, 3 acepta |
@@ -16,7 +16,7 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 
 ### Cobertura por topología
 - Almacén→almacén: comprobado R02 y casos nuevos. Dos ubicaciones, una hoja por almacén. No generalizar a reversión multíhoja.
-- Almacén→PV, PV→almacén, PV→PV: pendientes fixtures con StockUbicacion, venta de origen, stock inicial, reservas y reversión. La prevalidación de PV usa proyección legacy, aunque la mutación usa saldo operativo; reproducir antes de cambiar.
+- Almacén→PV, PV→almacén, PV→PV: comprobados saldo inicial operativo con reservas, traslado directo, recepción parcial y reversión. Fixtures sin historia de traslados permiten aislar la discrepancia PV; no certifican ventas ni FIFO.
 - Recepción pendiente/aprobada/ tránsito no afecta saldo ni reserva por diseño actual. No introducir apartados de mercancía ni cambiar el momento de movimiento sin decisión explícita.
 
 ### R03b.3a: evidencia RED → GREEN
@@ -29,6 +29,12 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 - RED real: cuatro operaciones sin permiso (crear, editar, cancelar web y cancelar móvil) aceptadas, edición de pendiente con almacén ajeno aceptada y edición origen=destino aceptada. Seis fallos de comportamiento; seis pruebas previas pasan.
 - GREEN: permiso `inventario.transferencias.gestionar` en las cuatro entradas antes de mutar; HTTP 403 para móvil; nuevas referencias de producto/almacén/PV verificadas por tenant; origen distinto de destino. Se conserva el permiso de jefatura para aprobar/rechazar.
 - 13/13 PostgreSQL incluyendo usuario no administrador con permiso y rechazo de tres tipos de referencia ajena; 90/90 unitarias, notificaciones simuladas, sin migración ni escrituras en producción.
-- No se certifican referencias preexistentes malformadas, consumidores de lectura ni disponibilidad PV. Revertir corte como rollback.
+- No se certifican referencias preexistentes malformadas ni consumidores de lectura. Revertir corte como rollback.
 
-Siguiente corte: prevalidación PV, referencias históricas y matriz de hojas. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
+### 3b.ii — Disponible PV y cuatro topologías (base 9676cf0f0 / #645)
+- RED real: PV con físico 20, reservado 5, disponible 15, sin transferencias históricas rechaza traslado de 4 a almacén o PV; además proyección de entrada 20 con reserva 18 y disponible 2 acepta PENDIENTE de 3. Tres fallos; 15 pruebas previas/caracterizaciones verdes.
+- GREEN: ambos orígenes consultan la misma fuente `StockUbicacion.cantidadDisponible` por tenant/producto/ubicación; no se inventa registro faltante ni se recurre a la historia de ventas/traslados. La mutación ya usa el guard de disponibilidad en su transacción. No es cutover de otros lectores ni alteración de la política de no reservar en PENDIENTE.
+- Las cuatro topologías conservan saldo 20/10 y reservas 5/2: traslado de 4 → 16/14; cancelación web devuelve 20/10. Repetido con recepción parcial y cancelación móvil. Cada recorrido conserva Kardex firmado [-4,-4,4,4]. 18/18 PostgreSQL y 100/100 unitarias (incluidos 12 cálculos históricos independientes). Sin migraciones ni escrituras productivas.
+- Los escenarios de PV inicial se prueban con saldos sintéticos válidos, no con datos históricos de producción.
+
+Siguiente corte: referencias históricas, SKU repetidos y matriz de hojas exactas. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
