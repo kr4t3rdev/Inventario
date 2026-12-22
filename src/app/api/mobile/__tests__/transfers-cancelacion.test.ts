@@ -13,6 +13,9 @@ import { NextRequest } from 'next/server';
 const { prismaMock } = vi.hoisted(() => {
   const prismaMock: any = {
     transferencia: { findFirst: vi.fn(), updateMany: vi.fn() },
+    producto: { findFirst: vi.fn(async () => ({ id: "p1" })) },
+    almacen: { findFirst: vi.fn(async () => ({ almacenId: "a1" })) },
+    puntoDeVenta: { findFirst: vi.fn(async () => ({ pvId: "pv1" })) },
   };
   prismaMock.$transaction = vi.fn((cb: any) => cb(prismaMock));
   return { prismaMock };

@@ -21,7 +21,9 @@ const mockTx = {
 		findUnique: vi.fn(),
 		count: vi.fn(),
 	},
-	producto: { update: vi.fn() },
+	producto: { findFirst: vi.fn(async () => ({ id: 'prod-1' })), update: vi.fn() },
+	almacen: { findFirst: vi.fn(async () => ({ almacenId: 'alm-1' })) },
+	puntoDeVenta: { findFirst: vi.fn(async () => ({ pvId: 'pv-1' })) },
 	stockMoveLine: {
 		upsert: vi.fn(),
 		findMany: vi.fn().mockResolvedValue([]),
@@ -1041,17 +1043,17 @@ describe("Transferencias Server Actions", () => {
 				estado: "COMPLETADA",
 				cantidad: 5,
 				origenId: "alm-1",
-				destinoId: null,
+				destinoId: "alm-2",
 				productoId: "prod-1",
 				tenantId: "tenant-test",
 				deletedAt: null,
 				producto: { unidad: { simbolo: "u" }, nombre: "Test" } as any,
 				origen: { nombre: "Almacén 1" } as any,
-				destino: null,
+				destino: { nombre: "Almacén 2" } as any,
 				puntoDeVentaOrigen: null,
 				puntoDeVentaDestino: null,
 			} as any);
-			mockCurrentTransfer({ estado: "COMPLETADA", destinoId: null });
+			mockCurrentTransfer({ estado: "COMPLETADA", destinoId: "alm-2" });
 
 			const result = await deleteTransferenciaAction("tr-1");
 			expect(result.success).toBe(true);

@@ -432,4 +432,72 @@ describe('Traslados R2 con PostgreSQL', () => {
 		const movimientos = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId, origenId: { in: ids } } });
 		expect(movimientos.map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-3,-2,2,3]);
 	});
+
+	it('no recibe un traslado histórico con destino PV de otra empresa', async () => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		const other = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+		const foreign = await prisma.puntoDeVenta.create({ data: { tenantId: other.tenantId, nombre: 'PV ajeno' } });
+		try {
+			await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: {
+				destinoId: null, puntoDeVentaDestinoId: foreign.pvId,
+			} });
+			expect(await completarTransferenciaAction({ transferenciaId: f.transferenciaId, cantidadRecibida: 3,
+				claveRecepcion: randomUUID() })).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			expect(await f.documento()).toMatchObject({ estado: 'EN_TRANSITO', cantidadRecibida: null });
+			expect(await f.saldos()).toEqual([20, 10]);
+			expect(await f.kardex()).toHaveLength(0);
+			expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId, ubicacionId: foreign.pvId } })).toBe(0);
+		} finally {
+			await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: {
+				destinoId, puntoDeVentaDestinoId: null,
+			} });
+			await prisma.puntoDeVenta.delete({ where: { pvId: foreign.pvId } });
+			await prisma.tenant.delete({ where: { tenantId: other.tenantId } });
+		}
+	});
+
+	it.each(['editar', 'cancelar-web', 'cancelar-movil'] as const)('no permite %s un traslado completado con origen PV histórico ajeno', async accion => {
+		const f = await fixture('COMPLETADA');
+		const { productoId } = await f.documento();
+		const other = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+		const foreign = await prisma.puntoDeVenta.create({ data: { tenantId: other.tenantId, nombre: 'PV ajeno' } });
+		try {
+			await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: {
+				origenId: null, puntoDeVentaOrigenId: foreign.pvId,
+			} });
+			if (accion === 'editar') {
+				expect(await f.editar(7)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			} else if (accion === 'cancelar-web') {
+				expect(await deleteTransferenciaAction(f.transferenciaId)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			} else {
+				const res = await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }), {
+					params: Promise.resolve({ id: f.transferenciaId }),
+				});
+				expect(res.status).toBe(404);
+			}
+			expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', cantidad: 5, deletedAt: null });
+			expect(await f.saldos()).toEqual([15,15]);
+			expect(await f.kardex()).toHaveLength(2);
+			expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId, ubicacionId: foreign.pvId } })).toBe(0);
+		} finally {
+			await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: {
+				origenId, puntoDeVentaOrigenId: null,
+			} });
+			await prisma.puntoDeVenta.delete({ where: { pvId: foreign.pvId } });
+			await prisma.tenant.delete({ where: { tenantId: other.tenantId } });
+		}
+	});
+
+	it('rechaza documentos históricos ambiguos que tienen almacén y PV en el mismo extremo', async () => {
+		const f = await fixture('EN_TRANSITO');
+		await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: {
+			puntoDeVentaDestinoId: pvDestino,
+		} });
+		expect(await completarTransferenciaAction({ transferenciaId: f.transferenciaId, cantidadRecibida: 3,
+			claveRecepcion: randomUUID() })).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+		expect(await f.documento()).toMatchObject({ estado: 'EN_TRANSITO', cantidadRecibida: null });
+		expect(await f.saldos()).toEqual([20,10]);
+		expect(await f.kardex()).toHaveLength(0);
+	});
 });
