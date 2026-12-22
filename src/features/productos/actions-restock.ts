@@ -86,7 +86,12 @@ export const restockProductoAction = withAction(
 				tipoRestock,
 			} = parsed;
 
-			if (formaPago?.toUpperCase() === "PAGO_PARCIAL") {
+			const formaPagoFinal = formaPago ?? "PAGO_COMPLETO";
+			const estadoFinal = formaPagoFinal === "PAGO_PARCIAL" ? "PENDIENTE" : "PAGADA";
+			if (estado !== undefined && estado !== estadoFinal) {
+				throw new ActionError("El estado de la compra no coincide con su modalidad de pago.", "INCONSISTENT_PAYMENT_STATE");
+			}
+			if (formaPagoFinal === "PAGO_PARCIAL") {
 				requireFeature(user, "cuentas-pagar", "crear cuentas por pagar desde restock");
 			}
 
@@ -237,8 +242,8 @@ export const restockProductoAction = withAction(
 									cantidad,
 									precioUnitario: costPrice,
 									total: totalCost,
-									formaPago: formaPago || "PAGO_COMPLETO",
-									estado: estado || "PAGADA",
+									formaPago: formaPagoFinal,
+									estado: estadoFinal,
 									tipoOperacion: "RESTOCK",
 									descripcion:
 										descripcion || `Restock - ${targetProducto.nombre}`,
@@ -262,7 +267,7 @@ export const restockProductoAction = withAction(
 						const targetProductoFinal = targetProducto;
 
 						await handlePaymentInTransaction(tx, {
-							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
+							formaPagoFinal,
 							cuentaIdParam,
 							totalCost,
 							monedaOriginal: monedaOriginal ?? moneda,
@@ -373,8 +378,8 @@ export const restockProductoAction = withAction(
 									cantidad,
 									precioUnitario: costPrice,
 									total: totalCost,
-									formaPago: formaPago || "PAGO_COMPLETO",
-									estado: estado || "PAGADA",
+									formaPago: formaPagoFinal,
+									estado: estadoFinal,
 									tipoOperacion: "RESTOCK",
 									descripcion: descripcion || `Restock - ${producto.nombre}`,
 									fechaCompra: now,
@@ -386,7 +391,7 @@ export const restockProductoAction = withAction(
 
 						// ── Flujo de pagos ──
 						await handlePaymentInTransaction(tx, {
-							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
+							formaPagoFinal,
 							cuentaIdParam,
 							totalCost,
 							monedaOriginal: monedaOriginal ?? moneda,

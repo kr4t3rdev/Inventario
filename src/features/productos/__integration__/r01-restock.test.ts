@@ -292,6 +292,59 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
   }
   async function saldo(id = cuentaId) { return (await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: id } })).saldo; }
   const fx = { moneda: 'CUP', monedaOriginal: 'CUP', montoOriginal: 10000, tasaCambio: 0.01, montoConvertido: 100 };
+  describe.each(['sumar_stock', 'nueva_instancia'] as const)('estado de pago RESTOCK: %s', (tipoRestock) => {
+    it('crédito sin estado explícito crea compra pendiente y deuda única', async () => {
+      const input = { ...await request(), tipoRestock, formaPago: 'PAGO_PARCIAL' as const };
+      const antes = await saldo();
+      const first = expectActionSuccess(await restockProductoAction(input)).data;
+      const compra = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: first.producto.id } });
+      const deuda = await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { gastoCompraId: first.gastoCompra.gastoCompraId } });
+      expect(compra).toMatchObject({ formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE', cuentaPorPagarId: deuda.cuentaPorPagarId });
+      expect(deuda).toMatchObject({ estado: 'PENDIENTE' });
+      expect(Number(deuda.saldoPendiente)).toBe(100);
+      expect(await saldo()).toBe(antes);
+      expect(expectActionSuccess(await restockProductoAction(input)).data).toEqual(first);
+      expect(await prisma.cuentaPorPagar.count({ where: { tenantId, gastoCompraId: first.gastoCompra.gastoCompraId } })).toBe(1);
+    });
+
+    it.each([
+      { formaPago: 'PAGO_PARCIAL', estado: 'PAGADA' },
+      { formaPago: 'PAGO_COMPLETO', estado: 'PENDIENTE' },
+      { formaPago: undefined, estado: 'PENDIENTE' },
+    ] as const)('rechaza estado contradictorio $formaPago/$estado antes de efectos', async (payment) => {
+      const input = { ...await request(), tipoRestock, cuentaId, ...payment };
+      const antes = await saldo();
+      const snapshot = () => Promise.all([
+        prisma.producto.count({ where: { tenantId } }),
+        prisma.stockUbicacion.count({ where: { tenantId } }),
+        prisma.compraProducto.count({ where: { tenantId } }),
+        prisma.gastoCompra.count({ where: { tenantId } }),
+        prisma.cuentaPorPagar.count({ where: { tenantId } }),
+        prisma.reconciliacionGasto.count({ where: { tenantId } }),
+        prisma.stockMoveLine.count({ where: { tenantId } }),
+        prisma.lote.count({ where: { tenantId } }),
+      ]);
+      const counts = await snapshot();
+      expect(await restockProductoAction(input)).toMatchObject({ success: false, error: { code: 'INCONSISTENT_PAYMENT_STATE' } });
+      expect(await snapshot()).toEqual(counts);
+      expect((await prisma.producto.findUniqueOrThrow({ where: { id: input.productoId } })).stock).toBe(10);
+      expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: input.productoId } }))
+        .toMatchObject({ cantidad: 10, cantidadDisponible: 10 });
+      expect(await saldo()).toBe(antes);
+      expect(await prisma.restockIdempotencia.count({ where: { tenantId, idempotencyKey: input.idempotencyKey } })).toBe(0);
+    });
+
+    it('sin modalidad ni estado conserva pago completo conciliado', async () => {
+      const input = { ...await request(), tipoRestock, cuentaId };
+      const antes = await saldo();
+      const { producto, gastoCompra } = expectActionSuccess(await restockProductoAction(input)).data;
+      const compra = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: producto.id } });
+      expect(compra).toMatchObject({ formaPago: 'PAGO_COMPLETO', estado: 'PAGADA', cuentaPorPagarId: null });
+      expect(await prisma.reconciliacionGasto.count({ where: { tenantId, gastoCompraId: gastoCompra.gastoCompraId, estado: 'PAGADA' } })).toBe(1);
+      expect(await saldo()).toBe(antes - 100);
+    });
+  });
+
   it.each([false, true])('deuda parcial en USD, moneda extranjera=%s', async (foreign) => {
     const input = { ...await request(), ...(foreign ? fx : {}), formaPago: 'PAGO_PARCIAL' as const, estado: 'PENDIENTE' as const };
     const { gastoCompra } = expectActionSuccess(await restockProductoAction(input)).data;
