@@ -26,6 +26,7 @@ import { registrarMermaEnTransaccion } from '../services/registrar-merma-service
 
 const mockTx: any = {
 	merma: { create: vi.fn() },
+	stockUbicacion: { findUnique: vi.fn(async () => ({ cantidad: 7 })) },
 	ajusteInventario: { create: vi.fn() },
 };
 
@@ -37,7 +38,6 @@ const baseParams = {
 	almacenId: 'a1',
 	creadoPorId: 'user-1',
 	costoUnitario: 500,
-	stockDisponibleAntes: 10,
 };
 
 describe('registrarMermaEnTransaccion', () => {

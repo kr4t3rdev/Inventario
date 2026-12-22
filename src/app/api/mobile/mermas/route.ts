@@ -133,7 +133,6 @@ export async function POST(request: Request) {
         almacenId: producto.almacenId!,
         creadoPorId: authResult.user.userId,
         costoUnitario: producto.precioCosto,
-        stockDisponibleAntes: stockUbicacion.cantidadDisponible,
       }, { select: SELECT }),
     );
 

@@ -34,6 +34,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.3b.vi.a Movimientos nuevos, edición y reversión exacta por hoja certificada.
   - [x] 1.3b.3b.vi.b.i Informe de historial no certificado para vales/traslados (solo lectura; 6 pruebas PostgreSQL).
   - [ ] 1.3b.3b.vi.b.ii Ejecutar en copia representativa anonimizada; pendiente disponibilidad.
+  - [x] 1.3b.4a Mermas: espejo físico transaccional y secuencia de Kardex en ediciones sucesivas; [evidencia](evidencia-mermas-p0-01.md).
+  - [ ] 1.3b.4b Mermas: CAS edición/anulación, permisos y trazabilidad exacta por hoja; comprobar referencias históricas.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

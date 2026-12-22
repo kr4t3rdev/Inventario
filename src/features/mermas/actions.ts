@@ -17,7 +17,7 @@ import {
 	registrarMovimiento,
 	revertirMovimientosDeOrigen,
 } from "@/features/inventario/movimientos";
-import { registrarMermaEnTransaccion } from "./services/registrar-merma-service";
+import { registrarMermaEnTransaccion, leerFisicoMerma } from "./services/registrar-merma-service";
 import {
 	emitirReconocimientoMerma,
 	revertirMermaContableEnTransaccion,
@@ -109,7 +109,6 @@ export const createMermaAction = withAction(
 				almacenId: almacenIdEfectivo,
 				creadoPorId: user.userId,
 				costoUnitario: producto.precioCosto,
-				stockDisponibleAntes: stockUbicacion.cantidadDisponible,
 			}, { include: MERMA_INCLUDE }),
 		);
 
@@ -257,10 +256,12 @@ export const updateMermaAction = withAction(
 
 			// Kardex de la merma editada: costo vigente si se recalculó,
 			// si no, el costo histórico del movimiento original.
-			const costoUnitarioNuevo =
-				precioCostoVigente ??
-				movimientosOriginales.find((m) => m.secuencia === "SALIDA-0")
-					?.costoUnitario;
+			const ultimo = movimientosOriginales.reduce<{ indice: number; costo?: number }>((actual, m) => {
+				const match = /^SALIDA-(\d+)$/.exec(m.secuencia);
+				const indice = match ? Number(match[1]) : -1;
+				return indice > actual.indice ? { indice, costo: m.costoUnitario } : actual;
+			}, { indice: -1 });
+			const costoUnitarioNuevo = precioCostoVigente ?? ultimo.costo;
 			if (costoUnitarioNuevo !== undefined && costoUnitarioNuevo !== null) {
 				await registrarMovimiento(tx, {
 					tenantId,
@@ -271,7 +272,7 @@ export const updateMermaAction = withAction(
 					ubicacionId: resolvedAlmacenId,
 					cantidad: -cantidad,
 					costoUnitario: costoUnitarioNuevo,
-					secuencia: "SALIDA-1",
+					secuencia: `SALIDA-${ultimo.indice + 1}`,
 					creadoPorId: user.userId,
 				});
 			}
@@ -283,17 +284,7 @@ export const updateMermaAction = withAction(
 				data: { estado: "ANULADO" },
 			});
 
-			const teoricoPrevio =
-				(await tx.stockUbicacion.findUnique({
-					where: {
-						productoId_tipoUbicacion_ubicacionId: {
-							productoId,
-							tipoUbicacion: "almacen",
-							ubicacionId: resolvedAlmacenId,
-						},
-					},
-					select: { cantidad: true },
-				}))?.cantidad ?? 0;
+			const fisicoPosterior = await leerFisicoMerma(tx, tenantId, productoId, resolvedAlmacenId);
 
 			const ajusteNuevo = await tx.ajusteInventario.create({
 				data: {
@@ -302,8 +293,8 @@ export const updateMermaAction = withAction(
 					tipoUbicacion: "almacen",
 					ubicacionId: resolvedAlmacenId,
 					motivo: mapearMotivoLegacy(data.motivo),
-					cantidadTeorica: teoricoPrevio,
-					cantidadContada: teoricoPrevio - cantidad,
+					cantidadTeorica: fisicoPosterior + cantidad,
+					cantidadContada: fisicoPosterior,
 					diferencia: -cantidad,
 					costoUnitario: costoUnitarioNuevo ?? 0,
 					costoTotal: -cantidad * (costoUnitarioNuevo ?? 0),
