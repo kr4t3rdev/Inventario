@@ -59,4 +59,9 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 - Una línea antigua con etiqueta General no acredita la hoja realmente debitada. Traslados/recepciones previos sin marca conservan el flujo legacy y no se certifican; no se inventa una asignación ni se cambia historia.
 - Validación focalizada PostgreSQL y unitarias; el informe representativo de discrepancias históricas sigue pendiente. No hay migración.
 
-Siguiente corte: informe histórico de vales/traslados y evidencia de copia anonimizada. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
+### Corte 1.3b.3b.vi.b.i — informe histórico
+- El reporte `scripts/ops/inventory-reconciliation.sql` incorpora traslados por tenant, incluyendo cancelados y referencias inválidas; movimientos huérfanos, saldo activo esperado de cada extremo, trazas antiguas o inválidas y reversos por secuencia/producto/ubicación/hoja/cantidad/costo. No asume historia por saldo neto cero.
+- RED: faltaba la sección de traslados. GREEN: 6/6 pruebas sobre PostgreSQL 17 desechable; ocho traslados sintéticos (cuatro sin alertas, cuatro con señales), dos movimientos sin documento y tenant ajeno/ausente aislados. Vales: ocho sintéticos (dos sin alertas, seis con señales), un huérfano. Retiene REPEATABLE READ READ ONLY, timeout, límite 500 y totales completos.
+- La cobertura histórica global continúa sin certificarse. Una cancelación sin evidencia puede ser una cancelación previa a recepción; se informa como indeterminada, no como pérdida probada. No se encontraron copias anonimizadas representativas en QA local; los fixtures sintéticos no las sustituyen.
+
+Siguiente corte: evaluación sobre una copia representativa anonimizada y matriz de escritores restantes. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.

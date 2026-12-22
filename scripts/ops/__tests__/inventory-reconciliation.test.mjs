@@ -119,6 +119,33 @@ before(() => {
       "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
     VALUES (:'a' || '-orphan-vale-move', :'a', :'a', :'a' || '-vale-product', 'PRODUCCION',
       :'a' || '-vale-missing', 'almacen', :'a' || '-wh', :'a' || '-leaf', -1, 70, -70, 'VALE-removed-item-0');
+    INSERT INTO "Almacen" ("almacenId", "tenantId", nombre, "updatedAt")
+    VALUES (:'a' || '-dest', :'a', 'Destino', now());
+    INSERT INTO "Ubicacion" (id,"tenantId","almacenId",nombre,tipo,"updatedAt")
+    VALUES (:'a' || '-dest-leaf', :'a', :'a' || '-dest', 'General','HOJA',now());
+    INSERT INTO "Transferencia" ("transferenciaId","tenantId","productoId",cantidad,"cantidadRecibida",
+      estado,"origenId","destinoId","updatedAt")
+    SELECT :'a' || '-' || n, :'a', :'a' || '-vale-product', 5, recibida, estado,
+      :'a' || '-wh', CASE WHEN n = 'tr-foreign' THEN :'b' || '-wh' ELSE :'a' || '-dest' END, now()
+    FROM (VALUES ('tr-ok','COMPLETADA',NULL::int), ('tr-legacy','COMPLETADA',NULL),
+      ('tr-partial','PARCIAL',2), ('tr-cancel','CANCELADA',NULL),
+      ('tr-bad-rev','CANCELADA',NULL), ('tr-foreign','COMPLETADA',NULL),
+      ('tr-missing','COMPLETADA',NULL), ('tr-pending','PENDIENTE',NULL)) t(n,estado,recibida);
+    INSERT INTO "Transferencia" ("transferenciaId","tenantId","productoId",cantidad,estado,
+      "origenId","destinoId","updatedAt")
+    VALUES (:'b' || '-tr-secret', :'b', :'b' || '-secret', 1, 'PENDIENTE', :'b' || '-wh', :'b' || '-wh', now());
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
+      "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
+    SELECT :'a' || '-' || n || '-' || seq, :'a', :'a', :'a' || '-vale-product', 'TRANSFERENCIA',
+      :'a' || '-' || n, 'almacen', :'a' || '-' || loc, :'a' || '-' || leaf, qty, cost, qty*cost, seq
+    FROM (VALUES ('tr-ok','SALIDA-0-HOJA-0','wh','leaf',-5,100), ('tr-ok','ENTRADA-0-HOJA-0','dest','dest-leaf',5,100),
+      ('tr-legacy','SALIDA-0','wh','leaf',-5,100), ('tr-legacy','ENTRADA-0','dest','dest-leaf',5,100),
+      ('tr-partial','SALIDA-0-HOJA-0','wh','leaf',-2,100), ('tr-partial','ENTRADA-0-HOJA-0','dest','dest-leaf',2,100),
+      ('tr-cancel','SALIDA-0-HOJA-0','wh','leaf',-5,100), ('tr-cancel','ENTRADA-0-HOJA-0','dest','dest-leaf',5,100),
+      ('tr-cancel','REV-SALIDA-0-HOJA-0','wh','leaf',5,100), ('tr-cancel','REV-ENTRADA-0-HOJA-0','dest','dest-leaf',-5,100),
+      ('tr-bad-rev','SALIDA-0-HOJA-0','wh','leaf',-5,100), ('tr-bad-rev','ENTRADA-0-HOJA-0','dest','dest-leaf',5,100),
+      ('tr-bad-rev','REV-SALIDA-0-HOJA-0','wh','leaf',5,99), ('tr-bad-rev','REV-ENTRADA-0-HOJA-0','dest','dest-leaf',-5,100)
+    ) v(n,seq,loc,leaf,qty,cost);
     COMMIT;
   `);
 });
@@ -181,4 +208,21 @@ test('detecta movimientos de vales sin documento, sin atribuirlos a otro tenant'
   equal(report().movimientosValeSinDocumento, 1);
   equal(report(other).movimientosValeSinDocumento, 0);
   equal(report('ausente-' + suffix).movimientosValeSinDocumento, 0);
+});
+
+test('traslados: distingue trazas certificadas, legacy, reversos incompatibles y documentos sin evidencia', () => {
+  const result = report();
+  equal(result.totalTraslados, 8);
+  const tr = name => result.traslados.find(t => t.traslado_id === tenant + '-' + name);
+  for (const name of ['tr-ok', 'tr-partial', 'tr-cancel', 'tr-pending']) deepEqual(tr(name).alertas, []);
+  ok(tr('tr-legacy').alertas.includes('TRAZA_NO_CERTIFICADA'));
+  ok(tr('tr-bad-rev').alertas.includes('REVERSO_NO_COINCIDE'));
+  ok(tr('tr-foreign').alertas.includes('RELACION_INVALIDA'));
+  ok(tr('tr-missing').alertas.includes('MOVIMIENTO_CANTIDAD_DISTINTA'));
+  equal(result.trasladosConAlertas, 4);
+  equal(result.movimientosTrasladoSinDocumento, 2);
+  equal(result.historialCertificado, false);
+  ok(!JSON.stringify(result.traslados).includes(other));
+  deepEqual(report('ausente-' + suffix).traslados, []);
+  equal(report(other).movimientosTrasladoSinDocumento, 0);
 });

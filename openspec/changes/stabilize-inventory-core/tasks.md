@@ -32,7 +32,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.3b.iv Guard de referencias históricas en edición/recepción/reversión y documentos ambiguos; [matriz](matriz-traslados-reservas.md).
   - [x] 1.3b.3b.v Lecturas web/móvil con producto/extremos del tenant y paginación coherente; [matriz](matriz-traslados-reservas.md).
   - [x] 1.3b.3b.vi.a Movimientos nuevos, edición y reversión exacta por hoja certificada.
-  - [ ] 1.3b.3b.vi.b Informe de historial no certificado y copia anonimizada de vales/traslados.
+  - [x] 1.3b.3b.vi.b.i Informe de historial no certificado para vales/traslados (solo lectura; 6 pruebas PostgreSQL).
+  - [ ] 1.3b.3b.vi.b.ii Ejecutar en copia representativa anonimizada; pendiente disponibilidad.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 
