@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { Prisma } from '@/generated/prisma/client';
 
 const { prismaMock, txMock, authUser } = vi.hoisted(() => {
   const valeSalida = { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() };
@@ -165,7 +166,7 @@ describe('vales API tenant ownership', () => {
     txMock.producto.findFirst.mockResolvedValue({ id: 'product-1', almacenId: 'warehouse-current' });
     txMock.almacen.findFirst.mockResolvedValue({ almacenId: 'warehouse-1' });
     txMock.stockUbicacion.findFirst.mockResolvedValue({ id: 'stock-1' });
-    txMock.stockMoveLine.findMany.mockResolvedValue([{ costoUnitario: 70, secuencia: 'VALE-item-1-0', cantidad: -3, ubicacionHijaId: 'hoja-1' }]);
+    txMock.stockMoveLine.findMany.mockResolvedValue([{ costoUnitario: new Prisma.Decimal('70.125'), secuencia: 'VALE-item-1-0', cantidad: -3, ubicacionHijaId: 'hoja-1' }]);
     const request = () => deleteVale(new NextRequest('http://localhost/api/vales/vale-1', { method: 'DELETE' }), context);
     const first = await request();
     const second = await request();
@@ -176,6 +177,9 @@ describe('vales API tenant ownership', () => {
       where: { valeSalidaId: 'vale-1', tenantId: 'tenant-1', estado: 'COMPLETADA' },
     }));
     expect(upsertStockUbicacion).toHaveBeenCalledTimes(1);
+    expect(txMock.stockMoveLine.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ cantidad: 3, costoUnitario: 70.125, costoTotal: 210.375 }),
+    }));
     expect(upsertStockUbicacion).toHaveBeenCalledWith(txMock, expect.objectContaining({
       tenantId: 'tenant-1', productoId: 'product-1', ubicacionId: 'warehouse-1', ubicacionHijaId: 'hoja-1', delta: 3,
     }));
