@@ -94,7 +94,7 @@ reposiciones AS (
       CASE WHEN p.id IS NULL THEN 'PRODUCTO_NO_VINCULADO' END,
       CASE WHEN p."productoPadreId" IS NOT NULL AND padre.id IS NULL THEN 'PADRE_NO_VINCULADO' END,
       CASE WHEN c.cantidad <= 0 OR c."precioUnitario" < 0
-        OR c.total::bigint <> c.cantidad::bigint * c."precioUnitario" THEN 'COMPRA_DATOS_INVALIDOS' END,
+        OR c.total::numeric <> c.cantidad::numeric * c."precioUnitario" THEN 'COMPRA_DATOS_INVALIDOS' END,
       CASE WHEN g."gastoCompraId" IS NULL THEN 'GASTO_NO_VINCULADO' END,
       CASE WHEN g."gastoCompraId" IS NOT NULL AND (
         (g."deletedAt" IS NOT NULL AND NOT rev.certificada) OR g.cantidad <> c.cantidad OR g."precioUnitario" <> c."precioUnitario"
@@ -118,7 +118,7 @@ reposiciones AS (
     SELECT count(*) AS movimientos, sum(m.cantidad) AS cantidad,
       bool_and(m."productoTenantId" = c."tenantId" AND m."productoId" = p.id
         AND m.cantidad > 0 AND m."costoUnitario" = c."precioUnitario"
-        AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario"
+        AND m."costoTotal"::numeric = m.cantidad::numeric * m."costoUnitario"
         AND m."tipoUbicacion" = 'almacen') AS coherente
     FROM public."StockMoveLine" m WHERE m."tenantId" = c."tenantId"
       AND m."tipoOrigen" = 'COMPRA' AND m."origenId" = g."gastoCompraId"
@@ -183,7 +183,7 @@ vale_vinculos AS (
   SELECT i."valeSalidaItemId" AS item_id, i."valeSalidaId" AS vale_id, m.*,
     (i.valida AND m."productoTenantId" = :'tenant_id' AND m."productoId" = i."productoId"
       AND m."tipoUbicacion" = 'almacen' AND m."ubicacionId" = i."sourceUbicacionId"
-      AND m."ubicacionHijaId" IS NOT NULL AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario") AS coherente
+      AND m."ubicacionHijaId" IS NOT NULL AND m."costoTotal"::numeric = m.cantidad::numeric * m."costoUnitario") AS coherente
   FROM vale_lineas i JOIN vale_mov m ON m."origenId" = i."valeSalidaId"
     AND starts_with(regexp_replace(m.secuencia, '^REV-', ''), 'VALE-' || i."valeSalidaItemId" || '-')
     AND substring(regexp_replace(m.secuencia, '^REV-', '') FROM length('VALE-' || i."valeSalidaItemId" || '-') + 1) ~ '^[0-9]+$'
@@ -252,7 +252,7 @@ traslado_mov AS (
   SELECT m.*, starts_with(m.secuencia, 'REV-') AS reverso,
     m.secuencia ~ '^(REV-)?(SALIDA|ENTRADA)-[0-9]+-HOJA-[0-9]+$' AS traza,
     (p.id IS NOT NULL AND m."productoTenantId" = :'tenant_id' AND
-      m."costoUnitario" >= 0 AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario" AND
+      m."costoUnitario" >= 0 AND m."costoTotal"::numeric = m.cantidad::numeric * m."costoUnitario" AND
       ((m.secuencia ~ '^(SALIDA|REV-ENTRADA)-[0-9]+(-HOJA-[0-9]+)?$' AND m.cantidad < 0) OR
        (m.secuencia ~ '^(ENTRADA|REV-SALIDA)-[0-9]+(-HOJA-[0-9]+)?$' AND m.cantidad > 0)) AND
       ((m."tipoUbicacion" = 'almacen' AND a."almacenId" IS NOT NULL AND
@@ -331,7 +331,7 @@ merma_mov AS (
     (p.id IS NOT NULL AND m."productoTenantId" = :'tenant_id' AND a."almacenId" IS NOT NULL
       AND m."tipoUbicacion" = 'almacen' AND (m."ubicacionHijaId" IS NULL OR u.id IS NOT NULL)
       AND (m.secuencia !~ '-HOJA-[0-9]+$' OR u.id IS NOT NULL)
-      AND m."costoUnitario" >= 0 AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario"
+      AND m."costoUnitario" >= 0 AND m."costoTotal"::numeric = m.cantidad::numeric * m."costoUnitario"
       AND ((m.secuencia ~ '^SALIDA-[0-9]+(-HOJA-[0-9]+)?$' AND m.cantidad < 0)
         OR (m.secuencia ~ '^REV-SALIDA-[0-9]+(-HOJA-[0-9]+)?$' AND m.cantidad > 0))) AS valida
   FROM public."StockMoveLine" m CROSS JOIN corte
@@ -360,9 +360,9 @@ merma_balance AS (
     count(*) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL AND
       (m."productoId" IS DISTINCT FROM d."productoId" OR m."ubicacionId" IS DISTINCT FROM d."almacenId")) AS activos_ajenos,
     coalesce(sum(-m.cantidad::bigint) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL),0) AS unidades_activas,
-    coalesce(sum(-m."costoTotal"::bigint) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL),0) AS costo_activo,
+    coalesce(sum(-m."costoTotal"::numeric) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL),0) AS costo_activo,
     coalesce(sum(-m.cantidad::bigint) FILTER (WHERE NOT m.reverso),0) AS unidades_originales,
-    coalesce(sum(-m."costoTotal"::bigint) FILTER (WHERE NOT m.reverso),0) AS costo_original
+    coalesce(sum(-m."costoTotal"::numeric) FILTER (WHERE NOT m.reverso),0) AS costo_original
   FROM merma_mov m LEFT JOIN merma_docs d ON d.merma_id = m."origenId"
   LEFT JOIN merma_pares o ON o.original_id = m.id LEFT JOIN merma_pares r ON r.reverso_id = m.id
   GROUP BY m."origenId"
@@ -373,12 +373,12 @@ merma_espejos AS (
     bool_or(p.id IS NULL OR w."almacenId" IS NULL OR a."tipoUbicacion" <> 'almacen'
       OR a.estado NOT IN ('APLICADO','ANULADO') OR a.diferencia >= 0 OR a."costoUnitario" < 0
       OR a."cantidadTeorica"::bigint + a.diferencia <> a."cantidadContada"
-      OR a."costoTotal"::bigint <> a.diferencia::bigint * a."costoUnitario") AS invalido,
+      OR a."costoTotal"::numeric <> a.diferencia::numeric * a."costoUnitario") AS invalido,
     bool_or(a.estado = 'APLICADO' AND (a."productoId" IS DISTINCT FROM d."productoId"
       OR a."ubicacionId" IS DISTINCT FROM d."almacenId")) AS activo_ajeno,
     coalesce(sum(-a.diferencia::bigint) FILTER (WHERE a.estado = 'APLICADO'),0) AS unidades_activas,
-    coalesce(sum(-a."costoTotal"::bigint) FILTER (WHERE a.estado = 'APLICADO'),0) AS costo_activo,
-    sum(-a.diferencia::bigint) AS unidades_originales, sum(-a."costoTotal"::bigint) AS costo_original
+    coalesce(sum(-a."costoTotal"::numeric) FILTER (WHERE a.estado = 'APLICADO'),0) AS costo_activo,
+    sum(-a.diferencia::bigint) AS unidades_originales, sum(-a."costoTotal"::numeric) AS costo_original
   FROM public."AjusteInventario" a CROSS JOIN corte
   LEFT JOIN merma_docs d ON d.merma_id = a."origenMermaId"
   LEFT JOIN productos p ON p.id = a."productoId"
@@ -417,7 +417,7 @@ merma_resumen AS (
 hist_mov AS (
   SELECT m.*, starts_with(m.secuencia,'REV-') AS reverso,
     (p.id IS NOT NULL AND m."productoTenantId" = :'tenant_id' AND m.cantidad <> 0
-      AND m."costoUnitario" >= 0 AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario"
+      AND m."costoUnitario" >= 0 AND m."costoTotal"::numeric = m.cantidad::numeric * m."costoUnitario"
       AND ((m."tipoUbicacion" = 'almacen' AND w."almacenId" IS NOT NULL AND u.id IS NOT NULL)
         OR (m."tipoUbicacion" = 'punto_venta' AND pv."pvId" IS NOT NULL AND m."ubicacionHijaId" IS NULL))) AS valido
   FROM public."StockMoveLine" m CROSS JOIN corte
@@ -477,7 +477,7 @@ ajuste_resumen AS (
       CASE WHEN NOT a.relacion THEN 'RELACION_INVALIDA' END,
       CASE WHEN a.estado NOT IN ('APLICADO','ANULADO') OR a.diferencia = 0
         OR a."cantidadTeorica"::bigint + a.diferencia <> a."cantidadContada"
-        OR a."costoUnitario" < 0 OR a."costoTotal"::bigint <> a.diferencia::bigint * a."costoUnitario"
+        OR a."costoUnitario" < 0 OR a."costoTotal"::numeric <> a.diferencia::numeric * a."costoUnitario"
         THEN 'DOCUMENTO_INVALIDO' END,
       CASE WHEN b.legacy THEN 'TRAZA_NO_CERTIFICADA' END,
       CASE WHEN b.invalido THEN 'MOVIMIENTO_INVALIDO' END,
@@ -514,7 +514,7 @@ conteo_lineas AS (
       OR a."productoId" <> l."productoId" OR a."tipoUbicacion" <> c."tipoUbicacion" OR a."ubicacionId" <> c."ubicacionId"
       OR a."ubicacionHijaId" IS DISTINCT FROM c."ubicacionHijaId" OR a."cantidadTeorica" <> l.teorico
       OR a."cantidadContada" <> l."contadoFinal" OR a.diferencia::bigint <> l."contadoFinal"::bigint-l.teorico
-      OR a."costoTotal"::bigint <> a.diferencia::bigint*a."costoUnitario" OR a."costoUnitario" < 0
+      OR a."costoTotal"::numeric <> a.diferencia::numeric*a."costoUnitario" OR a."costoUnitario" < 0
       ELSE l."ajusteId" IS NOT NULL END AS espejo_invalido
   FROM conteos_base c JOIN public."ConteoLinea" l ON l."conteoId" = c.id
   LEFT JOIN productos p ON p.id = l."productoId"
