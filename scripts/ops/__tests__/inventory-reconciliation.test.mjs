@@ -146,6 +146,26 @@ before(() => {
       ('tr-bad-rev','SALIDA-0-HOJA-0','wh','leaf',-5,100), ('tr-bad-rev','ENTRADA-0-HOJA-0','dest','dest-leaf',5,100),
       ('tr-bad-rev','REV-SALIDA-0-HOJA-0','wh','leaf',5,99), ('tr-bad-rev','REV-ENTRADA-0-HOJA-0','dest','dest-leaf',-5,100)
     ) v(n,seq,loc,leaf,qty,cost);
+    INSERT INTO "Merma" ("mermaId","tenantId","productoId","almacenId",cantidad,"costoTotal","updatedAt")
+    SELECT :'a' || '-' || n, :'a', :'a' || '-vale-product',
+      CASE WHEN n = 'merma-foreign' THEN :'b' || '-wh' ELSE :'a' || '-wh' END,
+      3, 300, now() FROM (VALUES ('merma-ok'),('merma-legacy'),('merma-missing'),('merma-foreign')) v(n);
+    INSERT INTO "Merma" ("mermaId","tenantId","productoId","almacenId",cantidad,"updatedAt")
+    VALUES (:'b' || '-merma-secret', :'b', :'b' || '-secret', :'b' || '-wh', 1, now());
+    INSERT INTO "AjusteInventario" (id,"tenantId","productoId","tipoUbicacion","ubicacionId", motivo,
+      "cantidadTeorica","cantidadContada",diferencia,"costoUnitario","costoTotal",estado,"origenMermaId")
+    SELECT :'a' || '-' || n || '-mirror', :'a', :'a' || '-vale-product', 'almacen', :'a' || '-wh',
+      'PERDIDA', 10, 7, -3, 100, -300, estado, :'a' || '-' || n
+    FROM (VALUES ('merma-ok','APLICADO'),('merma-legacy','APLICADO'),
+      ('merma-reversed','ANULADO'),('merma-bad-rev','ANULADO')) v(n,estado);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
+      "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
+    SELECT :'a' || '-' || n || '-' || seq, :'a', :'a', :'a' || '-vale-product', 'MERMA',
+      :'a' || '-' || n, 'almacen', :'a' || '-wh', :'a' || '-leaf', qty, cost, qty*cost, seq
+    FROM (VALUES ('merma-ok','SALIDA-0-HOJA-0',-3,100), ('merma-legacy','SALIDA-0',-3,100),
+      ('merma-reversed','SALIDA-0-HOJA-0',-3,100),('merma-reversed','REV-SALIDA-0-HOJA-0',3,100),
+      ('merma-bad-rev','SALIDA-0-HOJA-0',-3,100),('merma-bad-rev','REV-SALIDA-0-HOJA-0',3,99),
+      ('merma-orphan','SALIDA-0-HOJA-0',-3,100)) v(n,seq,qty,cost);
     COMMIT;
   `);
 });
@@ -225,4 +245,22 @@ test('traslados: distingue trazas certificadas, legacy, reversos incompatibles y
   ok(!JSON.stringify(result.traslados).includes(other));
   deepEqual(report('ausente-' + suffix).traslados, []);
   equal(report(other).movimientosTrasladoSinDocumento, 0);
+});
+
+test('mermas: distingue anulación documentada de huérfanos, historia legacy y costo incompatible', () => {
+  const result = report();
+  equal(result.totalMermasAuditadas, 7);
+  equal(result.mermasConAlertas, 5);
+  const m = name => result.mermas.find(x => x.merma_id === tenant + '-' + name);
+  deepEqual(m('merma-ok').alertas, []);
+  deepEqual(m('merma-reversed').alertas, []);
+  equal(m('merma-reversed').documento_vigente, false);
+  ok(m('merma-legacy').alertas.includes('TRAZA_NO_CERTIFICADA'));
+  ok(m('merma-missing').alertas.includes('MOVIMIENTO_CANTIDAD_DISTINTA'));
+  ok(m('merma-missing').alertas.includes('ESPEJO_NO_COINCIDE'));
+  ok(m('merma-foreign').alertas.includes('RELACION_INVALIDA'));
+  ok(m('merma-bad-rev').alertas.includes('REVERSO_NO_COINCIDE'));
+  ok(m('merma-orphan').alertas.includes('SIN_DOCUMENTO_NI_ESPEJO'));
+  ok(!JSON.stringify(result.mermas).includes(other));
+  deepEqual(report('ausente-' + suffix).mermas, []);
 });

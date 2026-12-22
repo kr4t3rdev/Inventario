@@ -9,10 +9,13 @@ type MermaMovimiento = { tenantId: string; productoId: string; almacenId: string
 const exacta = /^SALIDA-\d+-HOJA-\d+$/;
 
 /** Reclamar la versión antes de tocar stock, ajustes, kardex o asientos. */
-export async function reclamarMerma(tx: Pick<Prisma.TransactionClient, 'merma'>, snapshot: Snapshot) {
+export async function reclamarMerma(tx: Pick<Prisma.TransactionClient, 'merma' | 'producto' | 'almacen'>, snapshot: Snapshot) {
 	const updatedAt = new Date(Math.max(Date.now(), (snapshot.updatedAt?.getTime() ?? 0) + 1));
 	const claim = await tx.merma.updateMany({ where: snapshot, data: { updatedAt } });
 	if (claim.count !== 1) throw new ActionError('La merma cambió; vuelve a cargarla', 'CONFLICT');
+	const producto = await tx.producto.findFirst({ where: { id: snapshot.productoId, tenantId: snapshot.tenantId }, select: { id: true } });
+	const almacen = snapshot.almacenId && await tx.almacen.findFirst({ where: { almacenId: snapshot.almacenId, tenantId: snapshot.tenantId }, select: { almacenId: true } });
+	if (!producto || (snapshot.almacenId && !almacen)) throw new ActionError('Merma sin referencias verificables', 'NOT_FOUND');
 	return updatedAt;
 }
 

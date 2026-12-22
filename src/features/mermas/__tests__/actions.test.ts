@@ -25,8 +25,10 @@ const { mockTx } = vi.hoisted(() => ({
 			update: vi.fn(),
 		},
 		producto: {
+			findFirst: vi.fn(async () => ({ id: "prod-1" })),
 			update: vi.fn(),
 		},
+		almacen: { findFirst: vi.fn(async () => ({ almacenId: "alm-1" })) },
 		stockMoveLine: {
 			upsert: vi.fn(),
 			findMany: vi.fn().mockResolvedValue([]),

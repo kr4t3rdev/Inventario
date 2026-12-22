@@ -231,6 +231,104 @@ traslado_resumen AS (
         OR (t."deletedAt" IS NOT NULL AND t.estado <> 'CANCELADA') THEN 'ESTADO_NO_RECONOCIDO' END
     ], NULL) AS alertas
   FROM traslados_base t LEFT JOIN traslado_balance b USING (traslado_id)
+),
+-- Merma se elimina físicamente. Un origen sin documento puede ser una
+-- anulación válida si su espejo y cada línea compensatoria coinciden.
+merma_docs AS (
+  SELECT m."mermaId" AS merma_id, m."productoId", m."almacenId", m.cantidad, m."costoTotal",
+    p.id IS NOT NULL AND a."almacenId" IS NOT NULL AS relacion_valida
+  FROM public."Merma" m
+  LEFT JOIN productos p ON p.id = m."productoId"
+  LEFT JOIN public."Almacen" a ON a."almacenId" = m."almacenId" AND a."tenantId" = :'tenant_id'
+  WHERE m."tenantId" = :'tenant_id'
+),
+merma_mov AS (
+  SELECT m.*, starts_with(m.secuencia,'REV-') AS reverso,
+    m.secuencia ~ '^(REV-)?SALIDA-[0-9]+-HOJA-[0-9]+$' AS traza,
+    (p.id IS NOT NULL AND m."productoTenantId" = :'tenant_id' AND a."almacenId" IS NOT NULL
+      AND m."tipoUbicacion" = 'almacen' AND (m."ubicacionHijaId" IS NULL OR u.id IS NOT NULL)
+      AND (m.secuencia !~ '-HOJA-[0-9]+$' OR u.id IS NOT NULL)
+      AND m."costoUnitario" >= 0 AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario"
+      AND ((m.secuencia ~ '^SALIDA-[0-9]+(-HOJA-[0-9]+)?$' AND m.cantidad < 0)
+        OR (m.secuencia ~ '^REV-SALIDA-[0-9]+(-HOJA-[0-9]+)?$' AND m.cantidad > 0))) AS valida
+  FROM public."StockMoveLine" m CROSS JOIN corte
+  LEFT JOIN productos p ON p.id = m."productoId"
+  LEFT JOIN public."Almacen" a ON a."almacenId" = m."ubicacionId" AND a."tenantId" = :'tenant_id'
+  LEFT JOIN public."Ubicacion" u ON u.id = m."ubicacionHijaId" AND u."tenantId" = :'tenant_id'
+    AND u."almacenId" = m."ubicacionId" AND u.tipo = 'HOJA'
+    AND NOT EXISTS (SELECT 1 FROM public."Ubicacion" h WHERE h."tenantId" = :'tenant_id'
+      AND h."almacenId" = u."almacenId" AND h."parentId" = u.id)
+  WHERE m."tenantId" = :'tenant_id' AND m."tipoOrigen" = 'MERMA'
+    AND m."createdAt" <= corte.ts AT TIME ZONE 'UTC'
+),
+merma_pares AS (
+  SELECT o.id AS original_id, r.id AS reverso_id
+  FROM merma_mov o JOIN merma_mov r ON r."origenId" = o."origenId"
+    AND r.secuencia = 'REV-' || o.secuencia AND r."productoId" = o."productoId"
+    AND r."tipoUbicacion" = o."tipoUbicacion" AND r."ubicacionId" = o."ubicacionId"
+    AND r."ubicacionHijaId" IS NOT DISTINCT FROM o."ubicacionHijaId"
+    AND r.cantidad::bigint = -o.cantidad::bigint AND r."costoUnitario" = o."costoUnitario"
+  WHERE o.valida AND r.valida AND NOT o.reverso AND r.reverso
+),
+merma_balance AS (
+  SELECT m."origenId" AS merma_id, bool_or(NOT m.valida) AS invalido, bool_or(NOT m.traza) AS sin_traza,
+    bool_or(m.reverso AND r.reverso_id IS NULL) AS reverso_incompatible,
+    count(*) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL) AS activos,
+    count(*) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL AND
+      (m."productoId" IS DISTINCT FROM d."productoId" OR m."ubicacionId" IS DISTINCT FROM d."almacenId")) AS activos_ajenos,
+    coalesce(sum(-m.cantidad::bigint) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL),0) AS unidades_activas,
+    coalesce(sum(-m."costoTotal"::bigint) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL),0) AS costo_activo,
+    coalesce(sum(-m.cantidad::bigint) FILTER (WHERE NOT m.reverso),0) AS unidades_originales,
+    coalesce(sum(-m."costoTotal"::bigint) FILTER (WHERE NOT m.reverso),0) AS costo_original
+  FROM merma_mov m LEFT JOIN merma_docs d ON d.merma_id = m."origenId"
+  LEFT JOIN merma_pares o ON o.original_id = m.id LEFT JOIN merma_pares r ON r.reverso_id = m.id
+  GROUP BY m."origenId"
+),
+merma_espejos AS (
+  SELECT a."origenMermaId" AS merma_id, count(*) AS total,
+    count(*) FILTER (WHERE a.estado = 'APLICADO') AS activos,
+    bool_or(p.id IS NULL OR w."almacenId" IS NULL OR a."tipoUbicacion" <> 'almacen'
+      OR a.estado NOT IN ('APLICADO','ANULADO') OR a.diferencia >= 0 OR a."costoUnitario" < 0
+      OR a."cantidadTeorica"::bigint + a.diferencia <> a."cantidadContada"
+      OR a."costoTotal"::bigint <> a.diferencia::bigint * a."costoUnitario") AS invalido,
+    bool_or(a.estado = 'APLICADO' AND (a."productoId" IS DISTINCT FROM d."productoId"
+      OR a."ubicacionId" IS DISTINCT FROM d."almacenId")) AS activo_ajeno,
+    coalesce(sum(-a.diferencia::bigint) FILTER (WHERE a.estado = 'APLICADO'),0) AS unidades_activas,
+    coalesce(sum(-a."costoTotal"::bigint) FILTER (WHERE a.estado = 'APLICADO'),0) AS costo_activo,
+    sum(-a.diferencia::bigint) AS unidades_originales, sum(-a."costoTotal"::bigint) AS costo_original
+  FROM public."AjusteInventario" a CROSS JOIN corte
+  LEFT JOIN merma_docs d ON d.merma_id = a."origenMermaId"
+  LEFT JOIN productos p ON p.id = a."productoId"
+  LEFT JOIN public."Almacen" w ON w."almacenId" = a."ubicacionId" AND w."tenantId" = :'tenant_id'
+  WHERE a."tenantId" = :'tenant_id' AND a."origenMermaId" IS NOT NULL
+    AND a."createdAt" <= corte.ts AT TIME ZONE 'UTC'
+  GROUP BY a."origenMermaId"
+),
+merma_ids AS (
+  SELECT merma_id FROM merma_docs UNION SELECT merma_id FROM merma_balance UNION SELECT merma_id FROM merma_espejos
+),
+merma_resumen AS (
+  SELECT i.merma_id, d.merma_id IS NOT NULL AS documento_vigente,
+    coalesce(b.unidades_activas,0) AS unidades_activas, coalesce(e.total,0) AS espejos,
+    array_remove(ARRAY[
+      CASE WHEN d.merma_id IS NOT NULL AND NOT d.relacion_valida THEN 'RELACION_INVALIDA' END,
+      CASE WHEN b.sin_traza THEN 'TRAZA_NO_CERTIFICADA' END,
+      CASE WHEN b.invalido THEN 'MOVIMIENTO_INVALIDO' END,
+      CASE WHEN b.reverso_incompatible OR (d.merma_id IS NULL AND b.activos > 0) THEN 'REVERSO_NO_COINCIDE' END,
+      CASE WHEN d.merma_id IS NOT NULL AND b.activos_ajenos > 0 THEN 'MOVIMIENTO_NO_VINCULADO' END,
+      CASE WHEN coalesce(b.unidades_activas,0) <> coalesce(d.cantidad,0) THEN 'MOVIMIENTO_CANTIDAD_DISTINTA' END,
+      CASE WHEN d.merma_id IS NOT NULL AND (d."costoTotal" IS NULL OR coalesce(b.costo_activo,0) <> d."costoTotal")
+        THEN 'MOVIMIENTO_COSTO_NO_CERTIFICADO' END,
+      CASE WHEN e.invalido OR e.activo_ajeno OR
+        coalesce(e.activos,0) <> CASE WHEN d.merma_id IS NULL THEN 0 ELSE 1 END OR
+        coalesce(e.unidades_activas,0) <> coalesce(d.cantidad,0) OR
+        coalesce(e.costo_activo,0) <> coalesce(d."costoTotal",0) OR
+        coalesce(e.unidades_originales,0) <> coalesce(b.unidades_originales,0) OR
+        coalesce(e.costo_original,0) <> coalesce(b.costo_original,0) THEN 'ESPEJO_NO_COINCIDE' END,
+      CASE WHEN d.merma_id IS NULL AND e.merma_id IS NULL THEN 'SIN_DOCUMENTO_NI_ESPEJO' END
+    ], NULL) AS alertas
+  FROM merma_ids i LEFT JOIN merma_docs d USING (merma_id)
+  LEFT JOIN merma_balance b USING (merma_id) LEFT JOIN merma_espejos e USING (merma_id)
 )
 
 SELECT json_build_object(
@@ -256,6 +354,10 @@ SELECT json_build_object(
   'trasladosConAlertas', (SELECT count(*) FROM traslado_resumen WHERE cardinality(alertas) > 0),
   'traslados', coalesce((SELECT json_agg(t ORDER BY cardinality(t.alertas) DESC, t.traslado_id)
     FROM (SELECT * FROM traslado_resumen ORDER BY cardinality(alertas) DESC, traslado_id LIMIT 500) t), '[]'::json),
+  'totalMermasAuditadas', (SELECT count(*) FROM merma_resumen),
+  'mermasConAlertas', (SELECT count(*) FROM merma_resumen WHERE cardinality(alertas) > 0),
+  'mermas', coalesce((SELECT json_agg(m ORDER BY cardinality(m.alertas) DESC, m.merma_id)
+    FROM (SELECT * FROM merma_resumen ORDER BY cardinality(alertas) DESC, merma_id LIMIT 500) m), '[]'::json),
   'totalCandidatos', (SELECT count(*) FROM candidatos),
   'ubicaciones', coalesce((SELECT json_agg(u ORDER BY cardinality(u.alertas) DESC,
     u.producto_id, u.tipo_ubicacion, u.ubicacion_id)

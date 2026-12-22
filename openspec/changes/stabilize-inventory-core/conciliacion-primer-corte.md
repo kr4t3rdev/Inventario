@@ -74,3 +74,6 @@ afirmar que falte un lote: el vínculo dedicado de Server todavía no existe en 
 
 ## Extensión de traslados históricos
 El JSON incluye `totalTraslados`, `trasladosConAlertas`, `movimientosTrasladoSinDocumento` y hasta 500 documentos ordenados por alertas. Una traza legacy no equivale a historial exacto aunque figure General. Las compensaciones requieren correspondencia por documento, producto, ubicación, hoja, secuencia, cantidad y costo. No se repara ni certifica el saldo histórico automáticamente; la copia anonimizada representativa sigue siendo requisito de aceptación.
+
+### Mermas
+El JSON incorpora `totalMermasAuditadas`, `mermasConAlertas` y `mermas` (hasta 500 orígenes, vigentes o físicamente eliminados). No considera huérfano todo origen sin Merma: verifica el espejo y compensaciones exactas, sin dar por certificado el saldo histórico ni reparar discrepancias.

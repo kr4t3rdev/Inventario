@@ -1,3 +1,5 @@
+import { requirePermission } from "@/lib/services/tenant-scope";
+import { filtroMermaLectura } from "@/features/mermas/services/filtro-mermas";
 import { authenticateUser } from "@/lib/auth-middleware";
 import { errorResponse, successResponse } from "@/lib/api-response";
 import prisma from "@/lib/prisma";
@@ -34,9 +36,10 @@ export async function GET(
   }
 
   try {
+    requirePermission(authResult.user, 'inventario.mermas.registrar', 'registrar mermas');
     const { id } = await params;
     const m = await prisma.merma.findFirst({
-      where: { mermaId: id, tenantId },
+      where: { mermaId: id, ...filtroMermaLectura(tenantId) },
       select: SELECT,
     });
     if (!m) {
@@ -56,6 +59,7 @@ export async function GET(
       },
     });
   } catch (error) {
+    if ((error as { code?: string })?.code === 'FORBIDDEN') return errorResponse('No tienes permisos para acceder a esta operación', 403, 'FORBIDDEN');
     console.error("Error en mobile merma detail route:", error);
     return errorResponse("Error interno del servidor", 500, "INTERNAL_ERROR");
   }

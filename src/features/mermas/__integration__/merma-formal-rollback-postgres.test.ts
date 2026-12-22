@@ -33,9 +33,12 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: async () => ({ user: auth.user }) }));
-const { DELETE: cancelarMobile } = await import('@/app/api/mobile/mermas/[id]/route');
+const { DELETE: cancelarMobile, GET: detalleLegacy } = await import('@/app/api/mobile/mermas/[id]/route');
+const { POST: crearMobile, GET: listaLegacy } = await import('@/app/api/mobile/mermas/route');
+const { GET: listaV1 } = await import('@/app/api/mobile/v1/mermas/route');
+const { GET: detalleV1 } = await import('@/app/api/mobile/v1/mermas/[id]/route');
 
-const { createMermaAction, deleteMermaAction, updateMermaAction } = await import('@/features/mermas/actions');
+const { createMermaAction, deleteMermaAction, updateMermaAction, getMermasAction, getMermaByIdAction, getMermaStatsAction } = await import('@/features/mermas/actions');
 
 const suffix = randomUUID().replaceAll('-', '');
 const tenantId = `formal_merma_${suffix}`;
@@ -584,6 +587,88 @@ describe(
       expect(await prisma.merma.findUniqueOrThrow({ where: { mermaId: f.id } })).toMatchObject({ cantidad: 2 });
       expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId } }))
         .toMatchObject({ cantidad: 18, cantidadReservada: 5, cantidadDisponible: 13 });
+    });
+
+    it.each(['alta-web','editar-web','anular-web','alta-móvil','anular-móvil','lista-web','detalle-web','stats-web',
+      'lista-legacy','detalle-legacy','lista-v1','detalle-v1'] as const)('deniega %s sin el permiso nombrado', async operacion => {
+      const f = await productoReserva();
+      auth.user = { ...userFor(userId), permissions: new Set() };
+      const req = new Request('http://localhost/api/mobile/mermas/' + f.id);
+      const ctx = { params: Promise.resolve({ id: f.id }) };
+      const acciones = {
+        'alta-web': () => createMermaAction({ productoId: f.productoId, cantidad: 1, almacenId }),
+        'editar-web': () => updateMermaAction({ mermaId: f.id, cantidad: 3 }),
+        'anular-web': () => deleteMermaAction(f.id),
+        'lista-web': () => getMermasAction(), 'detalle-web': () => getMermaByIdAction(f.id),
+        'stats-web': () => getMermaStatsAction(),
+      };
+      const rutas = {
+        'alta-móvil': () => crearMobile(new Request('http://localhost/api/mobile/mermas', { method: 'POST',
+          body: JSON.stringify({ productoId: f.productoId, cantidad: 1 }) })),
+        'anular-móvil': () => cancelarMobile(req, ctx), 'lista-legacy': () => listaLegacy(req),
+        'detalle-legacy': () => detalleLegacy(req, ctx), 'lista-v1': () => listaV1(req), 'detalle-v1': () => detalleV1(req, ctx),
+      };
+      if (operacion in acciones) expect(await acciones[operacion as keyof typeof acciones]()).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+      else expect((await rutas[operacion as keyof typeof rutas]()).status).toBe(403);
+      expect(await prisma.merma.findUniqueOrThrow({ where: { mermaId: f.id } })).toMatchObject({ cantidad: 2 });
+      expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId } }))
+        .toMatchObject({ cantidad: 18, cantidadReservada: 5 });
+    });
+
+    async function mermaAjena() {
+      const otro = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+      const a = await prisma.almacen.create({ data: { tenantId: otro.tenantId, nombre: 'Almacén ajeno' } });
+      const c = await prisma.categoria.create({ data: { tenantId: otro.tenantId, nombre: 'Categoría ajena' } });
+      const p = await prisma.producto.create({ data: { tenantId: otro.tenantId, almacenId: a.almacenId,
+        categoriaId: c.catId, nombre: 'Producto ajeno', stock: 10, precioCosto: 100, precioVenta: 150 } });
+      const productoAjeno = await prisma.merma.create({ data: { tenantId, productoId: p.id, almacenId, cantidad: 1 } });
+      const almacenAjeno = await prisma.merma.create({ data: { tenantId, productoId, almacenId: a.almacenId, cantidad: 1 } });
+      return { productoAjeno, almacenAjeno };
+    }
+
+    it.each(['web', 'legacy', 'v1'] as const)('lectores %s ocultan relaciones históricas ajenas', async canal => {
+      const f = await productoReserva();
+      const { productoAjeno, almacenAjeno } = await mermaAjena();
+      auth.user = userFor(userId);
+      const ids = [productoAjeno.mermaId, almacenAjeno.mermaId];
+      if (canal === 'web') {
+        const lista = await getMermasAction();
+        expect(JSON.stringify(lista)).toContain(f.id);
+        for (const id of ids) {
+          expect(JSON.stringify(lista)).not.toContain(id);
+          expect(await getMermaByIdAction(id)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+        }
+      } else {
+        const lista = await (canal === 'legacy' ? listaLegacy : listaV1)(new Request('http://localhost/api/mobile/mermas'));
+        const json = JSON.stringify(await lista.json());
+        expect(json).toContain(f.id);
+        for (const id of ids) {
+          expect(json).not.toContain(id);
+          expect((await (canal === 'legacy' ? detalleLegacy : detalleV1)(new Request('http://localhost/api/mobile/mermas/' + id),
+            { params: Promise.resolve({ id }) })).status).toBe(404);
+        }
+      }
+    });
+
+    it.each(['edición', 'anulación-web', 'anulación-móvil'] as const)('no permite %s de una merma histórica con almacén ajeno', async operacion => {
+      const { almacenAjeno: f } = await mermaAjena();
+      auth.user = userFor(userId);
+      if (operacion === 'edición') expect(await updateMermaAction({ mermaId: f.mermaId, motivo: 'Intento' })).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+      else if (operacion === 'anulación-web') expect(await deleteMermaAction(f.mermaId)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+      else expect((await cancelarMobile(new Request('http://localhost/api/mobile/mermas/' + f.mermaId), { params: Promise.resolve({ id: f.mermaId }) })).status).toBe(404);
+      expect(await prisma.merma.findUniqueOrThrow({ where: { mermaId: f.mermaId } })).toMatchObject({ cantidad: 1, motivo: null });
+    });
+
+    it('estadísticas omiten relaciones ajenas y un permiso explícito de registrar no habilita editar/eliminar', async () => {
+      const f = await productoReserva();
+      auth.user = { ...userFor(userId), permissions: new Set(['inventario.mermas.registrar']) };
+      const stats = await getMermaStatsAction();
+      expect(stats.success).toBe(true);
+      await mermaAjena();
+      expect(await getMermaStatsAction()).toEqual(stats);
+      expect((await getMermaByIdAction(f.id)).success).toBe(true);
+      expect(await updateMermaAction({ mermaId: f.id, cantidad: 3 })).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+      expect(await deleteMermaAction(f.id)).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
     });
 
   },

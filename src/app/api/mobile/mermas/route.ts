@@ -1,3 +1,5 @@
+import { requirePermission } from '@/lib/services/tenant-scope';
+import { filtroMermaLectura } from '@/features/mermas/services/filtro-mermas';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import prisma from '@/lib/prisma';
@@ -51,13 +53,15 @@ export async function GET(request: Request) {
   }
 
   try {
+    requirePermission(authResult.user, 'inventario.mermas.registrar', 'registrar mermas');
     const rows = await prisma.merma.findMany({
-      where: { tenantId },
+      where: filtroMermaLectura(tenantId),
       select: SELECT,
       orderBy: { createdAt: 'desc' },
     });
     return successResponse({ items: rows.map(mapMerma) });
   } catch (error) {
+    if ((error as { code?: string })?.code === 'FORBIDDEN') return errorResponse('No tienes permisos para acceder a esta operación', 403, 'FORBIDDEN');
     console.error('Error en mobile mermas route:', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }
@@ -79,6 +83,7 @@ export async function POST(request: Request) {
   }
 
   try {
+    requirePermission(authResult.user, 'inventario.mermas.registrar', 'registrar mermas');
     const body = (await request.json()) as { productoId?: unknown; cantidad?: unknown; motivo?: unknown };
     const productoId = typeof body.productoId === 'string' ? body.productoId : '';
     const cantidad = typeof body.cantidad === 'number' && Number.isFinite(body.cantidad) ? body.cantidad : 0;
@@ -144,6 +149,7 @@ export async function POST(request: Request) {
 
     return successResponse(mapMerma(merma), 201);
   } catch (error) {
+    if ((error as { code?: string })?.code === 'FORBIDDEN') return errorResponse('No tienes permisos para acceder a esta operación', 403, 'FORBIDDEN');
     console.error('Error creando merma (mobile):', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }

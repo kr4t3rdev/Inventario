@@ -8,12 +8,13 @@
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
-import { requireTenant } from "@/lib/services/tenant-scope";
+import { requireTenant, requirePermission } from "@/lib/services/tenant-scope";
 import { notificarMerma } from "@/lib/notificaciones-utils";
 import {
 	mapearMotivoLegacy,
 } from "@/features/inventario/movimientos";
 import { reclamarMerma, revertirStockMerma, debitarMermaTrazada } from "./services/movimientos-merma";
+import { filtroMermaLectura } from "./services/filtro-mermas";
 import { registrarMermaEnTransaccion, leerFisicoMerma } from "./services/registrar-merma-service";
 import {
 	emitirReconocimientoMerma,
@@ -31,8 +32,9 @@ const MERMA_INCLUDE = {
 export const getMermasAction = withAction(
 	async (_input: void, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.mermas.registrar", "registrar mermas");
 		return prisma.merma.findMany({
-			where: { tenantId },
+			where: filtroMermaLectura(tenantId),
 			include: MERMA_INCLUDE,
 			orderBy: { createdAt: "desc" },
 		});
@@ -42,8 +44,9 @@ export const getMermasAction = withAction(
 export const getMermaByIdAction = withAction(
 	async (id: string, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.mermas.registrar", "registrar mermas");
 		const merma = await prisma.merma.findFirst({
-			where: { mermaId: id, tenantId },
+			where: { mermaId: id, ...filtroMermaLectura(tenantId) },
 			include: MERMA_INCLUDE,
 		});
 		if (!merma) throw new ActionError("Merma no encontrada", "NOT_FOUND");
@@ -55,6 +58,7 @@ export const createMermaAction = withAction(
 	async (input: CreateMermaInput, user: AuthenticatedUser) => {
 		const parsed = createMermaSchema.parse(input);
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.mermas.registrar", "registrar mermas");
 
 		const producto = await prisma.producto.findUnique({
 			where: { id: parsed.productoId },
@@ -125,9 +129,10 @@ export const updateMermaAction = withAction(
 		const parsed = updateMermaSchema.parse(input);
 		const { mermaId, ...data } = parsed;
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.mermas.editar", "editar mermas");
 
 		const mermaActual = await prisma.merma.findFirst({
-			where: { mermaId, tenantId },
+			where: { mermaId, ...filtroMermaLectura(tenantId) },
 			select: {
 				mermaId: true,
 				productoId: true,
@@ -290,7 +295,7 @@ export const updateMermaAction = withAction(
 
 		// Solo cambió el motivo — no tocar stock
 		const merma = await prisma.merma.update({
-			where: { mermaId, tenantId, updatedAt: mermaActual.updatedAt, productoId: mermaActual.productoId, cantidad: mermaActual.cantidad, almacenId: mermaActual.almacenId },
+			where: { mermaId, ...filtroMermaLectura(tenantId), updatedAt: mermaActual.updatedAt, productoId: mermaActual.productoId, cantidad: mermaActual.cantidad, almacenId: mermaActual.almacenId },
 			data: { motivo: data.motivo ?? undefined },
 			include: MERMA_INCLUDE,
 		});
@@ -303,8 +308,9 @@ export const updateMermaAction = withAction(
 export const deleteMermaAction = withAction(
 	async (id: string, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.mermas.eliminar", "eliminar mermas");
 		const merma = await prisma.merma.findFirst({
-			where: { mermaId: id, tenantId },
+			where: { mermaId: id, ...filtroMermaLectura(tenantId) },
 			select: {
 				mermaId: true,
 				productoId: true,
@@ -338,18 +344,22 @@ export const deleteMermaAction = withAction(
 export const getMermaStatsAction = withAction(
 	async (_input: void, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
-		const totalMermas = await prisma.merma.count({ where: { tenantId } });
+		requirePermission(user, "inventario.mermas.registrar", "registrar mermas");
+		const totalMermas = await prisma.merma.count({ where: filtroMermaLectura(tenantId) });
 
 		const fechaInicio = new Date();
 		fechaInicio.setMonth(fechaInicio.getMonth() - 6);
 
 		const mermasPorMes = await prisma.$queryRaw<{ mes: Date; total: number }[]>`
     SELECT 
-      DATE_TRUNC('month', "createdAt") as mes,
-      SUM("cantidad") as total
-    FROM "Merma"
-    WHERE "tenantId" = ${tenantId} AND "createdAt" >= ${fechaInicio}
-    GROUP BY DATE_TRUNC('month', "createdAt")
+      DATE_TRUNC('month', m."createdAt") as mes,
+      SUM(m.cantidad) as total
+    FROM "Merma" m
+    JOIN "Producto" p ON p.id = m."productoId" AND p."tenantId" = m."tenantId"
+    LEFT JOIN "Almacen" a ON a."almacenId" = m."almacenId" AND a."tenantId" = m."tenantId"
+    WHERE m."tenantId" = ${tenantId} AND m."createdAt" >= ${fechaInicio}
+      AND (m."almacenId" IS NULL OR a."almacenId" IS NOT NULL)
+    GROUP BY DATE_TRUNC('month', m."createdAt")
     ORDER BY mes ASC
   `;
 
