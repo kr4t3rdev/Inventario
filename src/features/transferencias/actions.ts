@@ -5,6 +5,7 @@
  */
 "use server";
 
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
@@ -276,6 +277,7 @@ export const createTransferenciaAction = withAction(
 				result = await prisma.$transaction(async (tx: any) => {
 					const transferenciasCreadas = [];
 					const numeroTransferencia = await generarNumeroTransferencia(tx, tenantId);
+					await lockInventoryProducts(tx, tenantId, productosValidados.map(({ producto }) => producto.id));
 
 					for (const [
 						idx,
@@ -452,6 +454,7 @@ export const updateTransferenciaAction = withAction(
 
 			// Solo resincronizar stock si la transferencia estaba COMPLETADA
 			if (existing.estado === "COMPLETADA") {
+				await lockInventoryProducts(tx, tenantId, [oldProductoId, productoId]);
 				const syncOrigen = origenCambio || cantidadCambio || productoCambio;
 				const syncDestino = destinoCambio || cantidadCambio || productoCambio;
 
@@ -941,6 +944,7 @@ export const completarTransferenciaAction = withAction(
 			}
 
 			await validarReferenciasTraslado(tx, tenantId, transferencia);
+			await lockInventoryProducts(tx, tenantId, [productoId]);
 
 			// Sincronizar StockUbicacion con el delta de esta recepción
 			const origenEsAlmacen = !!origenId;

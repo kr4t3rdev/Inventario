@@ -1,3 +1,4 @@
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
@@ -248,6 +249,7 @@ export const DevolucionVentaService = {
         });
 
         // 2) Efectos de inventario por línea (stock, kardex, FIFO parcial).
+        await lockInventoryProducts(tx, tenantId, actual.items.map(item => item.productoId));
         const ventaItemPorId = new Map(actual.items.map((i) => [i.id, i]));
         const movimientosOriginales = await getMovimientosDeOrigen(tx, { tenantId, tipoOrigen: 'VENTA', origenId: actual.ventaId });
         // Las fuentes del costo restituido se valoran después del recorrido,

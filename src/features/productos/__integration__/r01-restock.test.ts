@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { restockProductoAction, anularRestockAction } from '../actions-restock';
+import { createCompraProductoAction, anularCompraProductoAction } from '@/features/compras-productos/actions';
 import { getRestockHistoryAction } from '../actions-stock';
 import { comprobarElegibilidadRestock } from '../services/restock-reversal-eligibility';
 import { anularRestockInterno } from '../services/restock-reversal';
@@ -118,6 +119,63 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     expect(await prisma.lote.findFirst({ where: { tenantId, productoId: first.producto.id } })).toMatchObject({
       cantidadInicial: 5, cantidadDisponible: 5, monedaRestock: 'CUP',
     });
+  });
+
+  it.each([false, true, null])('compra directa y reposición comparten saldo físico y promedio; orden compra primero=%s', async compraPrimero => {
+    const id = await fixture();
+    const compra = () => createCompraProductoAction({ facturaUrl: '', moneda: 'CUP', proveedorId: vendorId,
+      numeroFactura: randomUUID(), formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE', items: [{ productoId: id, cantidad: 20, precioCosto: 160 }] });
+    const restock = () => restockProductoAction({ ...request(id, 30), precioCosto: 230 });
+    if (compraPrimero === null) (await Promise.all([compra(), restock()])).forEach(expectActionSuccess);
+    else if (compraPrimero) { expectActionSuccess(await compra()); expectActionSuccess(await restock()); }
+    else { expectActionSuccess(await restock()); expectActionSuccess(await compra()); }
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id } })).toMatchObject({ stock: 150, precioCosto: 134 });
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id } })).toMatchObject({ cantidad: 150, cantidadDisponible: 150 });
+  });
+
+  it('una clave RESTOCK no cruza tenants ni evita una autorización revocada', async () => {
+    const original = auth.user!;
+    const id = await fixture(), input = request(id, 5);
+    const first = expectActionSuccess(await restockProductoAction(input)).data;
+    const suffix = randomUUID(), otro = await prisma.tenant.create({ data: { nombre: suffix, slug: suffix } });
+    const { tenantId: t } = otro;
+    const cat = await prisma.categoria.create({ data: { tenantId: t, nombre: suffix } });
+    const alm = await prisma.almacen.create({ data: { tenantId: t, nombre: suffix } });
+    const vendor = await prisma.vendor.create({ data: { tenantId: t, nombre: suffix } });
+    await prisma.tenantAccountingPolicy.create({ data: { tenantId: t, functionalCurrencyCode: 'CUP', updatedBy: suffix } });
+    const periodo = await prisma.periodoContable.findFirstOrThrow({ where: { tenantId } });
+    await prisma.periodoContable.create({ data: { tenantId: t, tipo: 'MENSUAL', estado: 'ABIERTO', fechaInicio: periodo.fechaInicio, fechaFin: periodo.fechaFin } });
+    const p = await prisma.producto.create({ data: { tenantId: t, categoriaId: cat.catId, almacenId: alm.almacenId,
+      vendorId: vendor.vendorId, nombre: suffix, stock: 0, precioCosto: 100, precioVenta: 150 } });
+    try {
+      auth.user = { ...original, tenantId: t };
+      const other = expectActionSuccess(await restockProductoAction({ ...input, productoId: p.id })).data;
+      expect(other.producto.id).toBe(p.id);
+      expect(other.gastoCompra.gastoCompraId).not.toBe(first.gastoCompra.gastoCompraId);
+      auth.user = { ...original, role: 'regularUser', tenantRole: 'dependiente', permissions: new Set<string>() } as AuthenticatedUser;
+      expect(await restockProductoAction(input)).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+      expect(await prisma.producto.findUniqueOrThrow({ where: { id } })).toMatchObject({ stock: 105 });
+      expect(await prisma.restockIdempotencia.count({ where: { idempotencyKey: input.idempotencyKey } })).toBe(2);
+    } finally { auth.user = original; }
+  });
+
+  it('una compra directa sin lote consumida por FIFO no se puede anular aunque quede otro stock', async () => {
+    const id = await fixture();
+    const original = auth.user!;
+    auth.user = { ...original, role: 'regularUser', planFeatures: { 'cuentas-pagar': true, 'lotes-series': false } };
+    const respuesta = await createCompraProductoAction({ facturaUrl: '', moneda: 'CUP', proveedorId: vendorId,
+      numeroFactura: randomUUID(), formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+      items: [{ productoId: id, cantidad: 20, precioCosto: 160 }] }).finally(() => { auth.user = original; });
+    const compra = expectActionSuccess(respuesta).data!;
+    expect(await prisma.lote.count({ where: { tenantId, productoId: id } })).toBe(0);
+    const { pvId } = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: randomUUID() } });
+    const venta = await prisma.venta.create({ data: { tenantId, puntoDeVentaId: pvId, cantidad: 1, total: 150,
+      items: { create: { productoId: id, cantidad: 1, precioUnitario: 150, total: 150 } } }, include: { items: true } });
+    await prisma.$transaction(tx => allocateFifoForVentaItem(tx, { tenantId, productoId: id, ventaItemId: venta.items[0].id, cantidad: 1 }));
+    expect(await prisma.purchaseAllocation.count({ where: { tenantId, ventaItemId: venta.items[0].id } })).toBe(1);
+    expect(await anularCompraProductoAction({ id: compra.compraDocumentoId })).toMatchObject({ success: false, error: { code: 'HAS_FIFO_HISTORY' } });
+    expect(await prisma.compraDocumento.findUniqueOrThrow({ where: { compraDocumentoId: compra.compraDocumentoId } })).toMatchObject({ estado: 'PENDIENTE' });
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id } })).toMatchObject({ cantidad: 120 });
   });
 
   it('conserva ambas reposiciones concurrentes en producto, ubicación y Kardex', async () => {

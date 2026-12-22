@@ -452,7 +452,7 @@ describe("ComprasProductos Server Actions", () => {
 			);
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { precioCosto: 450 },
+				data: { precioCosto: 450, stock: 22 },
 			});
 			expect(mockTx.producto.update).toHaveBeenCalledTimes(1);
 			expect(mockTx.unidad.findFirst).not.toHaveBeenCalled();
@@ -1014,7 +1014,7 @@ describe("ComprasProductos Server Actions", () => {
 			// CPP = 50 + (100-50)·min(10,10)/10 = 100; no debe contarse como segunda entrada.
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { precioCosto: 100 },
+				data: { precioCosto: 100, stock: 10 },
 			});
 			expect(calcularPrecioCostoCompra).not.toHaveBeenCalled();
 		});
@@ -1053,7 +1053,7 @@ describe("ComprasProductos Server Actions", () => {
 			// Sin acotar: 8 + (12-10)·100/5 = 48 (explosión). Acotado: 8 + (12-10)·5/5 = 10.
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { precioCosto: 10 },
+				data: { precioCosto: 10, stock: 5 },
 			});
 		});
 
@@ -1089,7 +1089,7 @@ describe("ComprasProductos Server Actions", () => {
 			// Factura coincide con la OC: sin ajuste. El CPP actual (50) no se toca.
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { precioCosto: 50 },
+				data: { precioCosto: 50, stock: 10 },
 			});
 		});
 
@@ -1130,7 +1130,7 @@ describe("ComprasProductos Server Actions", () => {
 			expect(mockTx.producto.update).toHaveBeenCalledTimes(1);
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { precioCosto: 118 },
+				data: { precioCosto: 118, stock: 10 },
 			});
 		});
 

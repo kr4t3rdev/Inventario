@@ -1,3 +1,4 @@
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { Prisma } from '@/generated/prisma/client';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { ActionError } from '@/lib/server-actions';
@@ -206,6 +207,7 @@ export async function facturarOfertaWorkflow(
     });
   }
 
+  await lockInventoryProducts(tx, params.tenantId, params.items.flatMap(item => item.productoId ? [item.productoId] : []));
   for (const [itemIdx, item] of params.items.entries()) {
     if (!item.productoId) {
       continue;

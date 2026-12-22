@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 
+vi.mock('@/lib/services/inventory-product-lock', () => ({ lockInventoryProducts: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/features/ventas/services/facturacion-workflow', async (importOriginal) => {

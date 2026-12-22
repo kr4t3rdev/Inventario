@@ -670,6 +670,7 @@ describe("Productos Server Actions", () => {
 				create: vi.fn(),
 			},
 			stockUbicacion: {
+				findMany: vi.fn().mockResolvedValue([{ productoId: "prod-1", cantidad: 50 }]),
 				upsert: vi.fn(),
 			},
 		};
@@ -799,7 +800,7 @@ describe("Productos Server Actions", () => {
 			expect(expectActionSuccess(result).data!.gastoCompra.cantidad).toBe(5);
 			expect(mockTx.producto.update).toHaveBeenCalledWith({
 				where: { id: "prod-1" },
-				data: { stock: { increment: 5 } },
+				data: { stock: 55 },
 				include: expect.any(Object),
 			});
 			expect(upsertStockUbicacion).toHaveBeenCalledWith(

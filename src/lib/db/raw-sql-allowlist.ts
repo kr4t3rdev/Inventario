@@ -17,6 +17,12 @@ export interface RawSqlAllowlistEntry {
  */
 export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   {
+    file: 'src/lib/services/inventory-product-lock.ts',
+    occurrences: 1,
+    reason: 'Serializa escritores de stock y asignaciones FIFO en orden estable.',
+    tenantGuarantee: 'Cada lock filtra tenant autenticado e identidad de producto parametrizados.',
+  },
+  {
     file: 'src/lib/services/fifo-allocation.ts',
     occurrences: 1,
     reason: 'Lock de lotes RESTOCK en orden estable antes de sumar asignaciones FIFO vigentes.',

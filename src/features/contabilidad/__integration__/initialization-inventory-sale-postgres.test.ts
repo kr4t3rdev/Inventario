@@ -30,6 +30,8 @@ import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycl
 import { VentaReadService } from '@/features/ventas/services/venta-read-service';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { createTransferenciaAction } from '@/features/transferencias/actions';
+import { createAjusteAction } from '@/features/inventario/actions-ajustes';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
@@ -326,6 +328,8 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
       await prisma.inventarioInicialFuente.deleteMany({ where: { tenantId } });
       await prisma.lote.deleteMany({ where: { tenantId } });
       await prisma.stockUbicacion.deleteMany({ where: { tenantId } });
+      await prisma.ajusteInventario.deleteMany({ where: { tenantId } });
+      await prisma.transferencia.deleteMany({ where: { tenantId } });
       await prisma.producto.deleteMany({ where: { tenantId } });
       await prisma.ubicacion.deleteMany({ where: { tenantId } });
       await prisma.almacen.deleteMany({ where: { tenantId } });
@@ -727,6 +731,36 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     );
     expect(valorado?.montoFuncional).toBe(25);
     expect(valorado?.fuentesSinTasa).toEqual([]);
+  });
+
+  it.each(['POS', 'traslado', 'ajuste'] as const)('venta vs %s no consume dos veces la última unidad disponible', async rival => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv } = await makeInventorySetup(tenantId);
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, producto.id, almacen.almacenId)));
+    await prisma.$transaction(async tx => {
+      await upsertStockUbicacion(tx, { tenantId, productoId: producto.id, tipoUbicacion: 'almacen', ubicacionId: almacen.almacenId, modo: 'increment', delta: -1 });
+      await upsertStockUbicacion(tx, { tenantId, productoId: producto.id, tipoUbicacion: 'punto_venta', ubicacionId: pv.pvId, modo: 'increment', delta: 1 });
+    });
+    const banco = await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId } });
+    await prisma.tipoPago.create({ data: { tenantId, nombre: 'Efectivo', requiereCuenta: true, cuentaDefecto: banco.cuentaId } });
+    const turno = await prisma.turnoPuntoVenta.create({ data: { tenantId, puntoDeVentaId: pv.pvId, fondoInicialCup: 0,
+      fondoInicialUsd: 0, estado: 'ABIERTO', tipo: 'NORMAL' } });
+    const userCtx = { userId: user.userId, role: 'admin', tenantId, isActive: true, planFeatures: { 'ventas-pos': true, 'turnos-pos': true } } as unknown as AuthenticatedUser;
+    const vender = () => withTestTenant(tenantId, () => VentaMutationService.create({ user: userCtx, input: {
+      puntoDeVentaId: pv.pvId, turnoId: turno.id, metodoPago: 'EFECTIVO', montoEfectivo: 500, montoRecibidoEfectivo: 500,
+      cuentaBancariaId: banco.cuentaId, items: [{ productoId: producto.id, cantidad: 1, precioUnitario: 500 }],
+    } as never }));
+    const competidor = rival === 'POS' ? vender().then(() => true, () => false)
+      : rival === 'traslado' ? createTransferenciaAction({ productos: [{ productoId: producto.id, cantidad: 1 }], tipoOrigen: 'punto_venta',
+        origenId: pv.pvId, tipoDestino: 'almacen', destinoId: almacen.almacenId, estado: 'COMPLETADA' }).then(r => r.success)
+      : createAjusteAction({ productoId: producto.id, tipoUbicacion: 'punto_venta', ubicacionId: pv.pvId, cantidadContada: 0, motivo: 'PERDIDA' }).then(r => r.success);
+    const results = await Promise.all([vender().then(() => true, () => false), competidor]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const ventas = await prisma.venta.count({ where: { tenantId } });
+    expect(ventas).toBe(rival === 'POS' || results[0] ? 1 : 0);
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: producto.id, ubicacionId: pv.pvId } })).toMatchObject({ cantidad: 0, cantidadDisponible: 0 });
+    expect(await prisma.purchaseAllocation.count({ where: { tenantId } })).toBe(ventas);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, tipoOrigen: 'VENTA' } })).toBe(ventas);
   });
 
   it('POS real de dos SKU: detalle, saldo, FIFO y total se conservan por línea', async () => {

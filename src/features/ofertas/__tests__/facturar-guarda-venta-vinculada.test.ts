@@ -17,6 +17,7 @@ const mockTx = {
 	stockMoveLine: { upsert: vi.fn() },
 };
 
+vi.mock('@/lib/services/inventory-product-lock', () => ({ lockInventoryProducts: vi.fn() }));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 	upsertStockUbicacion: vi.fn(),
 }));
