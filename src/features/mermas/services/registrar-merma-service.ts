@@ -2,7 +2,7 @@
  * @description Núcleo compartido del alta de merma dentro de una transacción
  * Prisma. Es el ÚNICO punto donde se escriben los efectos derivados de una
  * merma: registro (con autoría), decremento de stock por ubicación, kardex
- * idempotente (`StockMoveLine` secuencia `SALIDA-0`) y el espejo legacy
+ * idempotente por hoja (`StockMoveLine` secuencia `SALIDA-0-HOJA-n`) y el espejo legacy
  * `AjusteInventario` (documento unificado de valorización). Tanto
  * `createMermaAction` (escritorio) como `POST /api/mobile/mermas` delegan
  * aquí, de modo que ningún canal pueda volver a divergir; los efectos
@@ -13,7 +13,7 @@
  */
 import { mapearMotivoLegacy, registrarMovimiento } from '@/features/inventario/movimientos';
 import { emitirReconocimientoMerma } from '@/features/contabilidad-formal/services/inventory-adjustment-posting-service';
-import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { debitarMermaTrazada } from './movimientos-merma';
 import type { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import type { PostingTx } from '@/features/contabilidad-formal/services/posting-engine';
@@ -91,27 +91,7 @@ export async function registrarMermaEnTransaccion<
 		);
 	}
 
-	await upsertStockUbicacion(tx as Parameters<typeof upsertStockUbicacion>[0], {
-		tenantId,
-		productoId,
-		tipoUbicacion: 'almacen',
-		ubicacionId: almacenId,
-		modo: 'increment',
-		delta: -cantidad,
-	});
-
-	await registrarMovimiento(tx, {
-		tenantId,
-		productoId,
-		tipoOrigen: 'MERMA',
-		origenId: mermaId,
-		tipoUbicacion: 'almacen',
-		ubicacionId: almacenId,
-		cantidad: -cantidad,
-		costoUnitario,
-		secuencia: 'SALIDA-0',
-		creadoPorId,
-	});
+	await debitarMermaTrazada(tx, { tenantId, productoId, almacenId, cantidad, mermaId, creadoPorId, costoUnitario, indice: 0 });
 
 	// Puente legacy: la merma produce su AjusteInventario espejo
 	// (documento unificado de valorización; no duplica kardex).

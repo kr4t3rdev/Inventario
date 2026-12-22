@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/notificaciones-utils', () => ({ notificarMerma: vi.fn() }));
-vi.mock('@/lib/services/stock-ubicacion-service', () => ({ upsertStockUbicacion: vi.fn() }));
+vi.mock('@/lib/services/stock-ubicacion-service', () => ({ upsertStockUbicacion: vi.fn(async (_tx, opts) => { opts.onDetalleDelta?.("hoja-" + opts.ubicacionId, opts.delta); }) }));
 vi.mock('@/features/contabilidad-formal/services/inventory-adjustment-posting-service', () => ({
   emitirReconocimientoMerma: vi.fn(async () => ({ estado: 'OMITIDO' })),
   emitirProduccionInventario: vi.fn(async () => ({ estado: 'OMITIDO' })),
@@ -17,7 +17,7 @@ vi.mock('@/features/contabilidad-formal/services/inventory-adjustment-posting-se
 
 const { mockTx } = vi.hoisted(() => ({
   mockTx: {
-    merma: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    merma: { updateMany: vi.fn(async () => ({ count: 1 })), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     stockMoveLine: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]), count: vi.fn(), aggregate: vi.fn() },
     ajusteInventario: {
       create: vi.fn(),

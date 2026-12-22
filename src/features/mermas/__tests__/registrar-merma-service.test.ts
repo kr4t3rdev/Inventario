@@ -1,7 +1,7 @@
 /**
  * @description Tests del servicio compartido de alta de merma. Garantiza que
  * escritorio y móvil produzcan el mismo estado derivado: merma con
- * creadoPorId, decremento de stock, kardex idempotente (SALIDA-0) y espejo
+ * creadoPorId, decremento de stock, kardex idempotente por hoja y espejo
  * AjusteInventario APLICADO.
  *
  * @module features/mermas/__tests__/registrar-merma-service.test
@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
-	upsertStockUbicacion: vi.fn(),
+	upsertStockUbicacion: vi.fn(async (_tx, opts) => { opts.onDetalleDelta?.("hoja-" + opts.ubicacionId, opts.delta); }),
 }));
 vi.mock('@/features/inventario/movimientos', async () => ({
 	...(await vi.importActual('@/features/inventario/movimientos')),
@@ -91,7 +91,7 @@ describe('registrarMermaEnTransaccion', () => {
 		);
 	});
 
-	it('registra el kardex StockMoveLine SALIDA-0 idempotente', async () => {
+	it('registra el kardex StockMoveLine SALIDA-0-HOJA-0 idempotente', async () => {
 		await registrarMermaEnTransaccion(mockTx, baseParams);
 
 		expect(registrarMovimiento).toHaveBeenCalledWith(
@@ -105,7 +105,7 @@ describe('registrarMermaEnTransaccion', () => {
 				ubicacionId: 'a1',
 				cantidad: -3,
 				costoUnitario: 500,
-				secuencia: 'SALIDA-0',
+				secuencia: 'SALIDA-0-HOJA-0',
 				creadoPorId: 'user-1',
 			}),
 		);

@@ -9,6 +9,8 @@
  * completo: no queda merma, ni ajuste, ni kardex, ni stock descontado.
  */
 import { randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
+import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
@@ -23,13 +25,15 @@ import {
   assertDisposableDatabaseIdentity,
 } from '../../../../scripts/ci/disposable-database.mjs';
 
-assertDisposableDatabase(process.env);
+const dbUrl = assertDisposableDatabase(process.env);
 
 const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({
   getCurrentUser: async () => auth.user,
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: async () => ({ user: auth.user }) }));
+const { DELETE: cancelarMobile } = await import('@/app/api/mobile/mermas/[id]/route');
 
 const { createMermaAction, deleteMermaAction, updateMermaAction } = await import('@/features/mermas/actions');
 
@@ -473,6 +477,113 @@ describe(
       expect((await deleteMermaAction(f.id)).success).toBe(true);
       const final = await prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'MERMA', origenId: f.id } });
       expect(final.reduce((sum, m) => sum+m.cantidad,0)).toBe(0);
+    });
+
+    async function productoParaCarrera() {
+      const base = await prisma.producto.findUniqueOrThrow({ where: { id: productoId } });
+      const p = await prisma.producto.create({ data: { tenantId, nombre: randomUUID(), categoriaId: base.categoriaId,
+        almacenId, stock: 18, precioCosto: 100, precioVenta: 150 } });
+      await prisma.stockUbicacion.create({ data: { tenantId, productoId: p.id, tipoUbicacion: 'almacen',
+        ubicacionId: almacenId, cantidad: 18, cantidadReservada: 5, cantidadDisponible: 13 } });
+      const m = await prisma.merma.create({ data: { tenantId, productoId: p.id, almacenId, cantidad: 2, costoTotal: 200 } });
+      return { id: m.mermaId, productoId: p.id };
+    }
+
+    async function carrera<A, B>(id: string, a: () => Promise<A>, b: () => Promise<B>) {
+      const c = new Client({ connectionString: dbUrl });
+      await c.connect();
+      await c.query('BEGIN');
+      await c.query('SELECT "mermaId" FROM "Merma" WHERE "mermaId" = $1 FOR UPDATE', [id]);
+      const bloqueadas = async (n: number) => {
+        for (let i = 0; i < 150; i++) {
+          await c.query('SELECT pg_stat_clear_snapshot()');
+          const { rows } = await c.query(`SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()
+            AND query LIKE '%"Merma"%'`);
+          if (rows[0].n >= n) return;
+          await wait(20);
+        }
+        throw new Error('No se observaron ambas operaciones sobre Merma');
+      };
+      try {
+        const primera = a(); await bloqueadas(1);
+        const segunda = b(); await bloqueadas(2);
+        await c.query('ROLLBACK');
+        return await Promise.all([primera, segunda] as const);
+      } finally { await c.query('ROLLBACK'); await c.end(); }
+    }
+
+    it.each(['edición','anulación-web','anulación-móvil'] as const)('edición gana la carrera contra %s sin reaplicar snapshot obsoleto', async rival => {
+      const f = await productoParaCarrera();
+      auth.user = userFor(userId);
+      const segunda = async () => rival === 'edición' ? (await updateMermaAction({ mermaId: f.id, cantidad: 4 })).success
+        : rival === 'anulación-web' ? (await deleteMermaAction(f.id)).success
+        : (await cancelarMobile(new Request('http://localhost/api/mobile/mermas/' + f.id, { method: 'DELETE' }),
+          { params: Promise.resolve({ id: f.id }) })).status === 200;
+      const [primera, ultima] = await carrera(f.id, () => updateMermaAction({ mermaId: f.id, cantidad: 3 }), segunda);
+      expect(primera.success).toBe(true);
+      expect(ultima).toBe(false);
+      expect(await prisma.merma.findUniqueOrThrow({ where: { mermaId: f.id } })).toMatchObject({ cantidad: 3 });
+      expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId } }))
+        .toMatchObject({ cantidad: 17, cantidadReservada: 5, cantidadDisponible: 12 });
+      expect(await prisma.ajusteInventario.count({ where: { tenantId, origenMermaId: f.id, estado: 'APLICADO' } })).toBe(1);
+      expect((await prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'MERMA', origenId: f.id } }))
+        .reduce((s,m) => s+m.cantidad,0)).toBe(-3);
+    });
+
+    it('anulación ganadora impide edición obsoleta sin reaplicación de stock', async () => {
+      const f = await productoParaCarrera();
+      auth.user = userFor(userId);
+      const [anulada, editada] = await carrera(f.id, () => deleteMermaAction(f.id), () => updateMermaAction({ mermaId: f.id, cantidad: 3 }));
+      expect(anulada.success).toBe(true);
+      expect(editada).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+      expect(await prisma.merma.findUnique({ where: { mermaId: f.id } })).toBeNull();
+      expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId } }))
+        .toMatchObject({ cantidad: 20, cantidadReservada: 5, cantidadDisponible: 15 });
+    });
+
+    it.each(['web','mobile'] as const)('merma multíhoja editada y anulada por %s conserva detalle y reserva', async canal => {
+      const f = await productoParaCarrera();
+      await prisma.merma.delete({ where: { mermaId: f.id } }); // fixture aún sin historia
+      const general = await prisma.ubicacion.findFirst({ where: { tenantId, almacenId, nombre: 'General' } }) ??
+        await prisma.ubicacion.create({ data: { tenantId, almacenId, nombre: 'General', tipo: 'HOJA' } });
+      const otra = await prisma.ubicacion.create({ data: { tenantId, almacenId, nombre: randomUUID(), tipo: 'HOJA' } });
+      await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId: f.productoId }, data: { cantidad: 20, cantidadDisponible: 15 } });
+      for (const [hoja, cantidad, reserva] of [[general.id, 15, 5], [otra.id, 5, 0]] as const)
+        await prisma.stockUbicacionDetalle.create({ data: { tenantId, productoId: f.productoId, almacenId,
+          ubicacionHijaId: hoja, cantidad, cantidadReservada: reserva, cantidadDisponible: cantidad-reserva } });
+      const detalle = async () => Promise.all([general.id, otra.id].map(ubicacionHijaId =>
+        prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId: f.productoId, ubicacionHijaId } })));
+      const creada = await registrarMerma({ productoId: f.productoId, cantidad: 14, almacenId });
+      expect(creada.success).toBe(true);
+      const id = (creada as { data?: { mermaId?: string } }).data?.mermaId as string;
+      const movimientos = await prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'MERMA', origenId: id } });
+      expect(movimientos).toHaveLength(2);
+      expect(movimientos.every(m => m.ubicacionHijaId && /-HOJA-\d+$/.test(m.secuencia))).toBe(true);
+      expect((await updateMermaAction({ mermaId: id, cantidad: 12 })).success).toBe(true);
+      const anulada = canal === 'web' ? (await deleteMermaAction(id)).success
+        : (await cancelarMobile(new Request('http://localhost/api/mobile/mermas/' + id, { method: 'DELETE' }),
+          { params: Promise.resolve({ id }) })).status === 200;
+      expect(anulada).toBe(true);
+      expect(await detalle()).toMatchObject([{ cantidad: 15, cantidadReservada: 5, cantidadDisponible: 10 },
+        { cantidad: 5, cantidadReservada: 0, cantidadDisponible: 5 }]);
+      const neto = new Map<string, number>();
+      for (const m of await prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'MERMA', origenId: id } }))
+        neto.set(m.ubicacionHijaId!, (neto.get(m.ubicacionHijaId!) ?? 0) + m.cantidad);
+      expect([...neto.values()].every(v => v === 0)).toBe(true);
+    });
+
+    it('no repone una merma si una compensación por hoja existente tiene costo distinto', async () => {
+      const f = await productoReserva();
+      const original = await prisma.stockMoveLine.findFirstOrThrow({ where: { tenantId, tipoOrigen: 'MERMA', origenId: f.id } });
+      await prisma.stockMoveLine.create({ data: { tenantId, productoTenantId: tenantId, productoId: f.productoId,
+        tipoOrigen: 'MERMA', origenId: f.id, tipoUbicacion: 'almacen', ubicacionId: almacenId,
+        ubicacionHijaId: original.ubicacionHijaId, ubicacionHijaKey: original.ubicacionHijaKey,
+        secuencia: 'REV-' + original.secuencia, cantidad: -original.cantidad, costoUnitario: 101, costoTotal: -original.cantidad * 101 } });
+      expect((await deleteMermaAction(f.id)).success).toBe(false);
+      expect(await prisma.merma.findUniqueOrThrow({ where: { mermaId: f.id } })).toMatchObject({ cantidad: 2 });
+      expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: f.productoId } }))
+        .toMatchObject({ cantidad: 18, cantidadReservada: 5, cantidadDisponible: 13 });
     });
 
   },

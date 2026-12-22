@@ -12,3 +12,9 @@ RED: alta 20 físicas / 5 reservadas / 2 mermadas producía espejo 15→13 en ve
 GREEN: saldo físico posterior leído dentro de la misma transacción; teórico = posterior + merma; secuencia numérica libre, costo de última versión registrada si se conserva costo. Alta, edición y anulación conservan reserva.
 Pruebas: 9/9 PostgreSQL formal (incluye fallos de asiento, FX e idempotencia de anulación), 42/42 unitarias de mermas y móvil. Setup USD explícito para independizar prueba FX del orden de suites: no era un fallo de la corrección.
 Sin nuevas migraciones; no se certifican ni reparan espejos históricos. Sigue CAS/permiso y reversión por hoja. Criterio de rollback: revertir código, no reescribir Kardex histórico.
+
+## Corte 1.3b.4b.i — Concurrencia y trazabilidad por hoja
+- Sobre #652 (10d6bb600), RED real con barrera de fila en PostgreSQL: edición 2→3 seguida por edición 2→4 o anulación web/móvil aceptaba dos decisiones de una misma versión legacy sin espejo ni Kardex; y alta multíhoja registraba una salida agregada. Una compensación previa con costo distinto también permitía reponer incorrectamente.
+- GREEN: reclamo CAS de versión antes de efectos físicos, Kardex, ajuste y asiento. Anulación gana o edición gana, el perdedor no reaplica snapshot; móvil devuelve 409. Alta/edición registra deltas de hoja reales; compensación verifica cantidades, costo y coincidencia por hoja, restaura exactamente y falla cerrada ante inconsistencia.
+- Las mermas antiguas no marcadas conservan la reversión agregada sin certificar hoja; no se reasignan históricos. Edición sin almacén previo verificable se bloquea; el costo histórico sin kardex solo se usa si el documento permite cálculo entero verificable.
+- 16 PostgreSQL formal y 42 unitarias; sin migraciones. Pendiente permisos, referencias históricas y evaluación del reporte representativo.
