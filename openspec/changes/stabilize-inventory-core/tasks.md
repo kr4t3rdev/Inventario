@@ -39,6 +39,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.4b.ii Mermas: permisos en web/móvil y filtro de referencias históricas por tenant.
   - [x] 1.3b.4b.iii Mermas: diagnóstico histórico de solo lectura, incluyendo anulaciones con evidencia.
   - [ ] 1.3b.4b.iv Validar las mermas históricas sobre copia representativa anonimizada.
+  - [x] 1.3b.5a Ajustes manuales: origen del documento, CAS de saldo, referencias del tenant y reversión exacta por hoja.
+  - [ ] 1.3b.5b Conteos físicos: autoridad, referencias, trazabilidad por hoja y carreras con ajustes/ventas; caracterizar históricos.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

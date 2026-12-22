@@ -6,6 +6,10 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const { mockTx } = vi.hoisted(() => ({
 	mockTx: {
+		almacen: { findFirst: vi.fn(async () => ({ almacenId: 'alm-1' })) },
+		puntoDeVenta: { findFirst: vi.fn(async () => ({ pvId: 'pv-1' })) },
+		producto: { findFirst: vi.fn(async () => ({ id: 'prod-1' })) },
+		stockUbicacion: { updateMany: vi.fn(async () => ({ count: 1 })), createMany: vi.fn(async () => ({ count: 1 })) },
 		ajusteInventario: {
 			create: vi.fn(),
 			update: vi.fn(),
@@ -23,6 +27,8 @@ const { mockTx } = vi.hoisted(() => ({
 
 vi.mock('@/lib/prisma', () => ({
 	prisma: {
+		almacen: { findFirst: vi.fn(async () => ({ almacenId: 'alm-1' })) },
+		puntoDeVenta: { findFirst: vi.fn(async () => ({ pvId: 'pv-1' })) },
 		producto: { findFirst: vi.fn() },
 		stockUbicacion: { findUnique: vi.fn() },
 		conteoInventario: { findFirst: vi.fn() },
@@ -31,7 +37,7 @@ vi.mock('@/lib/prisma', () => ({
 	},
 }));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
-	upsertStockUbicacion: vi.fn(),
+	upsertStockUbicacion: vi.fn(async (_tx, opts) => { if (opts.tipoUbicacion === "almacen") opts.onDetalleDelta?.("hoja-1", opts.delta); }),
 }));
 
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
@@ -208,7 +214,7 @@ describe('anularAjusteAction', () => {
 		expect(rechazado && expectActionFailure(rechazado).error?.code).toBe('AJUSTE_NO_ANULABLE');
 		expect(upsertStockUbicacion).toHaveBeenCalledTimes(1);
 		expect(mockTx.ajusteInventario.updateMany).toHaveBeenCalledWith({
-			where: { id: 'aj-1', tenantId: 'tenant-1', estado: 'APLICADO' },
+			where: { id: 'aj-1', tenantId: 'tenant-1', estado: 'APLICADO', origenMermaId: null, origenValeId: null, origenConteoId: null },
 			data: { estado: 'ANULADO' },
 		});
 	});

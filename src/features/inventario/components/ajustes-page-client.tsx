@@ -60,6 +60,9 @@ interface AjusteRow {
 	diferencia: number;
 	costoTotal: number;
 	estado: string;
+	origenMermaId?: string | null;
+	origenValeId?: string | null;
+	origenConteoId?: string | null;
 	createdAt: string;
 }
 
@@ -384,7 +387,7 @@ export function AjustesPageClient({
 							<TableCell className="text-right">{ajuste.costoTotal}</TableCell>
 							<TableCell>{ajuste.estado}</TableCell>
 							<TableCell>
-								{ajuste.estado === 'APLICADO' && (
+								{ajuste.estado === 'APLICADO' && !ajuste.origenMermaId && !ajuste.origenValeId && !ajuste.origenConteoId && (
 									<Button
 										variant="ghost"
 										size="sm"

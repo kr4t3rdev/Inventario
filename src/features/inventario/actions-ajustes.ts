@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { z } from 'zod';
+import type { Prisma } from '@/generated/prisma/client';
 
 import { prisma } from '@/lib/prisma';
 import { withAction, ActionError } from '@/lib/server-actions';
@@ -9,6 +9,8 @@ import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import {
 	registrarMovimiento,
+	getMovimientosDeOrigen,
+	revertirMovimientoKardex,
 	revertirMovimientosDeOrigen,
 } from '@/features/inventario/movimientos';
 import {
@@ -18,8 +20,15 @@ import {
 	type CreateAjusteInput,
 	type StockParaAjusteInput,
 } from './schemas';
-import { getStockPorUbicacion } from '@/lib/services/stock-ubicacion-queries';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+
+async function validarUbicacionAjuste(tx: Pick<Prisma.TransactionClient, 'almacen' | 'puntoDeVenta'>,
+	tenantId: string, tipo: 'almacen' | 'punto_venta', ubicacionId: string) {
+	const ubicacion = tipo === 'almacen'
+		? await tx.almacen.findFirst({ where: { tenantId, almacenId: ubicacionId }, select: { almacenId: true } })
+		: await tx.puntoDeVenta.findFirst({ where: { tenantId, pvId: ubicacionId }, select: { pvId: true } });
+	if (!ubicacion) throw new ActionError('Ubicación no encontrada', 'NOT_FOUND');
+}
 
 /**
  * @description Consulta el stock actual de un producto en una ubicación para
@@ -41,10 +50,11 @@ export const getStockParaAjusteAction = withAction(
 		});
 		if (!producto) throw new ActionError('Producto no encontrado', 'NOT_FOUND');
 
-		const stock = await getStockPorUbicacion(prisma as any, {
-			productoId: parsed.productoId,
-			tipoUbicacion: parsed.tipoUbicacion,
-			ubicacionId: parsed.ubicacionId,
+		await validarUbicacionAjuste(prisma, tenantId, parsed.tipoUbicacion, parsed.ubicacionId);
+		const stock = await prisma.stockUbicacion.findUnique({
+			where: { tenantId, productoId_tipoUbicacion_ubicacionId: { productoId: parsed.productoId,
+				tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId } },
+			select: { cantidad: true, cantidadDisponible: true },
 		});
 
 		return {
@@ -74,6 +84,7 @@ export const createAjusteAction = withAction(
 			select: { id: true, precioCosto: true },
 		});
 		if (!producto) throw new ActionError('Producto no encontrado', 'NOT_FOUND');
+		await validarUbicacionAjuste(prisma, tenantId, parsed.tipoUbicacion, parsed.ubicacionId);
 
 		const conteoActivo = await prisma.conteoInventario.findFirst({
 			where: {
@@ -93,6 +104,7 @@ export const createAjusteAction = withAction(
 
 		const stock = await prisma.stockUbicacion.findUnique({
 			where: {
+				tenantId,
 				productoId_tipoUbicacion_ubicacionId: {
 					productoId: parsed.productoId,
 					tipoUbicacion: parsed.tipoUbicacion,
@@ -113,6 +125,15 @@ export const createAjusteAction = withAction(
 		const costoUnitario = producto.precioCosto; // CPP vigente en este sistema.
 
 		const ajuste = await prisma.$transaction(async (tx: any) => {
+			// El valor contado es absoluto. Reclamar la versión del agregado
+			// evita sumar dos diferencias calculadas con el mismo teórico.
+			await validarUbicacionAjuste(tx, tenantId, parsed.tipoUbicacion, parsed.ubicacionId);
+			const ubicacion = { tenantId, productoId: parsed.productoId, tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId };
+			const claim = stock
+				? await tx.stockUbicacion.updateMany({ where: { ...ubicacion, cantidad: cantidadTeorica }, data: { cantidad: { increment: 0 } } })
+				: await tx.stockUbicacion.createMany({ data: ubicacion, skipDuplicates: true });
+			if (claim.count !== 1) throw new ActionError('El stock cambió; vuelve a contar antes de ajustar.', 'CONFLICT');
+
 			const creado = await tx.ajusteInventario.create({
 				data: {
 					tenantId,
@@ -130,27 +151,19 @@ export const createAjusteAction = withAction(
 				},
 			});
 
-			await upsertStockUbicacion(tx, {
-				tenantId,
-				productoId: parsed.productoId,
-				tipoUbicacion: parsed.tipoUbicacion,
-				ubicacionId: parsed.ubicacionId,
-				modo: 'increment',
-				delta: diferencia,
-			});
-
-			await registrarMovimiento(tx, {
-				tenantId,
-				productoId: parsed.productoId,
-				tipoOrigen: 'AJUSTE',
-				origenId: creado.id,
-				tipoUbicacion: parsed.tipoUbicacion,
-				ubicacionId: parsed.ubicacionId,
-				cantidad: diferencia,
-				costoUnitario,
-				secuencia: 'AJUSTE-0',
-				creadoPorId: user.userId,
-			});
+			const hojas: Array<{ ubicacionHijaId: string | null; cantidad: number }> = [];
+			await upsertStockUbicacion(tx, { tenantId, productoId: parsed.productoId,
+				tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId,
+				modo: 'increment', delta: diferencia,
+				onDetalleDelta: (ubicacionHijaId, cantidad) => hojas.push({ ubicacionHijaId, cantidad }) });
+			if (parsed.tipoUbicacion === 'punto_venta') hojas.push({ ubicacionHijaId: null, cantidad: diferencia });
+			if (hojas.reduce((sum, h) => sum + h.cantidad, 0) !== diferencia)
+				throw new ActionError('Trazabilidad del ajuste incompleta', 'STOCK_DETALLE_INCONSISTENTE');
+			for (const [n, hoja] of hojas.entries()) {
+				await registrarMovimiento(tx, { tenantId, productoId: parsed.productoId, tipoOrigen: 'AJUSTE',
+					origenId: creado.id, tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId,
+					...hoja, costoUnitario, secuencia: `AJUSTE-0-HOJA-${n}`, creadoPorId: user.userId });
+			}
 
 			return creado;
 		});
@@ -178,6 +191,8 @@ export const anularAjusteAction = withAction(
 			where: { id: ajusteId, tenantId },
 		});
 		if (!ajuste) throw new ActionError('Ajuste no encontrado', 'NOT_FOUND');
+		if (ajuste.origenMermaId || ajuste.origenValeId || ajuste.origenConteoId)
+			throw new ActionError('El ajuste pertenece a otro documento; anúlalo desde su flujo de origen.', 'AJUSTE_DERIVADO');
 		if (ajuste.estado !== 'APLICADO') {
 			throw new ActionError(
 				`El ajuste está en estado ${ajuste.estado}; solo se anulan ajustes aplicados.`,
@@ -190,30 +205,43 @@ export const anularAjusteAction = withAction(
 			// La actualización condicional serializa anulaciones y se revierte
 			// junto con el stock y el kardex si falla algún paso.
 			const { count } = await tx.ajusteInventario.updateMany({
-				where: { id: ajuste.id, tenantId, estado: 'APLICADO' },
+				where: { id: ajuste.id, tenantId, estado: 'APLICADO', origenMermaId: null, origenValeId: null, origenConteoId: null },
 				data: { estado: 'ANULADO' },
 			});
 			if (count !== 1) {
 				throw new ActionError('El ajuste dejó de estar aplicado.', 'AJUSTE_NO_ANULABLE');
 			}
 
-			// Compensar kardex con el costo histórico original.
-			await revertirMovimientosDeOrigen(tx, {
-				tenantId,
-				tipoOrigen: 'AJUSTE',
-				origenId: ajuste.id,
-				creadoPorId: user.userId,
-			});
-
-			await upsertStockUbicacion(tx, {
-				tenantId,
-				productoId: ajuste.productoId,
-				tipoUbicacion,
-				ubicacionId: ajuste.ubicacionId,
-				ubicacionHijaId: ajuste.ubicacionHijaId,
-				modo: 'increment',
-				delta: -ajuste.diferencia,
-			});
+			const producto = await tx.producto.findFirst({ where: { id: ajuste.productoId, tenantId }, select: { id: true } });
+			if (!producto) throw new ActionError('Producto no encontrado', 'NOT_FOUND');
+			await validarUbicacionAjuste(tx, tenantId, tipoUbicacion, ajuste.ubicacionId);
+			const filtros = { tenantId, tipoOrigen: 'AJUSTE' as const, origenId: ajuste.id };
+			const originales = await getMovimientosDeOrigen(tx, filtros);
+			const exacta = /^AJUSTE-0-HOJA-\d+$/;
+			if (originales.some(m => exacta.test(m.secuencia) || exacta.test(m.secuencia.replace(/^REV-/, '')))) {
+				// No confiar en el General asignado automáticamente por Kardex legacy.
+				if (originales.some(m => !exacta.test(m.secuencia) || m.productoId !== ajuste.productoId ||
+					m.tipoUbicacion !== tipoUbicacion || m.ubicacionId !== ajuste.ubicacionId ||
+					(tipoUbicacion === 'almacen') !== Boolean(m.ubicacionHijaId) ||
+					!Number.isSafeInteger(m.cantidad) || Math.sign(m.cantidad) !== Math.sign(ajuste.diferencia) ||
+					m.costoUnitario !== ajuste.costoUnitario || m.costoTotal !== m.cantidad * m.costoUnitario) ||
+					originales.reduce((sum, m) => sum + m.cantidad, 0) !== ajuste.diferencia)
+					throw new ActionError('Trazabilidad del ajuste inconsistente', 'STOCK_DETALLE_INCONSISTENTE');
+				for (const m of originales.sort((a,b) => (a.ubicacionHijaId ?? '').localeCompare(b.ubicacionHijaId ?? ''))) {
+					await upsertStockUbicacion(tx, { tenantId, productoId: ajuste.productoId, tipoUbicacion,
+						ubicacionId: ajuste.ubicacionId, ubicacionHijaId: m.ubicacionHijaId, modo: 'increment',
+						delta: -m.cantidad });
+					await revertirMovimientoKardex(tx, { ...filtros, productoId: ajuste.productoId, tipoUbicacion,
+						ubicacionId: ajuste.ubicacionId, ubicacionHijaId: m.ubicacionHijaId, cantidad: m.cantidad,
+						costoUnitario: m.costoUnitario, secuencia: m.secuencia, creadoPorId: user.userId });
+				}
+			} else {
+				// La hoja explícita del ajuste antiguo sigue siendo la autoridad.
+				await revertirMovimientosDeOrigen(tx, { ...filtros, creadoPorId: user.userId });
+				await upsertStockUbicacion(tx, { tenantId, productoId: ajuste.productoId, tipoUbicacion,
+					ubicacionId: ajuste.ubicacionId, ubicacionHijaId: ajuste.ubicacionHijaId,
+					modo: 'increment', delta: -ajuste.diferencia });
+			}
 		});
 
 		revalidatePath('/busy/inventario/ajustes');

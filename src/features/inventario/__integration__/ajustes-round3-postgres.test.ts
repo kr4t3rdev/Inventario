@@ -3,7 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import { anularAjusteAction } from '@/features/inventario/actions-ajustes';
+import { anularAjusteAction, createAjusteAction, getStockParaAjusteAction } from '@/features/inventario/actions-ajustes';
 import { prisma } from '@/lib/prisma';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
@@ -136,6 +136,125 @@ describe('Reversión del ajuste de inventario', () => {
 		expect((await prisma.ajusteInventario.findFirstOrThrow({ where: { tenantId, id: ajuste.id } })).estado).toBe('APLICADO');
 		expect((await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).cantidad).toBe(13);
 		expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: ajuste.id, secuencia: 'REV-AJUSTE-0' } })).toBe(0);
+	});
+
+	it.each(['origenMermaId','origenValeId','origenConteoId'] as const)('no anula un espejo %s desde ajustes manuales', async campo => {
+		const { ajuste, saldo } = await crearAjuste(-2, estante);
+		await prisma.ajusteInventario.update({ where: { id: ajuste.id }, data: { [campo]: randomUUID() } });
+		expect(await anularAjusteAction(ajuste.id)).toMatchObject({ success: false, error: { code: 'AJUSTE_DERIVADO' } });
+		expect(await prisma.ajusteInventario.findUniqueOrThrow({ where: { id: ajuste.id } })).toMatchObject({ estado: 'APLICADO' });
+		expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).toMatchObject({ cantidad: 8 });
+		expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: ajuste.id } })).toBe(1);
+	});
+
+	async function productoDosHojas() {
+		const { id: productoId } = await prisma.producto.create({ data: { tenantId, categoriaId, almacenId,
+			nombre, stock: 20, precioVenta: 500, precioCosto: 100 } });
+		const saldo = await prisma.stockUbicacion.create({ data: { tenantId, productoId, tipoUbicacion: 'almacen',
+			ubicacionId: almacenId, cantidad: 20, cantidadReservada: 2, cantidadDisponible: 18 } });
+		await prisma.stockUbicacionDetalle.createMany({ data: [general, estante].map((ubicacionHijaId) => {
+			const reserva = ubicacionHijaId === general ? 2 : 0;
+			return { tenantId, productoId, almacenId, ubicacionHijaId, cantidad: 10, cantidadReservada: reserva, cantidadDisponible: 10-reserva };
+		}) });
+		const hojas = () => Promise.all([general, estante].map(ubicacionHijaId =>
+			prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId, ubicacionHijaId } })));
+		return { productoId, saldo, hojas };
+	}
+
+	it('ajuste negativo multíhoja registra cada delta y anula en las mismas hojas', async () => {
+		const f = await productoDosHojas();
+		const r = await createAjusteAction({ productoId: f.productoId, tipoUbicacion: 'almacen', ubicacionId: almacenId,
+			motivo: 'DANO', cantidadContada: 7 });
+		expect(r.success).toBe(true);
+		const id = (r as { data?: { id: string } }).data!.id;
+		const kardex = () => prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'AJUSTE', origenId: id } });
+		expect(await kardex()).toHaveLength(2);
+		expect((await kardex()).every(m => m.ubicacionHijaId && /-HOJA-\d+$/.test(m.secuencia))).toBe(true);
+		expect((await anularAjusteAction(id)).success).toBe(true);
+		expect(await f.hojas()).toMatchObject([{ cantidad: 10, cantidadReservada: 2, cantidadDisponible: 8 },
+			{ cantidad: 10, cantidadReservada: 0, cantidadDisponible: 10 }]);
+		expect(await kardex()).toHaveLength(4);
+	});
+
+	it('no compensa una entrada en General usando saldo de otra hoja', async () => {
+		const f = await productoDosHojas();
+		const r = await createAjusteAction({ productoId: f.productoId, tipoUbicacion: 'almacen', ubicacionId: almacenId,
+			motivo: 'SOBRANTE', cantidadContada: 24 });
+		expect(r.success).toBe(true);
+		const id = (r as { data?: { id: string } }).data!.id;
+		await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId: f.productoId, ubicacionHijaId: general },
+			data: { cantidad: 4, cantidadDisponible: 2 } });
+		await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId: f.productoId, ubicacionHijaId: estante },
+			data: { cantidad: 20, cantidadDisponible: 20 } });
+		expect(await anularAjusteAction(id)).toMatchObject({ success: false, error: { code: 'STOCK_INSUFICIENTE' } });
+		expect(await prisma.ajusteInventario.findUniqueOrThrow({ where: { id } })).toMatchObject({ estado: 'APLICADO' });
+		expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: f.saldo.id } })).toMatchObject({ cantidad: 24 });
+		expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: id } })).toBe(1);
+	});
+
+	it('dos ajustes absolutos de la misma versión no acumulan diferencias obsoletas', async () => {
+		const f = await productoDosHojas();
+		const barrera = new Client({ connectionString: dbUrl });
+		await barrera.connect();
+		await barrera.query('BEGIN');
+		await barrera.query('SELECT id FROM "StockUbicacion" WHERE id = $1 FOR UPDATE', [f.saldo.id]);
+		const ajustar = (cantidadContada: number) => createAjusteAction({ productoId: f.productoId,
+			tipoUbicacion: 'almacen', ubicacionId: almacenId, motivo: 'DANO', cantidadContada });
+		const bloqueadas = async (n: number) => {
+			for (let i = 0; i < 150; i++) {
+				await barrera.query('SELECT pg_stat_clear_snapshot()');
+				const { rows } = await barrera.query(`SELECT count(*)::int AS n FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()
+					AND query LIKE '%"StockUbicacion"%'`);
+				if (rows[0].n >= n) return;
+				await wait(20);
+			}
+			throw new Error('No se observaron ambas escrituras de saldo');
+		};
+		try {
+			const primero = ajustar(18); await bloqueadas(1);
+			const segundo = ajustar(17); await bloqueadas(2);
+			await barrera.query('ROLLBACK');
+			const [a,b] = await Promise.all([primero, segundo]);
+			expect(a.success).toBe(true);
+			expect(b).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+			expect(await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: f.saldo.id } }))
+				.toMatchObject({ cantidad: 18, cantidadReservada: 2, cantidadDisponible: 16 });
+			expect(await prisma.ajusteInventario.count({ where: { tenantId, productoId: f.productoId } })).toBe(1);
+		} finally { await barrera.query('ROLLBACK'); await barrera.end(); }
+	});
+
+	it.each(['consulta','alta','anulación'] as const)('rechaza %s contra PV de otro tenant', async operacion => {
+		const f = await productoDosHojas();
+		const otro = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+		const pv = await prisma.puntoDeVenta.create({ data: { tenantId: otro.tenantId, nombre: 'PV ajeno' } });
+		try {
+			const ubicacion = { productoId: f.productoId, tipoUbicacion: 'punto_venta' as const, ubicacionId: pv.pvId };
+			if (operacion === 'consulta') expect(await getStockParaAjusteAction(ubicacion)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			else if (operacion === 'alta') expect(await createAjusteAction({ ...ubicacion, motivo: 'SOBRANTE', cantidadContada: 5 }))
+				.toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			else {
+				const a = await prisma.ajusteInventario.create({ data: { ...ubicacion, tenantId, motivo: 'DANO',
+					cantidadTeorica: 2, cantidadContada: 1, diferencia: -1, costoUnitario: 100, costoTotal: -100 } });
+				expect(await anularAjusteAction(a.id)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+				expect(await prisma.ajusteInventario.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ estado: 'APLICADO' });
+			}
+			expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId: f.productoId, ubicacionId: pv.pvId } })).toBe(0);
+		} finally { await prisma.puntoDeVenta.delete({ where: { pvId: pv.pvId } }); await prisma.tenant.delete({ where: { tenantId: otro.tenantId } }); }
+	});
+
+	it('un PV propio sin saldo previo permite ajuste positivo y compensación exacta', async () => {
+		const f = await productoDosHojas();
+		const pv = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: randomUUID() } });
+		try {
+			const ubicacion = { productoId: f.productoId, tipoUbicacion: 'punto_venta' as const, ubicacionId: pv.pvId };
+			const r = await createAjusteAction({ ...ubicacion, motivo: 'SOBRANTE', cantidadContada: 3 });
+			expect(r.success).toBe(true);
+			const id = (r as { data?: { id: string } }).data!.id;
+			expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, ...ubicacion } })).toMatchObject({ cantidad: 3 });
+			expect((await anularAjusteAction(id)).success).toBe(true);
+			expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, ...ubicacion } })).toMatchObject({ cantidad: 0 });
+		} finally { await prisma.puntoDeVenta.delete({ where: { pvId: pv.pvId } }); }
 	});
 
 });
