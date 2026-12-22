@@ -16,7 +16,7 @@ import {
 	TableRow,
 } from '@/components/ui/table';
 
-import { getKardexAction } from '@/features/inventario';
+import { getKardexAction } from '@/features/inventario/actions-kardex';
 import { getUbicacionesHijasAction } from '@/features/inventario/actions-ubicaciones';
 import { AlertasVencimientoBadge } from '@/features/inventario/components/alertas-vencimiento-badge';
 
