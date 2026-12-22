@@ -70,3 +70,7 @@ afirmar que falte un lote: el vínculo dedicado de Server todavía no existe en 
   y Kardex. Suite de ofertas completa: 6 pruebas PostgreSQL aprobadas.
 - Sin migración ni reconstrucción histórica. Sigue pendiente medir discrepancias
   sobre la copia anonimizada y caracterizar por separado la anulación de vales.
+
+
+## Extensión de traslados históricos
+El JSON incluye `totalTraslados`, `trasladosConAlertas`, `movimientosTrasladoSinDocumento` y hasta 500 documentos ordenados por alertas. Una traza legacy no equivale a historial exacto aunque figure General. Las compensaciones requieren correspondencia por documento, producto, ubicación, hoja, secuencia, cantidad y costo. No se repara ni certifica el saldo histórico automáticamente; la copia anonimizada representativa sigue siendo requisito de aceptación.
