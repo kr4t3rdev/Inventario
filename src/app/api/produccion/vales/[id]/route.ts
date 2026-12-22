@@ -3,7 +3,7 @@ import { withAuthGet, withAuth, type AuthenticatedUser } from '@/lib/auth-middle
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { requirePermission, requireTenant } from '@/lib/services/tenant-scope';
-import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { anularValeWorkflow } from '@/features/produccion/services/vale-salida-workflow';
 import { ActionError } from '@/lib/server-actions/types';
 
 const updateValeSchema = z.object({
@@ -100,61 +100,8 @@ export const DELETE = withAuth(async (_request: NextRequest, { params }: { param
     const tenantId = requireTenant(user);
     requirePermission(user, 'produccion.vales.gestionar', 'gestionar vales de salida');
     const { id } = await params;
-    const current = await prisma.valeSalida.findFirst({ where: { valeSalidaId: id, tenantId } });
-    if (!current) return NextResponse.json({ error: 'Vale de salida no encontrado.' }, { status: 404 });
-    if (String(current.estado).toLowerCase() === 'anulada') return NextResponse.json({ error: 'El vale ya está anulado.' }, { status: 400 });
-
-    const claimed = await prisma.$transaction(async (tx) => {
-      const items = await tx.valeSalidaItem.findMany({
-        where: { valeSalidaId: id },
-        include: { Producto: { select: { id: true, tenantId: true } } },
-      });
-      const restorations: Array<{ productoId: string; tipoUbicacion: 'almacen'; ubicacionId: string; cantidad: number }> = [];
-      for (const item of items) {
-        if (
-          item.tenantId !== tenantId || item.Producto?.tenantId !== tenantId ||
-          item.sourceTipoUbicacion !== 'almacen' || !item.sourceUbicacionId
-        ) {
-          throw new ActionError('Vale de salida no encontrado.', 'NOT_FOUND');
-        }
-        const product = await tx.producto.findFirst({
-          where: { id: item.productoId, tenantId },
-          select: { id: true },
-        });
-        if (!product) {
-          throw new ActionError('Vale de salida no encontrado.', 'NOT_FOUND');
-        }
-        const warehouse = await tx.almacen.findFirst({
-          where: { almacenId: item.sourceUbicacionId, tenantId },
-          select: { almacenId: true },
-        });
-        const stockLocation = warehouse ? await tx.stockUbicacion.findFirst({
-          where: { tenantId, productoId: product.id, tipoUbicacion: item.sourceTipoUbicacion, ubicacionId: warehouse.almacenId },
-          select: { id: true },
-        }) : null;
-        if (!warehouse || !stockLocation) throw new ActionError('Vale de salida no encontrado.', 'NOT_FOUND');
-        restorations.push({
-          productoId: product.id,
-          tipoUbicacion: item.sourceTipoUbicacion,
-          ubicacionId: warehouse.almacenId,
-          cantidad: item.cantidad,
-        });
-      }
-      const result = await tx.valeSalida.updateMany({
-        where: { valeSalidaId: id, tenantId, estado: current.estado },
-        data: { estado: 'anulada' },
-      });
-      if (result.count !== 1) return false;
-      for (const restoration of restorations) {
-        await upsertStockUbicacion(tx, {
-          tenantId, productoId: restoration.productoId, tipoUbicacion: restoration.tipoUbicacion,
-          ubicacionId: restoration.ubicacionId, modo: 'increment', delta: restoration.cantidad,
-        });
-      }
-      return true;
-    });
-    if (!claimed) return NextResponse.json({ error: 'El vale ya está anulado.' }, { status: 400 });
-    return NextResponse.json({ success: true, message: 'Vale anulado correctamente.' });
+    const result = await anularValeWorkflow(tenantId, id);
+    return NextResponse.json(result);
   } catch (error) {
     if (error instanceof ActionError) {
       const status = error.code === 'FORBIDDEN' ? 403 : error.code === 'NOT_FOUND' ? 404 : 400;
