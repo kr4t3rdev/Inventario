@@ -2037,6 +2037,7 @@ model Lote {
   restockId          String? @unique
   monedaRestock      String?
   costoRestock       Decimal? @db.Decimal(20, 4)
+  restockReversalSnapshot Json?
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
   tenant             Tenant                @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)

@@ -292,6 +292,30 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
   }
   async function saldo(id = cuentaId) { return (await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: id } })).saldo; }
   const fx = { moneda: 'CUP', monedaOriginal: 'CUP', montoOriginal: 10000, tasaCambio: 0.01, montoConvertido: 100 };
+  it.each(['sumar_stock', 'nueva_instancia'] as const)('conserva evidencia exacta anterior/posterior para reversión %s', async (tipoRestock) => {
+    const input = { ...await request(), tipoRestock, formaPago: 'PAGO_PARCIAL' as const, precioVenta: 180 };
+    const original = await prisma.producto.findUniqueOrThrow({ where: { id: input.productoId } });
+    const result = expectActionSuccess(await restockProductoAction(input)).data;
+    const producto = await prisma.producto.findUniqueOrThrow({ where: { id: result.producto.id } });
+    const compra = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: producto.id } });
+    const movimiento = await prisma.stockMoveLine.findFirstOrThrow({ where: { tenantId, origenId: compra.gastoCompraId! } });
+    const [row] = await prisma.$queryRaw<Array<{ snapshot: unknown }>>`
+      SELECT to_jsonb(l)->'restockReversalSnapshot' AS snapshot FROM "Lote" l
+      WHERE l."tenantId" = ${tenantId} AND l."restockId" = ${compra.compraProductoId}`;
+    expect(row.snapshot).toEqual({
+      version: 1, sourceProductId: original.id, movimientoId: movimiento.id,
+      ubicacionId: almacenId, ubicacionHijaId: movimiento.ubicacionHijaId,
+      before: tipoRestock === 'nueva_instancia' ? null : { stock: 10, precioCosto: 100, precioVenta: 150 },
+      after: { stock: producto.stock, precioCosto: producto.precioCosto, precioVenta: producto.precioVenta,
+        updatedAt: producto.updatedAt.toISOString(), unidadId: producto.unidadId, productoPadreId: producto.productoPadreId },
+    });
+    expect(movimiento.ubicacionHijaId).toBeTruthy();
+    expect(await prisma.stockUbicacionDetalle.findFirst({ where: { tenantId, productoId: producto.id, ubicacionHijaId: movimiento.ubicacionHijaId! } }))
+      .toMatchObject({ cantidad: tipoRestock === 'nueva_instancia' ? 2 : 12 });
+    expect(expectActionSuccess(await restockProductoAction(input)).data).toEqual(result);
+    expect(await prisma.lote.count({ where: { tenantId, restockId: compra.compraProductoId } })).toBe(1);
+  });
+
   describe.each(['sumar_stock', 'nueva_instancia'] as const)('estado de pago RESTOCK: %s', (tipoRestock) => {
     it('crédito sin estado explícito crea compra pendiente y deuda única', async () => {
       const input = { ...await request(), tipoRestock, formaPago: 'PAGO_PARCIAL' as const };
