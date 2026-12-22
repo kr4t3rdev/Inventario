@@ -45,7 +45,7 @@ before(() => {
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     SELECT :'a' || '-' || n, :'a', n, 100, 150, qty, :'a' || '-cat', :'a' || '-wh', now(),
-      NULL, false FROM (VALUES ('ok', 10), ('broken', 8), ('orphan', 0)) x(n, qty);
+      NULL, false FROM (VALUES ('ok', 10), ('broken', 8), ('orphan', 0), ('vale-product', 0)) x(n, qty);
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     VALUES (:'b' || '-secret', :'b', 'Ajeno', 100, 150, 90, :'b' || '-cat',
@@ -92,6 +92,33 @@ before(() => {
       :'a' || '-vendor', 'PAGO_COMPLETO', state, 'RESTOCK'
     FROM (VALUES ('buy', 'child', 'PAGADA'), ('void', 'child', 'ANULADA'),
       ('variant-buy', 'variant', 'PAGADA')) x(n,p,state);
+    INSERT INTO "ValeSalida" ("valeSalidaId", "tenantId", concepto, estado, "updatedAt")
+    SELECT :'a' || '-' || n, :'a', n, state, now()
+    FROM (VALUES ('vale-ok','COMPLETADA'), ('vale-legacy','COMPLETADA'), ('vale-partial','COMPLETADA'),
+      ('vale-reversed','anulada'), ('vale-bad-rev','anulada'), ('vale-foreign','COMPLETADA'),
+      ('vale-empty','COMPLETADA'), ('vale-extra','COMPLETADA')) v(n,state);
+    INSERT INTO "ValeSalida" ("valeSalidaId", "tenantId", concepto, estado, "updatedAt")
+    VALUES (:'b' || '-vale-secret', :'b', 'Otro tenant', 'COMPLETADA', now());
+    INSERT INTO "ValeSalidaItem" ("valeSalidaItemId","tenantId","valeSalidaId","productoId",cantidad,
+      "sourceTipoUbicacion","sourceUbicacionId")
+    SELECT :'a' || '-' || n || '-item', CASE WHEN n = 'vale-foreign' THEN :'b' ELSE :'a' END,
+      :'a' || '-' || n, :'a' || '-vale-product', 3, 'almacen', :'a' || '-wh'
+    FROM (VALUES ('vale-ok'), ('vale-legacy'), ('vale-partial'), ('vale-reversed'),
+      ('vale-bad-rev'), ('vale-foreign'), ('vale-extra')) v(n);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
+      "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
+    SELECT :'a' || '-' || n || '-' || seq || CASE WHEN reverse THEN '-rev' ELSE '-out' END, :'a', :'a', :'a' || '-vale-product', 'PRODUCCION',
+      :'a' || '-' || n, 'almacen', :'a' || '-wh', :'a' || '-leaf', qty, cost, qty * cost,
+      CASE WHEN reverse THEN 'REV-' ELSE '' END || 'VALE-' || :'a' || '-' || n || '-item-' || seq
+    FROM (VALUES ('vale-ok','0',-2,70,false), ('vale-ok','1',-1,70,false),
+      ('vale-partial','0',-2,70,false), ('vale-reversed','0',-3,70,false),
+      ('vale-reversed','0',3,70,true), ('vale-bad-rev','0',-3,70,false),
+      ('vale-bad-rev','0',3,99,true), ('vale-extra','0',-3,70,false),
+      ('vale-extra','9',1,70,true)) v(n,seq,qty,cost,reverse);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
+      "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
+    VALUES (:'a' || '-orphan-vale-move', :'a', :'a', :'a' || '-vale-product', 'PRODUCCION',
+      :'a' || '-vale-missing', 'almacen', :'a' || '-wh', :'a' || '-leaf', -1, 70, -70, 'VALE-removed-item-0');
     COMMIT;
   `);
 });
@@ -130,4 +157,28 @@ test('aísla la empresa y solo muestra candidatos históricos, sin aplicar un ma
   ]);
   const missing = report('inexistente-' + suffix);
   deepEqual([missing.empresaEncontrada, missing.ubicaciones, missing.candidatos], [false, [], []]);
+});
+
+test('clasifica vales históricos sin inventar salidas ni considerar neto cero como prueba', () => {
+  const result = report();
+  equal(result.totalVales, 8);
+  equal(result.valesConAlertas, 6);
+  const vale = name => result.vales.find(v => v.vale_id === tenant + '-' + name);
+  deepEqual(vale('vale-ok').alertas, []);
+  deepEqual(vale('vale-reversed').alertas, []);
+  ok(vale('vale-legacy').alertas.includes('SALIDA_SIN_EVIDENCIA'));
+  ok(vale('vale-partial').alertas.includes('SALIDA_CANTIDAD_DISTINTA'));
+  ok(vale('vale-bad-rev').alertas.includes('REVERSO_NO_COINCIDE'));
+  ok(vale('vale-foreign').alertas.includes('RELACION_INVALIDA'));
+  ok(vale('vale-empty').alertas.includes('VALE_SIN_LINEAS'));
+  ok(vale('vale-extra').alertas.includes('REVERSO_INESPERADO'));
+  ok(!JSON.stringify(result.vales).includes(other));
+  equal(result.historialCertificado, false);
+  deepEqual(report('ausente-' + suffix).vales, []);
+});
+
+test('detecta movimientos de vales sin documento, sin atribuirlos a otro tenant', () => {
+  equal(report().movimientosValeSinDocumento, 1);
+  equal(report(other).movimientosValeSinDocumento, 0);
+  equal(report('ausente-' + suffix).movimientosValeSinDocumento, 0);
 });
