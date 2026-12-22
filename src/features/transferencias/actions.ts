@@ -33,6 +33,7 @@ import type {
 import { calcularUnidadesMovidas } from "./lib/stock-pv";
 import { filtroLecturaTraslados } from "./lib/filtro-lectura";
 import { validarReferenciasTraslado } from "./lib/validar-referencias";
+import { revertirStockTraslado, trazasActivas, compensarTrazasTraslado, moverStockTraslado } from "./lib/revertir-stock";
 import { siguienteIndiceKardex } from "./lib/kardex-secuencia";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
@@ -302,44 +303,10 @@ export const createTransferenciaAction = withAction(
 						const estadoFinal = parsed.estado ?? "COMPLETADA";
 
 						if (estadoFinal === "COMPLETADA") {
-							await upsertStockUbicacion(tx, {
-								productoId: producto.id,
-								tipoUbicacion: tipoOrigen,
-								ubicacionId: origenId,
-								modo: "increment",
-								delta: -cantidad,
-							});
-							await upsertStockUbicacion(tx, {
-								productoId: producto.id,
-								tipoUbicacion: tipoDestino,
-								ubicacionId: destinoId,
-								modo: "increment",
-								delta: cantidad,
-							});
-							await registrarMovimiento(tx, {
-								tenantId,
-								productoId: producto.id,
-								tipoOrigen: "TRANSFERENCIA",
-								origenId: transferencia.transferenciaId,
-								tipoUbicacion: tipoOrigen,
-								ubicacionId: origenId,
-								cantidad: -cantidad,
-								costoUnitario: producto.precioCosto,
-								secuencia: `SALIDA-${idx}`,
-								creadoPorId: user.userId,
-							});
-							await registrarMovimiento(tx, {
-								tenantId,
-								productoId: producto.id,
-								tipoOrigen: "TRANSFERENCIA",
-								origenId: transferencia.transferenciaId,
-								tipoUbicacion: tipoDestino,
-								ubicacionId: destinoId,
-								cantidad,
-								costoUnitario: producto.precioCosto,
-								secuencia: `ENTRADA-${idx}`,
-								creadoPorId: user.userId,
-							});
+							await moverStockTraslado(tx, tenantId, transferencia.transferenciaId, user.userId, producto.id,
+								{ tipoUbicacion: tipoOrigen, ubicacionId: origenId }, -cantidad, producto.precioCosto, idx);
+							await moverStockTraslado(tx, tenantId, transferencia.transferenciaId, user.userId, producto.id,
+								{ tipoUbicacion: tipoDestino, ubicacionId: destinoId }, cantidad, producto.precioCosto, idx);
 						}
 
 						transferenciasCreadas.push(transferencia);
@@ -488,6 +455,24 @@ export const updateTransferenciaAction = withAction(
 				const syncOrigen = origenCambio || cantidadCambio || productoCambio;
 				const syncDestino = destinoCambio || cantidadCambio || productoCambio;
 
+				const originales = await getMovimientosDeOrigen(tx, { tenantId, tipoOrigen: "TRANSFERENCIA", origenId: transferenciaId });
+				const trazas = trazasActivas(originales, {
+					productoId: oldProductoId, cantidad: calcularUnidadesMovidas(existing),
+					origen: { tipoUbicacion: oldTipoOrigen, ubicacionId: oldOrigenId! },
+					destino: { tipoUbicacion: oldTipoDestino, ubicacionId: oldDestinoId! },
+				});
+				if (trazas) {
+					const indice = siguienteIndiceKardex(originales.map(m => m.secuencia));
+					const costo = trazas.find(m => m.cantidad < 0)?.costoUnitario ?? existing.costoUnitario ?? 0;
+					await compensarTrazasTraslado(tx, tenantId, transferenciaId, user.userId,
+						trazas.filter(m => m.cantidad < 0 ? syncOrigen : syncDestino));
+					if (syncOrigen) await moverStockTraslado(tx, tenantId, transferenciaId, user.userId, productoId,
+						{ tipoUbicacion: tipoOrigen, ubicacionId: origenId }, -cantidad, costo, indice);
+					if (syncDestino) await moverStockTraslado(tx, tenantId, transferenciaId, user.userId, productoId,
+						{ tipoUbicacion: tipoDestino, ubicacionId: destinoId }, cantidad, costo, indice);
+					return tx.transferencia.findUnique({ where: { transferenciaId } });
+				}
+
 				// ── Revertir movimiento anterior (oldProductoId) ──
 				if (syncOrigen) {
 					await upsertStockUbicacion(tx, {
@@ -529,11 +514,6 @@ export const updateTransferenciaAction = withAction(
 				}
 
 				// Kardex: compensar el documento original y registrar la nueva versión.
-				const originales = await getMovimientosDeOrigen(tx, {
-					tenantId,
-					tipoOrigen: "TRANSFERENCIA",
-					origenId: transferenciaId,
-				});
 				const costoKardex =
 					originales.find((m) => m.secuencia.startsWith("SALIDA"))
 						?.costoUnitario ?? existing.costoUnitario ?? 0;
@@ -700,29 +680,10 @@ export const deleteTransferenciaAction = withAction(
 				const destinoUbicacionId = (current.destinoId ||
 					current.puntoDeVentaDestinoId)!;
 
-				await upsertStockUbicacion(tx, {
-					tenantId,
-					productoId: current.productoId,
-					tipoUbicacion: tipoOrigen,
-					ubicacionId: origenUbicacionId,
-					modo: "increment",
-					delta: cantidadMovida,
-				});
-				await upsertStockUbicacion(tx, {
-					tenantId,
-					productoId: current.productoId,
-					tipoUbicacion: tipoDestino,
-					ubicacionId: destinoUbicacionId,
-					modo: "increment",
-					delta: -cantidadMovida,
-				});
-
-				// Kardex: compensación de las líneas originales con su costo histórico.
-				await revertirMovimientosDeOrigen(tx, {
-					tenantId,
-					tipoOrigen: "TRANSFERENCIA",
-					origenId: id,
-					creadoPorId: user.userId,
+				await revertirStockTraslado(tx, tenantId, id, user.userId, {
+					productoId: current.productoId, cantidad: cantidadMovida,
+					origen: { tipoUbicacion: tipoOrigen, ubicacionId: origenUbicacionId },
+					destino: { tipoUbicacion: tipoDestino, ubicacionId: destinoUbicacionId },
 				});
 			}
 			return { claimed: true as const };
@@ -993,21 +954,6 @@ export const completarTransferenciaAction = withAction(
 			const origenUbicacionId = (origenId || puntoDeVentaOrigenId)!;
 			const destinoUbicacionId = (destinoId || puntoDeVentaDestinoId)!;
 
-			await upsertStockUbicacion(tx, {
-				productoId,
-				tipoUbicacion: tipoOrigen,
-				ubicacionId: origenUbicacionId,
-				modo: "increment",
-				delta: -recibidasAhora,
-			});
-			await upsertStockUbicacion(tx, {
-				productoId,
-				tipoUbicacion: tipoDestino,
-				ubicacionId: destinoUbicacionId,
-				modo: "increment",
-				delta: recibidasAhora,
-			});
-
 			// Kardex: secuencia libre por recepción (la clave de evento es
 			// idempotente, así que cada entrega nueva necesita un índice
 			// distinto y libre).
@@ -1021,30 +967,16 @@ export const completarTransferenciaAction = withAction(
 			);
 
 			const costoUnitario = transferencia.costoUnitario ?? transferencia.producto.precioCosto;
-			await registrarMovimiento(tx, {
-				tenantId,
-				productoId,
-				tipoOrigen: "TRANSFERENCIA",
-				origenId: transferencia.transferenciaId,
-				tipoUbicacion: tipoOrigen,
-				ubicacionId: origenUbicacionId,
-				cantidad: -recibidasAhora,
-				costoUnitario,
-				secuencia: `SALIDA-${nRecepcion}`,
-				creadoPorId: user.userId,
-			});
-			await registrarMovimiento(tx, {
-				tenantId,
-				productoId,
-				tipoOrigen: "TRANSFERENCIA",
-				origenId: transferencia.transferenciaId,
-				tipoUbicacion: tipoDestino,
-				ubicacionId: destinoUbicacionId,
-				cantidad: recibidasAhora,
-				costoUnitario,
-				secuencia: `ENTRADA-${nRecepcion}`,
-				creadoPorId: user.userId,
-			});
+			const origen = { tipoUbicacion: tipoOrigen, ubicacionId: origenUbicacionId };
+			const destino = { tipoUbicacion: tipoDestino, ubicacionId: destinoUbicacionId };
+			// No mezclar una recepción legacy con otra certificada: el historial
+			// agregado anterior no permite reconstruir la hoja que se debitó.
+			const previo = (transferencia.cantidadRecibida ?? 0);
+			const exacto = previo === 0 || Boolean(trazasActivas(movimientosPrevios, { productoId, origen, destino, cantidad: previo }));
+			await moverStockTraslado(tx, tenantId, transferencia.transferenciaId, user.userId, productoId,
+				origen, -recibidasAhora, costoUnitario, nRecepcion, exacto);
+			await moverStockTraslado(tx, tenantId, transferencia.transferenciaId, user.userId, productoId,
+				destino, recibidasAhora, costoUnitario, nRecepcion, exacto);
 			return respuesta(esParcial);
 		});
 

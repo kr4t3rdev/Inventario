@@ -2,8 +2,7 @@ import { filtroLecturaTraslados } from '@/features/transferencias/lib/filtro-lec
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import prisma from '@/lib/prisma';
-import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
-import { revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
+import { revertirStockTraslado } from '@/features/transferencias/lib/revertir-stock';
 import { calcularUnidadesMovidas } from '@/features/transferencias/lib/stock-pv';
 import { mapTransferencia } from '../route';
 import { requirePermission } from '@/lib/services/tenant-scope';
@@ -173,29 +172,10 @@ export async function DELETE(request: Request, context: RouteContext) {
         const origenUbicacionId = existing.origenId || existing.puntoDeVentaOrigenId;
         const destinoUbicacionId = existing.destinoId || existing.puntoDeVentaDestinoId;
 
-        await upsertStockUbicacion(tx, {
-          tenantId,
-          productoId: existing.productoId,
-          tipoUbicacion: tipoOrigen,
-          ubicacionId: origenUbicacionId!,
-          modo: 'increment',
-          delta: cantidadMovida,
-        });
-        await upsertStockUbicacion(tx, {
-          tenantId,
-          productoId: existing.productoId,
-          tipoUbicacion: tipoDestino,
-          ubicacionId: destinoUbicacionId!,
-          modo: 'increment',
-          delta: -cantidadMovida,
-        });
-
-        // Kardex: compensación de las líneas originales con su costo histórico.
-        await revertirMovimientosDeOrigen(tx, {
-          tenantId,
-          tipoOrigen: 'TRANSFERENCIA',
-          origenId: id,
-          creadoPorId: authResult.user.userId,
+        await revertirStockTraslado(tx, tenantId, id, authResult.user.userId, {
+          productoId: existing.productoId, cantidad: cantidadMovida,
+          origen: { tipoUbicacion: tipoOrigen, ubicacionId: origenUbicacionId! },
+          destino: { tipoUbicacion: tipoDestino, ubicacionId: destinoUbicacionId! },
         });
       }
     });
@@ -213,7 +193,7 @@ export async function DELETE(request: Request, context: RouteContext) {
         'CONFLICT',
       );
     }
-    if (code === 'STOCK_INSUFICIENTE' || code === 'STOCK_CONCURRENCIA' || code === 'STOCK_DETALLE_INCONSISTENTE') {
+    if (code === 'STOCK_INSUFICIENTE' || code === 'STOCK_CONCURRENCIA' || code === 'STOCK_DETALLE_INCONSISTENTE' || code === 'UBICACION_HIJA_INVALIDA') {
       return errorResponse('El stock disponible no permite revertir la transferencia', 409, 'CONFLICT');
     }
     console.error('Error eliminando transferencia (mobile):', error);

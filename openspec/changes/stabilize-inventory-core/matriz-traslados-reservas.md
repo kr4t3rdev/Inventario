@@ -53,4 +53,10 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 - GREEN: filtro compartido en las seis entradas, antes de consultar/paginar/contar: producto del tenant, exactamente un extremo por lado y sus relaciones del tenant, sin eliminados. Detalle inválido no encontrado, lista excluye filas y total/página de tamaño 1 coherentes, no expone nombres/IDs sintéticos ajenos. No se altera formato, permiso ni autoridad de saldo.
 - 31/31 PostgreSQL y 100/100 unitarias; sin migración o escrituras productivas. No certifica agregados del dashboard, consumidores distintos, estado histórico completo, self-loop legado ni reversión por hoja. No repara documentos inválidos.
 
-Siguiente corte: movimientos/reversión por hoja exacta. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
+### Corte 1.3b.3b.vi.a — movimientos y reversión por hoja
+- RED PostgreSQL: cancelación web/móvil conservaba agregado [20,10] pero hojas [15,5,5,5] en vez de [10,10,10,0]; móvil devolvía 200 con reserva de la hoja exacta. Alta multíhoja registraba una salida agregada; recepción parcial tampoco registraba la traza.
+- GREEN: alta y primeras recepciones registran deltas reales por hoja en la misma transacción (secuencia HOJA explícita; PV sin hoja). Reversión verifica producto/extremos, sumas y trazas activas, compensa cantidades/costos originales; edición conserva el extremo no modificado. Reserva/hoja inválida causa rollback.
+- Una línea antigua con etiqueta General no acredita la hoja realmente debitada. Traslados/recepciones previos sin marca conservan el flujo legacy y no se certifican; no se inventa una asignación ni se cambia historia.
+- Validación focalizada PostgreSQL y unitarias; el informe representativo de discrepancias históricas sigue pendiente. No hay migración.
+
+Siguiente corte: informe histórico de vales/traslados y evidencia de copia anonimizada. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
