@@ -287,6 +287,7 @@ describe("Transferencias Server Actions", () => {
 			expect(result.success).toBe(true);
 			expect(prisma.stockUbicacion.findUnique).toHaveBeenCalledWith({
 				where: {
+					tenantId: "tenant-test",
 					productoId_tipoUbicacion_ubicacionId: {
 						productoId: "prod-1",
 						tipoUbicacion: "almacen",
@@ -298,22 +299,12 @@ describe("Transferencias Server Actions", () => {
 		});
 	});
 
-	describe("getStockDisponibleEnPuntoVenta (BUG-3 + PARCIAL vía createTransferenciaAction)", () => {
+	describe("disponible operativo del PV vía createTransferenciaAction", () => {
 		const baseInput = {
 			productos: [{ productoId: "prod-1", cantidad: 3 }],
-			tipoOrigen: "punto_venta" as const,
-			origenId: "pv-1",
-			tipoDestino: "almacen" as const,
-			destinoId: "alm-2",
+			tipoOrigen: "punto_venta" as const, origenId: "pv-1",
+			tipoDestino: "almacen" as const, destinoId: "alm-2",
 		};
-
-		// Construye una fila del agregado de stock del PV.
-		const fila = (estado: string, cantidad: number, cantidadRecibida: number | null) => ({
-			estado,
-			cantidad,
-			cantidadRecibida,
-		});
-
 		beforeEach(() => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			vi.mocked(prisma.producto.findUnique).mockResolvedValue({
@@ -331,7 +322,7 @@ describe("Transferencias Server Actions", () => {
 				almacenId: "alm-2",
 				nombre: "Almacén 2",
 			} as any);
-			vi.mocked(prisma.transferencia.findMany).mockResolvedValue([] as any);
+			vi.mocked(prisma.stockUbicacion.findUnique).mockResolvedValue({ cantidadDisponible: 3 } as any);
 			vi.mocked(prisma.ventaItem.aggregate).mockResolvedValue({
 				_sum: { cantidad: 0 },
 			} as any);
@@ -343,99 +334,29 @@ describe("Transferencias Server Actions", () => {
 			mockTx.stockMoveLine.upsert.mockResolvedValue({ id: "move-1" });
 		});
 
-		it("excluye canceladas/rechazadas y eliminadas de las consultas de stock", async () => {
-			await createTransferenciaAction(baseInput);
-
-			expect(prisma.transferencia.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						productoId: "prod-1",
-						puntoDeVentaDestinoId: "pv-1",
-						deletedAt: null,
-						estado: { notIn: ["CANCELADA", "RECHAZADA"] },
-					}),
-					select: expect.objectContaining({ cantidadRecibida: true }),
-				}),
-			);
-			expect(prisma.transferencia.findMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						productoId: "prod-1",
-						puntoDeVentaOrigenId: "pv-1",
-						deletedAt: null,
-						estado: { notIn: ["CANCELADA", "RECHAZADA"] },
-					}),
-					select: expect.objectContaining({ estado: true }),
-				}),
-			);
-			// Complemento del BUG-3: las ventas anuladas tampoco descuentan stock.
-			expect(prisma.ventaItem.aggregate).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						venta: expect.objectContaining({
-							deletedAt: null,
-							estado: { not: "ANULADA" },
-						}),
-					}),
-				}),
-			);
-			expect(prisma.venta.aggregate).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						deletedAt: null,
-						estado: { not: "ANULADA" },
-					}),
-				}),
-			);
+		it("consulta StockUbicacion del tenant, sin reconstruir la historia de ventas y traslados", async () => {
+			expect((await createTransferenciaAction(baseInput)).success).toBe(true);
+			expect(prisma.stockUbicacion.findUnique).toHaveBeenCalledWith({
+				where: { tenantId: "tenant-test", productoId_tipoUbicacion_ubicacionId: {
+					productoId: "prod-1", tipoUbicacion: "punto_venta", ubicacionId: "pv-1",
+				} }, select: { cantidadDisponible: true },
+			});
+			expect(prisma.transferencia.findMany).not.toHaveBeenCalled();
+			expect(prisma.ventaItem.aggregate).not.toHaveBeenCalled();
+			expect(prisma.venta.aggregate).not.toHaveBeenCalled();
 		});
 
-		it("una PARCIAL solo descuenta lo recibido, no lo enviado", async () => {
-			// Hacia pv-1 entró una COMPLETADA de 7; de pv-1 salió una PARCIAL
-			// de 10 con solo 4 recibidas → disponible = 7 - 4 = 3 (pedida 3).
-			vi.mocked(prisma.transferencia.findMany)
-				.mockResolvedValueOnce([fila("COMPLETADA", 7, 7)] as never)
-				.mockResolvedValueOnce([fila("PARCIAL", 10, 4)] as never);
-
-			const result = await createTransferenciaAction(baseInput);
-
-			expect(result.success).toBe(true);
-		});
-
-		it("una EN_TRANSITO sin recepción no ha movido stock del PV", async () => {
-			// Hacia pv-1 entró una COMPLETADA de 3; salió una EN_TRANSITO de 10
-			// sin recepciones → el stock aún no salió → disponible = 3 (pedida 3).
-			vi.mocked(prisma.transferencia.findMany)
-				.mockResolvedValueOnce([fila("COMPLETADA", 3, 3)] as never)
-				.mockResolvedValueOnce([fila("EN_TRANSITO", 10, null)] as never);
-
-			const result = await createTransferenciaAction(baseInput);
-
-			expect(result.success).toBe(true);
-		});
-
-		it("una COMPLETADA de creación directa sin cantidadRecibida aporta su cantidad", async () => {
-			// Legado: la creación directa COMPLETADA deja cantidadRecibida en
-			// null pero movió todo el stock → aporta cantidad (13 - 10 = 3, pedida 3).
-			vi.mocked(prisma.transferencia.findMany)
-				.mockResolvedValueOnce([fila("COMPLETADA", 13, null)] as never)
-				.mockResolvedValueOnce([fila("COMPLETADA", 10, null)] as never);
-
-			const result = await createTransferenciaAction(baseInput);
-
-			expect(result.success).toBe(true);
-		});
-
-		it("rechaza cuando lo recibido acumulado excede el disponible", async () => {
-			// Hacia pv-1 entraron 2; salió una PARCIAL con 4 recibidas de 10
-			// → disponible = 2 - 4 = -2 < 3 pedidas.
-			vi.mocked(prisma.transferencia.findMany)
-				.mockResolvedValueOnce([fila("COMPLETADA", 2, 2)] as never)
-				.mockResolvedValueOnce([fila("PARCIAL", 10, 4)] as never);
-
-			const result = await createTransferenciaAction(baseInput);
-
-			expect(result.success).toBe(false);
+		it("rechaza si la reserva deja menos disponible, incluso para PENDIENTE", async () => {
+			vi.mocked(prisma.stockUbicacion.findUnique).mockResolvedValue({ cantidadDisponible: 2 } as any);
+			const result = await createTransferenciaAction({ ...baseInput, estado: "PENDIENTE" });
 			expect(expectActionFailure(result).error?.code).toBe("STOCK_INSUFICIENTE");
+			expect(mockTx.transferencia.create).not.toHaveBeenCalled();
+		});
+
+		it("no inventa stock si falta su registro de ubicación", async () => {
+			vi.mocked(prisma.stockUbicacion.findUnique).mockResolvedValue(null);
+			expect(expectActionFailure(await createTransferenciaAction(baseInput)).error?.code).toBe("STOCK_INCONSISTENTE");
+			expect(mockTx.transferencia.create).not.toHaveBeenCalled();
 		});
 	});
 

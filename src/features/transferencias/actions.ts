@@ -30,68 +30,11 @@ import type {
 	CompletarTransferenciaInput,
 	RechazarTransferenciaInput,
 } from "./schemas";
-import { calcularAporteRecibido, calcularUnidadesMovidas } from "./lib/stock-pv";
+import { calcularUnidadesMovidas } from "./lib/stock-pv";
 import { siguienteIndiceKardex } from "./lib/kardex-secuencia";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
 // ─── Helpers ───────────────────────────────────────────────
-
-async function getStockDisponibleEnPuntoVenta(
-	productoId: string,
-	puntoDeVentaId: string,
-): Promise<number> {
-	// BUG-3: las transferencias canceladas/rechazadas o eliminadas lógicamente
-	// no mueven stock; incluirlas distorsionaba el disponible del PV.
-	// Con la recepción PARCIAL de la Sesión B el stock solo se mueve al
-	// recibir, así que el aporte real de cada fila es lo recibido
-	// (cantidadRecibida), no lo enviado (cantidad); las filas sin recepción
-	// (PENDIENTE, APROBADA, EN_TRANSITO) aún no movieron nada.
-	const [entradas, salidas, ventasItems, ventasLegacy] = await Promise.all([
-		prisma.transferencia.findMany({
-			where: {
-				productoId,
-				puntoDeVentaDestinoId: puntoDeVentaId,
-				deletedAt: null,
-				estado: { notIn: ["CANCELADA", "RECHAZADA"] },
-			},
-			select: { estado: true, cantidad: true, cantidadRecibida: true },
-		}),
-		prisma.transferencia.findMany({
-			where: {
-				productoId,
-				puntoDeVentaOrigenId: puntoDeVentaId,
-				deletedAt: null,
-				estado: { notIn: ["CANCELADA", "RECHAZADA"] },
-			},
-			select: { estado: true, cantidad: true, cantidadRecibida: true },
-		}),
-		prisma.ventaItem.aggregate({
-			where: {
-				productoId,
-				// Complemento del BUG-3: una venta anulada ya no consume stock.
-				venta: { puntoDeVentaId, deletedAt: null, estado: { not: "ANULADA" } },
-			},
-			_sum: { cantidad: true },
-		}),
-		prisma.venta.aggregate({
-			where: {
-				productoId,
-				puntoDeVentaId,
-				deletedAt: null,
-				estado: { not: "ANULADA" },
-				items: { none: {} },
-			},
-			_sum: { cantidad: true },
-		}),
-	]);
-	const ventasTotal =
-		(ventasItems._sum.cantidad || 0) + (ventasLegacy._sum.cantidad || 0);
-	return (
-		calcularAporteRecibido(entradas) -
-		calcularAporteRecibido(salidas) -
-		ventasTotal
-	);
-}
 
 // B-01: el correlativo es por tenant (la unicidad es (tenantId, numeroTransferencia)).
 async function generarNumeroTransferencia(tx: any, tenantId: string): Promise<string> {
@@ -265,40 +208,27 @@ export const createTransferenciaAction = withAction(
 				);
 			}
 
-			if (tipoOrigen === "punto_venta") {
-				const stockDisponible = await getStockDisponibleEnPuntoVenta(
-					item.productoId,
-					origenId,
-				);
-				if (stockDisponible < item.cantidad)
-					throw new ActionError(
-						`Stock insuficiente para ${producto.nombre} en el punto de venta`,
-						"STOCK_INSUFICIENTE",
-					);
-			} else {
-				const stockAlmacen = await prisma.stockUbicacion.findUnique({
-					where: {
-						productoId_tipoUbicacion_ubicacionId: {
-							productoId: item.productoId,
-							tipoUbicacion: "almacen",
-							ubicacionId: origenId,
-						},
+			// La misma disponibilidad operativa que protege el débito durante
+			// la transacción, tanto para almacén como para punto de venta.
+			const stockOrigen = await prisma.stockUbicacion.findUnique({
+				where: {
+					tenantId,
+					productoId_tipoUbicacion_ubicacionId: {
+						productoId: item.productoId, tipoUbicacion: tipoOrigen, ubicacionId: origenId,
 					},
-					select: { cantidadDisponible: true },
-				});
-				if (!stockAlmacen) {
-					throw new ActionError(
-						`El producto ${producto.nombre} no tiene registro de stock en el almacén origen`,
-						"STOCK_INCONSISTENTE",
-					);
-				}
-				if (stockAlmacen.cantidadDisponible < item.cantidad) {
-					throw new ActionError(
-						`Stock insuficiente para ${producto.nombre}. Disponible: ${stockAlmacen.cantidadDisponible}`,
-						"STOCK_INSUFICIENTE",
-					);
-				}
+				},
+				select: { cantidadDisponible: true },
+			});
+			if (!stockOrigen) {
+				throw new ActionError(`El producto ${producto.nombre} no tiene registro de stock en el origen`, "STOCK_INCONSISTENTE");
 			}
+			if (stockOrigen.cantidadDisponible < item.cantidad) {
+				throw new ActionError(
+					`Stock insuficiente para ${producto.nombre}. Disponible: ${stockOrigen.cantidadDisponible}`,
+					"STOCK_INSUFICIENTE",
+				);
+			}
+
 			productosValidados.push({ producto, cantidad: item.cantidad });
 		}
 
