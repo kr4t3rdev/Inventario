@@ -253,6 +253,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Lock parametrizado por productoId y tenantId resuelto con requireTenant.',
   },
   {
+    file: 'src/features/productos/services/restock-reversal-eligibility.ts',
+    occurrences: 4,
+    reason: 'Bloquea producto, compra, lote, gasto, deuda y saldos físicos antes de verificar elegibilidad de compensación RESTOCK.',
+    tenantGuarantee: 'Todos los locks parametrizan tenantId y producto/compra; los joins verifican identidad tenant-scoped y la función no se expone como acción.',
+  },
+  {
     file: 'src/features/productos/actions-unidad-conversiones.ts',
     occurrences: 1,
     reason: 'Lock FOR UPDATE del producto antes de leer o mutar conversiones para evitar carreras con cambios de unidad base.',
