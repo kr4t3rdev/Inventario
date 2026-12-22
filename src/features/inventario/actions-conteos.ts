@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 
 import { prisma } from '@/lib/prisma';
+import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
@@ -172,7 +173,7 @@ export const iniciarConteoAction = withAction(
 
 			return conteo;
 		}, { isolationLevel: 'Serializable' }).catch((error: unknown) => {
-			if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
+			if (isTransactionWriteConflict(error)) {
 				throw new ActionError('La ubicación cambió durante la apertura; vuelve a consultar los conteos.', 'CONFLICT');
 			}
 			throw error;
