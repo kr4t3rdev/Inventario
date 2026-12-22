@@ -401,7 +401,7 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
       expect(producto.stock).toBe(tipo === 'nueva_instancia' ? 0 : 10);
       if (tipo === 'sumar_stock') expect(producto).toMatchObject({ precioCosto: 100, precioVenta: 150 });
       const kardex = await prisma.stockMoveLine.findMany({ where: { tenantId, origenId: compra.gastoCompraId! }, orderBy: { secuencia: 'asc' } });
-      expect(kardex.map(m => [m.cantidad, m.costoUnitario, m.ubicacionHijaId])).toEqual([
+      expect(kardex.map(m => [m.cantidad, Number(m.costoUnitario), m.ubicacionHijaId])).toEqual([
         [2,50,kardex[0].ubicacionHijaId],[-2,50,kardex[0].ubicacionHijaId],
       ]);
       expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: producto.id } })).toMatchObject({ cantidad: producto.stock, cantidadDisponible: producto.stock });
@@ -464,7 +464,7 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
         await tx.stockUbicacion.updateMany({ where: { tenantId, productoId: producto.id }, data: { cantidad: 10, cantidadDisponible: 10 } });
         await tx.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId: producto.id, ubicacionHijaId: otra.id }, data: { cantidad: 2, cantidadDisponible: 2 } });
         await tx.producto.update({ where: { id: producto.id }, data: { stock: 10, precioCosto: 100, precioVenta: 150 } });
-        await revertirMovimientoKardex(tx, { ...movimiento, tipoOrigen: 'COMPRA', creadoPorId: auth.user!.userId, createdAt: now });
+        await revertirMovimientoKardex(tx, { ...movimiento, costoUnitario: movimiento.costoUnitario.toNumber(), tipoOrigen: 'COMPRA', creadoPorId: auth.user!.userId, createdAt: now });
         await tx.lote.update({ where: { restockId: compra.compraProductoId }, data: { cantidadDisponible: 0 } });
         await tx.cuentaPorPagar.update({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! }, data: { deletedAt: now } });
         await tx.gastoCompra.update({ where: { gastoCompraId: compra.gastoCompraId! }, data: { deletedAt: now } });
@@ -480,7 +480,7 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
       await expect(prisma.$transaction(async tx => {
         const movimiento = await tx.stockMoveLine.findFirstOrThrow({ where: { tenantId, origenId: compra.gastoCompraId! } });
         const now = new Date();
-        await revertirMovimientoKardex(tx, { ...movimiento, tipoOrigen: 'COMPRA', creadoPorId: auth.user!.userId, createdAt: now });
+        await revertirMovimientoKardex(tx, { ...movimiento, costoUnitario: movimiento.costoUnitario.toNumber(), tipoOrigen: 'COMPRA', creadoPorId: auth.user!.userId, createdAt: now });
         await tx.lote.update({ where: { restockId: compra.compraProductoId }, data: { cantidadDisponible: 0 } });
         await tx.cuentaPorPagar.update({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! }, data: { deletedAt: now } });
         await tx.gastoCompra.update({ where: { gastoCompraId: compra.gastoCompraId! }, data: { deletedAt: now } });

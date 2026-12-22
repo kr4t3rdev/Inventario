@@ -1,5 +1,5 @@
 import { ActionError } from '@/lib/server-actions/types';
-import type { Prisma } from '@/generated/prisma/client';
+import { Prisma } from '@/generated/prisma/client';
 
 export const MOTIVOS_AJUSTE_DEFAULT = 'PERDIDA' as const;
 
@@ -115,6 +115,14 @@ interface EventoKeyInput {
   secuencia: string;
 }
 
+type MovimientoPersistido = Omit<MovimientoKardex, 'costoUnitario' | 'costoTotal'> & {
+  costoUnitario: Prisma.Decimal | number; costoTotal: Prisma.Decimal | number;
+};
+
+function movimientoNumerico(m: MovimientoPersistido): MovimientoKardex {
+  return { ...m, costoUnitario: Number(m.costoUnitario), costoTotal: Number(m.costoTotal) };
+}
+
 export interface StockMoveLineStore {
   stockMoveLine: {
     upsert: Prisma.TransactionClient['stockMoveLine']['upsert'];
@@ -123,7 +131,7 @@ export interface StockMoveLineStore {
       orderBy: Array<Record<string, 'asc' | 'desc'>>;
       skip?: number;
       take?: number;
-    }): Promise<MovimientoKardex[]>;
+    }): Promise<MovimientoPersistido[]>;
     count(args: { where: Record<string, unknown> }): Promise<number>;
     aggregate(args: {
       where: Record<string, unknown>;
@@ -149,21 +157,26 @@ export interface StockMoveLineStore {
 export async function registrarMovimiento(
   tx: StockMoveLineStore,
   input: RegistrarMovimientoInput,
-): Promise<MovimientoKardex> {
-  if (!Number.isSafeInteger(input.cantidad) || input.cantidad === 0) {
+): Promise<MovimientoPersistido> {
+  if (!Number.isSafeInteger(input.cantidad) || input.cantidad === 0 || input.cantidad < -2147483648 || input.cantidad > 2147483647) {
     throw new ActionError(
       'La cantidad del movimiento debe ser distinta de cero',
       'CANTIDAD_MOVIMIENTO_INVALIDA',
     );
   }
 
-  if (!Number.isSafeInteger(input.costoUnitario) || input.costoUnitario < 0) {
+  if (!Number.isFinite(input.costoUnitario) || input.costoUnitario < 0 ||
+    new Prisma.Decimal(input.costoUnitario).decimalPlaces() > 4) {
     throw new ActionError(
       'El costo unitario del movimiento no es válido',
       'COSTO_MOVIMIENTO_INVALIDO',
     );
   }
 
+  const costoTotal = new Prisma.Decimal(input.costoUnitario).times(input.cantidad);
+  if (costoTotal.abs().times(10000).gt(Number.MAX_SAFE_INTEGER) ||
+    !new Prisma.Decimal(costoTotal.toNumber()).eq(costoTotal))
+    throw new ActionError('El valor del movimiento excede la precisión disponible', 'COSTO_MOVIMIENTO_INVALIDO');
   const secuencia = input.secuencia ?? '0';
   const hoja = input.ubicacionHijaId
     ? { id: input.ubicacionHijaId }
@@ -205,7 +218,7 @@ export async function registrarMovimiento(
       ubicacionHijaKey: ubicacionHijaId ?? '',
       cantidad: input.cantidad,
       costoUnitario: input.costoUnitario,
-      costoTotal: input.cantidad * input.costoUnitario,
+      costoTotal: costoTotal.toNumber(),
       secuencia,
       creadoPorId: input.creadoPorId,
       ...(input.createdAt ? { createdAt: input.createdAt } : {}),
@@ -313,7 +326,7 @@ export async function getKardex(
   return {
     items: movimientos.map((movimiento) => {
       saldo += movimiento.cantidad;
-      return { ...movimiento, saldo };
+      return { ...movimientoNumerico(movimiento), saldo };
     }),
     saldoInicial,
     total,
@@ -334,7 +347,7 @@ export async function revertirMovimientoKardex(
   tx: StockMoveLineStore,
   original: RegistrarMovimientoInput,
   etiqueta = 'REV',
-): Promise<MovimientoKardex> {
+): Promise<MovimientoPersistido> {
   return registrarMovimiento(tx, {
     ...original,
     cantidad: -original.cantidad,
@@ -354,14 +367,14 @@ export async function getMovimientosDeOrigen(
   tx: StockMoveLineStore,
   filtros: FiltrosOrigen,
 ): Promise<MovimientoKardex[]> {
-  return tx.stockMoveLine.findMany({
+  return (await tx.stockMoveLine.findMany({
     where: {
       tenantId: filtros.tenantId,
       tipoOrigen: filtros.tipoOrigen,
       origenId: filtros.origenId,
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-  });
+  })).map(movimientoNumerico);
 }
 
 /**
@@ -375,9 +388,9 @@ export async function getMovimientosDeOrigen(
 export async function revertirMovimientosDeOrigen(
   tx: StockMoveLineStore,
   filtros: FiltrosOrigen & { creadoPorId?: string },
-): Promise<MovimientoKardex[]> {
+): Promise<MovimientoPersistido[]> {
   const originales = await getMovimientosDeOrigen(tx, filtros);
-  const compensadas: MovimientoKardex[] = [];
+  const compensadas: MovimientoPersistido[] = [];
 
   for (const original of originales) {
     if (original.secuencia?.startsWith('REV-')) continue;

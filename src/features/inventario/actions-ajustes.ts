@@ -1,5 +1,6 @@
 'use server';
 
+import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import { revalidatePath } from 'next/cache';
 import type { Prisma } from '@/generated/prisma/client';
 
@@ -233,7 +234,7 @@ export const anularAjusteAction = withAction(
 					m.tipoUbicacion !== tipoUbicacion || m.ubicacionId !== ajuste.ubicacionId ||
 					(tipoUbicacion === 'almacen') !== Boolean(m.ubicacionHijaId) ||
 					!Number.isSafeInteger(m.cantidad) || Math.sign(m.cantidad) !== Math.sign(ajuste.diferencia) ||
-					m.costoUnitario !== ajuste.costoUnitario || m.costoTotal !== m.cantidad * m.costoUnitario) ||
+					m.costoUnitario !== ajuste.costoUnitario || !costoMovimientoConsistente(m.cantidad, m.costoUnitario, m.costoTotal)) ||
 					originales.reduce((sum, m) => sum + m.cantidad, 0) !== ajuste.diferencia)
 					throw new ActionError('Trazabilidad del ajuste inconsistente', 'STOCK_DETALLE_INCONSISTENTE');
 				for (const m of originales.sort((a,b) => (a.ubicacionHijaId ?? '').localeCompare(b.ubicacionHijaId ?? ''))) {

@@ -1,3 +1,4 @@
+import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
 import { Prisma } from '@/generated/prisma/client';
@@ -750,7 +751,7 @@ export const VentaLifecycleService = {
       const observadas = new Map<string, number>();
       for (const m of movimientos) {
         if (!esperadas.has(m.productoId) || m.secuencia.startsWith('REV-') || m.cantidad >= 0 ||
-          m.costoUnitario < 0 || m.costoTotal !== m.cantidad * m.costoUnitario ||
+          m.costoUnitario < 0 || !costoMovimientoConsistente(m.cantidad, m.costoUnitario, m.costoTotal) ||
           (m.tipoUbicacion !== 'punto_venta' && (m.tipoUbicacion !== 'almacen' || !m.ubicacionHijaId)))
           throw new ActionError('Kardex original de venta no verificable', 'KARDEX_NO_CERTIFICADO');
         observadas.set(m.productoId, (observadas.get(m.productoId) ?? 0) - m.cantidad);

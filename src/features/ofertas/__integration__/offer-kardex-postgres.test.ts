@@ -91,7 +91,7 @@ describe('facturación de oferta y Kardex — PostgreSQL', () => {
       where: { tenantId, tipoOrigen: 'VENTA', origenId: result.ventaId },
       orderBy: { secuencia: 'asc' },
     });
-    expect(moves).toMatchObject([
+    expect(moves.map(m => ({ ...m, costoUnitario: Number(m.costoUnitario) }))).toMatchObject([
       { productoId, tipoUbicacion: 'punto_venta', ubicacionId: puntoDeVentaId,
         secuencia: 'ITEM-0', cantidad: -2, costoUnitario: 70, creadoPorId: usuarioId },
       { productoId, tipoUbicacion: 'punto_venta', ubicacionId: puntoDeVentaId,

@@ -297,7 +297,7 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     const detalle = await prisma.stockUbicacionDetalle.findMany({ where: { tenantId, productoId }, orderBy: { ubicacionHijaId: 'asc' } });
     expect(detalle.map(h => [h.cantidad, h.cantidadReservada])).toEqual([[2, 2], [2, 0]]);
     const movs = await prisma.stockMoveLine.findMany({ where: { tenantId, origenId: conteoId }, orderBy: { ubicacionHijaId: 'asc' } });
-    expect(movs.map(m => [m.ubicacionHijaId, m.cantidad, m.costoUnitario])).toEqual(hojas.map(id => [id, -3, 100]));
+    expect(movs.map(m => [m.ubicacionHijaId, m.cantidad, Number(m.costoUnitario)])).toEqual(hojas.map(id => [id, -3, 100]));
     expect(movs.every(m => /-HOJA-\d+$/.test(m.secuencia))).toBe(true);
   });
 

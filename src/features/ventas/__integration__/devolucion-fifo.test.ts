@@ -243,7 +243,7 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
     });
     expect(kardex.length).toBe(1);
     expect(kardex[0].cantidad).toBe(2);
-    expect(kardex[0].costoUnitario).toBe(100);
+    expect(Number(kardex[0].costoUnitario)).toBe(100);
 
     // CxC reducida: pagado 400 + aplicado 1000 → 1400... resto saldo a favor
     // total devolución 1000, saldo era 1600 → aplicado 1000, sin excedente
