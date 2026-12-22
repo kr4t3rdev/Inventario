@@ -17,6 +17,12 @@ export interface RawSqlAllowlistEntry {
  */
 export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   {
+    file: 'src/lib/services/fifo-allocation.ts',
+    occurrences: 1,
+    reason: 'Lock de lotes RESTOCK en orden estable antes de sumar asignaciones FIFO vigentes.',
+    tenantGuarantee: 'SQL parametrizado por tenant y producto; compra y lote unidos por identidad compuesta.',
+  },
+  {
     file: 'prisma/seed/backfill-tipos-pago-tenant.ts',
     occurrences: 1,
     reason: 'Lee TipoPago legacy sin tenantId antes de completar su backfill.',
