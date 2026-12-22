@@ -108,6 +108,12 @@ export const restockProductoAction = withAction(
 						if (!previous.resultado) throw new Error("Resultado de reposición ausente");
 						return previous.resultado as unknown as typeof actionResult;
 					}
+					const policy = await tx.tenantAccountingPolicy.findUnique({
+						where: { tenantId }, select: { functionalCurrencyCode: true },
+					});
+					if (!policy) {
+						throw new ActionError("Configura la moneda funcional antes de reponer productos.", "MONEDA_FUNCIONAL_NO_CONFIGURADA");
+					}
 					// Mismo lock que la compra directa: leer saldo y costo solo después de tomarlo.
 					await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
 					// ── 1. Verificar existencia del producto ──
@@ -402,6 +408,19 @@ export const restockProductoAction = withAction(
 						origenId: gastoCompra.gastoCompraId, tipoUbicacion: "almacen",
 						ubicacionId: productoFinal.almacenId, cantidad,
 						costoUnitario: gastoCompra.precioUnitario, creadoPorId: user.userId, createdAt: now,
+					});
+					if (!compraProducto) throw new Error("Compra de reposición ausente");
+					await tx.lote.create({
+						data: {
+							tenantId, productoId: productoFinal.id,
+							restockId: compraProducto.compraProductoId,
+							codigo: `RESTOCK-${compraProducto.compraProductoId}`,
+							cantidadInicial: cantidad, cantidadDisponible: cantidad,
+							// El gasto ya registra el costo unitario en moneda funcional, no el promedio ni la moneda de pago.
+							costoRestock: gastoCompra.precioUnitario,
+							monedaRestock: policy.functionalCurrencyCode,
+							createdAt: now,
+						},
 					});
 					const actionResult = {
 						producto: productoFinal,
