@@ -51,11 +51,11 @@ vi.mock('@/lib/auth-middleware', () => ({ resolveTenantContext: vi.fn() }))
 
 import { GET } from './route'
 
-const makeCallbackRequest = (options: { state?: string; cookieState?: string } = {}) => {
+const makeCallbackRequest = (options: { state?: string; cookieState?: string; origin?: string } = {}) => {
   const state = options.state ?? 'test-state';
   const cookieState = Object.hasOwn(options, 'cookieState') ? options.cookieState : state;
   const request = new NextRequest(
-    `https://app.example.com/api/auth/google/callback?code=oauth-code&state=${encodeURIComponent(state)}`,
+    `${options.origin ?? 'https://app.example.com'}/api/auth/google/callback?code=oauth-code&state=${encodeURIComponent(state)}`,
     {
       headers: cookieState
         ? { cookie: `google_oauth_state=${cookieState}; google_oauth_code_verifier=${'v'.repeat(43)}` }
@@ -93,6 +93,26 @@ describe('Google OAuth callback', () => {
       'signed-onboarding-token',
     )
   })
+
+  it('drops the reverse proxy internal port on OAuth error redirects', async () => {
+    const response = await GET(makeCallbackRequest({
+      origin: 'https://internal.example.com:8080', cookieState: undefined,
+    }));
+    expect(response.headers.get('location')).toBe(
+      'https://app.example.com/login?error=oauth_state_invalid',
+    );
+    expect(getToken).not.toHaveBeenCalled();
+  });
+
+  it('preserves a non-default port explicitly configured for the public app', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.com:8443';
+    const response = await GET(makeCallbackRequest({
+      origin: 'https://internal.example.com:8080', cookieState: undefined,
+    }));
+    expect(response.headers.get('location')).toBe(
+      'https://app.example.com:8443/login?error=oauth_state_invalid',
+    );
+  });
 
   it('rejects a missing PKCE verifier before exchanging the authorization code', async () => {
     const request = new NextRequest(
@@ -241,10 +261,11 @@ describe('Google OAuth callback', () => {
       onboardingStatus: null,
       role: 'admin',
     })
-    const request = makeCallbackRequest();
+    const request = makeCallbackRequest({ origin: 'https://internal.example.com:8080' });
 
     const response = await GET(request)
     const destination = new URL(response.headers.get('location')!)
+    expect(destination.origin).toBe('https://app.example.com')
     const sessionToken = createSession.mock.calls[0]?.[0].data.token as string | undefined;
 
     expect(response.status).toBe(307)
