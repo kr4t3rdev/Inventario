@@ -330,6 +330,10 @@ docs/ReportFilters.md
 docs/ReportResult.md
 docs/ReportStatistics.md
 docs/ReportTotals.md
+docs/RestockCancelRequest.md
+docs/RestockCancelResponse.md
+docs/RestockListResponse.md
+docs/RestockSummary.md
 docs/Sale.md
 docs/SaleCancelRequest.md
 docs/SaleCreateRequest.md
@@ -706,6 +710,10 @@ src/main/kotlin/com/tcp/mobile/v1/models/ReportFilters.kt
 src/main/kotlin/com/tcp/mobile/v1/models/ReportResult.kt
 src/main/kotlin/com/tcp/mobile/v1/models/ReportStatistics.kt
 src/main/kotlin/com/tcp/mobile/v1/models/ReportTotals.kt
+src/main/kotlin/com/tcp/mobile/v1/models/RestockCancelRequest.kt
+src/main/kotlin/com/tcp/mobile/v1/models/RestockCancelResponse.kt
+src/main/kotlin/com/tcp/mobile/v1/models/RestockListResponse.kt
+src/main/kotlin/com/tcp/mobile/v1/models/RestockSummary.kt
 src/main/kotlin/com/tcp/mobile/v1/models/Sale.kt
 src/main/kotlin/com/tcp/mobile/v1/models/SaleCancelRequest.kt
 src/main/kotlin/com/tcp/mobile/v1/models/SaleCreateRequest.kt
@@ -1063,6 +1071,10 @@ src/test/kotlin/com/tcp/mobile/v1/models/ReportFiltersTest.kt
 src/test/kotlin/com/tcp/mobile/v1/models/ReportResultTest.kt
 src/test/kotlin/com/tcp/mobile/v1/models/ReportStatisticsTest.kt
 src/test/kotlin/com/tcp/mobile/v1/models/ReportTotalsTest.kt
+src/test/kotlin/com/tcp/mobile/v1/models/RestockCancelRequestTest.kt
+src/test/kotlin/com/tcp/mobile/v1/models/RestockCancelResponseTest.kt
+src/test/kotlin/com/tcp/mobile/v1/models/RestockListResponseTest.kt
+src/test/kotlin/com/tcp/mobile/v1/models/RestockSummaryTest.kt
 src/test/kotlin/com/tcp/mobile/v1/models/SaleCancelRequestTest.kt
 src/test/kotlin/com/tcp/mobile/v1/models/SaleCreateRequestTest.kt
 src/test/kotlin/com/tcp/mobile/v1/models/SaleItemRequestTest.kt

@@ -22,6 +22,9 @@ import okhttp3.HttpUrl
 import com.tcp.mobile.v1.models.ApiError
 import com.tcp.mobile.v1.models.GetComprasDetailResponse
 import com.tcp.mobile.v1.models.GetComprasListResponse
+import com.tcp.mobile.v1.models.RestockCancelRequest
+import com.tcp.mobile.v1.models.RestockCancelResponse
+import com.tcp.mobile.v1.models.RestockListResponse
 
 import com.fasterxml.jackson.annotation.JsonProperty
 
@@ -45,6 +48,83 @@ class ComprasApi(basePath: kotlin.String = defaultBasePath, client: Call.Factory
         val defaultBasePath: String by lazy {
             System.getProperties().getProperty(ApiClient.baseUrlKey, "/api/mobile/v1")
         }
+    }
+
+    /**
+     * POST /compras/restock/{id}/cancel
+     * Compensar reposición pendiente
+     * Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+     * @param id 
+     * @param restockCancelRequest 
+     * @return RestockCancelResponse
+     * @throws IllegalStateException If the request is not correctly configured
+     * @throws IOException Rethrows the OkHttp execute method exception
+     * @throws UnsupportedOperationException If the API returns an informational or redirection response
+     * @throws ClientException If the API returns a client error response
+     * @throws ServerException If the API returns a server error response
+     */
+    @Suppress("UNCHECKED_CAST")
+    @Throws(IllegalStateException::class, IOException::class, UnsupportedOperationException::class, ClientException::class, ServerException::class)
+    fun mobileCancelRestock(id: kotlin.String, restockCancelRequest: RestockCancelRequest) : RestockCancelResponse {
+        val localVarResponse = mobileCancelRestockWithHttpInfo(id = id, restockCancelRequest = restockCancelRequest)
+
+        return when (localVarResponse.responseType) {
+            ResponseType.Success -> (localVarResponse as Success<*>).data as RestockCancelResponse
+            ResponseType.Informational -> throw UnsupportedOperationException("Client does not support Informational responses.")
+            ResponseType.Redirection -> throw UnsupportedOperationException("Client does not support Redirection responses.")
+            ResponseType.ClientError -> {
+                val localVarError = localVarResponse as ClientError<*>
+                throw ClientException("Client error : ${localVarError.statusCode} ${localVarError.message.orEmpty()}", localVarError.statusCode, localVarResponse)
+            }
+            ResponseType.ServerError -> {
+                val localVarError = localVarResponse as ServerError<*>
+                throw ServerException("Server error : ${localVarError.statusCode} ${localVarError.message.orEmpty()} ${localVarError.body}", localVarError.statusCode, localVarResponse)
+            }
+        }
+    }
+
+    /**
+     * POST /compras/restock/{id}/cancel
+     * Compensar reposición pendiente
+     * Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+     * @param id 
+     * @param restockCancelRequest 
+     * @return ApiResponse<RestockCancelResponse?>
+     * @throws IllegalStateException If the request is not correctly configured
+     * @throws IOException Rethrows the OkHttp execute method exception
+     */
+    @Suppress("UNCHECKED_CAST")
+    @Throws(IllegalStateException::class, IOException::class)
+    fun mobileCancelRestockWithHttpInfo(id: kotlin.String, restockCancelRequest: RestockCancelRequest) : ApiResponse<RestockCancelResponse?> {
+        val localVariableConfig = mobileCancelRestockRequestConfig(id = id, restockCancelRequest = restockCancelRequest)
+
+        return request<RestockCancelRequest, RestockCancelResponse>(
+            localVariableConfig
+        )
+    }
+
+    /**
+     * To obtain the request config of the operation mobileCancelRestock
+     *
+     * @param id 
+     * @param restockCancelRequest 
+     * @return RequestConfig
+     */
+    fun mobileCancelRestockRequestConfig(id: kotlin.String, restockCancelRequest: RestockCancelRequest) : RequestConfig<RestockCancelRequest> {
+        val localVariableBody = restockCancelRequest
+        val localVariableQuery: MultiValueMap = mutableMapOf()
+        val localVariableHeaders: MutableMap<String, String> = mutableMapOf()
+        localVariableHeaders["Content-Type"] = "application/json"
+        localVariableHeaders["Accept"] = "application/json"
+
+        return RequestConfig(
+            method = RequestMethod.POST,
+            path = "/compras/restock/{id}/cancel".replace("{"+"id"+"}", encodeURIComponent(id.toString())),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            body = localVariableBody
+        )
     }
 
     /**
@@ -183,6 +263,96 @@ class ComprasApi(basePath: kotlin.String = defaultBasePath, client: Call.Factory
         return RequestConfig(
             method = RequestMethod.GET,
             path = "/compras",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            body = localVariableBody
+        )
+    }
+
+    /**
+     * GET /compras/restock
+     * Listar reposiciones
+     * Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+     * @param productoId  (optional)
+     * @param page  (optional, default to 1)
+     * @param limit  (optional, default to 20)
+     * @return RestockListResponse
+     * @throws IllegalStateException If the request is not correctly configured
+     * @throws IOException Rethrows the OkHttp execute method exception
+     * @throws UnsupportedOperationException If the API returns an informational or redirection response
+     * @throws ClientException If the API returns a client error response
+     * @throws ServerException If the API returns a server error response
+     */
+    @Suppress("UNCHECKED_CAST")
+    @Throws(IllegalStateException::class, IOException::class, UnsupportedOperationException::class, ClientException::class, ServerException::class)
+    fun mobileListRestocks(productoId: kotlin.String? = null, page: kotlin.Int? = 1, limit: kotlin.Int? = 20) : RestockListResponse {
+        val localVarResponse = mobileListRestocksWithHttpInfo(productoId = productoId, page = page, limit = limit)
+
+        return when (localVarResponse.responseType) {
+            ResponseType.Success -> (localVarResponse as Success<*>).data as RestockListResponse
+            ResponseType.Informational -> throw UnsupportedOperationException("Client does not support Informational responses.")
+            ResponseType.Redirection -> throw UnsupportedOperationException("Client does not support Redirection responses.")
+            ResponseType.ClientError -> {
+                val localVarError = localVarResponse as ClientError<*>
+                throw ClientException("Client error : ${localVarError.statusCode} ${localVarError.message.orEmpty()}", localVarError.statusCode, localVarResponse)
+            }
+            ResponseType.ServerError -> {
+                val localVarError = localVarResponse as ServerError<*>
+                throw ServerException("Server error : ${localVarError.statusCode} ${localVarError.message.orEmpty()} ${localVarError.body}", localVarError.statusCode, localVarResponse)
+            }
+        }
+    }
+
+    /**
+     * GET /compras/restock
+     * Listar reposiciones
+     * Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+     * @param productoId  (optional)
+     * @param page  (optional, default to 1)
+     * @param limit  (optional, default to 20)
+     * @return ApiResponse<RestockListResponse?>
+     * @throws IllegalStateException If the request is not correctly configured
+     * @throws IOException Rethrows the OkHttp execute method exception
+     */
+    @Suppress("UNCHECKED_CAST")
+    @Throws(IllegalStateException::class, IOException::class)
+    fun mobileListRestocksWithHttpInfo(productoId: kotlin.String?, page: kotlin.Int?, limit: kotlin.Int?) : ApiResponse<RestockListResponse?> {
+        val localVariableConfig = mobileListRestocksRequestConfig(productoId = productoId, page = page, limit = limit)
+
+        return request<Unit, RestockListResponse>(
+            localVariableConfig
+        )
+    }
+
+    /**
+     * To obtain the request config of the operation mobileListRestocks
+     *
+     * @param productoId  (optional)
+     * @param page  (optional, default to 1)
+     * @param limit  (optional, default to 20)
+     * @return RequestConfig
+     */
+    fun mobileListRestocksRequestConfig(productoId: kotlin.String?, page: kotlin.Int?, limit: kotlin.Int?) : RequestConfig<Unit> {
+        val localVariableBody = null
+        val localVariableQuery: MultiValueMap = mutableMapOf<kotlin.String, kotlin.collections.List<kotlin.String>>()
+            .apply {
+                if (productoId != null) {
+                    put("productoId", listOf(productoId.toString()))
+                }
+                if (page != null) {
+                    put("page", listOf(page.toString()))
+                }
+                if (limit != null) {
+                    put("limit", listOf(limit.toString()))
+                }
+            }
+        val localVariableHeaders: MutableMap<String, String> = mutableMapOf()
+        localVariableHeaders["Accept"] = "application/json"
+
+        return RequestConfig(
+            method = RequestMethod.GET,
+            path = "/compras/restock",
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,

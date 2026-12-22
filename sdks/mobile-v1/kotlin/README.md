@@ -168,8 +168,10 @@ All URIs are relative to */api/mobile/v1*
 | *ClientsApi* | [**mobileGetClientsById**](docs/ClientsApi.md#mobilegetclientsbyid) | **GET** /clients/{id} | Consultar cliente |
 | *ClientsApi* | [**mobilePostClientsCreate**](docs/ClientsApi.md#mobilepostclientscreate) | **POST** /clients/create | Crear cliente |
 | *ClientsApi* | [**mobilePutClientsById**](docs/ClientsApi.md#mobileputclientsbyid) | **PUT** /clients/{id} | Editar cliente |
+| *ComprasApi* | [**mobileCancelRestock**](docs/ComprasApi.md#mobilecancelrestock) | **POST** /compras/restock/{id}/cancel | Compensar reposición pendiente |
 | *ComprasApi* | [**mobileGetComprasById**](docs/ComprasApi.md#mobilegetcomprasbyid) | **GET** /compras/{id} | Detalle de compra |
 | *ComprasApi* | [**mobileListCompras**](docs/ComprasApi.md#mobilelistcompras) | **GET** /compras | Listar compras |
+| *ComprasApi* | [**mobileListRestocks**](docs/ComprasApi.md#mobilelistrestocks) | **GET** /compras/restock | Listar reposiciones |
 | *ContratosApi* | [**mobileGetContratosById**](docs/ContratosApi.md#mobilegetcontratosbyid) | **GET** /contratos/{id} | Detalle de contrato |
 | *ContratosApi* | [**mobileListContratos**](docs/ContratosApi.md#mobilelistcontratos) | **GET** /contratos | Listar contratos |
 | *DashboardApi* | [**mobileGetDashboardDailyAverage**](docs/DashboardApi.md#mobilegetdashboarddailyaverage) | **GET** /dashboard/daily-average | Consultar promedio diario de ingresos |
@@ -535,6 +537,10 @@ All URIs are relative to */api/mobile/v1*
  - [com.tcp.mobile.v1.models.ReportResult](docs/ReportResult.md)
  - [com.tcp.mobile.v1.models.ReportStatistics](docs/ReportStatistics.md)
  - [com.tcp.mobile.v1.models.ReportTotals](docs/ReportTotals.md)
+ - [com.tcp.mobile.v1.models.RestockCancelRequest](docs/RestockCancelRequest.md)
+ - [com.tcp.mobile.v1.models.RestockCancelResponse](docs/RestockCancelResponse.md)
+ - [com.tcp.mobile.v1.models.RestockListResponse](docs/RestockListResponse.md)
+ - [com.tcp.mobile.v1.models.RestockSummary](docs/RestockSummary.md)
  - [com.tcp.mobile.v1.models.Sale](docs/Sale.md)
  - [com.tcp.mobile.v1.models.SaleCancelRequest](docs/SaleCancelRequest.md)
  - [com.tcp.mobile.v1.models.SaleCreateRequest](docs/SaleCreateRequest.md)

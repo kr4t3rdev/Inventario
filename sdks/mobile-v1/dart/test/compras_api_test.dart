@@ -17,6 +17,15 @@ void main() {
   // final instance = ComprasApi();
 
   group('tests for ComprasApi', () {
+    // Compensar reposición pendiente
+    //
+    // Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+    //
+    //Future<RestockCancelResponse> mobileCancelRestock(String id, RestockCancelRequest restockCancelRequest) async
+    test('test mobileCancelRestock', () async {
+      // TODO
+    });
+
     // Detalle de compra
     //
     // Devuelve el detalle de una compra.
@@ -32,6 +41,15 @@ void main() {
     //
     //Future<GetComprasListResponse> mobileListCompras() async
     test('test mobileListCompras', () async {
+      // TODO
+    });
+
+    // Listar reposiciones
+    //
+    // Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+    //
+    //Future<RestockListResponse> mobileListRestocks({ String productoId, int page, int limit }) async
+    test('test mobileListRestocks', () async {
       // TODO
     });
 

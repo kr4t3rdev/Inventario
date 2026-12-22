@@ -1,10 +1,10 @@
 {
   "contractPath": "docs/openapi/mobile-v1.json",
-  "contractSha256": "32948565e02184d45850ebee0abe28a86c7ec10a7f2427b639f7bddddd134762",
+  "contractSha256": "7ed90762ac266f17ddf64795b969988334c78bc99ce0ba829bf61c19672ae6a8",
   "contractVersion": "1.0.0",
-  "operationCount": 180,
-  "schemaCount": 311,
+  "operationCount": 184,
+  "schemaCount": 321,
   "generatorVersion": "7.17.0",
   "generatorSha256": "25d6bd8273dd2be99979d544b62ea43f0ce1975f1aa582678b5093d1e7fcfce8",
-  "generatedAt": "2026-10-18T06:50:46.471Z"
+  "generatedAt": "2026-12-22T21:06:48.826Z"
 }

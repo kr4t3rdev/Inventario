@@ -115,6 +115,18 @@ describe('mobile v1 OpenAPI contract', () => {
     });
   });
 
+  it('documents tenant-scoped RESTOCK discovery and explicit compensation instead of DELETE', async () => {
+    const c = await loadContract();
+    expect(c.paths['/compras/restock']?.get).toMatchObject({ operationId: 'mobileListRestocks', security: [{ bearerAuth: [] }] });
+    expect(c.paths['/compras/restock/{id}/cancel']?.post).toMatchObject({
+      operationId: 'mobileCancelRestock', security: [{ bearerAuth: [] }],
+      requestBody: { required: true },
+      responses: { '200': { content: { 'application/json': { schema: { $ref: '#/components/schemas/RestockCancelResponse' } } } },
+        '403': expect.anything(), '409': expect.anything() },
+    });
+    expect(c.paths['/compras/restock/{id}/cancel']?.delete).toBeUndefined();
+  });
+
   it('keeps exact operation parity with every real mobile v1 route', async () => {
     const contract = await loadContract();
     const realOperations = await discoverRouteOperations();

@@ -331,6 +331,10 @@ docs/ReportFilters.md
 docs/ReportResult.md
 docs/ReportStatistics.md
 docs/ReportTotals.md
+docs/RestockCancelRequest.md
+docs/RestockCancelResponse.md
+docs/RestockListResponse.md
+docs/RestockSummary.md
 docs/Sale.md
 docs/SaleCancelRequest.md
 docs/SaleCreateRequest.md
@@ -696,6 +700,10 @@ src/models/ReportFilters.ts
 src/models/ReportResult.ts
 src/models/ReportStatistics.ts
 src/models/ReportTotals.ts
+src/models/RestockCancelRequest.ts
+src/models/RestockCancelResponse.ts
+src/models/RestockListResponse.ts
+src/models/RestockSummary.ts
 src/models/Sale.ts
 src/models/SaleCancelRequest.ts
 src/models/SaleCreateRequest.ts

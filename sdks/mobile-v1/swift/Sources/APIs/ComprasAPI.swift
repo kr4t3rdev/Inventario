@@ -13,6 +13,50 @@ import AnyCodable
 open class ComprasAPI {
 
     /**
+     Compensar reposición pendiente
+     
+     - parameter id: (path)  
+     - parameter restockCancelRequest: (body)  
+     - returns: RestockCancelResponse
+     */
+    @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+    open class func mobileCancelRestock(id: String, restockCancelRequest: RestockCancelRequest) async throws -> RestockCancelResponse {
+        return try await mobileCancelRestockWithRequestBuilder(id: id, restockCancelRequest: restockCancelRequest).execute().body
+    }
+
+    /**
+     Compensar reposición pendiente
+     - POST /compras/restock/{id}/cancel
+     - Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+     - Bearer Token:
+       - type: http
+       - name: bearerAuth
+     - parameter id: (path)  
+     - parameter restockCancelRequest: (body)  
+     - returns: RequestBuilder<RestockCancelResponse> 
+     */
+    open class func mobileCancelRestockWithRequestBuilder(id: String, restockCancelRequest: RestockCancelRequest) -> RequestBuilder<RestockCancelResponse> {
+        var localVariablePath = "/compras/restock/{id}/cancel"
+        let idPreEscape = "\(APIHelper.mapValueToPathItem(id))"
+        let idPostEscape = idPreEscape.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        localVariablePath = localVariablePath.replacingOccurrences(of: "{id}", with: idPostEscape, options: .literal, range: nil)
+        let localVariableURLString = TCPMobileV1SDKAPI.basePath + localVariablePath
+        let localVariableParameters = JSONEncodingHelper.encodingParameters(forEncodableObject: restockCancelRequest)
+
+        let localVariableUrlComponents = URLComponents(string: localVariableURLString)
+
+        let localVariableNillableHeaders: [String: Any?] = [
+            "Content-Type": "application/json",
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<RestockCancelResponse>.Type = TCPMobileV1SDKAPI.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "POST", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: true)
+    }
+
+    /**
      Detalle de compra
      
      - parameter id: (path)  
@@ -87,6 +131,54 @@ open class ComprasAPI {
         let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
 
         let localVariableRequestBuilder: RequestBuilder<GetComprasListResponse>.Type = TCPMobileV1SDKAPI.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: true)
+    }
+
+    /**
+     Listar reposiciones
+     
+     - parameter productoId: (query)  (optional)
+     - parameter page: (query)  (optional, default to 1)
+     - parameter limit: (query)  (optional, default to 20)
+     - returns: RestockListResponse
+     */
+    @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+    open class func mobileListRestocks(productoId: String? = nil, page: Int? = nil, limit: Int? = nil) async throws -> RestockListResponse {
+        return try await mobileListRestocksWithRequestBuilder(productoId: productoId, page: page, limit: limit).execute().body
+    }
+
+    /**
+     Listar reposiciones
+     - GET /compras/restock
+     - Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+     - Bearer Token:
+       - type: http
+       - name: bearerAuth
+     - parameter productoId: (query)  (optional)
+     - parameter page: (query)  (optional, default to 1)
+     - parameter limit: (query)  (optional, default to 20)
+     - returns: RequestBuilder<RestockListResponse> 
+     */
+    open class func mobileListRestocksWithRequestBuilder(productoId: String? = nil, page: Int? = nil, limit: Int? = nil) -> RequestBuilder<RestockListResponse> {
+        let localVariablePath = "/compras/restock"
+        let localVariableURLString = TCPMobileV1SDKAPI.basePath + localVariablePath
+        let localVariableParameters: [String: Any]? = nil
+
+        var localVariableUrlComponents = URLComponents(string: localVariableURLString)
+        localVariableUrlComponents?.queryItems = APIHelper.mapValuesToQueryItems([
+            "productoId": (wrappedValue: productoId?.encodeToJSON(), isExplode: true),
+            "page": (wrappedValue: page?.encodeToJSON(), isExplode: true),
+            "limit": (wrappedValue: limit?.encodeToJSON(), isExplode: true),
+        ])
+
+        let localVariableNillableHeaders: [String: Any?] = [
+            :
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<RestockListResponse>.Type = TCPMobileV1SDKAPI.requestBuilderFactory.getBuilder()
 
         return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: true)
     }
