@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import type { Prisma } from '@/generated/prisma/client';
 
 import { prisma } from '@/lib/prisma';
+import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
@@ -47,10 +48,6 @@ async function exigirSinConteoActivo(tx: Pick<Prisma.TransactionClient, 'conteoI
 			'CONTEO_ACTIVO',
 		);
 	}
-}
-
-function esConflictoSerializable(error: unknown): boolean {
-	return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034';
 }
 
 /**
@@ -175,7 +172,7 @@ export const createAjusteAction = withAction(
 
 			return creado;
 		}, { isolationLevel: 'Serializable' }).catch(error => {
-			if (esConflictoSerializable(error)) throw new ActionError('El saldo o conteo cambió; vuelve a consultar.', 'CONFLICT');
+			if (isTransactionWriteConflict(error)) throw new ActionError('El saldo o conteo cambió; vuelve a consultar.', 'CONFLICT');
 			throw error;
 		});
 
@@ -255,7 +252,7 @@ export const anularAjusteAction = withAction(
 					modo: 'increment', delta: -ajuste.diferencia });
 			}
 		}, { isolationLevel: 'Serializable' }).catch(async error => {
-			if (!esConflictoSerializable(error)) throw error;
+			if (!isTransactionWriteConflict(error)) throw error;
 			const actual = await prisma.ajusteInventario.findFirst({ where: { id: ajuste.id, tenantId }, select: { estado: true } });
 			if (actual?.estado !== 'APLICADO') throw new ActionError('El ajuste dejó de estar aplicado.', 'AJUSTE_NO_ANULABLE');
 			throw new ActionError('El saldo o conteo cambió; vuelve a consultar.', 'CONFLICT');
