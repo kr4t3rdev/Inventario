@@ -62,7 +62,7 @@ describe('Traslados R2 con PostgreSQL', () => {
 		await prisma.$disconnect();
 	});
 
-	async function fixture(estado: 'COMPLETADA' | 'EN_TRANSITO') {
+	async function fixture(estado: 'COMPLETADA' | 'EN_TRANSITO', conTrazas = false) {
 		const completada = estado === 'COMPLETADA';
 		const { id: productoId } = await prisma.producto.create({ data: {
 			tenantId, categoriaId, almacenId: origenId, nombre, stock: 30, precioCosto: 100, precioVenta: 150,
@@ -74,6 +74,12 @@ describe('Traslados R2 con PostgreSQL', () => {
 			await prisma.stockUbicacion.create({ data: { tenantId, productoId, tipoUbicacion: 'almacen', ubicacionId: almacenId, cantidad, cantidadDisponible: cantidad } });
 			await prisma.stockUbicacionDetalle.create({ data: { tenantId, productoId, almacenId, ubicacionHijaId, cantidad, cantidadDisponible: cantidad } });
 		}
+		const hojas = conTrazas ? await Promise.all([origenId, destinoId].map(async almacenId => {
+			const { id } = await prisma.ubicacion.create({ data: { tenantId, almacenId, nombre: randomUUID(), tipo: 'HOJA' } });
+			await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId, almacenId }, data: { cantidad: completada ? 10 : almacenId === origenId ? 15 : 5, cantidadDisponible: completada ? 10 : almacenId === origenId ? 15 : 5 } });
+			await prisma.stockUbicacionDetalle.create({ data: { tenantId, productoId, almacenId, ubicacionHijaId: id, cantidad: 5, cantidadDisponible: 5 } });
+			return id;
+		})) : [];
 		const { transferenciaId } = await prisma.transferencia.create({ data: {
 			tenantId, productoId, origenId, destinoId, cantidad: completada ? 5 : 10, estado, costoUnitario: 100,
 		} });
@@ -82,7 +88,8 @@ describe('Traslados R2 con PostgreSQL', () => {
 				await prisma.stockMoveLine.create({ data: {
 					tenantId, productoTenantId: tenantId, productoId, tipoOrigen: 'TRANSFERENCIA',
 					origenId: transferenciaId, tipoUbicacion: 'almacen', ubicacionId, cantidad,
-					secuencia, costoUnitario: 100, costoTotal: Math.abs(cantidad) * 100, creadoPorId: userId,
+					secuencia: conTrazas ? secuencia + '-HOJA-0' : secuencia, costoUnitario: 100, costoTotal: Math.abs(cantidad) * 100, creadoPorId: userId,
+					...(conTrazas ? { ubicacionHijaId: hojas[cantidad < 0 ? 0 : 1] } : {}),
 				} });
 			}
 		}
@@ -93,7 +100,7 @@ describe('Traslados R2 con PostgreSQL', () => {
 			(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId } })).cantidad));
 		const documento = () => prisma.transferencia.findFirstOrThrow({ where: { tenantId, transferenciaId } });
 		const kardex = () => prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'TRANSFERENCIA', origenId: transferenciaId } });
-		return { transferenciaId, editar, saldos, documento, kardex };
+		return { transferenciaId, editar, saldos, documento, kardex, hojas };
 	}
 
 	async function carrera<A, B>(id: string, a: () => Promise<A>, b: () => Promise<B>) {
@@ -124,6 +131,90 @@ describe('Traslados R2 con PostgreSQL', () => {
 			await c.end();
 		}
 	}
+
+	it.each(['web', 'mobile'] as const)('reversión %s restaura las hojas históricas exactas', async canal => {
+		const f = await fixture('COMPLETADA', true);
+		const { productoId } = await f.documento();
+		const cancelar = async () => canal === 'web'
+			? (await deleteTransferenciaAction(f.transferenciaId)).success
+			: (await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }),
+				{ params: Promise.resolve({ id: f.transferenciaId }) })).status === 200;
+		const detalle = async () => Promise.all([origenHoja, destinoHoja, ...f.hojas].map(async ubicacionHijaId =>
+			(await prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId, ubicacionHijaId } })).cantidad));
+		expect(await detalle()).toEqual([10, 10, 5, 5]);
+		expect(await cancelar()).toBe(true);
+		expect(await f.saldos()).toEqual([20, 10]);
+		expect(await detalle()).toEqual([10, 10, 10, 0]);
+		expect(await cancelar()).toBe(true);
+		expect(await detalle()).toEqual([10, 10, 10, 0]);
+		expect(await f.kardex()).toHaveLength(4);
+	});
+
+	it('bloquea la reversión si la hoja histórica de destino está reservada, aunque otra tenga disponible', async () => {
+		const f = await fixture('COMPLETADA', true);
+		const { productoId } = await f.documento();
+		await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId, ubicacionId: destinoId },
+			data: { cantidadReservada: 5, cantidadDisponible: 10 } });
+		await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId, ubicacionHijaId: f.hojas[1] },
+			data: { cantidadReservada: 5, cantidadDisponible: 0 } });
+		const response = await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }),
+			{ params: Promise.resolve({ id: f.transferenciaId }) });
+		expect(response.status).toBe(409);
+		expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', deletedAt: null });
+		expect(await f.saldos()).toEqual([15, 15]);
+		expect(await f.kardex()).toHaveLength(2);
+		expect(await prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId, ubicacionHijaId: f.hojas[0] } }))
+			.toMatchObject({ cantidad: 5, cantidadDisponible: 5 });
+	});
+
+	it.each(['directo', 'recepciones'] as const)('registra las hojas realmente movidas en %s y permite anular o editar sin perderlas', async flujo => {
+		const f = await fixture('EN_TRANSITO', true);
+		const { productoId } = await f.documento();
+		const detalle = async () => Promise.all([origenHoja, destinoHoja, ...f.hojas].map(async ubicacionHijaId =>
+			(await prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId, ubicacionHijaId } })).cantidad));
+		expect(await detalle()).toEqual([15, 5, 5, 5]);
+		let id = f.transferenciaId;
+		if (flujo === 'directo') {
+			expect((await createTransferenciaAction({ productos: [{ productoId, cantidad: 18 }], tipoOrigen: 'almacen', origenId,
+				tipoDestino: 'almacen', destinoId, estado: 'COMPLETADA' })).success).toBe(true);
+			id = (await prisma.transferencia.findFirstOrThrow({ where: { tenantId, productoId, estado: 'COMPLETADA' } })).transferenciaId;
+		} else {
+			await prisma.transferencia.updateMany({ where: { tenantId, transferenciaId: id }, data: { cantidad: 18 } });
+			for (const cantidadRecibida of [6, 12]) {
+				const input = { transferenciaId: id, cantidadRecibida, claveRecepcion: randomUUID() };
+				const respuesta = await completarTransferenciaAction(input);
+				expect(respuesta.success).toBe(true);
+				expect(await completarTransferenciaAction(input)).toEqual(respuesta);
+			}
+		}
+		const kardex = () => prisma.stockMoveLine.findMany({ where: { tenantId, tipoOrigen: 'TRANSFERENCIA', origenId: id } });
+		const movimientos = await kardex();
+		expect(movimientos.filter(m => m.cantidad < 0).length).toBeGreaterThanOrEqual(2);
+		expect(movimientos.every(m => m.ubicacionHijaId && /-HOJA-\d+$/.test(m.secuencia))).toBe(true);
+		expect((await updateTransferenciaAction({ transferenciaId: id, productoId, cantidad: 16, tipoOrigen: 'almacen', origenId,
+			tipoDestino: 'almacen', destinoId })).success).toBe(true);
+		expect((await deleteTransferenciaAction(id)).success).toBe(true);
+		expect(await detalle()).toEqual([15, 5, 5, 5]);
+		const balance = new Map<string, number>();
+		for (const m of await kardex()) balance.set(m.ubicacionHijaId!, (balance.get(m.ubicacionHijaId!) ?? 0) + m.cantidad);
+		expect([...balance.values()].every(v => v === 0)).toBe(true);
+	});
+
+	it('edición de solo origen conserva las trazas y reserva del destino intacto', async () => {
+		const f = await fixture('COMPLETADA', true);
+		const { productoId } = await f.documento();
+		await prisma.stockUbicacion.create({ data: { tenantId, productoId, tipoUbicacion: 'punto_venta', ubicacionId: pvOrigen, cantidad: 10, cantidadDisponible: 10 } });
+		await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId, ubicacionId: destinoId }, data: { cantidadReservada: 5, cantidadDisponible: 10 } });
+		await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId, ubicacionHijaId: f.hojas[1] }, data: { cantidadReservada: 5, cantidadDisponible: 0 } });
+		expect((await updateTransferenciaAction({ transferenciaId: f.transferenciaId, productoId, cantidad: 5,
+			tipoOrigen: 'punto_venta', origenId: pvOrigen, tipoDestino: 'almacen', destinoId })).success).toBe(true);
+		expect(await f.saldos()).toEqual([20, 15]);
+		expect((await f.kardex()).filter(m => m.ubicacionId === destinoId)).toHaveLength(1);
+		expect(await prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId, ubicacionHijaId: f.hojas[1] } }))
+			.toMatchObject({ cantidad: 5, cantidadReservada: 5, cantidadDisponible: 0 });
+		expect(await deleteTransferenciaAction(f.transferenciaId)).toMatchObject({ success: false });
+		expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', deletedAt: null });
+	});
 
 	it('#04 conserva el saldo y el Kardex de la única edición ganadora', async () => {
 		const f = await fixture('COMPLETADA');

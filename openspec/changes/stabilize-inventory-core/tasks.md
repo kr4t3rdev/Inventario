@@ -31,7 +31,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.3b.iii Validación acumulada de SKU repetido por solicitud y ubicación, sin fusionar documentos; [matriz](matriz-traslados-reservas.md).
   - [x] 1.3b.3b.iv Guard de referencias históricas en edición/recepción/reversión y documentos ambiguos; [matriz](matriz-traslados-reservas.md).
   - [x] 1.3b.3b.v Lecturas web/móvil con producto/extremos del tenant y paginación coherente; [matriz](matriz-traslados-reservas.md).
-  - [ ] 1.3b.3b.vi Movimientos y reversión exacta por hoja; informe de vales/traslados en copia anonimizada.
+  - [x] 1.3b.3b.vi.a Movimientos nuevos, edición y reversión exacta por hoja certificada.
+  - [ ] 1.3b.3b.vi.b Informe de historial no certificado y copia anonimizada de vales/traslados.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

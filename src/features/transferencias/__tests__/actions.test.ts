@@ -10,7 +10,9 @@ vi.mock("@/lib/notificaciones-utils", () => ({
 	notificarTransferencia: vi.fn(),
 }));
 vi.mock("@/lib/services/stock-ubicacion-service", () => ({
-	upsertStockUbicacion: vi.fn(),
+	upsertStockUbicacion: vi.fn(async (_tx, opts) => {
+		if (opts.tipoUbicacion === "almacen") opts.onDetalleDelta?.("hoja-" + opts.ubicacionId, opts.delta);
+	}),
 }));
 
 const mockTx = {
@@ -189,7 +191,7 @@ describe("Transferencias Server Actions", () => {
 			expect(mockTx.stockMoveLine.upsert).toHaveBeenCalledTimes(2);
 			expect(mockTx.stockMoveLine.upsert).toHaveBeenNthCalledWith(1,
 				expect.objectContaining({
-					where: { eventoKey: expect.objectContaining({ secuencia: "SALIDA-0" }) },
+					where: { eventoKey: expect.objectContaining({ secuencia: "SALIDA-0-HOJA-0" }) },
 					create: expect.objectContaining({
 						tipoOrigen: "TRANSFERENCIA",
 						origenId: "tr-1",
@@ -201,7 +203,7 @@ describe("Transferencias Server Actions", () => {
 			);
 			expect(mockTx.stockMoveLine.upsert).toHaveBeenNthCalledWith(2,
 				expect.objectContaining({
-					where: { eventoKey: expect.objectContaining({ secuencia: "ENTRADA-0" }) },
+					where: { eventoKey: expect.objectContaining({ secuencia: "ENTRADA-0-HOJA-0" }) },
 					create: expect.objectContaining({ cantidad: 5, ubicacionId: "pv-1" }),
 				}),
 			);
@@ -1729,7 +1731,7 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 		);
 	});
 
-	it("la primera recepción registra SALIDA-0/ENTRADA-0 en el kardex", async () => {
+	it("la primera recepción registra las trazas SALIDA/ENTRADA en el kardex", async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue(operador);
 		mockTransferencia({ estado: "EN_TRANSITO", cantidadRecibida: null });
 
@@ -1743,7 +1745,7 @@ describe("B-2: recepción parcial real (Sesión B)", () => {
 		const secuencias = mockTx.stockMoveLine.upsert.mock.calls.map(
 			(c: any[]) => c[0].create.secuencia,
 		);
-		expect(secuencias).toEqual(["SALIDA-0", "ENTRADA-0"]);
+		expect(secuencias).toEqual(["SALIDA-0-HOJA-0", "ENTRADA-0-HOJA-0"]);
 		expect(mockTx.stockMoveLine.upsert).toHaveBeenCalledWith(
 			expect.objectContaining({
 				create: expect.objectContaining({ cantidad: -4, ubicacionId: "alm-1" }),

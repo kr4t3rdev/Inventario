@@ -15,7 +15,7 @@
 export function siguienteIndiceKardex(secuencias: string[]): number {
 	let max = -1;
 	for (const secuencia of secuencias) {
-		const match = /^(?:SALIDA|ENTRADA)-(\d+)$/.exec(secuencia);
+		const match = /^(?:SALIDA|ENTRADA)-(\d+)(?:-HOJA-\d+)?$/.exec(secuencia);
 		if (match) {
 			const indice = Number(match[1]);
 			if (Number.isFinite(indice) && indice > max) {
