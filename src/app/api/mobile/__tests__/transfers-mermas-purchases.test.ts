@@ -1,3 +1,4 @@
+import { Prisma } from '@/generated/prisma/client';
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 import { NextRequest } from 'next/server';
 
@@ -336,6 +337,20 @@ describe('Mobile API: transfers, mermas & purchases', () => {
       data: expect.objectContaining({ estado: 'PENDIENTE', total: 300, formaPago: 'EFECTIVO' }),
       select: expect.any(Object),
     });
+  });
+
+  it('compra legacy móvil conserva precio 100.50 y total 301.50 como números', async () => {
+    prismaMock.vendor.findFirst.mockResolvedValue({ vendorId: 'v1' });
+    prismaMock.producto.findFirst.mockResolvedValue({ id: 'p1' });
+    prismaMock.compraProducto.create.mockResolvedValue({ ...compraRow, precioUnitario: new Prisma.Decimal(100.5), total: new Prisma.Decimal(301.5) });
+    const response = await createPurchase(new NextRequest('http://localhost/api/mobile/purchases', {
+      method: 'POST', body: JSON.stringify({ proveedorId: 'v1', productoId: 'p1', cantidad: 3, precioUnitario: 100.5 }),
+    }));
+    expect(response.status).toBe(201);
+    expect(prismaMock.compraProducto.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ precioUnitario: 100.5, cantidad: 3, total: 301.5 }),
+    }));
+    expect(await response.json()).toMatchObject({ precioUnitario: 100.5, total: 301.5 });
   });
 
   it('DELETE /api/mobile/transfers/[id] cancela idempotentemente', async () => {
