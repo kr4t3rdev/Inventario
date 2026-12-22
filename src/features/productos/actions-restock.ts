@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { serializePrismaData } from "@/lib/prisma-utils";
 import { requireTenant, requirePermission, requireFeature } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
@@ -217,7 +217,7 @@ export const restockProductoAction = withAction(
 
 						const targetProducto = newProductInstance;
 						const costPrice = precioCosto ?? targetProducto.precioCosto;
-						const totalCost = cantidad * costPrice;
+						const totalCost = new Prisma.Decimal(costPrice).times(cantidad).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 
 						// GastoCompra asociado a la nueva instancia
 						gastoCompra = await tx.gastoCompra.create({
@@ -304,8 +304,8 @@ export const restockProductoAction = withAction(
 								workflowResult.originalProductUpdate.newPrecioCosto;
 						}
 						if (precioVenta !== undefined) {
-							updateData.precioVenta =
-								workflowResult.originalProductUpdate.newPrecioVenta;
+							updateData.precioVenta = new Prisma.Decimal(workflowResult.originalProductUpdate.newPrecioVenta)
+								.toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 						}
 
 						updatedProducto = await tx.producto.update({
@@ -356,7 +356,7 @@ export const restockProductoAction = withAction(
 						}
 
 						const costPrice = precioCosto ?? producto.precioCosto;
-						const totalCost = cantidad * costPrice;
+						const totalCost = new Prisma.Decimal(costPrice).times(cantidad).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 
 						// GastoCompra
 						gastoCompra = await tx.gastoCompra.create({
@@ -428,7 +428,7 @@ export const restockProductoAction = withAction(
 						tenantId, productoId: productoFinal.id, tipoOrigen: "COMPRA",
 						origenId: gastoCompra.gastoCompraId, tipoUbicacion: "almacen",
 						ubicacionId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id, cantidad,
-						costoUnitario: gastoCompra.precioUnitario, creadoPorId: user.userId, createdAt: now,
+						costoUnitario: Number(gastoCompra.precioUnitario), creadoPorId: user.userId, createdAt: now,
 					});
 					if (!compraProducto) throw new Error("Compra de reposición ausente");
 					const detalle = await tx.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId: productoFinal.id,
@@ -471,7 +471,7 @@ export const restockProductoAction = withAction(
 							cantidadAnterior: stockAntes,
 							cantidadNueva: productoFinal.stock,
 							cantidadAgregada: cantidad,
-							costoTotal: gastoCompra.total,
+							costoTotal: Number(gastoCompra.total),
 							...(workflowResult.reason ? { reason: workflowResult.reason } : {}),
 						},
 					};
@@ -559,10 +559,10 @@ async function handlePaymentInTransaction(
 	const originalAmount = montoOriginal ?? totalCost;
 	// CxP conserva la tasa a 10 decimales y el valor funcional a 4.
 	const rate = foreign ? Number(tasaCambio!.toFixed(10)) : 1;
-	const matchesCost = (amount: number) => Number.isFinite(amount) && Number(amount.toFixed(4)) === totalCost;
+	const matchesCost = (amount: number) => Number.isFinite(amount) && new Prisma.Decimal(amount).toDecimalPlaces(4).eq(totalCost);
 	if (rate <= 0 || (!foreign && tasaCambio != null && tasaCambio !== 1)
-		|| !matchesCost(originalAmount * rate)
-		|| (foreign && !matchesCost(originalAmount * tasaCambio!))
+		|| !matchesCost(new Prisma.Decimal(originalAmount).times(rate).toNumber())
+		|| (foreign && !matchesCost(new Prisma.Decimal(originalAmount).times(tasaCambio!).toNumber()))
 		|| (montoConvertido != null && !matchesCost(montoConvertido))) {
 		throw new ActionError("El monto convertido no coincide con el costo de reposición", "INCONSISTENT_CONVERSION");
 	}

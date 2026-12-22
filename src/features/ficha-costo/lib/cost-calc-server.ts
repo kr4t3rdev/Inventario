@@ -95,7 +95,7 @@ export async function calcularCostoSimpleInterno(
     if (gastoPorDoc.has(docId)) continue
     const g = gastos.find((x) => x.gastoCompraId === gastoId)
     if (!g || !g.cantidad) continue
-    gastoPorDoc.set(docId, { total: g.total, cantidad: g.cantidad })
+    gastoPorDoc.set(docId, { total: Number(g.total), cantidad: g.cantidad })
   }
 
   const comprasInput: CompraInput[] = compras.map((c) => {

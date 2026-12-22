@@ -19,7 +19,7 @@ import {
 	type RegistrarConteoInput,
 } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import type { Prisma } from '@/generated/prisma/client';
+import { Prisma } from '@/generated/prisma/client';
 
 async function validarUbicacionConteo(tx: Pick<Prisma.TransactionClient, 'almacen' | 'puntoDeVenta' | 'ubicacion'>,
 	tenantId: string, tipo: 'almacen' | 'punto_venta', ubicacionId: string, hojaId?: string | null) {
@@ -400,7 +400,7 @@ export const conciliarConteoAction = withAction(
 						cantidadContada: fin,
 						diferencia,
 						costoUnitario,
-						costoTotal: diferencia * costoUnitario,
+						costoTotal: new Prisma.Decimal(costoUnitario).times(diferencia).toNumber(),
 						estado: 'APLICADO',
 						origenConteoId: conteo.id,
 						creadoPorId: user.userId,

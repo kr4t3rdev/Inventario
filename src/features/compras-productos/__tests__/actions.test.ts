@@ -534,7 +534,7 @@ describe("ComprasProductos Server Actions", () => {
 				create: expect.objectContaining({ cantidad: 24, costoUnitario: 500, costoTotal: 12000 }),
 			}));
 			expect(mockTx.gastoCompra.create).toHaveBeenCalledWith(expect.objectContaining({
-				data: expect.objectContaining({ cantidad: 24, precioUnitario: 500, total: 12000 }),
+				data: expect.objectContaining({ cantidad: 24, precioUnitario: new Prisma.Decimal(500), total: 12000 }),
 			}));
 			expect(mockTx.unidadConversion.findFirst).toHaveBeenCalledWith({
 				where: { tenantId: "tenant-test", productoId: "prod-1", baseUnidadId: "unit-each", unidadId: "unit-box" },
@@ -827,7 +827,7 @@ describe("ComprasProductos Server Actions", () => {
 			expect(mockTx.stockMoveLine.upsert).not.toHaveBeenCalled();
 		});
 
-		it("rejects an inexact aggregate expense unit cost before purchase writes", async () => {
+		it("persists a fractional aggregate expense unit cost without changing the integer invoice total", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			mockVendorResponse({ vendorId: "ven-1", nombre: "Proveedor" });
 			mockProductResponse({ id: "prod-1", unidadId: "unit-each", tenantId: "tenant-test" });
@@ -848,12 +848,10 @@ describe("ComprasProductos Server Actions", () => {
 				],
 			});
 
-			expect(result.success).toBe(false);
-			expect(expectActionFailure(result).error.message).toContain("costo promedio");
-			expect(mockTx.compraDocumento.create).not.toHaveBeenCalled();
-			expect(mockTx.compraDocumentoItem.create).not.toHaveBeenCalled();
-			expect(upsertStockUbicacion).not.toHaveBeenCalled();
-			expect(mockTx.stockMoveLine.upsert).not.toHaveBeenCalled();
+			expect(result.success).toBe(true);
+			expect(mockTx.gastoCompra.create).toHaveBeenCalledWith(expect.objectContaining({
+				data: expect.objectContaining({ cantidad: 2, precioUnitario: new Prisma.Decimal(1.5), total: 3 }),
+			}));
 		});
 
 		it("rechaza si proveedor no existe", async () => {

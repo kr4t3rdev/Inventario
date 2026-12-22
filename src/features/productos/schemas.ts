@@ -10,11 +10,14 @@ import { cloudinaryAssetSchema } from '@/lib/upload/cloudinary-asset';
 /**
  * Schema para creación de producto.
  */
+const costoMonetarioSchema = z.coerce.number().min(0, 'No puede ser negativo')
+  .refine(value => value === Number(value.toFixed(4)), 'El costo admite hasta cuatro decimales');
+
 export const productoSchema = z.object({
   nombre: z.string().min(1, 'El nombre es requerido').max(200),
   descripcion: z.string().max(500).optional().nullable(),
 
-  precioCosto: z.coerce.number().int('Debe ser un número entero').min(0, 'No puede ser negativo'),
+  precioCosto: costoMonetarioSchema,
   precioVenta: z.coerce.number().int('Debe ser un número entero').min(0, 'No puede ser negativo'),
 
   stock: z.coerce.number().int().min(0, 'No puede ser negativo'),
@@ -57,7 +60,7 @@ export const productoUpdateSchema = z.object({
   nombre: z.string().min(1, 'El nombre es requerido').max(200).optional(),
   descripcion: z.string().max(500).optional().nullable(),
 
-  precioCosto: z.coerce.number().int().min(0).optional(),
+  precioCosto: costoMonetarioSchema.optional(),
   precioVenta: z.coerce.number().int().min(0).optional(),
 
   stock: z.coerce.number().int().min(0).optional(),
@@ -93,7 +96,7 @@ export const productoUpdateSchema = z.object({
 export const stockUpdateSchema = z.object({
   productoId: z.string().min(1, 'El ID del producto es requerido'),
   cantidad: z.coerce.number().int('Debe ser entero').min(1, 'Debe ser mayor a 0'),
-  precioCosto: z.coerce.number().int().min(0).optional(),
+  precioCosto: costoMonetarioSchema.optional(),
 });
 
 /**
@@ -119,7 +122,7 @@ export const restockSchema = z.object({
   productoId: z.string().min(1, 'El ID del producto es requerido'),
   cantidad: z.coerce.number().int('Debe ser entero').min(1, 'Debe ser mayor a 0'),
 
-  precioCosto: z.coerce.number().int().min(0).optional(),
+  precioCosto: costoMonetarioSchema.optional(),
   precioVenta: z.coerce.number().int().min(0).optional(),
 
   descripcion: z.string().max(500).optional(),

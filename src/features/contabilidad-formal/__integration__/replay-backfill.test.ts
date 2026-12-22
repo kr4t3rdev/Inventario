@@ -503,7 +503,7 @@ describe('replay historico — integración PostgreSQL', { timeout: 120_000 }, (
 		await prisma.periodoContable.update({ where: { periodoId: fixture.periodoId }, data: { estado: 'ABIERTO' } });
 		await prisma.$transaction((tx) => emitirReconocimientoMerma(tx, {
 			tenantId: fixture.tenantId, userId: fixture.requesterId,
-		}, { ajusteInventarioId: ajuste.id, fecha: fechaOriginal, costoTotal: ajuste.costoTotal }));
+		}, { ajusteInventarioId: ajuste.id, fecha: fechaOriginal, costoTotal: Number(ajuste.costoTotal) }));
 		await prisma.periodoContable.update({ where: { periodoId: fixture.periodoId }, data: { estado: 'CERRADO' } });
 		const preflight = await crearPreflightBackfill(fixture.tenantId, fixture.periodoId, fixture.requesterId);
 		const approval = await aprobarPreflightBackfill(fixture.tenantId, preflight.replayPreflightId, fixture.approverId);
@@ -559,7 +559,7 @@ describe('replay historico — integración PostgreSQL', { timeout: 120_000 }, (
 		await prisma.$transaction(async (tx) => {
 			await emitirReconocimientoMerma(tx, {
 				tenantId: fixture.tenantId, userId: fixture.requesterId,
-			}, { ajusteInventarioId: ajuste.id, fecha: fechaOriginal, costoTotal: ajuste.costoTotal });
+			}, { ajusteInventarioId: ajuste.id, fecha: fechaOriginal, costoTotal: Number(ajuste.costoTotal) });
 			await tx.ajusteInventario.update({ where: { id: ajuste.id }, data: {
 				estado: 'ANULADO', mermaReversionFecha: fechaReversion,
 				mermaReversionRegistradaAt: fechaReversion,
@@ -567,7 +567,7 @@ describe('replay historico — integración PostgreSQL', { timeout: 120_000 }, (
 			const reverso = await emitirReversionMermaSiContabilizada(tx, {
 				tenantId: fixture.tenantId, userId: fixture.requesterId,
 			}, { ajusteInventarioId: ajuste.id, fecha: fechaReversion,
-				costoTotal: ajuste.costoTotal, fechaValoracionOriginal: fechaOriginal });
+				costoTotal: Number(ajuste.costoTotal), fechaValoracionOriginal: fechaOriginal });
 			expect(reverso?.estado).toBe('CONTABILIZADO');
 		});
 		await prisma.periodoContable.update({

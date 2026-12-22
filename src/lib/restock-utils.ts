@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { Prisma } from "@/generated/prisma/client"
 
 /**
  * Validation schema for weighted average calculation inputs
@@ -30,7 +31,7 @@ export interface WeightedAverageResult {
  * @returns WeightedAverageResult with calculated values
  * @throws Error if validation fails
  */
-export function calculateWeightedAverage(input: WeightedAverageInput): WeightedAverageResult {
+export function calculateWeightedAverage(input: WeightedAverageInput, scale = 2): WeightedAverageResult {
   // Validate input parameters
   const validatedInput = WeightedAverageInputSchema.parse(input)
   
@@ -38,9 +39,9 @@ export function calculateWeightedAverage(input: WeightedAverageInput): WeightedA
   
   // Calculate total quantities and values
   const totalQuantity = currentStock + restockQuantity
-  const currentValue = currentStock * currentPrice
-  const newValue = restockQuantity * newPrice
-  const totalValue = currentValue + newValue
+  const currentValue = new Prisma.Decimal(currentPrice).times(currentStock)
+  const newValue = new Prisma.Decimal(newPrice).times(restockQuantity)
+  const totalValue = currentValue.plus(newValue)
   
   // Handle edge case where total quantity is 0 (shouldn't happen with validation, but safety check)
   if (totalQuantity === 0) {
@@ -52,12 +53,12 @@ export function calculateWeightedAverage(input: WeightedAverageInput): WeightedA
   }
   
   // Calculate weighted average
-  const weightedAverage = totalValue / totalQuantity
+  const weightedAverage = totalValue.div(totalQuantity)
   
   return {
-    weightedAverage: Math.round(weightedAverage * 100) / 100, // Round to 2 decimal places
+    weightedAverage: weightedAverage.toDecimalPlaces(scale, Prisma.Decimal.ROUND_HALF_UP).toNumber(),
     totalQuantity,
-    totalValue: Math.round(totalValue * 100) / 100, // Round to 2 decimal places
+    totalValue: totalValue.toDecimalPlaces(scale, Prisma.Decimal.ROUND_HALF_UP).toNumber(),
   }
 }
 
@@ -105,7 +106,7 @@ export function calculateRestockPrices(params: RestockPriceCalculationParams): R
     currentPrice: currentCostPrice,
     restockQuantity,
     newPrice: finalNewCostPrice,
-  })
+  }, 4)
   
   const sellingPrice = calculateWeightedAverage({
     currentStock,

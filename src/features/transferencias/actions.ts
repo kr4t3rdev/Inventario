@@ -5,6 +5,7 @@
  */
 "use server";
 
+import { Prisma } from '@/generated/prisma/client';
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
@@ -141,8 +142,8 @@ export const getTransferenciasAction = withAction(
 				productoCodigoInterno: t.producto.codigoInterno,
 				cantidad: t.cantidad,
 				cantidadRecibida: t.cantidadRecibida,
-				costoUnitario: t.costoUnitario,
-				costoTotal: t.costoTotal,
+				costoUnitario: t.costoUnitario == null ? null : Number(t.costoUnitario),
+				costoTotal: t.costoTotal == null ? null : Number(t.costoTotal),
 				tipoTransferencia,
 				origenNombre,
 				destinoNombre,
@@ -283,7 +284,7 @@ export const createTransferenciaAction = withAction(
 						idx,
 						{ producto, cantidad },
 					] of productosValidados.entries()) {
-						const costoTotal = cantidad * producto.precioCosto;
+						const costoTotal = new Prisma.Decimal(producto.precioCosto).times(cantidad).toNumber();
 						const data: any = {
 							tenantId,
 							productoId: producto.id,
@@ -466,7 +467,7 @@ export const updateTransferenciaAction = withAction(
 				});
 				if (trazas) {
 					const indice = siguienteIndiceKardex(originales.map(m => m.secuencia));
-					const costo = trazas.find(m => m.cantidad < 0)?.costoUnitario ?? existing.costoUnitario ?? 0;
+					const costo = trazas.find(m => m.cantidad < 0)?.costoUnitario ?? Number(existing.costoUnitario ?? 0);
 					await compensarTrazasTraslado(tx, tenantId, transferenciaId, user.userId,
 						trazas.filter(m => m.cantidad < 0 ? syncOrigen : syncDestino));
 					if (syncOrigen) await moverStockTraslado(tx, tenantId, transferenciaId, user.userId, productoId,
@@ -519,7 +520,7 @@ export const updateTransferenciaAction = withAction(
 				// Kardex: compensar el documento original y registrar la nueva versión.
 				const costoKardex =
 					originales.find((m) => m.secuencia.startsWith("SALIDA"))
-						?.costoUnitario ?? existing.costoUnitario ?? 0;
+						?.costoUnitario ?? Number(existing.costoUnitario ?? 0);
 
 				await revertirMovimientosDeOrigen(tx, {
 					tenantId,
@@ -970,7 +971,7 @@ export const completarTransferenciaAction = withAction(
 				movimientosPrevios.map((m) => m.secuencia),
 			);
 
-			const costoUnitario = transferencia.costoUnitario ?? transferencia.producto.precioCosto;
+			const costoUnitario = Number(transferencia.costoUnitario ?? transferencia.producto.precioCosto);
 			const origen = { tipoUbicacion: tipoOrigen, ubicacionId: origenUbicacionId };
 			const destino = { tipoUbicacion: tipoDestino, ubicacionId: destinoUbicacionId };
 			// No mezclar una recepción legacy con otra certificada: el historial

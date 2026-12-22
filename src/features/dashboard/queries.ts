@@ -554,7 +554,7 @@ export async function getDashboardStatsQuery(
   })
 
   const gastosComprasAgrupadosPorSemana = createWeeklyAggregation(gastosCompraData, {
-    gastos: (compra) => compra.total || 0,
+    gastos: (compra) => Number(compra.total ?? 0),
     cantidad: () => 0,
   })
 

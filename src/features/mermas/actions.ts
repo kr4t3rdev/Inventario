@@ -5,6 +5,7 @@
  */
 "use server";
 
+import { Prisma } from '@/generated/prisma/client';
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
@@ -225,7 +226,7 @@ export const updateMermaAction = withAction(
 					motivo: data.motivo ?? undefined,
 					almacenId: resolvedAlmacenId,
 					...(precioCostoVigente !== null && {
-						costoTotal: precioCostoVigente * cantidad,
+						costoTotal: new Prisma.Decimal(precioCostoVigente).times(cantidad).toNumber(),
 					}),
 				},
 				include: MERMA_INCLUDE,
@@ -240,8 +241,9 @@ export const updateMermaAction = withAction(
 				const indice = match ? Number(match[1]) : -1;
 				return indice > actual.indice ? { indice, costo: m.costoUnitario } : actual;
 			}, { indice: -1 });
-			const costoDocumento = mermaActual.costoTotal !== null && mermaActual.costoTotal >= 0 && mermaActual.cantidad > 0 &&
-				Number.isSafeInteger(mermaActual.costoTotal / mermaActual.cantidad) ? mermaActual.costoTotal / mermaActual.cantidad : undefined;
+			const costoDocumento = mermaActual.costoTotal !== null && Number(mermaActual.costoTotal) >= 0 && mermaActual.cantidad > 0 &&
+				new Prisma.Decimal(mermaActual.costoTotal).div(mermaActual.cantidad).decimalPlaces() <= 4
+				? new Prisma.Decimal(mermaActual.costoTotal).div(mermaActual.cantidad).toNumber() : undefined;
 			const costoUnitarioNuevo = precioCostoVigente ?? ultimo.costo ?? costoDocumento;
 			if (costoUnitarioNuevo === undefined || costoUnitarioNuevo === null)
 				throw new ActionError("Costo histórico de la merma no verificable", "STOCK_DETALLE_INCONSISTENTE");
@@ -268,7 +270,7 @@ export const updateMermaAction = withAction(
 					cantidadContada: fisicoPosterior,
 					diferencia: -cantidad,
 					costoUnitario: costoUnitarioNuevo ?? 0,
-					costoTotal: -cantidad * (costoUnitarioNuevo ?? 0),
+					costoTotal: new Prisma.Decimal(costoUnitarioNuevo ?? 0).times(-cantidad).toNumber(),
 					estado: "APLICADO",
 					origenMermaId: mermaId,
 					creadoPorId: user.userId,
@@ -283,7 +285,7 @@ export const updateMermaAction = withAction(
 			}, {
 				ajusteInventarioId: ajusteNuevo.id,
 				fecha: ajusteNuevo.createdAt instanceof Date ? ajusteNuevo.createdAt : new Date(),
-				costoTotal: -cantidad * (costoUnitarioNuevo ?? 0),
+				costoTotal: new Prisma.Decimal(costoUnitarioNuevo ?? 0).times(-cantidad).toNumber(),
 			});
 
 			return updated;

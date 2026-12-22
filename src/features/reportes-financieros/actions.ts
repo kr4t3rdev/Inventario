@@ -1,5 +1,6 @@
 'use server';
 import { withAction } from '@/lib/server-actions';
+import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { getStockTotalProductosBatch } from '@/lib/services/stock-ubicacion-queries';
@@ -25,9 +26,9 @@ export const getReporteFinancieroAction = withAction(async (input: ReporteInput,
 
   // @ts-expect-error La relación producto de Venta no está tipada en el findMany con select anidado
   const totalVentas = ventas.reduce((s, v) => s + v.cantidad * v.producto.precioVenta, 0);
-  const totalCompras = compras.reduce((s, c) => s + c.total, 0);
+  const totalCompras = compras.reduce((s, c) => s.plus(c.total), new Prisma.Decimal(0)).toNumber();
   const totalSalarios = salarios.reduce((s, e) => s + e.salarioBases, 0);
-  const totalMermas = mermas.reduce((s, m) => s + (m.costoTotal || 0), 0);
+  const totalMermas = mermas.reduce((s, m) => s.plus(m.costoTotal ?? 0), new Prisma.Decimal(0)).toNumber();
 
   return { periodo: parsed.periodo, resumen: { totalVentas, totalCompras, totalSalarios, totalMermas, resultado: totalVentas - totalCompras - totalSalarios - totalMermas }, detalles: { ventas: ventas.length, compras: compras.length, salarios: salarios.length, mermas: mermas.length } };
 });

@@ -35,7 +35,7 @@ describe('reportes-financieros fetchers', () => {
       const mockGastosCompra = [{ total: 500 }, { total: 300 }]
       const mockEmpleados = [{ empleadoId: 'e1', nombre: 'A', apellido: 'B', salarioBases: 1000 }]
       const mockGastosDE = [{ monto: 200 }, { monto: 150 }]
-      const mockMermas = [{ cantidad: 3, costoTotal: 50 }]
+      const mockMermas = [{ cantidad: 3, costoTotal: 50.25 }]
 
       vi.mocked(prisma.venta.findMany).mockResolvedValue(mockVentas as any)
       vi.mocked(prisma.gastoCompra.findMany).mockResolvedValue(mockGastosCompra as any)
@@ -49,11 +49,12 @@ describe('reportes-financieros fetchers', () => {
       // gastosCompra: 500 + 300 = 800
       // gastosSalarios: 1000
       // gastosServicios: 200 + 150 = 350
-      // gastosMermas: 3 * 50 = 150
+      // gasto de merma ya es el total de las 3 unidades: 50.25
       // totalIngresos: 400
-      // totalGastos: 800 + 1000 + 350 + 150 = 2300
+      // totalGastos: 800 + 1000 + 350 + 50.25 = 2200.25
       expect(result.totalIngresos).toBe(400)
-      expect(result.totalGastos).toBe(2300)
+      expect(result.gastosMermas).toBe(50.25)
+      expect(result.totalGastos).toBe(2200.25)
       expect(result.cantidadVentas).toBe(2)
       expect(result.periodo).toBe(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
       expect(prisma.gastosDE.findMany).toHaveBeenCalledWith(

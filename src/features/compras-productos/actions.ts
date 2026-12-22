@@ -338,13 +338,11 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
       const total = itemsNormalizados.reduce((sum, item) => sum + item.totalLinea, 0);
       const cantidadTotal = itemsNormalizados.reduce((sum, item) => sum + item.cantidad, 0);
       if (
-        usaUnidades &&
-        (!Number.isSafeInteger(total) || total > 2_147_483_647 ||
-          !Number.isSafeInteger(cantidadTotal) || cantidadTotal > 2_147_483_647 ||
-          total % cantidadTotal !== 0)
+        !Number.isSafeInteger(total) || total > 2_147_483_647 ||
+        !Number.isSafeInteger(cantidadTotal) || cantidadTotal > 2_147_483_647
       ) {
         throw new ActionError(
-          'El costo promedio de la compra no se puede representar exactamente en el registro contable actual',
+          'El total o la cantidad de la compra excede el contrato de centavos enteros',
           'VALIDATION_ERROR',
         );
       }
@@ -472,7 +470,7 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
         const precioCostoNuevo = parsed.ordenCompraId
           ? stockAntes > 0
             // Equivale a distribuir el delta unitario sin exceder el stock restante.
-            ? Math.round(producto.precioCosto + montoDiferencia / Math.max(agregado.cantidad, stockAntes))
+            ? new Prisma.Decimal(producto.precioCosto).plus(new Prisma.Decimal(montoDiferencia).div(Math.max(agregado.cantidad, stockAntes))).toDecimalPlaces(4).toNumber()
             : producto.precioCosto
           : calcularPrecioCostoCompra({
               stockAntes,
@@ -559,9 +557,7 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
             productoId: primeraLinea.productoId,
           vendorId: parsed.proveedorId,
             cantidad: cantidadTotal,
-            precioUnitario: usaUnidades
-              ? total / cantidadTotal
-              : Math.round(total / cantidadTotal),
+            precioUnitario: new Prisma.Decimal(total).div(cantidadTotal).toDecimalPlaces(4),
           total,
           fechaCompra: now,
           descripcion: `Compra #${compra.compraDocumentoId}`,

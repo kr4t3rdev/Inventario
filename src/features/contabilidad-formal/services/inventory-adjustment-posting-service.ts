@@ -241,7 +241,7 @@ export async function revertirMermaContableEnTransaccion(
 		const resultado = await emitirReversionMermaSiContabilizada(tx, ctx, {
 			ajusteInventarioId: ajuste.id,
 			fecha,
-			costoTotal: ajuste.costoTotal,
+			costoTotal: Number(ajuste.costoTotal),
 			fechaValoracionOriginal: ajuste.createdAt,
 		});
 		if (resultado?.estado === 'YA_EXISTENTE') {
