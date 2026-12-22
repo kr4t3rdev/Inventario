@@ -31,3 +31,9 @@ GREEN: se bloquean espejos en servidor/CAS y se oculta su anulación en la UI; n
 - Prueba adicional de caracteriza la carrera entre anulación tardía y apertura: ajuste permanece APLICADO, sin compensación Kardex ni cambio en saldo 7.
 - 31/31 PostgreSQL (18 conteos + 13 ajustes), 43/43 unitarias/UI, TypeScript focal, ESLint y diff check aprobados. Sin migración; sin datos reales.
 - Ventas y restantes escritores no adoptan necesariamente esta garantía; pendiente validar conciliación con stock que cambió durante conteo.
+
+## Corte conteos 04 — conciliación frente a movimientos
+- Base e194fb3fd; PostgreSQL 17 desechable. RED 4: venta de 3 desde teórico 10 aceptaba final 7 (doble descuento) o 10 (falsa conformidad); venta y restitución neta cero también aceptadas; venta entre lectura de cabecera y conciliación dejaba ajuste obsoleto.
+- GREEN: SELECT parametrizado FOR UPDATE del saldo agregado, en orden estable y sin escrituras de journal; verifica teórico físico (hoja si aplica), movimientos Kardex desde apertura, y reclama cero si falta agregado antes de sumar. Si cambia, CONTEO_OBSOLETO; cabecera/líneas/ajustes/Kardex de conteo se revierten juntos. No impide vender: exige recuento si el snapshot perdió vigencia.
+- Evidencia adicional: escritor retenía fila hasta commit (lock observado en pg_stat_activity); conciliación esperó y rechazó; detecta diferencia sin Kardex y permite sobrante legítimo desde saldo ausente. Pruebas del escritor de stock/Kardex utilizado por ventas, no E2E POS completo.
+- 38/38 PostgreSQL (25 conteos + 13 ajustes); 43/43 unitarias/UI y 3/3 AS-03; tipos focales y lint verdes. Sin migración. No se certifica ABA legacy sin evidencia Kardex ni un evento backdated; pendiente revisar capturas, desglose legado de hoja e historia.

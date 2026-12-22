@@ -44,7 +44,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
     - [x] Conciliación: ubicación y productos del tenant, finales no ambiguos y Kardex por hoja real (evidencia-ajustes-conteos-p0-01.md).
     - [x] Aperturas concurrentes/alcances superpuestos: transacción serializable, agregado excluye sus hojas, hojas distintas permitidas.
     - [x] Carreras de apertura frente a alta/anulación manual de ajustes: misma garantía transaccional serializable; conserva CAS y compensaciones.
-    - [ ] Conciliación frente a ventas y restantes movimientos, capturas y diagnóstico histórico.
+    - [x] Conciliación obsoleta por movimientos: lock de saldos, verificación del teórico y Kardex, rechazo atómico y recuento.
+    - [ ] Capturas, saldos legacy sin desglose, y diagnóstico histórico de referencias y trazabilidad.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

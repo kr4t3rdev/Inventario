@@ -6,6 +6,8 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const { mockTx } = vi.hoisted(() => ({
 	mockTx: {
+		$queryRaw: vi.fn(),
+
 		almacen: { findFirst: vi.fn().mockResolvedValue({ almacenId: 'alm-1' }) },
 		puntoDeVenta: { findFirst: vi.fn() },
 		ubicacion: { findFirst: vi.fn().mockResolvedValue({ id: 'hoja-a1' }) },
@@ -29,6 +31,7 @@ const { mockTx } = vi.hoisted(() => ({
 			findUnique: vi.fn().mockResolvedValue({ precioCosto: 100 }),
 		},
 		stockMoveLine: {
+			findFirst: vi.fn().mockResolvedValue(null),
 			upsert: vi.fn(),
 			findMany: vi.fn().mockResolvedValue([]),
 			count: vi.fn(),
@@ -293,6 +296,7 @@ describe('conciliarConteoAction', () => {
 		vi.mocked(getCurrentUser).mockResolvedValue(manager);
 		vi.mocked(prisma.conteoInventario.findFirst).mockResolvedValue(conteoEn2 as any);
 		mockTx.producto.findMany.mockResolvedValue([{ id: 'prod-1', precioCosto: 100 }, { id: 'prod-2', precioCosto: 100 }]);
+		mockTx.$queryRaw.mockResolvedValue([{ productoId: 'prod-1', cantidad: 10 }, { productoId: 'prod-2', cantidad: 3 }]);
 	});
 
 	it('concilia diferencias y genera ajustes con movimiento de kardex', async () => {

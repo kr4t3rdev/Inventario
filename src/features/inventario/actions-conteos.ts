@@ -32,6 +32,39 @@ async function validarUbicacionConteo(tx: Pick<Prisma.TransactionClient, 'almace
 	}))) throw new ActionError('Ubicación hija no encontrada', 'NOT_FOUND');
 }
 
+/** Bloquea saldos físicos existentes sin actualizar los journals de stock. */
+async function comprobarTeoricoVigente(tx: Prisma.TransactionClient,
+	tenantId: string, tipoUbicacion: 'almacen' | 'punto_venta',
+	conteo: { ubicacionId: string; ubicacionHijaId: string | null; createdAt: Date },
+	lineas: Array<{ productoId: string; teorico: number }>) {
+	const ubicacionId = conteo.ubicacionId;
+	const agregados = await tx.$queryRaw<Array<{ productoId: string; cantidad: number }>>`
+		SELECT "productoId", "cantidad" FROM "StockUbicacion"
+		WHERE "tenantId" = ${tenantId} AND "tipoUbicacion" = ${tipoUbicacion} AND "ubicacionId" = ${ubicacionId}
+		ORDER BY "productoId" FOR UPDATE`;
+	const actuales = conteo.ubicacionHijaId ? await tx.stockUbicacionDetalle.findMany({
+		where: { tenantId, almacenId: ubicacionId, ubicacionHijaId: conteo.ubicacionHijaId },
+		select: { productoId: true, cantidad: true },
+	}) : agregados;
+	const cantidades = new Map(actuales.map(s => [s.productoId, s.cantidad]));
+	const cambio = await tx.stockMoveLine.findFirst({
+		where: {
+			tenantId, tipoUbicacion, ubicacionId, createdAt: { gte: conteo.createdAt },
+			// Una venta legacy de almacén no garantiza la hoja real.
+			...(conteo.ubicacionHijaId ? {
+				OR: [{ ubicacionHijaId: conteo.ubicacionHijaId }, { ubicacionHijaId: null }, { tipoOrigen: 'VENTA' }],
+			} : {}),
+		},
+		select: { id: true },
+	});
+	if (cambio || lineas.some(l => (cantidades.get(l.productoId) ?? 0) !== l.teorico)) {
+		throw new ActionError('Hubo movimientos durante el conteo. Cancélalo y realiza un nuevo conteo.', 'CONTEO_OBSOLETO');
+	}
+	// Si una línea sin saldo necesita un ajuste positivo, el upsert debe partir
+	// de cero reclamado; no puede sumar contra un saldo insertado por otro escritor.
+	return new Set(agregados.map(s => s.productoId));
+}
+
 /**
  * @description Inicia un conteo físico en una ubicación: crea el documento
  * en estado BORRADOR con una línea por cada producto con stock teórico allí.
@@ -287,6 +320,8 @@ export const conciliarConteoAction = withAction(
 				throw new ActionError('El valor final incluye un producto fuera del conteo.', 'PRODUCTO_FUERA_CONTEO');
 			}
 
+			const agregados = await comprobarTeoricoVigente(tx, tenantId, tipoUbicacion, conteo, lineas);
+
 			for (const linea of lineas) {
 				let fin = finalesPorProducto.get(linea.productoId);
 				if (fin === undefined) {
@@ -311,6 +346,14 @@ export const conciliarConteoAction = withAction(
 					linea.conteo1!; // ya validado arriba
 				const diferencia = fin - linea.teorico;
 				if (diferencia === 0) continue;
+
+				if (!agregados.has(linea.productoId)) {
+					const claim = await tx.stockUbicacion.createMany({
+						data: { tenantId, productoId: linea.productoId, tipoUbicacion, ubicacionId: conteo.ubicacionId },
+						skipDuplicates: true,
+					});
+					if (claim.count !== 1) throw new ActionError('El saldo cambió; vuelve a contar.', 'CONTEO_OBSOLETO');
+				}
 
 				const costoUnitario = precios.get(linea.productoId)!;
 
