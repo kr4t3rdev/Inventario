@@ -639,6 +639,7 @@ describe("Productos Server Actions", () => {
 			tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: "CUP" }) },
 			moneda: { findUnique: vi.fn().mockResolvedValue({ isActive: true }) },
 			lote: { create: vi.fn() },
+			stockUbicacionDetalle: { findFirstOrThrow: vi.fn().mockResolvedValue({ id: "detalle-1", cantidad: 55, cantidadReservada: 0, cantidadDisponible: 55, updatedAt: new Date() }) },
 			producto: {
 				findUnique: vi.fn(),
 				update: vi.fn(),

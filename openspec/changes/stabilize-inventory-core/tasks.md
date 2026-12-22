@@ -63,7 +63,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
     - [x] 2.3e.1 Persistir snapshot prospectivo de reversión con estado anterior/posterior y Kardex por hoja; no reconstruir históricos.
     - [x] 2.3e.2 Validar elegibilidad bajo bloqueo y detectar incluso efectos neto cero; no exponer todavía acción.
     - [x] 2.3e.3 Motor interno de compensación física y financiera serializable, guard SQL, rollback y doble anulación.
-    - [ ] 2.3e.4 Endurecer prueba persistida por hoja y terminalidad financiera, adaptar diagnóstico y validar permisos/paridad web-móvil y carreras integrales; después exponer acción.
+    - [x] 2.3e.4 Endurecer prueba persistida por hoja y terminalidad financiera, diagnóstico de anulación y acción web/móvil existente con permisos; PG y contratos de rutas.
+    - [ ] 2.3e.5 Certificar recorrido navegador/móvil y contrato v1/SDK, pruebas integrales y staging dentro del bloque 6.
 - [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
   - [x] 2.4a Diagnóstico SQL de solo lectura por compra, con vínculos explícitos, alertas de gasto/Kardex/lote/FIFO, aislamiento por tenant y pruebas sintéticas.
   - [ ] 2.4b Ejecutar diagnóstico sobre copia representativa anonimizada; evaluar evidencia y proponer tratamiento de casos ambiguos sin cambiar datos.

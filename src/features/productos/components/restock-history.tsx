@@ -44,6 +44,7 @@ interface RestockHistoryProps {
   data: RestockHistoryResponse | undefined
   isLoading: boolean
   error: unknown
+  onAnular?: (id: string) => void
 }
 
 // Loading spinner component
@@ -119,7 +120,7 @@ function SummaryCard({
   )
 }
 
-export function RestockHistory({ data, isLoading, error }: RestockHistoryProps) {
+export function RestockHistory({ data, isLoading, error, onAnular }: RestockHistoryProps) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "fecha", desc: true }])
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
@@ -282,6 +283,15 @@ export function RestockHistory({ data, isLoading, error }: RestockHistoryProps) 
       id: "tipoOperacion",
       header: "Tipo",
       cell: ({ row }) => getOperationBadge(row.original.tipoOperacion),
+    },
+    {
+      id: "estadoRestock",
+      header: "Estado",
+      cell: ({ row }) => row.original.estadoRestock === "ANULADA"
+        ? <Badge variant="outline">Anulada</Badge>
+        : row.original.puedeAnular && row.original.compraRestockId && onAnular
+          ? <Button variant="outline" size="sm" onClick={() => onAnular(row.original.compraRestockId!)}>Anular</Button>
+          : row.original.estadoRestock ?? "—",
     },
     {
       accessorKey: "descripcion",

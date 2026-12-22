@@ -16,6 +16,7 @@ import { recordCostChange, CostChangeReason } from "@/lib/cost-history-utils";
 import { buildAppliedFxEvidence } from "@/features/contabilidad/domain/fx-evidence";
 import { emitirEventoLiquidacion } from "@/features/contabilidad-formal/services/settlement-posting-service";
 import { restockSchema } from "./schemas";
+import { anularRestockAutorizado } from "./services/restock-reversal";
 import type { RestockInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import type {
@@ -428,6 +429,8 @@ export const restockProductoAction = withAction(
 						costoUnitario: gastoCompra.precioUnitario, creadoPorId: user.userId, createdAt: now,
 					});
 					if (!compraProducto) throw new Error("Compra de reposición ausente");
+					const detalle = await tx.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId: productoFinal.id,
+						almacenId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id } });
 					await tx.lote.create({
 						data: {
 							tenantId, productoId: productoFinal.id,
@@ -440,6 +443,8 @@ export const restockProductoAction = withAction(
 							restockReversalSnapshot: {
 								version: 1, sourceProductId: producto.id, movimientoId: movimiento.id,
 								ubicacionId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id,
+								hoja: { id: detalle.id, cantidad: detalle.cantidad, reservada: detalle.cantidadReservada,
+									disponible: detalle.cantidadDisponible, updatedAt: detalle.updatedAt.toISOString() },
 								before: newProductInstance ? null : {
 									stock: producto.stock, precioCosto: producto.precioCosto, precioVenta: producto.precioVenta,
 								},
@@ -705,3 +710,11 @@ async function handlePaymentInTransaction(
 		}
 	}
 }
+
+
+export const anularRestockAction = withAction(async (input: { id: string; motivo: string }, user: AuthenticatedUser) => {
+  const resultado = await anularRestockAutorizado(input, user);
+  revalidatePath("/busy/products");
+  revalidatePath("/busy/compras-productos");
+  return resultado;
+});

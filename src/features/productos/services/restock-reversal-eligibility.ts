@@ -8,6 +8,7 @@ const valores = z.object({ stock: z.number().int().nonnegative(), precioCosto: z
 const snapshotSchema = z.object({
   version: z.literal(1), sourceProductId: id, movimientoId: id, ubicacionId: id, ubicacionHijaId: id,
   before: valores.nullable(),
+  hoja: z.object({ id, cantidad: z.number().int().nonnegative(), reservada: z.number().int().nonnegative(), disponible: z.number().int().nonnegative(), updatedAt: z.string() }),
   after: valores.extend({ updatedAt: z.string(), unidadId: id.nullable(), productoPadreId: id.nullable() }),
 });
 function rechazar(motivo: string): never {
@@ -85,6 +86,8 @@ export async function comprobarElegibilidadRestock(tx: Prisma.TransactionClient,
   const stock = stocks.find(x => x.id === escritura.stockId);
   const detalle = detalles.find(x => x.almacenId === s.ubicacionId && x.ubicacionHijaId === s.ubicacionHijaId);
   if (!stock || stock.cantidad !== escritura.cantidadDespues || stock.cantidadDisponible < n || !detalle || detalle.cantidadDisponible < n ||
+    detalle.id !== s.hoja.id || detalle.cantidad !== s.hoja.cantidad || detalle.cantidadReservada !== s.hoja.reservada ||
+    detalle.cantidadDisponible !== s.hoja.disponible || detalle.updatedAt.toISOString() !== s.hoja.updatedAt ||
     stocks.some(x => x.cantidadReservada !== 0 || x.cantidadDisponible !== x.cantidad || x.cantidad < 0 ||
       (x.tipoUbicacion !== 'almacen' ? x.cantidad !== 0 :
         detalles.filter(d => d.almacenId === x.ubicacionId).reduce((sum, d) => sum + d.cantidad, 0) !== x.cantidad)) ||

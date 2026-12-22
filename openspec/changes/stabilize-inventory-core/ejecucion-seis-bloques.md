@@ -1,0 +1,10 @@
+# Ejecución integral de los seis bloques — 22/12/2026
+
+- [x] 1 Identidad/lotes: 01–12 + cierre 13, compensación conservadora; ver evidencia-identidad-lotes.md. PRs #663–671 previamente verdes, no integrados. Pruebas navegador/nativos y contrato v1 pendientes en cierre.
+- [ ] 2 Ventas y FIFO: ofertas facturadas deben marcar Venta FACTURADA, costoVentaFecha y costo FIFO formal; devoluciones incompletas no certificar costo cero; reportes no reconstruir historia con precio actual; matriz 2 SKU, rollback 2ª línea, POS/pedidos/oferta/móvil y diagnóstico sin detalle. Auditar reversión por hoja y ubicación histórica.
+- [ ] 3 Concurrencia: último stock (misma PV y venta vs traslado/ajuste), FIFO fuentes regulares/recepción/apertura concurrentes (PV distintas), anulación regular vs asignación, traslados cruzados documentos distintos, compra directa + RESTOCK (autoridad física vs legado Producto.stock), compra vinculada a OC vs repricing, misma clave por tenant y revocación antes de replay, rollback contable.
+- [ ] 4 Precisión: FIFO Decimal canónico 0.1×3 y huella SAME_CURRENCY alterable, conservación valor funcional mediante presupuesto remanente por fuente de apertura, devoluciones con total fraccionario/mixto y Kardex, promedios de compra y RESTOCK Int; no reutilizar migración Float histórica 23d4e79c3 sin revisar contratos e informes.
+- [ ] 5 Certificación histórica sobre copia representativa anonimizada (saldo, vales, traslados, mermas, ajustes, conteos, lotes y ventas). No modificar datos; limpieza y control de acceso a copia.
+- [ ] 6 Cierre: CI y E2E integrales, OpenAPI y SDK, migraciones sobre base limpia y copia restaurada, Railway staging aislado. No integrar ni desplegar producción.
+
+Cada bloque se prueba y se commitea en Volume Server al completar, sin dar por certificado lo que únicamente se haya caracterizado con fixtures. Los hallazgos de 2–4 son hipótesis sustentadas por inspección del código y deben reproducirse en PostgreSQL antes de corregir; no afirmar RED hasta ejecutarlo.

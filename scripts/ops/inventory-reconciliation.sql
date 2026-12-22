@@ -86,9 +86,10 @@ reposiciones AS (
     g."gastoCompraId" AS gasto_id, g.cantidad AS cantidad_gasto, g."precioUnitario" AS costo_gasto,
     l.id AS lote_id, l."cantidadInicial" AS cantidad_lote, l."cantidadDisponible" AS capacidad_base_lote,
     l."monedaRestock" AS moneda_lote, l."costoRestock" AS costo_lote, k.cantidad AS cantidad_kardex,
-    k.movimientos AS movimientos_kardex, a.cantidad AS cantidad_asignada_observada,
+    k.movimientos AS movimientos_kardex, a.cantidad AS cantidad_asignada_observada, rev.certificada AS reversion_certificada,
     array_remove(ARRAY[
-      CASE WHEN c."deletedAt" IS NOT NULL OR c.estado = 'ANULADA' THEN 'REPOSICION_INACTIVA' END,
+      CASE WHEN (c."deletedAt" IS NOT NULL OR c.estado = 'ANULADA') AND NOT rev.certificada THEN 'REPOSICION_INACTIVA' END,
+      CASE WHEN c.estado = 'ANULADA' AND NOT rev.certificada THEN 'REVERSION_NO_CERTIFICADA' END,
       CASE WHEN c.estado NOT IN ('PENDIENTE','PAGADA','ANULADA') THEN 'ESTADO_NO_RECONOCIDO' END,
       CASE WHEN p.id IS NULL THEN 'PRODUCTO_NO_VINCULADO' END,
       CASE WHEN p."productoPadreId" IS NOT NULL AND padre.id IS NULL THEN 'PADRE_NO_VINCULADO' END,
@@ -96,10 +97,10 @@ reposiciones AS (
         OR c.total::bigint <> c.cantidad::bigint * c."precioUnitario" THEN 'COMPRA_DATOS_INVALIDOS' END,
       CASE WHEN g."gastoCompraId" IS NULL THEN 'GASTO_NO_VINCULADO' END,
       CASE WHEN g."gastoCompraId" IS NOT NULL AND (
-        g."deletedAt" IS NOT NULL OR g.cantidad <> c.cantidad OR g."precioUnitario" <> c."precioUnitario"
+        (g."deletedAt" IS NOT NULL AND NOT rev.certificada) OR g.cantidad <> c.cantidad OR g."precioUnitario" <> c."precioUnitario"
         OR g.total <> c.total OR g."vendorId" <> c."proveedorId") THEN 'GASTO_DATOS_DISTINTOS' END,
       CASE WHEN k.movimientos = 0 THEN 'KARDEX_SIN_EVIDENCIA'
-        WHEN k.cantidad IS DISTINCT FROM c.cantidad::bigint OR NOT k.coherente THEN 'KARDEX_DATOS_DISTINTOS' END,
+        WHEN NOT rev.certificada AND (k.cantidad IS DISTINCT FROM c.cantidad::bigint OR NOT k.coherente) THEN 'KARDEX_DATOS_DISTINTOS' END,
       CASE WHEN l.id IS NULL THEN 'RESTOCK_SIN_LOTE'
         WHEN l."cantidadInicial" <> c.cantidad OR l."costoRestock" IS DISTINCT FROM c."precioUnitario"::numeric
           OR l."createdAt" <> c."fechaCompra" THEN 'LOTE_DATOS_DISTINTOS' END,
@@ -134,6 +135,29 @@ reposiciones AS (
     LEFT JOIN public."Venta" v ON v."ventaId" = i."ventaId" AND v."tenantId" = c."tenantId"
     WHERE a."tenantId" = c."tenantId" AND a."restockId" = c."compraProductoId" AND a."loteId" = l.id
   ) a ON true
+  LEFT JOIN LATERAL (
+    SELECT (c.estado = 'ANULADA' AND c."deletedAt" IS NULL AND l."cantidadDisponible" = 0
+      AND l."restockReversalSnapshot"->'hoja'->>'id' IS NOT NULL AND k.movimientos = 2 AND a.cantidad = 0
+      AND EXISTS (
+        SELECT 1 FROM public."CuentaPorPagar" d
+        JOIN public."StockMoveLine" m ON m."tenantId" = c."tenantId" AND m.id = l."restockReversalSnapshot"->>'movimientoId'
+        JOIN public."StockMoveLine" r ON r."tenantId" = m."tenantId" AND r."productoId" = m."productoId"
+          AND r."tipoOrigen" = m."tipoOrigen" AND r."origenId" = m."origenId" AND r."tipoUbicacion" = m."tipoUbicacion"
+          AND r."ubicacionId" = m."ubicacionId" AND r."ubicacionHijaId" = m."ubicacionHijaId" AND r.secuencia = 'REV-' || m.secuencia
+        JOIN public.auditoria_movimientos_inventario ar ON ar."movimientoId" = r.id AND ar."tenantId" = r."tenantId"
+        JOIN public.auditoria_escrituras_inventario ae ON ae."tenantId" = ar."tenantId" AND ae.transaccion = ar.transaccion
+          AND ae."productoId" = r."productoId" AND ae."ubicacionId" = r."ubicacionId"
+          AND ae."cantidadAntes" - ae."cantidadDespues" = c.cantidad
+        WHERE d."tenantId" = c."tenantId" AND d."cuentaPorPagarId" = c."cuentaPorPagarId" AND d."gastoCompraId" = g."gastoCompraId"
+          AND g."deletedAt" IS NOT NULL AND g."deletedAt" = d."deletedAt" AND d."montoPagado" = 0
+          AND m."productoId" = p.id AND m."tipoOrigen" = 'COMPRA' AND m."origenId" = g."gastoCompraId" AND m.cantidad = c.cantidad
+          AND m."ubicacionHijaId" = l."restockReversalSnapshot"->>'ubicacionHijaId'
+          AND m."costoUnitario" = c."precioUnitario" AND r.cantidad = -m.cantidad
+          AND r."costoUnitario" = m."costoUnitario" AND r."costoTotal" = -m."costoTotal"
+          AND NOT EXISTS (SELECT 1 FROM public."PagoCuentaPorPagar" x WHERE x."cuentaPorPagarId" = d."cuentaPorPagarId")
+          AND NOT EXISTS (SELECT 1 FROM public."ReconciliacionGasto" x WHERE x."gastoCompraId" = g."gastoCompraId" OR x."cuentaPorPagarId" = d."cuentaPorPagarId")
+      )) IS TRUE AS certificada
+  ) rev ON true
   WHERE c."tenantId" = :'tenant_id' AND c."tipoOperacion" = 'RESTOCK'
 ),
 -- Vales: la presencia de movimientos netos no acredita el reverso de cada línea.
