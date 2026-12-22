@@ -18,6 +18,8 @@ vi.mock('@/features/contabilidad-formal/services/inventory-adjustment-posting-se
 const { mockTx } = vi.hoisted(() => ({
   mockTx: {
     merma: { updateMany: vi.fn(async () => ({ count: 1 })), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    producto: { findFirst: vi.fn(async () => ({ id: "prod-1" })) },
+    almacen: { findFirst: vi.fn(async () => ({ almacenId: "alm-1" })) },
     stockMoveLine: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]), count: vi.fn(), aggregate: vi.fn() },
     ajusteInventario: {
       create: vi.fn(),

@@ -151,7 +151,7 @@ describe('defaults por rol (anclas de la matriz actual)', () => {
     expect(def?.defaultRoles).not.toContain('economico');
   });
 
-  it('inventario.mermas.registrar cubre los 3 roles (sin guard server-side hoy)', () => {
+  it('inventario.mermas.registrar cubre los 3 roles', () => {
     const def = getPermissionByKey('inventario.mermas.registrar');
     expect(def?.defaultRoles).toEqual(
       expect.arrayContaining(['manager', 'economico', 'dependiente']),
