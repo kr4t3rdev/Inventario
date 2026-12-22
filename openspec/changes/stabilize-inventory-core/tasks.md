@@ -43,7 +43,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [ ] 1.3b.5b Conteos físicos:
     - [x] Conciliación: ubicación y productos del tenant, finales no ambiguos y Kardex por hoja real (evidencia-ajustes-conteos-p0-01.md).
     - [x] Aperturas concurrentes/alcances superpuestos: transacción serializable, agregado excluye sus hojas, hojas distintas permitidas.
-    - [ ] Carreras con ajustes/ventas, capturas y diagnóstico histórico.
+    - [x] Carreras de apertura frente a alta/anulación manual de ajustes: misma garantía transaccional serializable; conserva CAS y compensaciones.
+    - [ ] Conciliación frente a ventas y restantes movimientos, capturas y diagnóstico histórico.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

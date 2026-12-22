@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { cancelarConteoAction, conciliarConteoAction, iniciarConteoAction, registrarConteoAction } from '@/features/inventario/actions-conteos';
+import { anularAjusteAction, createAjusteAction } from '@/features/inventario/actions-ajustes';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import {
   assertDisposableDatabase, assertDisposableDatabaseIdentity,
@@ -79,7 +80,7 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     ({ almacenId } = await prisma.almacen.create({ data: { tenantId, nombre } }));
     control.user = {
       userId, tenantId, name: nombre, email: `${nombre}@test.local`, role: 'regularUser',
-      tenantRole: 'manager', isActive: true, planFeatures: { 'conteo-fisico': true, 'ubicaciones-avanzadas': true },
+      tenantRole: 'manager', isActive: true, planFeatures: { 'conteo-fisico': true, 'ubicaciones-avanzadas': true, 'ajustes-inventario': true },
     };
   });
 
@@ -280,6 +281,76 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     expect(await iniciarConteoAction(base)).toMatchObject({ success: false, error: { code: 'CONTEO_ACTIVO' } });
     expect((await iniciarConteoAction({ ...base, ubicacionHijaId: b.id })).success).toBe(true);
     expect(await prisma.conteoInventario.count({ where: { tenantId, ubicacionId: ubicacion.almacenId, estado: 'BORRADOR' } })).toBe(2);
+  });
+
+  async function prepararAjuste() {
+    const almacen = await prisma.almacen.create({ data: { tenantId, nombre: randomUUID() } });
+    const producto = await prisma.producto.create({ data: {
+      tenantId, nombre, categoriaId, almacenId: almacen.almacenId, stock: 10, precioCosto: 100, precioVenta: 200,
+    } });
+    const ubicacion = { tipoUbicacion: 'almacen' as const, ubicacionId: almacen.almacenId };
+    const stock = await prisma.stockUbicacion.create({ data: { tenantId, productoId: producto.id, ...ubicacion,
+      cantidad: 10, cantidadDisponible: 10 } });
+    const ajustar = () => createAjusteAction({ productoId: producto.id, ...ubicacion, motivo: 'DANO', cantidadContada: 7 });
+    const saldo = () => prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stock.id } });
+    return { ubicacion, productoId: producto.id, ajustar, saldo };
+  }
+
+  it('no aplica un ajuste que leyó ausencia de conteo antes de que se abra', async () => {
+    const f = await prepararAjuste();
+    const gate = detenerTrasLectura();
+    const tardio = f.ajustar();
+    await gate.lectura;
+    try {
+      expect((await iniciarConteoAction(f.ubicacion)).success).toBe(true);
+    } finally { gate.liberar(); }
+    const r = await tardio;
+    expect(r).toMatchObject({ success: false, error: { code: expect.stringMatching(/CONFLICT|CONTEO_ACTIVO/) } });
+    expect((await f.saldo()).cantidad).toBe(10);
+    expect(await prisma.ajusteInventario.count({ where: { tenantId, productoId: f.productoId } })).toBe(0);
+  });
+
+  it('apertura con snapshot anterior a un ajuste no puede dejar un teórico obsoleto', async () => {
+    const f = await prepararAjuste();
+    const gate = detenerTrasLectura();
+    const tardio = iniciarConteoAction(f.ubicacion);
+    await gate.lectura;
+    try {
+      expect((await f.ajustar()).success).toBe(true);
+    } finally { gate.liberar(); }
+    const r = await tardio;
+    expect((await f.saldo()).cantidad).toBe(7);
+    if (r.success) {
+      const lineas = await prisma.conteoLinea.findMany({ where: { conteoId: r.data.id, productoId: f.productoId } });
+      expect(lineas.map(l => l.teorico)).toEqual([7]);
+    } else {
+      expect(r.error.code).toMatch(/CONFLICT|CONTEO_ACTIVO/);
+      expect(await prisma.conteoInventario.count({ where: { tenantId, ubicacionId: f.ubicacion.ubicacionId } })).toBe(0);
+    }
+  });
+
+  it('no revierte un ajuste manual mientras la ubicación tiene conteo activo', async () => {
+    const f = await prepararAjuste();
+    const ajuste = expectActionSuccess(await f.ajustar()).data;
+    expect((await iniciarConteoAction(f.ubicacion)).success).toBe(true);
+    expect(await anularAjusteAction(ajuste.id)).toMatchObject({ success: false, error: { code: 'CONTEO_ACTIVO' } });
+    expect((await f.saldo()).cantidad).toBe(7);
+    expect(await prisma.ajusteInventario.findUniqueOrThrow({ where: { id: ajuste.id } })).toMatchObject({ estado: 'APLICADO' });
+  });
+
+  it('si una anulación leyó ausencia de conteo y luego se abre, no modifica el saldo capturado', async () => {
+    const f = await prepararAjuste();
+    const ajuste = expectActionSuccess(await f.ajustar()).data;
+    const gate = detenerTrasLectura();
+    const tardia = anularAjusteAction(ajuste.id);
+    await gate.lectura;
+    try {
+      expect((await iniciarConteoAction(f.ubicacion)).success).toBe(true);
+    } finally { gate.liberar(); }
+    expect(await tardia).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+    expect((await f.saldo()).cantidad).toBe(7);
+    expect(await prisma.ajusteInventario.findUniqueOrThrow({ where: { id: ajuste.id } })).toMatchObject({ estado: 'APLICADO' });
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: ajuste.id, secuencia: { startsWith: 'REV-' } } })).toBe(0);
   });
 
 });
