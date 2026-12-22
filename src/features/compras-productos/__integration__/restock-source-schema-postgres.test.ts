@@ -116,4 +116,14 @@ describe('Procedencia RESTOCK: restricciones PostgreSQL', () => {
     await rechaza(() => db.query('UPDATE "Lote" SET "costoRestock" = 200 WHERE id = $1', [loteId]), '23514');
   });
 
+
+  it('rechaza anular o borrar lógicamente RESTOCK con fuente consumida o sin consumir', async () => {
+    for (const id of [compraId, otraCompraId, terceraCompraId]) {
+      await rechaza(() => db.query('UPDATE "CompraProducto" SET estado = $1 WHERE "compraProductoId" = $2', ['ANULADA', id]), '23514');
+      await rechaza(() => db.query('UPDATE "CompraProducto" SET "deletedAt" = now() WHERE "compraProductoId" = $1', [id]), '23514');
+    }
+    await db.query('UPDATE "CompraProducto" SET estado = $1 WHERE "compraProductoId" = $2', ['PENDIENTE', compraId]);
+    expect((await db.query('SELECT estado FROM "CompraProducto" WHERE "compraProductoId" = $1', [compraId])).rows[0].estado).toBe('PENDIENTE');
+  });
+
 });
