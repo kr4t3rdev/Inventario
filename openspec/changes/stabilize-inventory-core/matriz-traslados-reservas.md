@@ -4,7 +4,7 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 
 | Entrada | Estado y permisos localizados | Físico/reserva | Kardex y control | Evidencia/pendiente |
 |---|---|---|---|---|
-| Web `createTransferenciaAction` | PENDIENTE o COMPLETADA; tenant y producto/origen/destino; guard gestión añadido en 3b.i | Almacén/PV leen StockUbicacion.cantidadDisponible; solo COMPLETADA mueve | Transacción, correlativo único, SALIDA/ENTRADA | Matriz cuatro topologías; **pendiente:** repetición de SKU |
+| Web `createTransferenciaAction` | PENDIENTE o COMPLETADA; tenant y producto/origen/destino; guard gestión añadido en 3b.i | Almacén/PV leen StockUbicacion.cantidadDisponible; solo COMPLETADA mueve | Transacción, correlativo único, SALIDA/ENTRADA | Matriz cuatro topologías y SKU repetido validados |
 | Web `aprobarTransferenciaAction` | PENDIENTE→APROBADA, permiso aprobar | No reserva ni mueve | CAS del estado | Caracterización pendiente: confirmar si negocio requiere reservar |
 | Web `despacharTransferenciaAction` | APROBADA→EN_TRANSITO, gestión | No reserva ni mueve | CAS del estado | Caracterización pendiente |
 | Web `completarTransferenciaAction` | APROBADA/EN_TRANSITO/PARCIAL→PARCIAL/COMPLETADA, gestión | Débito de disponible; incremento destino; conserva reserva | CAS datos/version, clave de recepción, SALIDA/ENTRADA por entrega | R02 #06 + prueba real 17 reservadas de 20: recibir 4 rechaza, 3 acepta |
@@ -37,4 +37,9 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 - Las cuatro topologías conservan saldo 20/10 y reservas 5/2: traslado de 4 → 16/14; cancelación web devuelve 20/10. Repetido con recepción parcial y cancelación móvil. Cada recorrido conserva Kardex firmado [-4,-4,4,4]. 18/18 PostgreSQL y 100/100 unitarias (incluidos 12 cálculos históricos independientes). Sin migraciones ni escrituras productivas.
 - Los escenarios de PV inicial se prueban con saldos sintéticos válidos, no con datos históricos de producción.
 
-Siguiente corte: referencias históricas, SKU repetidos y matriz de hojas exactas. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
+### 3b.iii — SKU repetido (base 531f81977 / #646 integrado)
+- RED PostgreSQL: físico 20, reservado 15, disponible 5. Una única solicitud PENDIENTE [3,3] del mismo producto crea dos documentos pese a exceder disponible; reproducido en almacén y PV. Dos fallos, 18 regresiones verdes.
+- GREEN: se totaliza por producto para validar admisibilidad, conservando cada línea/documento y el guard atómico del débito. [3,3] pendiente o completada rechaza con cero documentos nuevos/movimientos; [2,3] completa dos documentos, cuatro movimientos [-3,-2,2,3], saldo 15, reserva 15, disponible 0.
+- 20/20 PostgreSQL, 100/100 unitarias, tipos y lint verdes. No se reserva stock para solicitudes pendientes ni se garantiza disponibilidad entre solicitudes distintas; la recepción protege el disponible. Sin migración ni escrituras productivas.
+
+Siguiente corte: referencias históricas y matriz de hojas exactas. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
