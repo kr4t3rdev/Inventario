@@ -150,6 +150,37 @@ interface InitialInventorySourceIdentity {
 	};
 }
 
+const RESTOCK_LOT_SELECT = {
+	id: true, tenantId: true, productoId: true, restockId: true, cantidadInicial: true,
+	monedaRestock: true, costoRestock: true, createdAt: true,
+	restock: { select: { tenantId: true, productoId: true, tipoOperacion: true, deletedAt: true } },
+} as const;
+
+type RestockAllocationIdentity = {
+	restockId: string | null;
+	loteId: string | null;
+	cantidad: number;
+	costoUnitarioSnapshot: Prisma.Decimal | null;
+	fifoMonedaOrigen: string | null;
+	fifoFechaFuente: Date | null;
+	loteRestock: Prisma.LoteGetPayload<{ select: typeof RESTOCK_LOT_SELECT }> | null;
+	ventaItem: { productoId: string };
+};
+
+/** La huella sola no certifica que la unidad proceda del producto vendido. */
+function isRestockSourceValid(alloc: RestockAllocationIdentity, tenantId: string): boolean {
+	const lot = alloc.loteRestock;
+	return Boolean(lot && lot.id === alloc.loteId && lot.restockId === alloc.restockId &&
+		lot.tenantId === tenantId && lot.productoId === alloc.ventaItem?.productoId &&
+		lot.restock?.tenantId === tenantId && lot.restock.productoId === lot.productoId &&
+		lot.restock.tipoOperacion === "RESTOCK" && lot.restock.deletedAt === null &&
+		Number.isSafeInteger(alloc.cantidad) && alloc.cantidad > 0 && lot.cantidadInicial >= alloc.cantidad &&
+		lot.costoRestock != null && alloc.costoUnitarioSnapshot != null &&
+		Number(alloc.costoUnitarioSnapshot) === Number(lot.costoRestock) &&
+		alloc.fifoMonedaOrigen === lot.monedaRestock &&
+		alloc.fifoFechaFuente?.getTime() === lot.createdAt.getTime());
+}
+
 const FIFO_EVIDENCE_SOURCE = "fifo-allocation";
 const INITIAL_INVENTORY_EVIDENCE_SOURCE = "initial-inventory";
 
@@ -1137,11 +1168,7 @@ export async function getCostoFifoVentaValorado(
 			ventaItemId: true,
 			restockId: true,
 			loteId: true,
-			loteRestock: { select: {
-				id: true, tenantId: true, productoId: true, restockId: true, cantidadInicial: true,
-				monedaRestock: true, costoRestock: true, createdAt: true,
-				restock: { select: { tenantId: true, productoId: true, tipoOperacion: true, deletedAt: true } },
-			} },
+			loteRestock: { select: RESTOCK_LOT_SELECT },
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1252,15 +1279,7 @@ export async function getCostoFifoVentaValorado(
 		if (!Number.isSafeInteger(cantidad) || cantidad <= 0) { fuenteNoVerificable = true; continue; }
 		cantidadTotal += cantidad;
 		if (asignacion.restockId != null) {
-			const lot = asignacion.loteRestock;
-			if (!lot || lot.id !== asignacion.loteId || lot.restockId !== asignacion.restockId ||
-				lot.tenantId !== tenantId || lot.productoId !== asignacion.ventaItem?.productoId ||
-				lot.restock?.tenantId !== tenantId || lot.restock.productoId !== lot.productoId ||
-				lot.restock.tipoOperacion !== "RESTOCK" || lot.restock.deletedAt !== null ||
-				lot.cantidadInicial < cantidad || lot.costoRestock == null || asignacion.costoUnitarioSnapshot == null ||
-				Number(asignacion.costoUnitarioSnapshot) !== Number(lot.costoRestock) ||
-				asignacion.fifoMonedaOrigen !== lot.monedaRestock ||
-				asignacion.fifoFechaFuente?.getTime() !== lot.createdAt.getTime() || !monedaFuncional) {
+			if (!isRestockSourceValid(asignacion, tenantId) || !monedaFuncional) {
 				fuenteNoVerificable = true; continue;
 			}
 			const snapshot = validateFifoSnapshot(asignacion, monedaFuncional);
@@ -1504,6 +1523,10 @@ export async function restaurarAllocacionesFifo(
 		where: { tenantId, ventaItemId },
 		select: {
 			id: true,
+			restockId: true,
+			loteId: true,
+			loteRestock: { select: RESTOCK_LOT_SELECT },
+			ventaItem: { select: { productoId: true } },
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1592,6 +1615,17 @@ export async function restaurarAllocacionesFifo(
 	let functionalCurrency: string | null | undefined;
 	for (const alloc of allocations) {
 		if (remainingToValidate <= 0) break;
+		if (alloc.restockId != null) {
+			functionalCurrency ??= await monedaFuncionalDelTenant(tx, tenantId);
+			if (!isRestockSourceValid(alloc, tenantId) || !functionalCurrency) {
+				throw new Error('PROCEDENCIA_FIFO_NO_VERIFICABLE');
+			}
+			const snapshot = validateFifoSnapshot(alloc, functionalCurrency);
+			if (!snapshot) throw new Error('PROCEDENCIA_FIFO_NO_VERIFICABLE');
+			verifiedSnapshots.set(alloc.id, snapshot);
+			remainingToValidate -= Math.min(remainingToValidate, alloc.cantidad);
+			continue;
+		}
 		if (alloc.inventarioInicialFuenteId != null) {
 			const source = alloc.inventarioInicialFuente;
 			functionalCurrency ??= await monedaFuncionalDelTenant(tx, tenantId);
@@ -1776,13 +1810,14 @@ export async function restaurarAllocacionesFifo(
  */
 function allocationSourceDate(allocation: {
 	compraDocumentoItem: { createdAt: Date } | null;
+	loteRestock?: { createdAt: Date } | null;
 	inventarioInicialFuente: { fechaCorte: Date } | null;
 	recepcionItem: {
 		recepcion: { fecha: Date };
 		ordenItem: { createdAt: Date };
 	} | null;
 }): Date {
-	return allocation.inventarioInicialFuente?.fechaCorte ??
+	return allocation.loteRestock?.createdAt ?? allocation.inventarioInicialFuente?.fechaCorte ??
 		allocation.compraDocumentoItem?.createdAt ??
 		allocation.recepcionItem?.recepcion.fecha ??
 		allocation.recepcionItem?.ordenItem.createdAt ??
