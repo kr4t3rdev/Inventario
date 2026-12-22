@@ -228,6 +228,7 @@ export const createTransferenciaAction = withAction(
 	async (input: CreateTransferenciaInput, user: AuthenticatedUser) => {
 		const parsed = createTransferenciaSchema.parse(input);
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.transferencias.gestionar", "crear transferencias");
 		const {
 			productos,
 			tipoOrigen,
@@ -440,6 +441,7 @@ export const updateTransferenciaAction = withAction(
 	async (input: UpdateTransferenciaInput, user: AuthenticatedUser) => {
 		const parsed = updateTransferenciaSchema.parse(input);
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.transferencias.gestionar", "editar transferencias");
 		const {
 			transferenciaId,
 			productoId,
@@ -449,6 +451,10 @@ export const updateTransferenciaAction = withAction(
 			tipoDestino,
 			destinoId,
 		} = parsed;
+
+		if (tipoOrigen === tipoDestino && origenId === destinoId) {
+			throw new ActionError("El origen y destino no pueden ser iguales", "VALIDATION_ERROR");
+		}
 
 		const existing = await prisma.transferencia.findFirst({
 			where: { transferenciaId, tenantId, deletedAt: null },
@@ -491,6 +497,20 @@ export const updateTransferenciaAction = withAction(
 
 		if (!origenCambio && !destinoCambio && !cantidadCambio && !productoCambio) {
 			return { message: "Sin cambios", transferencia: existing as any };
+		}
+
+		// Las referencias nuevas deben pertenecer al mismo tenant antes de
+		// modificar el documento o compensar sus movimientos.
+		if (productoCambio) {
+			const producto = await prisma.producto.findUnique({ where: { id: productoId }, select: { tenantId: true } });
+			if (producto?.tenantId !== tenantId) throw new ActionError("Producto no encontrado", "NOT_FOUND");
+		}
+		for (const [cambio, tipo, id] of [[origenCambio, tipoOrigen, origenId], [destinoCambio, tipoDestino, destinoId]] as const) {
+			if (!cambio) continue;
+			const ubicacion = tipo === "almacen"
+				? await prisma.almacen.findFirst({ where: { almacenId: id, tenantId } })
+				: await prisma.puntoDeVenta.findFirst({ where: { pvId: id, tenantId } });
+			if (!ubicacion) throw new ActionError("Ubicación no encontrada", "NOT_FOUND");
 		}
 
 		const result = await prisma.$transaction(async (tx: any) => {
@@ -635,6 +655,7 @@ export const updateTransferenciaAction = withAction(
 export const deleteTransferenciaAction = withAction(
 	async (id: string, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
+		requirePermission(user, "inventario.transferencias.gestionar", "cancelar transferencias");
 		const transferencia = await prisma.transferencia.findFirst({
 			where: { transferenciaId: id, tenantId },
 			include: {
