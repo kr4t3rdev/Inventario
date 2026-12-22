@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await authenticateUser(request as never);
   if ('status' in auth) return auth as Response;
+  if (!auth.user.tenantId) return errorResponse('Tenant no identificado', 403, 'TENANT_REQUIRED');
   try {
     const { id } = await context.params;
     const body = await request.json().catch(() => null);

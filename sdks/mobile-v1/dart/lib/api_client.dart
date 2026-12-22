@@ -788,6 +788,14 @@ class ApiClient {
           return ReportStatistics.fromJson(value);
         case 'ReportTotals':
           return ReportTotals.fromJson(value);
+        case 'RestockCancelRequest':
+          return RestockCancelRequest.fromJson(value);
+        case 'RestockCancelResponse':
+          return RestockCancelResponse.fromJson(value);
+        case 'RestockListResponse':
+          return RestockListResponse.fromJson(value);
+        case 'RestockSummary':
+          return RestockSummary.fromJson(value);
         case 'Sale':
           return Sale.fromJson(value);
         case 'SaleCancelRequest':

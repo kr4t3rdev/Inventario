@@ -18,6 +18,9 @@ import type {
   ApiError,
   GetComprasDetailResponse,
   GetComprasListResponse,
+  RestockCancelRequest,
+  RestockCancelResponse,
+  RestockListResponse,
 } from '../models/index';
 import {
     ApiErrorFromJSON,
@@ -26,10 +29,27 @@ import {
     GetComprasDetailResponseToJSON,
     GetComprasListResponseFromJSON,
     GetComprasListResponseToJSON,
+    RestockCancelRequestFromJSON,
+    RestockCancelRequestToJSON,
+    RestockCancelResponseFromJSON,
+    RestockCancelResponseToJSON,
+    RestockListResponseFromJSON,
+    RestockListResponseToJSON,
 } from '../models/index';
+
+export interface MobileCancelRestockRequest {
+    id: string;
+    restockCancelRequest: RestockCancelRequest;
+}
 
 export interface MobileGetComprasByIdRequest {
     id: string;
+}
+
+export interface MobileListRestocksRequest {
+    productoId?: string;
+    page?: number;
+    limit?: number;
 }
 
 /**
@@ -39,6 +59,23 @@ export interface MobileGetComprasByIdRequest {
  * @interface ComprasApiInterface
  */
 export interface ComprasApiInterface {
+    /**
+     * Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+     * @summary Compensar reposición pendiente
+     * @param {string} id 
+     * @param {RestockCancelRequest} restockCancelRequest 
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ComprasApiInterface
+     */
+    mobileCancelRestockRaw(requestParameters: MobileCancelRestockRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RestockCancelResponse>>;
+
+    /**
+     * Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+     * Compensar reposición pendiente
+     */
+    mobileCancelRestock(requestParameters: MobileCancelRestockRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RestockCancelResponse>;
+
     /**
      * Devuelve el detalle de una compra.
      * @summary Detalle de compra
@@ -70,12 +107,87 @@ export interface ComprasApiInterface {
      */
     mobileListCompras(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<GetComprasListResponse>;
 
+    /**
+     * Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+     * @summary Listar reposiciones
+     * @param {string} [productoId] 
+     * @param {number} [page] 
+     * @param {number} [limit] 
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ComprasApiInterface
+     */
+    mobileListRestocksRaw(requestParameters: MobileListRestocksRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RestockListResponse>>;
+
+    /**
+     * Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+     * Listar reposiciones
+     */
+    mobileListRestocks(requestParameters: MobileListRestocksRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RestockListResponse>;
+
 }
 
 /**
  * 
  */
 export class ComprasApi extends runtime.BaseAPI implements ComprasApiInterface {
+
+    /**
+     * Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+     * Compensar reposición pendiente
+     */
+    async mobileCancelRestockRaw(requestParameters: MobileCancelRestockRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RestockCancelResponse>> {
+        if (requestParameters['id'] == null) {
+            throw new runtime.RequiredError(
+                'id',
+                'Required parameter "id" was null or undefined when calling mobileCancelRestock().'
+            );
+        }
+
+        if (requestParameters['restockCancelRequest'] == null) {
+            throw new runtime.RequiredError(
+                'restockCancelRequest',
+                'Required parameter "restockCancelRequest" was null or undefined when calling mobileCancelRestock().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        headerParameters['Content-Type'] = 'application/json';
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/compras/restock/{id}/cancel`;
+        urlPath = urlPath.replace(`{${"id"}}`, encodeURIComponent(String(requestParameters['id'])));
+
+        const response = await this.request({
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: RestockCancelRequestToJSON(requestParameters['restockCancelRequest']),
+        }, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => RestockCancelResponseFromJSON(jsonValue));
+    }
+
+    /**
+     * Anulación RESTOCK idempotente por documento. Revierte stock, lote, Kardex, gasto y CxP solo si toda la evidencia es válida y la empresa autoriza la gestión.
+     * Compensar reposición pendiente
+     */
+    async mobileCancelRestock(requestParameters: MobileCancelRestockRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RestockCancelResponse> {
+        const response = await this.mobileCancelRestockRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
 
     /**
      * Devuelve el detalle de una compra.
@@ -160,6 +272,57 @@ export class ComprasApi extends runtime.BaseAPI implements ComprasApiInterface {
      */
     async mobileListCompras(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<GetComprasListResponse> {
         const response = await this.mobileListComprasRaw(initOverrides);
+        return await response.value();
+    }
+
+    /**
+     * Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+     * Listar reposiciones
+     */
+    async mobileListRestocksRaw(requestParameters: MobileListRestocksRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RestockListResponse>> {
+        const queryParameters: any = {};
+
+        if (requestParameters['productoId'] != null) {
+            queryParameters['productoId'] = requestParameters['productoId'];
+        }
+
+        if (requestParameters['page'] != null) {
+            queryParameters['page'] = requestParameters['page'];
+        }
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/compras/restock`;
+
+        const response = await this.request({
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        }, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => RestockListResponseFromJSON(jsonValue));
+    }
+
+    /**
+     * Reposiciones del tenant activo, exige compras.compras.gestionar. PuedeAnular indica estado preliminar; el motor valida elegibilidad definitiva.
+     * Listar reposiciones
+     */
+    async mobileListRestocks(requestParameters: MobileListRestocksRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RestockListResponse> {
+        const response = await this.mobileListRestocksRaw(requestParameters, initOverrides);
         return await response.value();
     }
 
