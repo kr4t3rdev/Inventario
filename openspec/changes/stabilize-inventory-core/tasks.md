@@ -58,7 +58,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 2.3a Esquema RESTOCK aditivo y fuente exclusiva: FK tenant/compra/producto/lote, costo y moneda persistidos, no mezclar fuentes; validar upgrade 239→241.
   - [ ] 2.3b Integrar creación de lote, consumo FIFO y valoración/reversión; no activar escritor antes del consumidor.
   - [x] 2.3c Corregir pagos y deuda RESTOCK según moneda funcional, evidencia FX e identidad de cuenta, con regresiones PostgreSQL.
-  - [ ] 2.3d Validar coherencia de modalidad/estado/pago y definir reversión operativa física y financiera antes de desplegar el escritor.
+  - [x] 2.3d Validar coherencia de modalidad/estado/pago RESTOCK y rechazo sin efectos.
+  - [ ] 2.3e Definir y probar reversión operativa física y financiera antes de desplegar el escritor; mantener protección de anulación ficticia.
 - [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
   - [x] 2.4a Diagnóstico SQL de solo lectura por compra, con vínculos explícitos, alertas de gasto/Kardex/lote/FIFO, aislamiento por tenant y pruebas sintéticas.
   - [ ] 2.4b Ejecutar diagnóstico sobre copia representativa anonimizada; evaluar evidencia y proponer tratamiento de casos ambiguos sin cambiar datos.
