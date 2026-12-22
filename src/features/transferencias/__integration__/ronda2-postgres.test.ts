@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { completarTransferenciaAction, deleteTransferenciaAction, updateTransferenciaAction } from '../actions';
+import { createTransferenciaAction, completarTransferenciaAction, deleteTransferenciaAction, updateTransferenciaAction } from '../actions';
 import { prisma } from '@/lib/prisma';
 import { DELETE as cancelarMobile } from '@/app/api/mobile/transfers/[id]/route';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -11,6 +11,7 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../.
 const { auth } = vi.hoisted(() => ({ auth: { user: null as AuthenticatedUser | null } }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
 vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: async () => ({ user: auth.user }) }));
+vi.mock('@/lib/notificaciones-utils', () => ({ notificarTransferencia: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 const dbUrl = assertDisposableDatabase(process.env);
 
@@ -232,5 +233,87 @@ describe('Traslados R2 con PostgreSQL', () => {
 		expect(await saldos()).toMatchObject(restaurado);
 		expect(await detalle()).toMatchObject(restaurado);
 		expect((await f.kardex()).map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-3,-3,3,3]);
+	});
+
+	it.each(['crear', 'editar', 'cancelar-web', 'cancelar-movil'] as const)('rechaza %s sin permiso de gestión', async (accion) => {
+		const f = await fixture('COMPLETADA');
+		const { productoId } = await f.documento();
+		const anterior = auth.user;
+		auth.user = { ...anterior!, role: 'regularUser', tenantRole: 'dependiente', permissions: new Set() };
+		try {
+			if (accion === 'crear') {
+				expect(await createTransferenciaAction({ productos: [{ productoId, cantidad: 1 }], tipoOrigen: 'almacen', origenId,
+					tipoDestino: 'almacen', destinoId, estado: 'PENDIENTE' })).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+			} else if (accion === 'editar') {
+				expect(await f.editar(7)).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+			} else if (accion === 'cancelar-web') {
+				expect(await deleteTransferenciaAction(f.transferenciaId)).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+			} else {
+				const response = await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }), {
+					params: Promise.resolve({ id: f.transferenciaId }),
+				});
+				expect(response.status).toBe(403);
+			}
+			expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', cantidad: 5 });
+			expect(await f.saldos()).toEqual([15, 15]);
+			expect(await f.kardex()).toHaveLength(2);
+			expect(await prisma.transferencia.count({ where: { tenantId, productoId } })).toBe(1);
+		} finally { auth.user = anterior; }
+	});
+
+	it('rechaza editar un documento pendiente con almacén, PV o producto de otro tenant', async () => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: { estado: 'PENDIENTE' } });
+		const other = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+		const foreign = await prisma.almacen.create({ data: { tenantId: other.tenantId, nombre: 'Ajeno' } });
+		const foreignPv = await prisma.puntoDeVenta.create({ data: { tenantId: other.tenantId, nombre: 'Ajeno' } });
+		const cat = await prisma.categoria.create({ data: { tenantId: other.tenantId, nombre: 'Ajena' } });
+		const product = await prisma.producto.create({ data: { tenantId: other.tenantId, categoriaId: cat.catId,
+			almacenId: foreign.almacenId, nombre: 'Ajeno', precioCosto: 100, precioVenta: 150, stock: 0 } });
+		try {
+			expect(await updateTransferenciaAction({ transferenciaId: f.transferenciaId, productoId, cantidad: 10,
+				tipoOrigen: 'almacen', origenId, tipoDestino: 'almacen', destinoId: foreign.almacenId }))
+				.toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			expect(await updateTransferenciaAction({ transferenciaId: f.transferenciaId, productoId, cantidad: 10,
+				tipoOrigen: 'almacen', origenId, tipoDestino: 'punto_venta', destinoId: foreignPv.pvId }))
+				.toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			expect(await updateTransferenciaAction({ transferenciaId: f.transferenciaId, productoId: product.id, cantidad: 10,
+				tipoOrigen: 'almacen', origenId, tipoDestino: 'almacen', destinoId }))
+				.toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+			expect(await f.documento()).toMatchObject({ productoId, destinoId, estado: 'PENDIENTE' });
+		} finally {
+			await prisma.transferencia.update({ where: { transferenciaId: f.transferenciaId }, data: { destinoId, productoId, puntoDeVentaDestinoId: null } });
+			await prisma.producto.delete({ where: { id: product.id } });
+			await prisma.categoria.delete({ where: { catId: cat.catId } });
+			await prisma.puntoDeVenta.delete({ where: { pvId: foreignPv.pvId } });
+			await prisma.almacen.delete({ where: { almacenId: foreign.almacenId } });
+			await prisma.tenant.delete({ where: { tenantId: other.tenantId } });
+		}
+	});
+
+	it('rechaza convertir una transferencia en un traslado hacia su propio origen', async () => {
+		const f = await fixture('COMPLETADA');
+		const { productoId } = await f.documento();
+		expect(await updateTransferenciaAction({ transferenciaId: f.transferenciaId, productoId, cantidad: 5,
+			tipoOrigen: 'almacen', origenId, tipoDestino: 'almacen', destinoId: origenId }))
+			.toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+		expect(await f.documento()).toMatchObject({ destinoId, cantidad: 5 });
+		expect(await f.saldos()).toEqual([15, 15]);
+	});
+
+	it('opera con permiso explícito sin exigir rol administrador', async () => {
+		const f = await fixture('COMPLETADA');
+		const anterior = auth.user;
+		auth.user = { ...anterior!, role: 'regularUser', tenantRole: 'dependiente',
+			permissions: new Set(['inventario.transferencias.gestionar']) };
+		try {
+			expect((await f.editar(6)).success).toBe(true);
+			const response = await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }), {
+				params: Promise.resolve({ id: f.transferenciaId }),
+			});
+			expect(response.status).toBe(200);
+			expect(await f.saldos()).toEqual([20, 10]);
+		} finally { auth.user = anterior; }
 	});
 });

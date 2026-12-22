@@ -5,6 +5,7 @@ import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import { calcularUnidadesMovidas } from '@/features/transferencias/lib/stock-pv';
 import { mapTransferencia } from '../route';
+import { requirePermission } from '@/lib/services/tenant-scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -85,6 +86,7 @@ export async function DELETE(request: Request, context: RouteContext) {
   const { id } = await context.params;
 
   try {
+    requirePermission(authResult.user, 'inventario.transferencias.gestionar', 'cancelar transferencias');
     const existing = await prisma.transferencia.findFirst({
       where: { transferenciaId: id, tenantId },
       select: {
@@ -198,6 +200,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     return successResponse({ success: true, transferenciaId: id });
   } catch (error) {
     const code = (error as { code?: string })?.code;
+    if (code === 'FORBIDDEN') return errorResponse('No tienes permisos para cancelar transferencias', 403, 'FORBIDDEN');
     if (code === 'TRANSFER_CONFLICT') {
       console.warn('Conflicto al cancelar transferencia (mobile):', id);
       return errorResponse(

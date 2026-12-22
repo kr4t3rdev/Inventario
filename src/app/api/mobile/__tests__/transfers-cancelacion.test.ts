@@ -25,7 +25,7 @@ vi.mock('@/lib/prisma', async () => {
 
 vi.mock('@/lib/auth-middleware', () => ({
   authenticateUser: vi.fn(async () => ({
-    user: { userId: 'user-test', tenantId: 'tenant-1' },
+    user: { userId: 'user-test', permissions: new Set(['inventario.transferencias.gestionar']), tenantId: 'tenant-1' },
   })),
 }));
 
