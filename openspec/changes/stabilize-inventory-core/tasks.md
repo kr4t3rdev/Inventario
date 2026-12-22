@@ -55,6 +55,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
 - [x] 2.1 Reutilizar la corrección de #608 para SKU estable en reposición normal; no volver a portar `25f0794d1` ni la suma/Kardex duplicados de Server, salvo regresión demostrada.
 - [x] 2.2 Política conservadora: SKU nulo no identifica ni agrupa; lote interno no equivale a lote comercial. Conservar `nueva_instancia` explícita, corrigiendo duplicación de código interno; no copiar códigos únicos. Verificar contrato web y modelo (evidencia-identidad-lotes.md).
 - [ ] 2.3 Caracterizar y portar selectivamente la procedencia de `4ff3bcde7` sobre Prisma 7. Probar una compra de reposición → un lote → asignación FIFO histórica → devolución/reverso sin duplicación; rollback si falla lote/contabilidad. Diseñar una migración nueva sobre las restricciones vigentes y probar upgrade, no copiar SQL existente.
+  - [x] 2.3a Esquema RESTOCK aditivo y fuente exclusiva: FK tenant/compra/producto/lote, costo y moneda persistidos, no mezclar fuentes; validar upgrade 239→241.
+  - [ ] 2.3b Integrar creación de lote, consumo FIFO y valoración/reversión; no activar escritor antes del consumidor.
 - [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
 
 ## 3. P0-02 — Certificación de ventas y FIFO

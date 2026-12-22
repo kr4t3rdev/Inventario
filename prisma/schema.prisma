@@ -1740,8 +1740,10 @@ model CompraProducto {
   gastoCompra      GastoCompra?    @relation(fields: [gastoCompraId], references: [gastoCompraId])
   producto         Producto        @relation(fields: [productoId], references: [id], onDelete: Cascade)
   proveedor        Vendor          @relation(fields: [proveedorId], references: [vendorId], onDelete: Restrict)
+  lotesRestock     Lote[]
   tenant           Tenant          @relation(fields: [tenantId], references: [tenantId])
 
+  @@unique([tenantId, compraProductoId, productoId])
   @@index([tenantId])
   @@index([estado])
   @@index([proveedorId])
@@ -1960,6 +1962,7 @@ model PurchaseAllocation {
   inventarioInicialFuenteId String?
   ventaItemId           String
   loteId                String?
+  restockId             String?
   costoUnitarioSnapshot Decimal?          @db.Decimal(20, 4)
   fifoMonedaOrigen      String?
   fifoFechaFuente       DateTime?
@@ -1978,8 +1981,10 @@ model PurchaseAllocation {
   tenant                Tenant              @relation(fields: [tenantId], references: [tenantId])
   ventaItem             VentaItem           @relation(fields: [ventaItemId], references: [id], onDelete: Cascade)
   lote                  Lote?               @relation(fields: [tenantId, loteId], references: [tenantId, id], onDelete: Restrict)
+  loteRestock           Lote? @relation("FifoRestock", fields: [tenantId, restockId, loteId], references: [tenantId, restockId, id], onDelete: Restrict, map: "purchase_allocations_restock_lote_fkey")
   inventarioInicialFuente InventarioInicialFuente? @relation(fields: [tenantId, inventarioInicialFuenteId, loteId], references: [tenantId, id, loteId], onDelete: Restrict)
 
+  @@index([tenantId, restockId, loteId])
   @@index([tenantId, loteId])
   @@index([tenantId, recepcionItemId])
   @@index([tenantId, purchaseReceiptInvoiceAllocationId])
@@ -2029,15 +2034,21 @@ model Lote {
   cantidadDisponible Int
   compraItemId       String?
   recepcionItemId    String?
+  restockId          String? @unique
+  monedaRestock      String?
+  costoRestock       Decimal? @db.Decimal(20, 4)
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
   tenant             Tenant                @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
   producto           Producto              @relation(fields: [tenantId, productoId], references: [tenantId, id], onDelete: Restrict)
   compraItem         CompraDocumentoItem?  @relation(fields: [tenantId, compraItemId], references: [tenantId, compraDocumentoItemId], onDelete: Restrict)
   recepcionItem      RecepcionItem?        @relation(fields: [tenantId, recepcionItemId], references: [tenantId, id], onDelete: Restrict)
+  restock            CompraProducto? @relation(fields: [tenantId, restockId, productoId], references: [tenantId, compraProductoId, productoId], onDelete: Restrict, map: "Lote_restock_compra_fkey")
+  asignacionesRestock PurchaseAllocation[] @relation("FifoRestock")
   allocations        PurchaseAllocation[]
   inventarioInicial  InventarioInicialFuente[]
 
+  @@unique([tenantId, restockId, id])
   @@unique([tenantId, id])
   @@unique([tenantId, id, productoId])
   @@unique([tenantId, productoId, codigo])
