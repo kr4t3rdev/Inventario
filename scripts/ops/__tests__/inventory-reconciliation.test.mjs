@@ -176,20 +176,21 @@ before(() => {
     INSERT INTO "Merma" ("mermaId","tenantId","productoId","almacenId",cantidad,"costoTotal","updatedAt")
     SELECT :'a' || '-' || n, :'a', :'a' || '-vale-product',
       CASE WHEN n = 'merma-foreign' THEN :'b' || '-wh' ELSE :'a' || '-wh' END,
-      3, 300, now() FROM (VALUES ('merma-ok'),('merma-legacy'),('merma-missing'),('merma-foreign')) v(n);
+      3, CASE WHEN n = 'merma-ok' THEN 300.375 ELSE 300 END, now() FROM (VALUES ('merma-ok'),('merma-legacy'),('merma-missing'),('merma-foreign')) v(n);
     INSERT INTO "Merma" ("mermaId","tenantId","productoId","almacenId",cantidad,"updatedAt")
     VALUES (:'b' || '-merma-secret', :'b', :'b' || '-secret', :'b' || '-wh', 1, now());
     INSERT INTO "AjusteInventario" (id,"tenantId","productoId","tipoUbicacion","ubicacionId", motivo,
       "cantidadTeorica","cantidadContada",diferencia,"costoUnitario","costoTotal",estado,"origenMermaId")
     SELECT :'a' || '-' || n || '-mirror', :'a', :'a' || '-vale-product', 'almacen', :'a' || '-wh',
-      'PERDIDA', 10, 7, -3, 100, -300, estado, :'a' || '-' || n
+      'PERDIDA', 10, 7, -3, CASE WHEN n = 'merma-ok' THEN 100.125 ELSE 100 END,
+      CASE WHEN n = 'merma-ok' THEN -300.375 ELSE -300 END, estado, :'a' || '-' || n
     FROM (VALUES ('merma-ok','APLICADO'),('merma-legacy','APLICADO'),
       ('merma-reversed','ANULADO'),('merma-bad-rev','ANULADO')) v(n,estado);
     INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
       "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
     SELECT :'a' || '-' || n || '-' || seq, :'a', :'a', :'a' || '-vale-product', 'MERMA',
       :'a' || '-' || n, 'almacen', :'a' || '-wh', :'a' || '-leaf', qty, cost, qty*cost, seq
-    FROM (VALUES ('merma-ok','SALIDA-0-HOJA-0',-3,100), ('merma-legacy','SALIDA-0',-3,100),
+    FROM (VALUES ('merma-ok','SALIDA-0-HOJA-0',-3,100.125), ('merma-legacy','SALIDA-0',-3,100),
       ('merma-reversed','SALIDA-0-HOJA-0',-3,100),('merma-reversed','REV-SALIDA-0-HOJA-0',3,100),
       ('merma-bad-rev','SALIDA-0-HOJA-0',-3,100),('merma-bad-rev','REV-SALIDA-0-HOJA-0',3,99),
       ('merma-orphan','SALIDA-0-HOJA-0',-3,100)) v(n,seq,qty,cost);
