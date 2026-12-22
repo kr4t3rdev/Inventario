@@ -202,4 +202,13 @@ describe('AjustesPageClient', () => {
       expect(anularAjusteAction).toHaveBeenCalledWith('aj-1')
     })
   })
+  it('ofrece anulación solo al ajuste manual, no al espejo de una merma', () => {
+    const row = { id: 'aj-1', productoId: 'prod-1', motivo: 'DANO', tipoUbicacion: 'almacen',
+      ubicacionId: 'alm-1', cantidadTeorica: 10, cantidadContada: 7, diferencia: -3,
+      costoTotal: -300, estado: 'APLICADO', createdAt: '2026-12-21T00:00:00Z' }
+    render(<AjustesPageClient productos={productos} almacenes={almacenes} puntosVenta={[]}
+      ajustesIniciales={[row, { ...row, id: 'aj-2', origenMermaId: 'm-1' }]} />)
+    expect(screen.getAllByRole('button', { name: /^anular$/i })).toHaveLength(1)
+  })
+
 })
