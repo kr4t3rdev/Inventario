@@ -10,6 +10,7 @@ const { mockTx } = vi.hoisted(() => ({
 		puntoDeVenta: { findFirst: vi.fn() },
 		ubicacion: { findFirst: vi.fn().mockResolvedValue({ id: 'hoja-a1' }) },
 		conteoInventario: {
+			findFirst: vi.fn().mockResolvedValue(null),
 			create: vi.fn(),
 			updateMany: vi.fn().mockResolvedValue({ count: 1 }),
 			findFirstOrThrow: vi.fn(),
@@ -82,6 +83,26 @@ describe('iniciarConteoAction', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.mocked(getCurrentUser).mockResolvedValue(manager);
+	});
+
+	it.each(['40001', '40P01'])('traduce el conflicto del adaptador PostgreSQL %s sin exponer error interno', async originalCode => {
+		const error = Object.assign(new Error('TransactionWriteConflict'), {
+			name: 'DriverAdapterError', cause: { kind: 'TransactionWriteConflict', originalCode },
+		});
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce(error);
+		expect(await iniciarConteoAction({ tipoUbicacion: 'almacen', ubicacionId: 'alm-1' }))
+			.toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+	});
+
+	it('traduce P2034 pero no confunde una violación de unicidad con conflicto serializable', async () => {
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce({ code: 'P2034' });
+		expect(await iniciarConteoAction({ tipoUbicacion: 'almacen', ubicacionId: 'alm-1' }))
+			.toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce(Object.assign(new Error('UniqueConstraintViolation'), {
+			name: 'DriverAdapterError', cause: { kind: 'UniqueConstraintViolation', originalCode: '23505' },
+		}));
+		const fallo = expectActionFailure(await iniciarConteoAction({ tipoUbicacion: 'almacen', ubicacionId: 'alm-1' }));
+		expect(fallo.error.code).not.toBe('CONFLICT');
 	});
 
 	it('crea el conteo con el stock teórico de la ubicación', async () => {

@@ -18,3 +18,9 @@ GREEN: se bloquean espejos en servidor/CAS y se oculta su anulación en la UI; n
 - RED 2 (3 fallos): inicio y conciliación en PV ajeno y producto inexistente sin varianza terminaban exitosamente.
 - GREEN 2: 11/11 PostgreSQL; ubicación y referencias de productos validadas en transacción, incluso sin varianza. No se modifica la política del cálculo de varianza.
 - 21/21 unitarias/UI, TypeScript focal y ESLint sin errores. Sin migración. Sin certificación retroactiva de Kardex legacy; pendiente apertura concurrente, capturas y movimientos externos durante conteos.
+
+## Corte conteos 02 — apertura concurrente
+- Base 4bf00ebae, PostgreSQL 17 desechable (239 migraciones). RED: 3 fallos de comportamiento; dos sesiones con lectura vacía creaban dos conteos de la misma hoja o agregado/hoja, y la apertura secuencial de alcances superpuestos también era aceptada.
+- GREEN: consulta de alcance activo y creación de cabecera/líneas dentro de la misma transacción Serializable, P2034 se traduce a CONFLICT recuperable. Agregado excluye cualquier hoja; hoja excluye agregado o misma hoja. Hojas distintas pueden coexistir; cancelación permite abrir de nuevo.
+- 14/14 PostgreSQL en dos ejecuciones, 21/21 unitarias/UI, TypeScript focal y ESLint verdes; sin migración. No certifica todavía exclusión con escritores de stock que usan otras transacciones.
+- Pendiente: apertura vs ajuste manual y conciliación vs movimientos de venta, incluyendo stock teórico obsoleto y referencias durante capturas.
