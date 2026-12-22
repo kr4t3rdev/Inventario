@@ -7,6 +7,7 @@ import { requirePermission } from '@/lib/services/tenant-scope'
 import { createValeSchema, crearValeWorkflow, anularValeWorkflow } from '@/features/produccion/services/vale-salida-workflow'
 import { ActionError } from '@/lib/server-actions/types'
 import { z } from 'zod'
+import { consultarVales, consultarVale, editarVale } from '@/features/produccion/services/vale-salida-query'
 
 async function requireValeActor() {
   const user = await getCurrentUser()
@@ -16,6 +17,7 @@ async function requireValeActor() {
   return { tenantId, userId: user.userId }
 }
 function mutationError(error: unknown, action: string, method: string): never {
+  if (error instanceof ServerActionError) throw error
   const status = error instanceof ActionError
     ? error.code === 'FORBIDDEN' ? 403 : error.code === 'NOT_FOUND' ? 404 : 400
     : error instanceof z.ZodError || (error instanceof Error && 'statusCode' in error && error.statusCode === 400) ? 400 : 500
@@ -56,45 +58,20 @@ export async function getValesSalida(params?: {
   concepto?: string
   estado?: string
 }): Promise<ValeSalida[]> {
-  await getAuthenticatedContext()
-
-  const whereClause: any = {}
-  if (params?.concepto?.trim()) whereClause.concepto = params.concepto.trim()
-  if (params?.estado?.trim()) whereClause.estado = params.estado.trim()
-
   try {
-    return await prisma.valeSalida.findMany({
-      where: whereClause,
-      include: {
-        ValeSalidaItem: {
-          include: { Producto: true },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    }) as any
+    const { tenantId } = await requireValeActor()
+    return await consultarVales(tenantId, params) as any
   } catch (error) {
-    throw new ServerActionError('getValesSalida', 'GET', 500, error instanceof Error ? error.message : 'Error al obtener vales')
+    mutationError(error, 'getValesSalida', 'GET')
   }
 }
 
 export async function getValeSalida(valeSalidaId: string): Promise<ValeSalida> {
-  await getAuthenticatedContext()
-
   try {
-    const vale = await prisma.valeSalida.findUnique({
-      where: { valeSalidaId },
-      include: {
-        ValeSalidaItem: {
-          include: { Producto: true },
-        },
-      },
-    })
-
-    if (!vale) throw new ServerActionError('getValeSalida', 'GET', 404, 'Vale no encontrado')
-    return vale as any
+    const { tenantId } = await requireValeActor()
+    return await consultarVale(tenantId, valeSalidaId) as any
   } catch (error) {
-    if (error instanceof ServerActionError) throw error
-    throw new ServerActionError('getValeSalida', 'GET', 500, error instanceof Error ? error.message : 'Error al obtener vale')
+    mutationError(error, 'getValeSalida', 'GET')
   }
 }
 
@@ -112,19 +89,11 @@ export async function updateValeSalida(
   valeSalidaId: string,
   data: { concepto?: string; observaciones?: string }
 ): Promise<ValeSalida> {
-  await getAuthenticatedContext()
-
   try {
-    return await prisma.valeSalida.update({
-      where: { valeSalidaId },
-      data: {
-        ...(data.concepto !== undefined && { concepto: data.concepto }),
-        ...(data.observaciones !== undefined && { observaciones: data.observaciones }),
-      },
-      include: { ValeSalidaItem: { include: { Producto: true } } },
-    }) as any
+    const { tenantId } = await requireValeActor()
+    return await editarVale(tenantId, valeSalidaId, data) as any
   } catch (error) {
-    throw new ServerActionError('updateValeSalida', 'PATCH', 500, error instanceof Error ? error.message : 'Error al actualizar vale')
+    mutationError(error, 'updateValeSalida', 'PATCH')
   }
 }
 

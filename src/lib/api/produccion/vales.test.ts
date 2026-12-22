@@ -13,13 +13,14 @@ vi.mock('@/features/produccion/services/vale-salida-workflow', async importOrigi
 vi.mock('@/lib/api/client', () => ({
   getAuthenticatedContext: vi.fn(),
 }))
-vi.mock('@/lib/prisma', () => ({
-  default: {
+vi.mock('@/lib/prisma', () => {
+  const db = {
     gastosDE: { findMany: vi.fn() },
-    valeSalida: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
-    $transaction: vi.fn(),
-  },
-}))
+    valeSalida: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), delete: vi.fn() },
+    $transaction: vi.fn(async fn => fn(db)),
+  }
+  return { default: db, prisma: db }
+})
 
 import { getAuthenticatedContext } from '@/lib/api/client'
 import prisma from '@/lib/prisma'
@@ -43,19 +44,19 @@ describe('produccion/vales fetcher', () => {
   })
 
   it('getValesSalida should return list with items', async () => {
-    vi.mocked(prisma.valeSalida.findMany).mockResolvedValue([{ valeSalidaId: 'v1', concepto: 'Test' }] as any)
+    vi.mocked(prisma.valeSalida.findMany).mockResolvedValue([{ valeSalidaId: 'v1', concepto: 'Test', ValeSalidaItem: [] }] as any)
     const result = await getValesSalida()
     expect(result).toHaveLength(1)
   })
 
   it('getValeSalida should return single vale', async () => {
-    vi.mocked(prisma.valeSalida.findUnique).mockResolvedValue({ valeSalidaId: 'v1' } as any)
+    vi.mocked(prisma.valeSalida.findFirst).mockResolvedValue({ valeSalidaId: 'v1', ValeSalidaItem: [] } as any)
     const result = await getValeSalida('v1')
     expect(result.valeSalidaId).toBe('v1')
   })
 
   it('getValeSalida should throw 404 when not found', async () => {
-    vi.mocked(prisma.valeSalida.findUnique).mockResolvedValue(null)
+    vi.mocked(prisma.valeSalida.findFirst).mockResolvedValue(null)
     try {
       await getValeSalida('invalid')
       expect.unreachable()
@@ -86,9 +87,29 @@ describe('produccion/vales fetcher', () => {
   })
 
   it('updateValeSalida should patch vale', async () => {
-    vi.mocked(prisma.valeSalida.update).mockResolvedValue({ valeSalidaId: 'v1', concepto: 'Updated' } as any)
+    vi.mocked(prisma.valeSalida.findFirst).mockResolvedValue({ valeSalidaId: 'v1', estado: 'PENDIENTE', concepto: 'Updated', ValeSalidaItem: [] } as any)
+    vi.mocked(prisma.valeSalida.updateMany).mockResolvedValue({ count: 1 })
     const result = await updateValeSalida('v1', { concepto: 'Updated' })
     expect(result.valeSalidaId).toBe('v1')
+  })
+
+  it('rejects a missing active tenant before queries', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'u1', name: 'Fixture', email: 'fixture@test.invalid', isActive: true, role: 'regularUser' })
+    await expect(getValesSalida()).rejects.toMatchObject({ status: 403 })
+    await expect(getValeSalida('v1')).rejects.toMatchObject({ status: 403 })
+    await expect(updateValeSalida('v1', { concepto: 'Cambio' })).rejects.toMatchObject({ status: 403 })
+    expect(prisma.valeSalida.findMany).not.toHaveBeenCalled()
+    expect(prisma.valeSalida.findFirst).not.toHaveBeenCalled()
+  })
+
+  it('rejects an edit when cancellation wins the state comparison', async () => {
+    vi.mocked(prisma.valeSalida.findFirst).mockResolvedValue({ valeSalidaId: 'v1', estado: 'PENDIENTE', ValeSalidaItem: [] } as any)
+    vi.mocked(prisma.valeSalida.updateMany).mockResolvedValue({ count: 0 })
+    await expect(updateValeSalida('v1', { concepto: 'Cambio' })).rejects.toMatchObject({ status: 400 })
+    expect(prisma.valeSalida.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { valeSalidaId: 'v1', tenantId: 't1', estado: 'PENDIENTE' },
+    }))
+    expect(prisma.valeSalida.findFirst).toHaveBeenCalledTimes(1)
   })
 
   it('anularValeSalida delegates to compensating workflow without deleting the document', async () => {

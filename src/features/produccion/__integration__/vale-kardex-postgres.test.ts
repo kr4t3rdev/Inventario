@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { prisma } from '@/lib/prisma';
-import { POST } from '@/app/api/produccion/vales/route';
-import { DELETE } from '@/app/api/produccion/vales/[id]/route';
-import { createValeSalida, anularValeSalida } from '@/lib/api/produccion/vales';
+import { GET as listHttp, POST } from '@/app/api/produccion/vales/route';
+import { GET as getHttp, PATCH, DELETE } from '@/app/api/produccion/vales/[id]/route';
+import { createValeSalida, anularValeSalida, getValesSalida, getValeSalida, updateValeSalida } from '@/lib/api/produccion/vales';
 
 const { actor } = vi.hoisted(() => ({
   actor: { userId: '', tenantId: '', role: 'user', tenantRole: 'manager', permissions: new Set(['produccion.vales.gestionar']) },
@@ -133,5 +133,76 @@ describe('Vales de salida: saldo, documento y Kardex PostgreSQL', () => {
     await anularValeSalida(id);
     expect(await saldo()).toMatchObject({ cantidad: 10, cantidadDisponible: 10 });
     expect(await prisma.valeSalida.findUnique({ where: { valeSalidaId: id } })).toMatchObject({ estado: 'anulada' });
+  });
+
+  it('Server Actions exigen permiso también para consultar y editar', async () => {
+    const { payload } = await fixture();
+    const id = await crearHttp(payload);
+    actor.permissions.clear();
+    try {
+      await expect(getValesSalida()).rejects.toMatchObject({ status: 403 });
+      await expect(getValeSalida(id)).rejects.toMatchObject({ status: 403 });
+      await expect(updateValeSalida(id, { concepto: 'Sin permiso' })).rejects.toMatchObject({ status: 403 });
+    } finally {
+      actor.permissions.add('produccion.vales.gestionar');
+    }
+  });
+
+  it('no edita vales completados y conserva el documento y stock', async () => {
+    const { payload, saldo } = await fixture();
+    const id = await crearHttp(payload);
+    await expect(updateValeSalida(id, { concepto: 'Alterado' })).rejects.toMatchObject({ status: 400 });
+    expect(await prisma.valeSalida.findUniqueOrThrow({ where: { valeSalidaId: id } })).toMatchObject({
+      concepto: label, estado: 'COMPLETADA',
+    });
+    expect(await saldo()).toMatchObject({ cantidad: 7 });
+  });
+
+  it('valida el concepto de un vale pendiente', async () => {
+    const valeSalidaId = randomUUID();
+    await prisma.valeSalida.create({ data: {
+      valeSalidaId, tenantId: actor.tenantId, concepto: 'Concepto ' + valeSalidaId, estado: 'pendiente', updatedAt: new Date(),
+    } });
+    await expect(updateValeSalida(valeSalidaId, { concepto: '' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('encuentra un vale pendiente por coincidencia parcial sin distinguir mayúsculas', async () => {
+    const valeSalidaId = randomUUID();
+    await prisma.valeSalida.create({ data: { valeSalidaId, tenantId: actor.tenantId, concepto: 'Concepto ' + valeSalidaId, estado: 'pendiente', updatedAt: new Date() } });
+    await expect(updateValeSalida(valeSalidaId, { concepto: 'Editado ' + valeSalidaId })).resolves.toMatchObject({ concepto: 'Editado ' + valeSalidaId });
+    expect(await getValesSalida({ concepto: valeSalidaId.toUpperCase(), estado: 'pendiente' })).toEqual([
+      expect.objectContaining({ valeSalidaId }),
+    ]);
+  });
+
+  it('oculta un vale con una línea de otro tenant y no permite editarlo', async () => {
+    const { productoId } = await fixture();
+    const valeSalidaId = randomUUID();
+    await prisma.valeSalida.create({ data: { valeSalidaId, tenantId: actor.tenantId, concepto: valeSalidaId, estado: 'pendiente', updatedAt: new Date() } });
+    const foreign = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+    await prisma.valeSalidaItem.create({ data: {
+      valeSalidaItemId: randomUUID(), tenantId: foreign.tenantId, valeSalidaId, productoId, cantidad: 1,
+    } });
+    await expect(getValeSalida(valeSalidaId)).rejects.toMatchObject({ status: 404 });
+    expect(await getValesSalida({ concepto: valeSalidaId })).toEqual([]);
+    await expect(updateValeSalida(valeSalidaId, { concepto: 'Alterado' })).rejects.toMatchObject({ status: 404 });
+  });
+  it('HTTP y Server Action aplican el mismo contrato de edición pendiente', async () => {
+    const valeSalidaId = randomUUID();
+    await prisma.valeSalida.create({ data: {
+      valeSalidaId, tenantId: actor.tenantId, concepto: label, estado: 'PENDIENTE', updatedAt: new Date(),
+    } });
+    const ctx = { params: Promise.resolve({ id: valeSalidaId }) };
+    const request = (data: object) => PATCH(new NextRequest('http://localhost/api/produccion/vales/' + valeSalidaId, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }), ctx);
+    expect((await request({ concepto: '' })).status).toBe(400);
+    expect((await request({ concepto: valeSalidaId })).status).toBe(200);
+    const direct = await getValeSalida(valeSalidaId);
+    const response = await getHttp(new NextRequest('http://localhost/api/produccion/vales/' + valeSalidaId), ctx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(JSON.parse(JSON.stringify(direct)));
+    const list = await listHttp(new NextRequest('http://localhost/api/produccion/vales?concepto=' + valeSalidaId), {});
+    expect(await list.json()).toEqual(JSON.parse(JSON.stringify(await getValesSalida({ concepto: valeSalidaId }))));
   });
 });
