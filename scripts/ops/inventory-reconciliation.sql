@@ -329,6 +329,159 @@ merma_resumen AS (
     ], NULL) AS alertas
   FROM merma_ids i LEFT JOIN merma_docs d USING (merma_id)
   LEFT JOIN merma_balance b USING (merma_id) LEFT JOIN merma_espejos e USING (merma_id)
+),
+-- Ajustes manuales y conteos: no confundir un neto cero con una reversión probada.
+hist_mov AS (
+  SELECT m.*, starts_with(m.secuencia,'REV-') AS reverso,
+    (p.id IS NOT NULL AND m."productoTenantId" = :'tenant_id' AND m.cantidad <> 0
+      AND m."costoUnitario" >= 0 AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario"
+      AND ((m."tipoUbicacion" = 'almacen' AND w."almacenId" IS NOT NULL AND u.id IS NOT NULL)
+        OR (m."tipoUbicacion" = 'punto_venta' AND pv."pvId" IS NOT NULL AND m."ubicacionHijaId" IS NULL))) AS valido
+  FROM public."StockMoveLine" m CROSS JOIN corte
+  LEFT JOIN productos p ON p.id = m."productoId"
+  LEFT JOIN public."Almacen" w ON w."almacenId" = m."ubicacionId" AND w."tenantId" = :'tenant_id'
+  LEFT JOIN public."PuntoDeVenta" pv ON pv."pvId" = m."ubicacionId" AND pv."tenantId" = :'tenant_id'
+  LEFT JOIN public."Ubicacion" u ON u.id = m."ubicacionHijaId" AND u."tenantId" = :'tenant_id'
+    AND u."almacenId" = m."ubicacionId" AND u.tipo = 'HOJA'
+    AND NOT EXISTS (SELECT 1 FROM public."Ubicacion" h WHERE h."tenantId" = :'tenant_id'
+      AND h."almacenId" = u."almacenId" AND h."parentId" = u.id)
+  WHERE m."tenantId" = :'tenant_id' AND m."tipoOrigen" IN ('AJUSTE','CONTEO')
+    AND m."createdAt" <= corte.ts AT TIME ZONE 'UTC'
+),
+ajustes_base AS (
+  SELECT a.*, p.id IS NOT NULL AND
+    ((a."tipoUbicacion" = 'almacen' AND w."almacenId" IS NOT NULL
+       AND (a."ubicacionHijaId" IS NULL OR u.id IS NOT NULL))
+      OR (a."tipoUbicacion" = 'punto_venta' AND pv."pvId" IS NOT NULL AND a."ubicacionHijaId" IS NULL)) AS relacion
+  FROM public."AjusteInventario" a CROSS JOIN corte
+  LEFT JOIN productos p ON p.id = a."productoId"
+  LEFT JOIN public."Almacen" w ON w."almacenId" = a."ubicacionId" AND w."tenantId" = :'tenant_id'
+  LEFT JOIN public."PuntoDeVenta" pv ON pv."pvId" = a."ubicacionId" AND pv."tenantId" = :'tenant_id'
+  LEFT JOIN public."Ubicacion" u ON u.id = a."ubicacionHijaId" AND u."tenantId" = :'tenant_id'
+    AND u."almacenId" = a."ubicacionId" AND u.tipo = 'HOJA'
+  WHERE a."tenantId" = :'tenant_id' AND a."createdAt" <= corte.ts AT TIME ZONE 'UTC'
+    AND a."origenMermaId" IS NULL AND a."origenValeId" IS NULL AND a."origenConteoId" IS NULL
+),
+ajuste_mov AS (
+  SELECT m.*, m.secuencia ~ '^(REV-)?AJUSTE-0-HOJA-[0-9]+$' AS traza,
+    (m.valido AND m."productoId" = a."productoId" AND m."tipoUbicacion" = a."tipoUbicacion"
+      AND m."ubicacionId" = a."ubicacionId" AND m."costoUnitario" = a."costoUnitario"
+      AND (a."ubicacionHijaId" IS NULL OR m."ubicacionHijaId" = a."ubicacionHijaId")
+      AND sign(m.cantidad) = CASE WHEN m.reverso THEN -sign(a.diferencia) ELSE sign(a.diferencia) END) AS coincide
+  FROM hist_mov m JOIN ajustes_base a ON a.id = m."origenId" WHERE m."tipoOrigen" = 'AJUSTE'
+),
+ajuste_pares AS (
+  SELECT o.id AS original_id, r.id AS reverso_id FROM ajuste_mov o JOIN ajuste_mov r
+    ON r."origenId" = o."origenId" AND r.secuencia = 'REV-' || o.secuencia
+    AND r."productoId" = o."productoId" AND r."tipoUbicacion" = o."tipoUbicacion"
+    AND r."ubicacionId" = o."ubicacionId" AND r."ubicacionHijaId" IS NOT DISTINCT FROM o."ubicacionHijaId"
+    AND r.cantidad::bigint = -o.cantidad::bigint AND r."costoUnitario" = o."costoUnitario"
+  WHERE NOT o.reverso AND r.reverso AND o.coincide AND r.coincide AND o.traza AND r.traza
+),
+ajuste_balance AS (
+  SELECT m."origenId" AS ajuste_id, bool_or(NOT m.traza) AS legacy,
+    bool_or(NOT coalesce(m.coincide,false)) AS invalido,
+    count(*) FILTER (WHERE NOT m.reverso AND o.original_id IS NULL) AS sin_reversar,
+    count(*) FILTER (WHERE m.reverso) AS reversos,
+    bool_or(m.reverso AND r.reverso_id IS NULL) AS reverso_invalido,
+    coalesce(sum(m.cantidad::bigint) FILTER (WHERE NOT m.reverso),0) AS original
+  FROM ajuste_mov m LEFT JOIN ajuste_pares o ON o.original_id = m.id
+  LEFT JOIN ajuste_pares r ON r.reverso_id = m.id GROUP BY m."origenId"
+),
+ajuste_resumen AS (
+  SELECT a.id AS ajuste_id, a.estado, a.diferencia, coalesce(b.original,0) AS unidades_originales,
+    array_remove(ARRAY[
+      CASE WHEN NOT a.relacion THEN 'RELACION_INVALIDA' END,
+      CASE WHEN a.estado NOT IN ('APLICADO','ANULADO') OR a.diferencia = 0
+        OR a."cantidadTeorica"::bigint + a.diferencia <> a."cantidadContada"
+        OR a."costoUnitario" < 0 OR a."costoTotal"::bigint <> a.diferencia::bigint * a."costoUnitario"
+        THEN 'DOCUMENTO_INVALIDO' END,
+      CASE WHEN b.legacy THEN 'TRAZA_NO_CERTIFICADA' END,
+      CASE WHEN b.invalido THEN 'MOVIMIENTO_INVALIDO' END,
+      CASE WHEN coalesce(b.original,0) <> a.diferencia THEN 'MOVIMIENTO_CANTIDAD_DISTINTA' END,
+      CASE WHEN b.reverso_invalido OR (a.estado = 'ANULADO' AND (b.sin_reversar > 0 OR b.ajuste_id IS NULL))
+        OR (a.estado = 'APLICADO' AND b.reversos > 0) THEN 'REVERSO_NO_COINCIDE' END
+    ], NULL) AS alertas
+  FROM ajustes_base a LEFT JOIN ajuste_balance b ON b.ajuste_id = a.id
+),
+conteos_base AS (
+  SELECT c.*, ((c."tipoUbicacion" = 'almacen' AND w."almacenId" IS NOT NULL
+      AND (c."ubicacionHijaId" IS NULL OR u.id IS NOT NULL))
+    OR (c."tipoUbicacion" = 'punto_venta' AND pv."pvId" IS NOT NULL AND c."ubicacionHijaId" IS NULL)) AS relacion
+  FROM public."ConteoInventario" c CROSS JOIN corte
+  LEFT JOIN public."Almacen" w ON w."almacenId" = c."ubicacionId" AND w."tenantId" = :'tenant_id'
+  LEFT JOIN public."PuntoDeVenta" pv ON pv."pvId" = c."ubicacionId" AND pv."tenantId" = :'tenant_id'
+  LEFT JOIN public."Ubicacion" u ON u.id = c."ubicacionHijaId" AND u."tenantId" = :'tenant_id'
+    AND u."almacenId" = c."ubicacionId" AND u.tipo = 'HOJA'
+  WHERE c."tenantId" = :'tenant_id' AND c."createdAt" <= corte.ts AT TIME ZONE 'UTC'
+),
+conteo_lineas AS (
+  SELECT l.id, l."conteoId", l."productoId", l."ajusteId", c.estado,
+    l."tenantId" = :'tenant_id' AND p.id IS NOT NULL AS relacion,
+    (c.estado IN ('CONTEO_1','CONTEO_2','AJUSTADO') AND l.conteo1 IS NULL
+      OR c.estado IN ('CONTEO_2','AJUSTADO') AND l.conteo2 IS NULL
+      OR c.estado = 'AJUSTADO' AND l."contadoFinal" IS NULL) AS incompleta,
+    (c.estado IN ('CONTEO_1','CONTEO_2','AJUSTADO') AND u1."userId" IS NULL
+      OR c.estado IN ('CONTEO_2','AJUSTADO') AND (u2."userId" IS NULL OR l."usuario1Id" = l."usuario2Id")) AS autores,
+    CASE WHEN c.estado = 'AJUSTADO' THEN l."contadoFinal"::bigint - l.teorico ELSE 0 END AS esperado,
+    a."costoUnitario" AS costo,
+    CASE WHEN c.estado = 'AJUSTADO' AND l."contadoFinal" <> l.teorico THEN
+      a.id IS NULL OR a.estado <> 'APLICADO' OR a."origenConteoId" IS DISTINCT FROM c.id
+      OR a."origenMermaId" IS NOT NULL OR a."origenValeId" IS NOT NULL
+      OR a."productoId" <> l."productoId" OR a."tipoUbicacion" <> c."tipoUbicacion" OR a."ubicacionId" <> c."ubicacionId"
+      OR a."ubicacionHijaId" IS DISTINCT FROM c."ubicacionHijaId" OR a."cantidadTeorica" <> l.teorico
+      OR a."cantidadContada" <> l."contadoFinal" OR a.diferencia::bigint <> l."contadoFinal"::bigint-l.teorico
+      OR a."costoTotal"::bigint <> a.diferencia::bigint*a."costoUnitario" OR a."costoUnitario" < 0
+      ELSE l."ajusteId" IS NOT NULL END AS espejo_invalido
+  FROM conteos_base c JOIN public."ConteoLinea" l ON l."conteoId" = c.id
+  LEFT JOIN productos p ON p.id = l."productoId"
+  LEFT JOIN public."AjusteInventario" a ON a.id = l."ajusteId" AND a."tenantId" = :'tenant_id'
+  LEFT JOIN public."User" u1 ON u1."userId" = l."usuario1Id"
+  LEFT JOIN public."User" u2 ON u2."userId" = l."usuario2Id"
+),
+conteo_mov AS (
+  SELECT m.*, l.id AS linea_id, m.secuencia <> 'CONTEO-' || l.id AS traza,
+    (m.valido AND NOT m.reverso AND l.estado = 'AJUSTADO' AND m."tipoUbicacion" = c."tipoUbicacion"
+      AND m."ubicacionId" = c."ubicacionId" AND (c."ubicacionHijaId" IS NULL OR m."ubicacionHijaId" = c."ubicacionHijaId")
+      AND m."costoUnitario" = l.costo AND sign(m.cantidad) = sign(l.esperado)) AS coincide
+  FROM hist_mov m JOIN conteos_base c ON c.id = m."origenId"
+  LEFT JOIN conteo_lineas l ON l."conteoId" = c.id AND l."productoId" = m."productoId"
+    AND (m.secuencia = 'CONTEO-' || l.id OR
+      (starts_with(m.secuencia, 'CONTEO-' || l.id || '-HOJA-')
+        AND substring(m.secuencia FROM length('CONTEO-' || l.id || '-HOJA-')+1) ~ '^[0-9]+$'))
+  WHERE m."tipoOrigen" = 'CONTEO'
+),
+conteo_balance AS (
+  SELECT l.id, coalesce(sum(m.cantidad::bigint),0) AS cantidad,
+    bool_or(NOT coalesce(m.coincide,false)) FILTER (WHERE m.id IS NOT NULL) AS invalido,
+    bool_or(NOT m.traza) AS legacy
+  FROM conteo_lineas l LEFT JOIN conteo_mov m ON m.linea_id = l.id GROUP BY l.id
+),
+conteo_alertas AS (
+  SELECT l."conteoId", bool_or(NOT l.relacion) AS relacion_invalida, bool_or(l.incompleta) AS incompleta,
+    bool_or(l.autores) AS autores, bool_or(l.espejo_invalido) AS espejo_invalido,
+    bool_or(b.cantidad <> l.esperado) AS cantidad_distinta, bool_or(b.invalido) AS invalido, bool_or(b.legacy) AS legacy
+  FROM conteo_lineas l JOIN conteo_balance b ON b.id = l.id GROUP BY l."conteoId"
+),
+conteo_resumen AS (
+  SELECT c.id AS conteo_id, c.estado,
+    array_remove(ARRAY[
+      CASE WHEN NOT c.relacion OR a.relacion_invalida THEN 'RELACION_INVALIDA' END,
+      CASE WHEN a.incompleta THEN 'CAPTURA_INCOMPLETA' END,
+      CASE WHEN a.autores THEN 'AUTORES_NO_CERTIFICADOS' END,
+      CASE WHEN a.espejo_invalido OR EXISTS (SELECT 1 FROM public."AjusteInventario" e
+        WHERE e."tenantId" = :'tenant_id' AND e."origenConteoId" = c.id
+          AND NOT EXISTS (SELECT 1 FROM conteo_lineas l WHERE l."conteoId" = c.id AND l."ajusteId" = e.id))
+        THEN 'ESPEJO_NO_COINCIDE' END,
+      CASE WHEN a.legacy THEN 'TRAZA_NO_CERTIFICADA' END,
+      CASE WHEN a.invalido THEN 'MOVIMIENTO_INVALIDO' END,
+      CASE WHEN a.cantidad_distinta THEN 'MOVIMIENTO_CANTIDAD_DISTINTA' END,
+      CASE WHEN EXISTS (SELECT 1 FROM conteo_mov m WHERE m."origenId" = c.id AND m.linea_id IS NULL)
+        THEN 'MOVIMIENTO_NO_VINCULADO' END,
+      CASE WHEN c.estado NOT IN ('BORRADOR','CONTEO_1','CONTEO_2','AJUSTADO','CANCELADO') THEN 'ESTADO_NO_RECONOCIDO' END
+    ], NULL) AS alertas
+  FROM conteos_base c LEFT JOIN conteo_alertas a ON a."conteoId" = c.id
+
 )
 
 SELECT json_build_object(
@@ -358,6 +511,18 @@ SELECT json_build_object(
   'mermasConAlertas', (SELECT count(*) FROM merma_resumen WHERE cardinality(alertas) > 0),
   'mermas', coalesce((SELECT json_agg(m ORDER BY cardinality(m.alertas) DESC, m.merma_id)
     FROM (SELECT * FROM merma_resumen ORDER BY cardinality(alertas) DESC, merma_id LIMIT 500) m), '[]'::json),
+  'totalAjustesManuales', (SELECT count(*) FROM ajuste_resumen),
+  'ajustesManualesConAlertas', (SELECT count(*) FROM ajuste_resumen WHERE cardinality(alertas) > 0),
+  'ajustesManuales', coalesce((SELECT json_agg(a ORDER BY cardinality(a.alertas) DESC, a.ajuste_id)
+    FROM (SELECT * FROM ajuste_resumen ORDER BY cardinality(alertas) DESC, ajuste_id LIMIT 500) a), '[]'::json),
+  'movimientosAjusteSinDocumento', (SELECT count(*) FROM hist_mov m WHERE m."tipoOrigen" = 'AJUSTE'
+    AND NOT EXISTS (SELECT 1 FROM public."AjusteInventario" a WHERE a.id = m."origenId" AND a."tenantId" = :'tenant_id')),
+  'totalConteos', (SELECT count(*) FROM conteo_resumen),
+  'conteosConAlertas', (SELECT count(*) FROM conteo_resumen WHERE cardinality(alertas) > 0),
+  'conteos', coalesce((SELECT json_agg(c ORDER BY cardinality(c.alertas) DESC, c.conteo_id)
+    FROM (SELECT * FROM conteo_resumen ORDER BY cardinality(alertas) DESC, conteo_id LIMIT 500) c), '[]'::json),
+  'movimientosConteoSinDocumento', (SELECT count(*) FROM hist_mov m WHERE m."tipoOrigen" = 'CONTEO'
+    AND NOT EXISTS (SELECT 1 FROM conteos_base c WHERE c.id = m."origenId")),
   'totalCandidatos', (SELECT count(*) FROM candidatos),
   'ubicaciones', coalesce((SELECT json_agg(u ORDER BY cardinality(u.alertas) DESC,
     u.producto_id, u.tipo_ubicacion, u.ubicacion_id)

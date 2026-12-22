@@ -166,6 +166,71 @@ before(() => {
       ('merma-reversed','SALIDA-0-HOJA-0',-3,100),('merma-reversed','REV-SALIDA-0-HOJA-0',3,100),
       ('merma-bad-rev','SALIDA-0-HOJA-0',-3,100),('merma-bad-rev','REV-SALIDA-0-HOJA-0',3,99),
       ('merma-orphan','SALIDA-0-HOJA-0',-3,100)) v(n,seq,qty,cost);
+    INSERT INTO "AjusteInventario" (id,"tenantId","productoId","tipoUbicacion","ubicacionId",motivo,
+      "cantidadTeorica","cantidadContada",diferencia,"costoUnitario","costoTotal",estado)
+    SELECT :'a' || '-' || n, :'a', :'a' || '-vale-product', 'almacen', :'a' || '-wh',
+      'ERROR_CONTEO',10,7,-3,100,-300,estado
+    FROM (VALUES ('adj-ok','APLICADO'),('adj-legacy','APLICADO'),('adj-missing','APLICADO'),
+      ('adj-reversed','ANULADO'),('adj-bad-rev','ANULADO'),('adj-unexpected','APLICADO')) v(n,estado);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
+      "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
+    SELECT :'a' || '-' || n || '-' || seq, :'a', :'a', :'a' || '-vale-product','AJUSTE',
+      :'a' || '-' || n,'almacen',:'a' || '-wh',:'a' || '-leaf',qty,cost,qty*cost,seq
+    FROM (VALUES ('adj-ok','AJUSTE-0-HOJA-0',-2,100),('adj-ok','AJUSTE-0-HOJA-1',-1,100),
+      ('adj-legacy','AJUSTE-0',-3,100),
+      ('adj-reversed','AJUSTE-0-HOJA-0',-3,100),('adj-reversed','REV-AJUSTE-0-HOJA-0',3,100),
+      ('adj-bad-rev','AJUSTE-0-HOJA-0',-3,100),('adj-bad-rev','REV-AJUSTE-0-HOJA-0',3,99),
+      ('adj-unexpected','AJUSTE-0-HOJA-0',-3,100),('adj-unexpected','REV-AJUSTE-0-HOJA-0',3,100),
+      ('adj-orphan','AJUSTE-0-HOJA-0',-3,100)) v(n,seq,qty,cost);
+    INSERT INTO "User" (id,"userId",name,email,password,"updatedAt")
+    SELECT :'a' || '-' || n || '-id', :'a' || '-' || n,n,:'a' || '-' || n || '@test.local','fixture',now()
+    FROM (VALUES ('u1'),('u2')) v(n);
+    INSERT INTO "ConteoInventario" (id,"tenantId","tipoUbicacion","ubicacionId",estado,"updatedAt")
+    SELECT :'a' || '-' || n, :'a','almacen',:'a' || '-wh',estado,now()
+    FROM (VALUES ('count-ok','AJUSTADO'),('count-legacy','AJUSTADO'),('count-missing','AJUSTADO'),
+      ('count-foreign','CONTEO_1'),('count-capture','CONTEO_2'),('count-cancel','CANCELADO'),
+      ('count-extra','AJUSTADO')) v(n,estado);
+    INSERT INTO "ConteoInventario" (id,"tenantId","tipoUbicacion","ubicacionId",estado,"updatedAt")
+    VALUES (:'b' || '-count-secret',:'b','almacen',:'b' || '-wh','BORRADOR',now());
+    INSERT INTO "AjusteInventario" (id,"tenantId","productoId","tipoUbicacion","ubicacionId",motivo,
+      "cantidadTeorica","cantidadContada",diferencia,"costoUnitario","costoTotal",estado,"origenConteoId")
+    SELECT :'a' || '-' || n || '-adj', :'a', :'a' || '-vale-product','almacen',:'a' || '-wh',
+      'ERROR_CONTEO',10,7,-3,100,-300,'APLICADO',:'a' || '-' || n
+    FROM (VALUES ('count-ok'),('count-legacy'),('count-missing'),('count-extra')) v(n);
+    INSERT INTO "ConteoLinea" (id,"conteoId","tenantId","productoId",teorico,conteo1,conteo2,"contadoFinal",
+      "usuario1Id","usuario2Id","ajusteId","updatedAt")
+    SELECT :'a' || '-' || n || '-line',:'a' || '-' || n, CASE WHEN n='count-foreign' THEN :'b' ELSE :'a' END,
+      :'a' || '-vale-product',10,7,CASE WHEN n='count-capture' THEN NULL ELSE 7 END,
+      CASE WHEN n IN ('count-foreign','count-capture','count-cancel') THEN NULL ELSE 7 END,
+      :'a' || '-u1', CASE WHEN n='count-capture' THEN :'a' || '-u1' ELSE :'a' || '-u2' END,
+      CASE WHEN n IN ('count-foreign','count-capture','count-cancel') THEN NULL ELSE :'a' || '-' || n || '-adj' END, now()
+    FROM (VALUES ('count-ok'),('count-legacy'),('count-missing'),('count-foreign'),('count-capture'),
+      ('count-cancel'),('count-extra')) v(n);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
+      "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
+    SELECT :'a' || '-' || n || '-' || seq, :'a', :'a', :'a' || '-vale-product','CONTEO',
+      :'a' || '-' || n,'almacen',:'a' || '-wh',:'a' || '-leaf',qty,100,qty*100,
+      'CONTEO-' || :'a' || '-' || n || '-line' || seq
+    FROM (VALUES ('count-ok','-HOJA-0',-2),('count-ok','-HOJA-1',-1),('count-legacy','',-3),
+      ('count-extra','-HOJA-0',-3),('count-extra','-otro',1),('count-orphan','-HOJA-0',-3)) v(n,seq,qty);
+    INSERT INTO "ConteoInventario" (id,"tenantId","tipoUbicacion","ubicacionId",estado,"updatedAt")
+    SELECT :'a' || '-' || n, :'a','almacen',:'a' || '-wh','AJUSTADO',now()
+    FROM (VALUES ('count-zero'),('count-mirror'),('count-same-author')) v(n);
+    INSERT INTO "AjusteInventario" (id,"tenantId","productoId","tipoUbicacion","ubicacionId",motivo,
+      "cantidadTeorica","cantidadContada",diferencia,"costoUnitario","costoTotal",estado,"origenConteoId")
+    VALUES (:'a' || '-count-mirror-adj',:'a',:'a' || '-vale-product','almacen',:'a' || '-wh',
+      'ERROR_CONTEO',10,8,-2,100,-200,'APLICADO',:'a' || '-count-mirror');
+    INSERT INTO "ConteoLinea" (id,"conteoId","tenantId","productoId",teorico,conteo1,conteo2,"contadoFinal",
+      "usuario1Id","usuario2Id","ajusteId","updatedAt")
+    SELECT :'a' || '-' || n || '-line',:'a' || '-' || n,:'a',:'a' || '-vale-product',10,fin,fin,fin,
+      :'a' || '-u1',CASE WHEN n='count-same-author' THEN :'a' || '-u1' ELSE :'a' || '-u2' END,
+      CASE WHEN n='count-mirror' THEN :'a' || '-count-mirror-adj' ELSE NULL END, now()
+    FROM (VALUES ('count-zero',10),('count-mirror',7),('count-same-author',10)) v(n,fin);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen",
+      "origenId","tipoUbicacion","ubicacionId","ubicacionHijaId",cantidad,"costoUnitario","costoTotal",secuencia)
+    VALUES (:'a' || '-count-mirror-move',:'a',:'a',:'a' || '-vale-product','CONTEO',
+      :'a' || '-count-mirror','almacen',:'a' || '-wh',:'a' || '-leaf',-3,100,-300,
+      'CONTEO-' || :'a' || '-count-mirror-line-HOJA-0');
     COMMIT;
   `);
 });
@@ -263,4 +328,39 @@ test('mermas: distingue anulación documentada de huérfanos, historia legacy y 
   ok(m('merma-orphan').alertas.includes('SIN_DOCUMENTO_NI_ESPEJO'));
   ok(!JSON.stringify(result.mermas).includes(other));
   deepEqual(report('ausente-' + suffix).mermas, []);
+});
+
+
+test('ajustes manuales: separa historia sin evidencia y reversos incompatibles de los exactos', () => {
+  const result = report();
+  equal(result.totalAjustesManuales, 6);
+  const a = name => result.ajustesManuales.find(x => x.ajuste_id === tenant + '-' + name);
+  for (const name of ['adj-ok','adj-reversed']) deepEqual(a(name).alertas, []);
+  ok(a('adj-legacy').alertas.includes('TRAZA_NO_CERTIFICADA'));
+  ok(a('adj-missing').alertas.includes('MOVIMIENTO_CANTIDAD_DISTINTA'));
+  ok(a('adj-bad-rev').alertas.includes('REVERSO_NO_COINCIDE'));
+  ok(a('adj-unexpected').alertas.includes('REVERSO_NO_COINCIDE'));
+  equal(result.movimientosAjusteSinDocumento, 1);
+  equal(result.ajustesManualesConAlertas, 4);
+  deepEqual(report('ausente-' + suffix).ajustesManuales, []);
+});
+
+test('conteos: valida referencias, pasadas, espejos y movimientos por línea sin certificar legacy', () => {
+  const result = report();
+  equal(result.totalConteos, 10);
+  const c = name => result.conteos.find(x => x.conteo_id === tenant + '-' + name);
+  for (const name of ['count-ok','count-cancel','count-zero']) deepEqual(c(name).alertas, []);
+  ok(c('count-legacy').alertas.includes('TRAZA_NO_CERTIFICADA'));
+  ok(c('count-missing').alertas.includes('MOVIMIENTO_CANTIDAD_DISTINTA'));
+  ok(c('count-foreign').alertas.includes('RELACION_INVALIDA'));
+  ok(c('count-capture').alertas.includes('CAPTURA_INCOMPLETA'));
+  ok(c('count-capture').alertas.includes('AUTORES_NO_CERTIFICADOS'));
+  ok(c('count-extra').alertas.includes('MOVIMIENTO_NO_VINCULADO'));
+  equal(result.movimientosConteoSinDocumento, 1);
+  ok(c('count-mirror').alertas.includes('ESPEJO_NO_COINCIDE'));
+  ok(c('count-same-author').alertas.includes('AUTORES_NO_CERTIFICADOS'));
+  equal(result.conteosConAlertas, 7);
+  equal(result.historialCertificado, false);
+  ok(!JSON.stringify(result.conteos).includes(other));
+  deepEqual(report('ausente-' + suffix).conteos, []);
 });

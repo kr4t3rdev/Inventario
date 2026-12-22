@@ -40,14 +40,15 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.4b.iii Mermas: diagnóstico histórico de solo lectura, incluyendo anulaciones con evidencia.
   - [ ] 1.3b.4b.iv Validar las mermas históricas sobre copia representativa anonimizada.
   - [x] 1.3b.5a Ajustes manuales: origen del documento, CAS de saldo, referencias del tenant y reversión exacta por hoja.
-  - [ ] 1.3b.5b Conteos físicos:
+  - [x] 1.3b.5b Conteos físicos:
     - [x] Conciliación: ubicación y productos del tenant, finales no ambiguos y Kardex por hoja real (evidencia-ajustes-conteos-p0-01.md).
     - [x] Aperturas concurrentes/alcances superpuestos: transacción serializable, agregado excluye sus hojas, hojas distintas permitidas.
     - [x] Carreras de apertura frente a alta/anulación manual de ajustes: misma garantía transaccional serializable; conserva CAS y compensaciones.
     - [x] Conciliación obsoleta por movimientos: lock de saldos, verificación del teórico y Kardex, rechazo atómico y recuento.
     - [x] Saldos legacy sin desglose: apertura y conciliación por hoja exigen igualdad de físico y reservado agregado/detalle.
     - [x] Capturas: referencias válidas del tenant y ubicación, segunda captura con primera completa y autor distinto, conciliación con dos cantidades reales.
-    - [ ] Diagnóstico histórico de referencias, autores y trazabilidad.
+    - [x] Diagnóstico histórico de ajustes manuales y conteos: referencias, autores, espejos y Kardex por línea; reporte solo lectura.
+  - [ ] 1.3b.5c Ejecutar diagnóstico histórico de ajustes y conteos sobre copia representativa anonimizada; no aplicar correcciones automáticas.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 
