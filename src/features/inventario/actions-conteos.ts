@@ -32,20 +32,43 @@ async function validarUbicacionConteo(tx: Pick<Prisma.TransactionClient, 'almace
 	}))) throw new ActionError('Ubicación hija no encontrada', 'NOT_FOUND');
 }
 
+type SaldoConteo = { productoId: string; cantidad: number; cantidadReservada: number };
+
+/** No atribuir saldo legado de almacén a una hoja sin evidencia completa. */
+async function obtenerDetalleConteo(tx: Prisma.TransactionClient, tenantId: string,
+	almacenId: string, hojaId: string, agregados: SaldoConteo[]) {
+	const detalles = await tx.stockUbicacionDetalle.findMany({
+		where: { tenantId, almacenId },
+		select: { productoId: true, ubicacionHijaId: true, cantidad: true, cantidadReservada: true },
+	});
+	const pendientes = new Map(agregados.map(s => [s.productoId, {
+		cantidad: s.cantidad, reservada: s.cantidadReservada,
+	}]));
+	for (const d of detalles) {
+		const saldo = pendientes.get(d.productoId) ?? { cantidad: 0, reservada: 0 };
+		saldo.cantidad -= d.cantidad;
+		saldo.reservada -= d.cantidadReservada;
+		pendientes.set(d.productoId, saldo);
+	}
+	if ([...pendientes.values()].some(s => s.cantidad !== 0 || s.reservada !== 0)) {
+		throw new ActionError('El almacén tiene saldos o reservas sin desglose fiable por hoja. Reconcilia el desglose antes de contar.', 'STOCK_DETALLE_INCONSISTENTE');
+	}
+	return detalles.filter(d => d.ubicacionHijaId === hojaId);
+}
+
 /** Bloquea saldos físicos existentes sin actualizar los journals de stock. */
 async function comprobarTeoricoVigente(tx: Prisma.TransactionClient,
 	tenantId: string, tipoUbicacion: 'almacen' | 'punto_venta',
 	conteo: { ubicacionId: string; ubicacionHijaId: string | null; createdAt: Date },
 	lineas: Array<{ productoId: string; teorico: number }>) {
 	const ubicacionId = conteo.ubicacionId;
-	const agregados = await tx.$queryRaw<Array<{ productoId: string; cantidad: number }>>`
-		SELECT "productoId", "cantidad" FROM "StockUbicacion"
+	const agregados = await tx.$queryRaw<SaldoConteo[]>`
+		SELECT "productoId", "cantidad", "cantidadReservada" FROM "StockUbicacion"
 		WHERE "tenantId" = ${tenantId} AND "tipoUbicacion" = ${tipoUbicacion} AND "ubicacionId" = ${ubicacionId}
 		ORDER BY "productoId" FOR UPDATE`;
-	const actuales = conteo.ubicacionHijaId ? await tx.stockUbicacionDetalle.findMany({
-		where: { tenantId, almacenId: ubicacionId, ubicacionHijaId: conteo.ubicacionHijaId },
-		select: { productoId: true, cantidad: true },
-	}) : agregados;
+	const actuales = conteo.ubicacionHijaId
+		? await obtenerDetalleConteo(tx, tenantId, ubicacionId, conteo.ubicacionHijaId, agregados)
+		: agregados;
 	const cantidades = new Map(actuales.map(s => [s.productoId, s.cantidad]));
 	const cambio = await tx.stockMoveLine.findFirst({
 		where: {
@@ -116,24 +139,14 @@ export const iniciarConteoAction = withAction(
 				},
 			});
 
+			const agregados = await tx.stockUbicacion.findMany({
+				where: { tenantId, tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId },
+				select: { productoId: true, cantidad: true, cantidadReservada: true },
+			});
 			const [stock, productos] = await Promise.all([
 				parsed.ubicacionHijaId
-					? tx.stockUbicacionDetalle.findMany({
-							where: {
-								tenantId,
-								almacenId: parsed.ubicacionId,
-								ubicacionHijaId: parsed.ubicacionHijaId,
-							},
-							select: { productoId: true, cantidad: true },
-						})
-					: tx.stockUbicacion.findMany({
-							where: {
-								tenantId,
-								tipoUbicacion: parsed.tipoUbicacion,
-								ubicacionId: parsed.ubicacionId,
-							},
-							select: { productoId: true, cantidad: true },
-						}),
+					? obtenerDetalleConteo(tx, tenantId, parsed.ubicacionId, parsed.ubicacionHijaId, agregados)
+					: agregados,
 				tx.producto.findMany({
 					where: { tenantId },
 					select: { id: true },

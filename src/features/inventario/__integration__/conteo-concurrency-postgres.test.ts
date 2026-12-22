@@ -255,6 +255,60 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
   });
 
+  it.each([0, 6])('rechaza abrir conteo por hoja si faltan unidades por desglosar (%s detalladas)', async cantidad => {
+    const { conteoId, stockId, productoId, ubicacionId } = await fixture(12, true);
+    await prisma.conteoInventario.delete({ where: { id: conteoId } });
+    const hoja = await prisma.ubicacion.create({ data: { tenantId, almacenId: ubicacionId, nombre: 'Hoja', tipo: 'HOJA' } });
+    if (cantidad) await prisma.stockUbicacionDetalle.create({ data: {
+      tenantId, almacenId: ubicacionId, ubicacionHijaId: hoja.id, productoId,
+      cantidad, cantidadDisponible: cantidad,
+    } });
+    expect(await iniciarConteoAction({ tipoUbicacion: 'almacen', ubicacionId, ubicacionHijaId: hoja.id }))
+      .toMatchObject({ success: false, error: { code: 'STOCK_DETALLE_INCONSISTENTE' } });
+    expect(await prisma.conteoInventario.count({ where: { tenantId, ubicacionId } })).toBe(0);
+    expect((await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stockId } })).cantidad).toBe(10);
+    expect(await prisma.stockUbicacionDetalle.count({ where: { tenantId, almacenId: ubicacionId } })).toBe(cantidad ? 1 : 0);
+  });
+
+  it('rechaza reserva agregada sin su correspondiente detalle por hoja', async () => {
+    const { conteoId, stockId, productoId, ubicacionId } = await fixture(12, true);
+    await prisma.conteoInventario.delete({ where: { id: conteoId } });
+    const hoja = await prisma.ubicacion.create({ data: { tenantId, almacenId: ubicacionId, nombre: 'Hoja', tipo: 'HOJA' } });
+    await prisma.stockUbicacion.update({ where: { id: stockId }, data: { cantidadReservada: 4, cantidadDisponible: 6 } });
+    await prisma.stockUbicacionDetalle.create({ data: {
+      tenantId, almacenId: ubicacionId, ubicacionHijaId: hoja.id, productoId, cantidad: 10, cantidadDisponible: 10,
+    } });
+    expect(await iniciarConteoAction({ tipoUbicacion: 'almacen', ubicacionId, ubicacionHijaId: hoja.id }))
+      .toMatchObject({ success: false, error: { code: 'STOCK_DETALLE_INCONSISTENTE' } });
+    expect(await prisma.conteoInventario.count({ where: { tenantId, ubicacionId } })).toBe(0);
+  });
+
+  it('no asigna diez unidades legacy a una hoja al conciliar un conteo histórico de cero a tres', async () => {
+    const { conteoId, stockId, productoId, ubicacionId } = await fixture(12, true);
+    const hoja = await prisma.ubicacion.create({ data: { tenantId, almacenId: ubicacionId, nombre: 'Hoja', tipo: 'HOJA' } });
+    await prisma.conteoInventario.update({ where: { id: conteoId }, data: { ubicacionHijaId: hoja.id } });
+    await prisma.conteoLinea.updateMany({ where: { conteoId }, data: { teorico: 0, conteo1: 3, conteo2: 3 } });
+    const result = await conciliarConteoAction({ conteoId, finales: [] });
+    expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+    expect(await prisma.stockUbicacionDetalle.count({ where: { tenantId, productoId } })).toBe(0);
+    expect(result).toMatchObject({ success: false, error: { code: 'STOCK_DETALLE_INCONSISTENTE' } });
+  });
+
+  it('permite un sobrante de tres en una hoja vacía si las diez unidades ya están desglosadas en otra', async () => {
+    const { conteoId, stockId, productoId, ubicacionId } = await fixture(12, true);
+    const a = await prisma.ubicacion.create({ data: { tenantId, almacenId: ubicacionId, nombre: 'A', tipo: 'HOJA' } });
+    const b = await prisma.ubicacion.create({ data: { tenantId, almacenId: ubicacionId, nombre: 'B', tipo: 'HOJA' } });
+    await prisma.stockUbicacionDetalle.create({ data: {
+      tenantId, almacenId: ubicacionId, ubicacionHijaId: a.id, productoId, cantidad: 10, cantidadDisponible: 10,
+    } });
+    await prisma.conteoInventario.update({ where: { id: conteoId }, data: { ubicacionHijaId: b.id } });
+    await prisma.conteoLinea.updateMany({ where: { conteoId }, data: { teorico: 0, conteo1: 3, conteo2: 3 } });
+    expect((await conciliarConteoAction({ conteoId, finales: [] })).success).toBe(true);
+    expect(await balance(conteoId, stockId)).toEqual({ estado: 'AJUSTADO', saldo: 13, ajustes: 1, kardex: [3] });
+    const detalles = await prisma.stockUbicacionDetalle.findMany({ where: { tenantId, productoId } });
+    expect(new Map(detalles.map(d => [d.ubicacionHijaId, d.cantidad]))).toEqual(new Map([[a.id, 10], [b.id, 3]]));
+  });
+
   it.each(['misma hoja', 'almacén y hoja'])('dos aperturas concurrentes con alcance %s no crean conteos superpuestos', async alcance => {
     const ubicacion = await prisma.almacen.create({ data: { tenantId, nombre: randomUUID() } });
     const hoja = await prisma.ubicacion.create({ data: { tenantId, almacenId: ubicacion.almacenId, nombre: 'Hoja', tipo: 'HOJA' } });

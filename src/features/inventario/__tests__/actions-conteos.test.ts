@@ -121,8 +121,10 @@ describe('iniciarConteoAction', () => {
 			planFeatures: { 'conteo-fisico': true, 'ubicaciones-avanzadas': true },
 		} as any);
 		mockTx.ubicacion.findFirst.mockResolvedValue({ id: 'hoja-a1' });
+		mockTx.stockUbicacion.findMany.mockResolvedValue([{ productoId: 'prod-1', cantidad: 10, cantidadReservada: 2 }]);
 		mockTx.stockUbicacionDetalle.findMany.mockResolvedValue([
-			{ productoId: 'prod-1', cantidad: 6 },
+			{ productoId: 'prod-1', ubicacionHijaId: 'hoja-a1', cantidad: 6, cantidadReservada: 1 },
+			{ productoId: 'prod-1', ubicacionHijaId: 'hoja-a2', cantidad: 4, cantidadReservada: 1 },
 		]);
 		mockTx.producto.findMany.mockResolvedValue([{ id: 'prod-1' }, { id: 'prod-2' }]);
 		mockTx.conteoInventario.create.mockResolvedValue({ ...conteoBase, ubicacionHijaId: 'hoja-a1' } as any);
@@ -135,8 +137,8 @@ describe('iniciarConteoAction', () => {
 
 		expect(result.success).toBe(true);
 		expect(mockTx.stockUbicacionDetalle.findMany).toHaveBeenCalledWith({
-			where: { tenantId: 'tenant-1', almacenId: 'alm-1', ubicacionHijaId: 'hoja-a1' },
-			select: { productoId: true, cantidad: true },
+			where: { tenantId: 'tenant-1', almacenId: 'alm-1' },
+			select: { productoId: true, ubicacionHijaId: true, cantidad: true, cantidadReservada: true },
 		});
 		expect(mockTx.conteoLinea.createMany).toHaveBeenCalledWith({
 			data: [

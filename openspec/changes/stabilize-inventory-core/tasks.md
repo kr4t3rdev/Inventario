@@ -45,7 +45,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
     - [x] Aperturas concurrentes/alcances superpuestos: transacción serializable, agregado excluye sus hojas, hojas distintas permitidas.
     - [x] Carreras de apertura frente a alta/anulación manual de ajustes: misma garantía transaccional serializable; conserva CAS y compensaciones.
     - [x] Conciliación obsoleta por movimientos: lock de saldos, verificación del teórico y Kardex, rechazo atómico y recuento.
-    - [ ] Capturas, saldos legacy sin desglose, y diagnóstico histórico de referencias y trazabilidad.
+    - [x] Saldos legacy sin desglose: apertura y conciliación por hoja exigen igualdad de físico y reservado agregado/detalle.
+    - [ ] Capturas y diagnóstico histórico de referencias y trazabilidad.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 
