@@ -635,7 +635,7 @@ describe("Productos Server Actions", () => {
 				createMany: vi.fn().mockResolvedValue({ count: 1 }),
 				update: vi.fn(),
 			},
-			stockMoveLine: { upsert: vi.fn() },
+			stockMoveLine: { upsert: vi.fn().mockResolvedValue({ id: "movimiento-1" }) },
 			tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: "CUP" }) },
 			moneda: { findUnique: vi.fn().mockResolvedValue({ isActive: true }) },
 			lote: { create: vi.fn() },
@@ -676,6 +676,9 @@ describe("Productos Server Actions", () => {
 		beforeEach(() => {
 			vi.clearAllMocks();
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(upsertStockUbicacion).mockImplementation(async (_tx, opts) => {
+				if (opts.modo === "increment") opts.onDetalleDelta?.("hoja-1", opts.delta);
+			});
 			mockTx.producto.findUnique.mockResolvedValue(mockProductoCompleto);
 			mockTransaction(undefined);
 			vi.mocked(executeProductInstanceCreationWorkflow).mockReturnValue(

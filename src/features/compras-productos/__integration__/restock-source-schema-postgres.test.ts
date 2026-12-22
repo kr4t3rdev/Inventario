@@ -117,6 +117,24 @@ describe('Procedencia RESTOCK: restricciones PostgreSQL', () => {
   });
 
 
+  it('protege evidencia de reversión nueva sin atribuir retrospectivamente fuentes anteriores', async () => {
+    expect((await db.query('SELECT "restockReversalSnapshot" AS snapshot FROM "Lote" WHERE id = $1', [loteId])).rows[0].snapshot).toBeNull();
+    await rechaza(() => db.query('UPDATE "Lote" SET "restockReversalSnapshot" = $1 WHERE id = $2',
+      [{ version: 1 }, loteId]), '23514');
+    const id = randomUUID();
+    await rechaza(() => db.query(`INSERT INTO "Lote" (id,"tenantId","productoId",codigo,"cantidadInicial","cantidadDisponible",
+      "restockReversalSnapshot","updatedAt") VALUES ($1,$2,$3,$1,10,10,$4,now())`,
+      [id, tenantId, productoId, { version: 1 }]), '23514');
+    await db.query(`INSERT INTO "Lote" (id,"tenantId","productoId",codigo,"cantidadInicial","cantidadDisponible",
+      "restockId","monedaRestock","costoRestock","restockReversalSnapshot","updatedAt") VALUES ($1,$2,$3,$1,10,10,$4,'CUP',100,$5,now())`,
+      [id, tenantId, productoId, terceraCompraId, { version: 1, sourceProductId: productoId }]);
+    await rechaza(() => db.query('UPDATE "Lote" SET "restockReversalSnapshot" = NULL WHERE id = $1', [id]), '23514');
+    await rechaza(() => db.query('UPDATE "Lote" SET "restockReversalSnapshot" = $1 WHERE id = $2',
+      [{ version: 1, sourceProductId: otroProductoId }, id]), '23514');
+    expect((await db.query('SELECT "restockReversalSnapshot" AS snapshot FROM "Lote" WHERE id = $1', [id])).rows[0].snapshot)
+      .toEqual({ version: 1, sourceProductId: productoId });
+  });
+
   it('rechaza anular o borrar lógicamente RESTOCK con fuente consumida o sin consumir', async () => {
     for (const id of [compraId, otraCompraId, terceraCompraId]) {
       await rechaza(() => db.query('UPDATE "CompraProducto" SET estado = $1 WHERE "compraProductoId" = $2', ['ANULADA', id]), '23514');

@@ -168,6 +168,8 @@ export const restockProductoAction = withAction(
 						forceSumStock,
 					});
 
+					const hojas: Array<{ id: string; delta: number }> = [];
+					const onDetalleDelta = (id: string, delta: number) => hojas.push({ id, delta });
 					let updatedProducto: typeof producto | null = null;
 					let newProductInstance: typeof producto | null = null;
 					let gastoCompra: Awaited<ReturnType<typeof tx.gastoCompra.create>>;
@@ -259,8 +261,9 @@ export const restockProductoAction = withAction(
 							productoId: targetProducto.id,
 							tipoUbicacion: "almacen",
 							ubicacionId: targetProducto.almacenId!,
-							modo: "set",
-							valor: targetProducto.stock,
+							modo: "increment",
+							delta: cantidad,
+							onDetalleDelta,
 						});
 
 						// ── Flujo de pagos para nueva instancia ──
@@ -320,6 +323,7 @@ export const restockProductoAction = withAction(
 							ubicacionId: producto.almacenId!,
 							modo: "increment",
 							delta: cantidad,
+							onDetalleDelta,
 						});
 
 						// Registrar cambio de precio en historial
@@ -414,10 +418,13 @@ export const restockProductoAction = withAction(
 					}
 
 					const productoFinal = (updatedProducto ?? newProductInstance)!;
-					await registrarMovimiento(tx, {
+					if (hojas.length !== 1 || hojas[0].delta !== cantidad) {
+						throw new ActionError("No se pudo verificar la hoja de reposición.", "STOCK_DETALLE_INCONSISTENTE");
+					}
+					const movimiento = await registrarMovimiento(tx, {
 						tenantId, productoId: productoFinal.id, tipoOrigen: "COMPRA",
 						origenId: gastoCompra.gastoCompraId, tipoUbicacion: "almacen",
-						ubicacionId: productoFinal.almacenId, cantidad,
+						ubicacionId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id, cantidad,
 						costoUnitario: gastoCompra.precioUnitario, creadoPorId: user.userId, createdAt: now,
 					});
 					if (!compraProducto) throw new Error("Compra de reposición ausente");
@@ -430,6 +437,18 @@ export const restockProductoAction = withAction(
 							// El gasto ya registra el costo unitario en moneda funcional, no el promedio ni la moneda de pago.
 							costoRestock: gastoCompra.precioUnitario,
 							monedaRestock: policy.functionalCurrencyCode,
+							restockReversalSnapshot: {
+								version: 1, sourceProductId: producto.id, movimientoId: movimiento.id,
+								ubicacionId: productoFinal.almacenId, ubicacionHijaId: hojas[0].id,
+								before: newProductInstance ? null : {
+									stock: producto.stock, precioCosto: producto.precioCosto, precioVenta: producto.precioVenta,
+								},
+								after: {
+									stock: productoFinal.stock, precioCosto: productoFinal.precioCosto, precioVenta: productoFinal.precioVenta,
+									updatedAt: productoFinal.updatedAt.toISOString(), unidadId: productoFinal.unidadId,
+									productoPadreId: productoFinal.productoPadreId,
+								},
+							},
 							createdAt: now,
 						},
 					});
