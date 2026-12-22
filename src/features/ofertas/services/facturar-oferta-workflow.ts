@@ -2,7 +2,9 @@ import { Prisma } from '@/generated/prisma/client';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { ActionError } from '@/lib/server-actions';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
-import { allocateFifoForSale } from '@/lib/services/fifo-allocation';
+import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
+import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
+import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import {
   applyFacturacionCobroWorkflow,
   type TipoVencimientoFactura,
@@ -141,6 +143,7 @@ export async function facturarOfertaWorkflow(
   const cargoTransporte = Number(params.cargoTransporte ?? 0);
   const totalCantidad = params.items.reduce((sum, item) => sum + Number(item.cantidad ?? 0), 0);
 
+  const fechaCostoVenta = new Date();
   let venta: { ventaId: string };
   try {
     venta = await tx.venta.create({
@@ -154,6 +157,8 @@ export async function facturarOfertaWorkflow(
         total,
         cantidad: totalCantidad,
         esVentaUnica: true,
+        estado: 'FACTURADA',
+        ...(totalCantidad > 0 ? { costoVentaFecha: fechaCostoVenta } : {}),
         ofertaId: params.ofertaId,
         items: {
           create: params.items.map((item) => ({
@@ -264,6 +269,15 @@ export async function facturarOfertaWorkflow(
   }
 
   await allocateFifoForSale(tx, params.tenantId, venta.ventaId);
+  if (totalCantidad > 0 && (await resolverModoTenant(tx, params.tenantId)) !== 'off') {
+    const costo = await getCostoFifoVentaValorado(tx, params.tenantId, venta.ventaId);
+    if (costo && costo.cantidad > 0 && costo.montoFuncional !== 0) {
+      await emitirCostoVenta(tx, { tenantId: params.tenantId, userId: params.usuarioId }, {
+        ventaId: venta.ventaId, fecha: fechaCostoVenta, costoFifo: costo.montoFuncional, monedaFuncional: costo.monedaFuncional,
+      });
+    }
+  }
+
 
   const factura = await tx.factura.create({
     data: {

@@ -179,6 +179,18 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
     await prisma.$disconnect();
   });
 
+  it('devolución histórica sin asignaciones no certifica costo funcional cero', async () => {
+    const { tenantId, user, venta, ventaItem, producto } = await crearEscenario(stamp + '-sin-fifo');
+    await prisma.purchaseAllocation.deleteMany({ where: { tenantId, ventaItemId: ventaItem.id } });
+    await prisma.producto.update({ where: { id: producto.id }, data: { precioCosto: 999 } });
+    const userCtx = { userId: user.userId, role: 'admin', tenantId, isActive: true } as unknown as AuthenticatedUser;
+    const result = await DevolucionVentaService.registrar({
+      input: { ventaId: venta.ventaId, items: [{ ventaItemId: ventaItem.id, cantidad: 1 }], motivo: 'Histórica', preferenciaFinanciera: 'SALDO_FAVOR', idempotencyKey: crypto.randomUUID() },
+      user: userCtx,
+    });
+    expect(await prisma.devolucionVenta.findUniqueOrThrow({ where: { devolucionId: result.devolucionId } })).toMatchObject({ costoFifoFuncional: null });
+  });
+
   it('devuelve parcialmente y luego agota FIFO sin perder idempotencia', async () => {
     const { tenantId, user, venta } = await crearEscenario();
 

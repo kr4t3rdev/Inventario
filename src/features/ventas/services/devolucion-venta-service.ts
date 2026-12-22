@@ -9,7 +9,7 @@ import {
   requireTenant,
 } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
-import { registrarMovimiento } from '@/features/inventario/movimientos';
+import { registrarMovimiento, getMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import {
   restaurarAllocacionesFifo,
   valorarCostoFifoFuentes,
@@ -249,9 +249,11 @@ export const DevolucionVentaService = {
 
         // 2) Efectos de inventario por línea (stock, kardex, FIFO parcial).
         const ventaItemPorId = new Map(actual.items.map((i) => [i.id, i]));
+        const movimientosOriginales = await getMovimientosDeOrigen(tx, { tenantId, tipoOrigen: 'VENTA', origenId: actual.ventaId });
         // Las fuentes del costo restituido se valoran después del recorrido,
         // en moneda funcional, con la misma evidencia que el devengo original.
         const fuentesCostoDevuelto: FuenteCostoFifo[] = [];
+        let coberturaFifoCompleta = true;
         for (const [idx, item] of montos.items.entries()) {
           const origen = ventaItemPorId.get(item.ventaItemId);
           if (!origen) {
@@ -260,12 +262,22 @@ export const DevolucionVentaService = {
               'ITEM_NO_PERTENECE',
             );
           }
+          if (origen.producto.tenantId !== tenantId)
+            throw new ActionError('Producto de venta no verificable', 'KARDEX_NO_CERTIFICADO');
+          const historial = movimientosOriginales.filter(m => m.productoId === origen.productoId);
+          const original = historial[0];
+          if (original && (historial.some(m => m.cantidad >= 0 || m.secuencia.startsWith('REV-') ||
+            m.tipoUbicacion !== original.tipoUbicacion || m.ubicacionId !== original.ubicacionId || m.ubicacionHijaId !== original.ubicacionHijaId) ||
+            (actual.puntoDeVentaId ? original.tipoUbicacion !== 'punto_venta' || original.ubicacionId !== actual.puntoDeVentaId
+              : original.tipoUbicacion !== 'almacen' || !original.ubicacionHijaId)))
+            throw new ActionError('La ubicación de devolución no coincide con el Kardex de venta', 'KARDEX_NO_CERTIFICADO');
           const { restaurado, costoTotal, fuentes } = await restaurarAllocacionesFifo(tx, {
             tenantId,
             ventaItemId: item.ventaItemId,
             cantidad: item.cantidad,
           });
           fuentesCostoDevuelto.push(...fuentes);
+          if (restaurado !== item.cantidad) coberturaFifoCompleta = false;
           // El costo auditado conserva los centavos (25.50, no 26): el
           // promedio ponderado se calcula con Decimal a 4 decimales. El
           // kardex sigue con su escala entera existente.
@@ -278,11 +290,13 @@ export const DevolucionVentaService = {
               ? Math.round(costoTotal / restaurado)
               : origen.producto.precioCosto;
 
-          const ubicacion = actual.puntoDeVentaId
-            ? { tipoUbicacion: 'punto_venta' as const, ubicacionId: actual.puntoDeVentaId }
-            : origen.producto.almacenId
-              ? { tipoUbicacion: 'almacen' as const, ubicacionId: origen.producto.almacenId }
-              : null;
+          const ubicacion = original
+            ? { tipoUbicacion: original.tipoUbicacion as 'punto_venta' | 'almacen', ubicacionId: original.ubicacionId, ubicacionHijaId: original.ubicacionHijaId }
+            : actual.puntoDeVentaId
+              ? { tipoUbicacion: 'punto_venta' as const, ubicacionId: actual.puntoDeVentaId, ubicacionHijaId: undefined }
+              : origen.producto.almacenId
+                ? { tipoUbicacion: 'almacen' as const, ubicacionId: origen.producto.almacenId, ubicacionHijaId: undefined }
+                : null;
           if (!ubicacion) {
             throw new ActionError(
               'No se pudo determinar la ubicación donde entra la mercancía devuelta.',
@@ -305,10 +319,11 @@ export const DevolucionVentaService = {
           });
 
           await upsertStockUbicacion(tx, {
-            tenantId: origen.producto.tenantId ?? tenantId,
+            tenantId,
             productoId: origen.productoId,
             tipoUbicacion: ubicacion.tipoUbicacion,
             ubicacionId: ubicacion.ubicacionId,
+            ...(ubicacion.ubicacionHijaId ? { ubicacionHijaId: ubicacion.ubicacionHijaId } : {}),
             modo: 'increment',
             delta: item.cantidad,
           });
@@ -319,6 +334,7 @@ export const DevolucionVentaService = {
               origenId: devolucion.devolucionId,
               tipoUbicacion: ubicacion.tipoUbicacion,
               ubicacionId: ubicacion.ubicacionId,
+              ...(ubicacion.ubicacionHijaId ? { ubicacionHijaId: ubicacion.ubicacionHijaId } : {}),
               cantidad: item.cantidad,
               costoUnitario,
               secuencia: `ITEM-${idx}`,
@@ -446,7 +462,7 @@ export const DevolucionVentaService = {
         // venta y repone la mercadería. El costo FIFO repuesto se valora en
         // moneda funcional y queda persistido para que el replay histórico
         // reconstruya el mismo asiento sin recalcular tasas.
-        const costoDevuelto = await valorarCostoFifoFuentes(tx, tenantId, fuentesCostoDevuelto);
+        const costoDevuelto = coberturaFifoCompleta ? (await valorarCostoFifoFuentes(tx, tenantId, fuentesCostoDevuelto)).montoFuncional : null;
 
         await tx.devolucionVenta.update({
           where: { devolucionId: devolucion.devolucionId },
@@ -457,7 +473,7 @@ export const DevolucionVentaService = {
             montoAplicadoCxc: finanzas.aplicadoCxc,
             montoSaldoFavor: finanzas.saldoFavor,
             montoReembolsado: finanzas.reembolso,
-            costoFifoFuncional: costoDevuelto.montoFuncional,
+            costoFifoFuncional: costoDevuelto,
           },
         });
 
@@ -474,7 +490,7 @@ export const DevolucionVentaService = {
             montoAplicadoCxc: finanzas.aplicadoCxc,
             montoSaldoFavor: finanzas.saldoFavor,
             montoReembolsado: finanzas.reembolso,
-            costoFifo: costoDevuelto.montoFuncional,
+            costoFifo: costoDevuelto,
             tasaCambio,
             descripcion: `Devolucion de la venta ${actual.ventaId}`,
             referencia: parsed.idempotencyKey,

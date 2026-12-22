@@ -473,3 +473,16 @@ test('reposiciones: no certifica asignaciones con huella válida pero producto d
   ok(r.alertas.includes('FIFO_PROCEDENCIA_INCOMPATIBLE'));
   equal(r.cantidad_asignada_observada, 5);
 });
+
+
+test('ventas: identifica cabecera legacy sin detalle sin señalar venta de servicios', () => {
+  psql(['-v', 'a=' + tenant], `
+    INSERT INTO "PuntoDeVenta" ("pvId","tenantId",nombre,"updatedAt") VALUES (:'a'||'-audit-sale-pv',:'a','POS',now());
+    INSERT INTO "Venta" ("ventaId","tenantId","productoId",cantidad,total,"puntoDeVentaId","updatedAt")
+      VALUES (:'a'||'-audit-legacy',:'a',:'a'||'-ok',2,200,:'a'||'-audit-sale-pv',now()),
+             (:'a'||'-audit-services',:'a',NULL,0,200,:'a'||'-audit-sale-pv',now());
+  `);
+  const rows = report().ventas;
+  deepEqual(rows.find(v => v.venta_id === tenant + '-audit-legacy').alertas, ['VENTA_SIN_DETALLE']);
+  deepEqual(rows.find(v => v.venta_id === tenant + '-audit-services').alertas, []);
+});

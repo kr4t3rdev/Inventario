@@ -1,11 +1,14 @@
 import { ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 export const VENTA_SELECT = {
   ventaId: true,
   tenantId: true,
   estado: true,
   total: true,
+  cantidad: true,
+  productoId: true,
   descuento: true,
   clienteId: true,
   empleadoId: true,
@@ -29,6 +32,7 @@ export const VENTA_SELECT = {
       precioUnitario: true,
       total: true,
       producto: { select: { id: true, nombre: true, precioCosto: true } },
+      devoluciones: { where: { devolucion: { estado: 'REGISTRADA' } }, select: { cantidad: true } },
       // FIFO: allocations por línea con el costo del lote origen (reporte venta diaria)
       allocations: {
         select: {
@@ -48,6 +52,18 @@ export const VENTA_SELECT = {
     select: { devolucionId: true, estado: true, total: true },
   },
 } as const;
+
+type VentaSeleccionada = Prisma.VentaGetPayload<{ select: typeof VENTA_SELECT }>;
+async function completarLegacy(tenantId: string, rows: VentaSeleccionada[]) {
+  const ids = [...new Set(rows.filter(v => v.items.length === 0 && v.productoId).map(v => v.productoId!))];
+  const productos = ids.length ? await prisma.producto.findMany({ where: { tenantId, id: { in: ids } },
+    select: { id: true, nombre: true, precioCosto: true, codigoInterno: true } }) : [];
+  const porId = new Map(productos.map(p => [p.id, p]));
+  return rows.map(v => {
+    const producto = v.productoId ? porId.get(v.productoId) : undefined;
+    return { ...v, productoId: v.items.length === 0 ? producto?.id ?? null : v.productoId, producto: producto ?? null };
+  });
+}
 
 interface SaleListFilters {
   clienteId?: string | null;
@@ -111,11 +127,12 @@ export const VentaReadService = {
    * @returns {Promise<unknown[]>} Sales list.
    */
   async list(tenantId: string, filters?: SaleListFilters) {
-    return prisma.venta.findMany({
+    const ventas = await prisma.venta.findMany({
       where: buildVentasWhere(tenantId, filters),
       select: VENTA_SELECT,
       orderBy: { createdAt: 'desc' },
     });
+    return completarLegacy(tenantId, ventas);
   },
 
   /**
@@ -133,6 +150,6 @@ export const VentaReadService = {
       throw new ActionError('Venta no encontrada', 'NOT_FOUND');
     }
 
-    return venta;
+    return (await completarLegacy(tenantId, [venta]))[0];
   },
 };

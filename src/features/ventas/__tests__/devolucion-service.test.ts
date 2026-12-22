@@ -10,6 +10,7 @@ vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 }));
 vi.mock('@/features/inventario/movimientos', () => ({
 	registrarMovimiento: vi.fn(),
+	getMovimientosDeOrigen: vi.fn().mockResolvedValue([]),
 }));
 vi.mock('@/lib/services/fifo-allocation', () => ({
 	restaurarAllocacionesFifo: vi.fn().mockResolvedValue({

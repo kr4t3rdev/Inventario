@@ -71,9 +71,9 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
 
 ## 3. P0-02 — Certificación de ventas y FIFO
 
-- [ ] 3.1 Caracterizar venta de dos SKU con lectura posterior, descuento exacto, rollback de segunda línea, duplicados, cantidad inválida, conversión y venta individual.
-- [ ] 3.2 Comparar POS, pedido, oferta y móvil, facturas y reportes. Verificar que no se sume cabecera más líneas y que el coste histórico use asignaciones, incluidas devoluciones posteriores al corte.
-- [ ] 3.3 Detectar ventas sin detalle. Reconstruir solo si hay evidencia verificable; listar las irrecuperables. No imputar precios o costes actuales a un documento histórico.
+- [x] 3.1 Caracterizar venta de dos SKU con lectura posterior, descuento exacto, rollback de segunda línea, duplicados, cantidad inválida, conversión y venta individual.
+- [x] 3.2 Comparar POS, pedido, oferta y móvil, facturas y reportes (matriz focal; certificación monetaria/E2E pendiente en 4 y 6). Verificar que no se sume cabecera más líneas y que el coste histórico use asignaciones, incluidas devoluciones posteriores al corte.
+- [x] 3.3 Detectar ventas sin detalle. Reconstruir solo si hay evidencia verificable; listar las irrecuperables. No imputar precios o costes actuales a un documento histórico.
 
 ## 4. P0-03 — Concurrencia transversal y precisión separada
 

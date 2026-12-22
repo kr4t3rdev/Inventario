@@ -564,7 +564,31 @@ conteo_resumen AS (
       CASE WHEN c.estado NOT IN ('BORRADOR','CONTEO_1','CONTEO_2','AJUSTADO','CANCELADO') THEN 'ESTADO_NO_RECONOCIDO' END
     ], NULL) AS alertas
   FROM conteos_base c LEFT JOIN conteo_alertas a ON a."conteoId" = c.id
-
+),
+ventas_resumen AS (
+  SELECT v."ventaId" AS venta_id, v.estado, v.cantidad AS cantidad_cabecera, i.lineas, i.cantidad_items,
+    i.cantidad_devuelta, i.asignada, array_remove(ARRAY[
+      CASE WHEN v.cantidad > 0 AND i.lineas = 0 THEN 'VENTA_SIN_DETALLE' END,
+      CASE WHEN i.lineas > 0 AND v.cantidad <> i.cantidad_items THEN 'CABECERA_DETALLE_DISTINTOS' END,
+      CASE WHEN i.referencia_invalida THEN 'PRODUCTO_NO_VINCULADO' END,
+      CASE WHEN v.estado IN ('ENTREGADA','FACTURADA') AND i.fifo_invalido THEN 'COBERTURA_FIFO_INCOMPLETA' END
+    ], NULL) AS alertas
+  FROM public."Venta" v
+  LEFT JOIN LATERAL (
+    SELECT count(*) AS lineas, coalesce(sum(vi.cantidad),0) AS cantidad_items, coalesce(sum(d.cantidad),0) AS cantidad_devuelta,
+      coalesce(sum(a.cantidad),0) AS asignada, bool_or(p.id IS NULL) AS referencia_invalida,
+      bool_or(vi.cantidad - d.cantidad <> a.cantidad OR d.cantidad > vi.cantidad) AS fifo_invalido
+    FROM public.venta_items vi
+    LEFT JOIN public."Producto" p ON p.id = vi."productoId" AND p."tenantId" = v."tenantId"
+    LEFT JOIN LATERAL (SELECT coalesce(sum(di.cantidad),0) AS cantidad FROM public.devoluciones_venta_items di
+      JOIN public.devoluciones_venta dv ON dv."devolucionId" = di."devolucionId" AND dv."tenantId" = v."tenantId"
+        AND dv."ventaId" = v."ventaId" AND dv.estado = 'REGISTRADA'
+      WHERE di."ventaItemId" = vi.id) d ON true
+    LEFT JOIN LATERAL (SELECT coalesce(sum(pa.cantidad),0) AS cantidad FROM public.purchase_allocations pa
+      WHERE pa."tenantId" = v."tenantId" AND pa."ventaItemId" = vi.id) a ON true
+    WHERE vi."ventaId" = v."ventaId"
+  ) i ON true
+  WHERE v."tenantId" = :'tenant_id' AND v."deletedAt" IS NULL
 )
 
 SELECT json_build_object(
@@ -606,6 +630,11 @@ SELECT json_build_object(
     FROM (SELECT * FROM conteo_resumen ORDER BY cardinality(alertas) DESC, conteo_id LIMIT 500) c), '[]'::json),
   'movimientosConteoSinDocumento', (SELECT count(*) FROM hist_mov m WHERE m."tipoOrigen" = 'CONTEO'
     AND NOT EXISTS (SELECT 1 FROM conteos_base c WHERE c.id = m."origenId")),
+  'totalVentasAuditadas', (SELECT count(*) FROM ventas_resumen),
+  'ventasSinDetalle', (SELECT count(*) FROM ventas_resumen WHERE 'VENTA_SIN_DETALLE' = ANY(alertas)),
+  'ventasConAlertas', (SELECT count(*) FROM ventas_resumen WHERE cardinality(alertas) > 0),
+  'ventas', coalesce((SELECT json_agg(v ORDER BY cardinality(v.alertas) DESC, v.venta_id)
+    FROM (SELECT * FROM ventas_resumen ORDER BY cardinality(alertas) DESC, venta_id LIMIT 500) v), '[]'::json),
   'totalReposiciones', (SELECT count(*) FROM reposiciones),
   'reposicionesActivasSinLote', (SELECT count(*) FROM reposiciones WHERE activa AND lote_id IS NULL),
   'reposicionesConAlertas', (SELECT count(*) FROM reposiciones WHERE cardinality(alertas) > 0),
