@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { restockProductoAction } from '../actions-restock';
+import { comprobarElegibilidadRestock } from '../services/restock-reversal-eligibility';
 import { verifyAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { construirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service';
 import { allocateFifoForVentaItem, getCostoFifoVentaValorado, restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
@@ -314,6 +315,136 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
       .toMatchObject({ cantidad: tipoRestock === 'nueva_instancia' ? 2 : 12 });
     expect(expectActionSuccess(await restockProductoAction(input)).data).toEqual(result);
     expect(await prisma.lote.count({ where: { tenantId, restockId: compra.compraProductoId } })).toBe(1);
+  });
+
+  describe('preflight de reversión RESTOCK', () => {
+    async function compraFixture(tipoRestock: 'sumar_stock' | 'nueva_instancia' = 'sumar_stock', pagada = false) {
+      const input = { ...await request(), tipoRestock, formaPago: pagada ? 'PAGO_COMPLETO' as const : 'PAGO_PARCIAL' as const, cuentaId };
+      const { producto } = expectActionSuccess(await restockProductoAction(input)).data;
+      return prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: producto.id } });
+    }
+    const validar = (id: string, tenant = tenantId) => prisma.$transaction(tx => comprobarElegibilidadRestock(tx, tenant, id));
+    const noEligible = { code: 'RESTOCK_NOT_REVERSIBLE' };
+
+    it.each(['sumar_stock', 'nueva_instancia'] as const)('acepta solo la reposición íntegra, pendiente y sin efectos posteriores %s', async tipo => {
+      const compra = await compraFixture(tipo);
+      const antes = await prisma.producto.findUniqueOrThrow({ where: { id: compra.productoId } });
+      expect((await validar(compra.compraProductoId)).compra.compraProductoId).toBe(compra.compraProductoId);
+      expect(await prisma.producto.findUniqueOrThrow({ where: { id: compra.productoId } })).toEqual(antes);
+      expect(await prisma.compraProducto.findUniqueOrThrow({ where: { compraProductoId: compra.compraProductoId } })).toEqual(compra);
+    });
+
+    it('no revela compras de otro tenant', async () => {
+      const compra = await compraFixture();
+      await expect(validar(compra.compraProductoId, randomUUID())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    });
+
+    it('rechaza pago completo y deuda parcialmente liquidada', async () => {
+      const pagada = await compraFixture('sumar_stock', true);
+      await expect(validar(pagada.compraProductoId)).rejects.toMatchObject(noEligible);
+      const compra = await compraFixture();
+      await prisma.cuentaPorPagar.update({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! },
+        data: { montoPagado: 1, saldoPendiente: 99, estado: 'PARCIAL' } });
+      await expect(validar(compra.compraProductoId)).rejects.toMatchObject(noEligible);
+    });
+
+    it('rechaza compra histórica sin snapshot, incluso si tiene lote íntegro', async () => {
+      const input = await request();
+      const compra = await prisma.compraProducto.create({ data: { tenantId, productoId: input.productoId, proveedorId: vendorId,
+        numeroFactura: '', facturaUrl: '', cantidad: 2, precioUnitario: 50, total: 100, formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE', tipoOperacion: 'RESTOCK' } });
+      await prisma.lote.create({ data: { tenantId, productoId: input.productoId, restockId: compra.compraProductoId,
+        codigo: randomUUID(), cantidadInicial: 2, cantidadDisponible: 2, monedaRestock: 'USD', costoRestock: 50 } });
+      await expect(validar(compra.compraProductoId)).rejects.toMatchObject(noEligible);
+    });
+
+    it('rechaza precio editado y reserva aunque exista stock disponible suficiente', async () => {
+      const editada = await compraFixture();
+      await prisma.producto.update({ where: { id: editada.productoId }, data: { precioCosto: 99 } });
+      await expect(validar(editada.compraProductoId)).rejects.toMatchObject(noEligible);
+      const reservada = await compraFixture();
+      await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId: reservada.productoId },
+        data: { cantidadReservada: 1, cantidadDisponible: 11 } });
+      await expect(validar(reservada.compraProductoId)).rejects.toMatchObject(noEligible);
+    });
+
+    it('rechaza dos escrituras de stock que dejan el saldo neto original', async () => {
+      const compra = await compraFixture();
+      for (const delta of [-1, 1]) await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId: compra.productoId },
+        data: { cantidad: { increment: delta }, cantidadDisponible: { increment: delta } } });
+      await expect(validar(compra.compraProductoId)).rejects.toMatchObject(noEligible);
+    });
+
+    it('rechaza una venta incluso después de restaurar la asignación FIFO', async () => {
+      const compra = await compraFixture('nueva_instancia');
+      const { pvId } = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: randomUUID() } });
+      const venta = await prisma.venta.create({ data: { tenantId, puntoDeVentaId: pvId, cantidad: 1, total: 150,
+        items: { create: { productoId: compra.productoId, cantidad: 1, precioUnitario: 150, total: 150 } } }, include: { items: true } });
+      const ventaItemId = venta.items[0].id;
+      await prisma.$transaction(tx => allocateFifoForVentaItem(tx, { tenantId, productoId: compra.productoId, ventaItemId, cantidad: 1 }));
+      await expect(validar(compra.compraProductoId)).rejects.toMatchObject(noEligible);
+      await prisma.$transaction(tx => restaurarAllocacionesFifo(tx, { tenantId, ventaItemId, cantidad: 1 }));
+      expect(await prisma.purchaseAllocation.count({ where: { tenantId, restockId: compra.compraProductoId } })).toBe(0);
+      await expect(validar(compra.compraProductoId)).rejects.toMatchObject(noEligible);
+    });
+
+    it('acepta deuda extranjera con evidencia válida y rechaza huella alterada', async () => {
+      const input = { ...await request(), ...fx, formaPago: 'PAGO_PARCIAL' as const };
+      const { producto } = expectActionSuccess(await restockProductoAction(input)).data;
+      const compra = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: producto.id } });
+      expect((await validar(compra.compraProductoId)).compra.compraProductoId).toBe(compra.compraProductoId);
+      await prisma.cuentaPorPagar.update({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! },
+        data: { fxEvidenceFingerprint: '0'.repeat(64) } });
+      await expect(validar(compra.compraProductoId)).rejects.toMatchObject(noEligible);
+    });
+
+    it('espera una liquidación concurrente y rechaza el estado confirmado', async () => {
+      const compra = await compraFixture();
+      const holder = new Client({ connectionString: url }), observer = new Client({ connectionString: url });
+      await Promise.all([holder.connect(), observer.connect()]);
+      let pending: ReturnType<typeof validar> | undefined;
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`UPDATE "CuentaPorPagar" SET "montoPagado" = 1, "saldoPendiente" = 99, estado = 'PARCIAL'
+          WHERE "tenantId" = $1 AND "cuentaPorPagarId" = $2`, [tenantId, compra.cuentaPorPagarId]);
+        pending = validar(compra.compraProductoId);
+        const outcome = pending.catch(error => error);
+        await vi.waitFor(async () => {
+          const { rows } = await observer.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()
+             AND wait_event_type = 'Lock' AND query LIKE '%"CuentaPorPagar"%'`);
+          expect(rows[0].n).toBeGreaterThan(0);
+        }, { timeout: 3000 });
+        await holder.query('COMMIT');
+        expect(await outcome).toMatchObject(noEligible);
+      } finally {
+        await holder.end();
+        await Promise.allSettled(pending ? [pending] : []);
+        await observer.end();
+      }
+    });
+
+    it('espera una mutación concurrente de saldo y valida la versión confirmada', async () => {
+      const compra = await compraFixture();
+      const holder = new Client({ connectionString: url }), observer = new Client({ connectionString: url });
+      await Promise.all([holder.connect(), observer.connect()]);
+      let pending: ReturnType<typeof validar> | undefined;
+      try {
+        await holder.query('BEGIN');
+        await holder.query('UPDATE "StockUbicacion" SET "cantidadReservada" = 1, "cantidadDisponible" = 11 WHERE "tenantId" = $1 AND "productoId" = $2', [tenantId, compra.productoId]);
+        pending = validar(compra.compraProductoId);
+        const outcome = pending.catch(error => error);
+        await vi.waitFor(async () => {
+          const { rows } = await observer.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()
+             AND wait_event_type = 'Lock' AND query LIKE '%"StockUbicacion"%'`);
+          expect(rows[0].n).toBeGreaterThan(0);
+        }, { timeout: 3000 });
+        await holder.query('COMMIT');
+        expect(await outcome).toMatchObject(noEligible);
+      } finally {
+        await holder.end();
+        await Promise.allSettled(pending ? [pending] : []);
+        await observer.end();
+      }
+    });
   });
 
   describe.each(['sumar_stock', 'nueva_instancia'] as const)('estado de pago RESTOCK: %s', (tipoRestock) => {
