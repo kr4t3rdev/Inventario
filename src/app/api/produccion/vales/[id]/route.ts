@@ -100,7 +100,7 @@ export const DELETE = withAuth(async (_request: NextRequest, { params }: { param
     const tenantId = requireTenant(user);
     requirePermission(user, 'produccion.vales.gestionar', 'gestionar vales de salida');
     const { id } = await params;
-    const result = await anularValeWorkflow(tenantId, id);
+    const result = await anularValeWorkflow(tenantId, user.userId, id);
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof ActionError) {

@@ -90,7 +90,7 @@ export const POST = withAuthPost(async (request: NextRequest, _ctx: any, user: A
     // Crear el vale y validar stock + decrementar de forma atómica en una sola transacción
     let vale;
     try {
-      vale = await crearValeWorkflow(tenantId, payload);
+      vale = await crearValeWorkflow(tenantId, user.userId, payload);
     } catch (txError: any) {
       if (txError?.statusCode === 400) {
         return NextResponse.json(

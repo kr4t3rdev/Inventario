@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions/types';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
+import { registrarMovimiento } from '@/features/inventario/movimientos';
 
 export const createValeSchema = z.object({
   concepto: z.string().min(1).max(200),
@@ -15,7 +16,7 @@ export const createValeSchema = z.object({
   ).min(1),
 });
 
-export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeof createValeSchema>) {
+export async function crearValeWorkflow(tenantId: string, userId: string, payload: z.infer<typeof createValeSchema>) {
   return prisma.$transaction(async (tx) => {
     // Validar disponibilidad dentro de la transacción para evitar race conditions
     const productosFaltantes: Array<{ productoId: string; productoNombre: string; requerido: number; disponible: number }> = [];
@@ -24,12 +25,13 @@ export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeo
       cantidad: number;
       productoNombre: string;
       almacenId: string;
+      precioCosto: number;
     }> = [];
 
     for (const item of payload.items) {
       const producto = await tx.producto.findFirst({
         where: { id: item.productoId, tenantId },
-        select: { id: true, nombre: true, almacenId: true },
+        select: { id: true, nombre: true, almacenId: true, precioCosto: true },
       });
 
       const almacen = producto?.almacenId
@@ -71,6 +73,7 @@ export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeo
         cantidad: item.cantidad,
         productoNombre: producto.nombre,
         almacenId: producto.almacenId,
+        precioCosto: producto.precioCosto,
       });
     }
 
@@ -81,7 +84,7 @@ export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeo
     // Crear el vale
     const nuevoVale = await tx.valeSalida.create({
       data: {
-        valeSalidaId: `vale_${Date.now()}`,
+        valeSalidaId: `vale_${uuid()}`,
         tenantId,
         concepto: payload.concepto,
         observaciones: payload.observaciones,
@@ -92,9 +95,10 @@ export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeo
 
     // Crear los items y decrementar stock
     for (const item of itemsValidados) {
+      const itemId = uuid();
       await tx.valeSalidaItem.create({
         data: {
-          valeSalidaItemId: uuid(),
+          valeSalidaItemId: itemId,
           tenantId,
           valeSalidaId: nuevoVale.valeSalidaId,
           productoId: item.productoId,
@@ -104,6 +108,7 @@ export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeo
         },
       });
 
+      const deltas: Array<{ hojaId: string; delta: number }> = [];
       await upsertStockUbicacion(tx, {
         tenantId,
         productoId: item.productoId,
@@ -111,7 +116,19 @@ export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeo
         ubicacionId: item.almacenId,
         modo: 'increment',
         delta: -item.cantidad,
+        onDetalleDelta: (hojaId, delta) => deltas.push({ hojaId, delta }),
       });
+      if (deltas.reduce((sum, d) => sum + d.delta, 0) !== -item.cantidad) {
+        throw new ActionError('El detalle de la salida no coincide con el saldo.', 'STOCK_DETALLE_INCONSISTENTE');
+      }
+      for (const [index, { hojaId, delta }] of deltas.entries()) {
+        await registrarMovimiento(tx, {
+          tenantId, productoId: item.productoId, tipoOrigen: 'PRODUCCION',
+          origenId: nuevoVale.valeSalidaId, tipoUbicacion: 'almacen', ubicacionId: item.almacenId,
+          ubicacionHijaId: hojaId, cantidad: delta, costoUnitario: item.precioCosto,
+          secuencia: `VALE-${itemId}-${index}`, creadoPorId: userId,
+        });
+      }
     }
 
     return tx.valeSalida.findFirst({
@@ -129,7 +146,7 @@ export async function crearValeWorkflow(tenantId: string, payload: z.infer<typeo
   });
 }
 
-export async function anularValeWorkflow(tenantId: string, id: string) {
+export async function anularValeWorkflow(tenantId: string, userId: string, id: string) {
   const current = await prisma.valeSalida.findFirst({ where: { valeSalidaId: id, tenantId } });
   if (!current) throw new ActionError('Vale de salida no encontrado.', 'NOT_FOUND');
   if (String(current.estado).toLowerCase() === 'anulada') throw new ActionError('El vale ya está anulado.', 'VALIDATION_ERROR');
@@ -139,7 +156,8 @@ export async function anularValeWorkflow(tenantId: string, id: string) {
       where: { valeSalidaId: id },
       include: { Producto: { select: { id: true, tenantId: true } } },
     });
-    const restorations: Array<{ productoId: string; tipoUbicacion: 'almacen'; ubicacionId: string; cantidad: number }> = [];
+    if (!items.length) throw new ActionError('Vale sin líneas verificables.', 'VALIDATION_ERROR');
+    const restorations: Array<{ productoId: string; tipoUbicacion: 'almacen'; ubicacionId: string; ubicacionHijaId: string; cantidad: number; costoUnitario: number; secuencia: string }> = [];
     for (const item of items) {
       if (
         item.tenantId !== tenantId || item.Producto?.tenantId !== tenantId ||
@@ -163,22 +181,39 @@ export async function anularValeWorkflow(tenantId: string, id: string) {
         select: { id: true },
       }) : null;
       if (!warehouse || !stockLocation) throw new ActionError('Vale de salida no encontrado.', 'NOT_FOUND');
-      restorations.push({
-        productoId: product.id,
-        tipoUbicacion: item.sourceTipoUbicacion,
-        ubicacionId: warehouse.almacenId,
-        cantidad: item.cantidad,
+      const originals = await tx.stockMoveLine.findMany({
+        where: { tenantId, tipoOrigen: 'PRODUCCION', origenId: id, productoId: product.id,
+          tipoUbicacion: 'almacen', ubicacionId: warehouse.almacenId,
+          secuencia: { startsWith: `VALE-${item.valeSalidaItemId}-` }, cantidad: { lt: 0 } },
+        select: { costoUnitario: true, secuencia: true, cantidad: true, ubicacionHijaId: true },
       });
+      if (originals.reduce((sum, m) => sum - m.cantidad, 0) !== item.cantidad) {
+        throw new ActionError('Vale histórico sin salida Kardex verificable; requiere conciliación.', 'VALIDATION_ERROR');
+      }
+      for (const original of originals) {
+        if (!original.ubicacionHijaId) throw new ActionError('Vale sin ubicación histórica verificable.', 'VALIDATION_ERROR');
+        restorations.push({
+          productoId: product.id, tipoUbicacion: item.sourceTipoUbicacion,
+          ubicacionId: warehouse.almacenId, ubicacionHijaId: original.ubicacionHijaId,
+          cantidad: -original.cantidad, costoUnitario: original.costoUnitario, secuencia: original.secuencia,
+        });
+      }
     }
     const result = await tx.valeSalida.updateMany({
       where: { valeSalidaId: id, tenantId, estado: current.estado },
-      data: { estado: 'anulada' },
+      data: { estado: 'anulada', updatedAt: new Date() },
     });
     if (result.count !== 1) return false;
     for (const restoration of restorations) {
       await upsertStockUbicacion(tx, {
         tenantId, productoId: restoration.productoId, tipoUbicacion: restoration.tipoUbicacion,
-        ubicacionId: restoration.ubicacionId, modo: 'increment', delta: restoration.cantidad,
+        ubicacionId: restoration.ubicacionId, ubicacionHijaId: restoration.ubicacionHijaId, modo: 'increment', delta: restoration.cantidad,
+      });
+      await registrarMovimiento(tx, {
+        tenantId, productoId: restoration.productoId, tipoOrigen: 'PRODUCCION',
+        origenId: id, tipoUbicacion: 'almacen', ubicacionId: restoration.ubicacionId, ubicacionHijaId: restoration.ubicacionHijaId,
+        cantidad: restoration.cantidad, costoUnitario: restoration.costoUnitario,
+        secuencia: `REV-${restoration.secuencia}`, creadoPorId: userId,
       });
     }
     return true;

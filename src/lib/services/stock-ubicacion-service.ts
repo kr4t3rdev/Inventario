@@ -11,6 +11,8 @@ type UpsertStockOpts =
 			ubicacionHijaId?: string | null;
 			modo: "increment";
 			delta: number;
+			/** Observa únicamente los deltas efectivamente aplicados en esta transacción. */
+			onDetalleDelta?: (hojaId: string, delta: number) => void;
 			/** Stock reservado (pedidos pendientes, etc.). Si se omite, preserva el valor existente. */
 			cantidadReservada?: number;
 	  }
@@ -460,6 +462,7 @@ export async function upsertStockUbicacion(
 				delta: opts.delta,
 				cantidadReservada: opts.cantidadReservada,
 			});
+			opts.onDetalleDelta?.(hojaId, opts.delta);
 			return;
 		}
 
@@ -480,6 +483,7 @@ export async function upsertStockUbicacion(
 				ubicacionHijaId: hoja.ubicacionHijaId,
 				delta: -tomar,
 			});
+			opts.onDetalleDelta?.(hoja.ubicacionHijaId, -tomar);
 			restante -= tomar;
 		}
 		if (restante > 0) {
