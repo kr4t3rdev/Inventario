@@ -70,6 +70,41 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     expect(await prisma.producto.count({ where: { tenantId, productoPadreId: id } })).toBe(0);
   });
 
+  it('conserva SKU real en reposición automática y no agrupa productos con SKU nulo', async () => {
+    const id = await fixture();
+    const otro = await fixture();
+    await prisma.producto.update({ where: { id }, data: { sku: 'SKU-' + randomUUID() } });
+    const original = await prisma.producto.findUniqueOrThrow({ where: { id } });
+    const result = expectActionSuccess(await restockProductoAction({ ...request(id, 5), tipoRestock: 'auto' })).data;
+    expect(result.producto.id).toBe(id);
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).sku).toBe(original.sku);
+    const nulo = await fixture();
+    expectActionSuccess(await restockProductoAction({ ...request(nulo, 7), tipoRestock: 'sumar_stock' }));
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id: nulo } })).toMatchObject({ sku: null, stock: 107 });
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id: otro } })).toMatchObject({ sku: null, stock: 100 });
+  });
+
+  it('nueva_instancia explícita no duplica el código interno ni el SKU del producto padre', async () => {
+    const id = await fixture();
+    const sku = 'SKU-' + randomUUID();
+    await prisma.producto.update({ where: { id }, data: { sku } });
+    const original = await prisma.producto.findUniqueOrThrow({ where: { id } });
+    const input = { ...request(id, 5), tipoRestock: 'nueva_instancia' as const, precioCosto: 120 };
+    const first = expectActionSuccess(await restockProductoAction(input)).data;
+    expect(first.producto.id).not.toBe(id);
+    expect(first.productInstance?.id).toBe(first.producto.id);
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id: first.producto.id } })).toMatchObject({
+      productoPadreId: id, codigoInterno: null, sku: null, stock: 5,
+    });
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      stock: 100, codigoInterno: original.codigoInterno, sku,
+    });
+    expect(expectActionSuccess(await restockProductoAction(input)).data).toEqual(first);
+    expect(await prisma.producto.count({ where: { tenantId, productoPadreId: id } })).toBe(1);
+    expect(await prisma.compraProducto.count({ where: { tenantId, productoId: first.producto.id } })).toBe(1);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: first.producto.id } })).toBe(1);
+  });
+
   it('conserva ambas reposiciones concurrentes en producto, ubicación y Kardex', async () => {
     const id = await fixture();
     const holder = new Client({ connectionString: url }), observer = new Client({ connectionString: url });

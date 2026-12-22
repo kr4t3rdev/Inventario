@@ -1125,7 +1125,7 @@ describe("Productos Server Actions", () => {
 				precioVenta: 180,
 				vendorId: "vendor-1",
 				almacenId: "almacen-1",
-				codigoInterno: "12345678901",
+				codigoInterno: null,
 				categoriaId: "cat-1",
 				categoria: { catId: "cat-1", nombre: "Categoría Test" },
 				unidad: { unidadId: "unidad-1", simbolo: "u" },
@@ -1146,7 +1146,7 @@ describe("Productos Server Actions", () => {
 					data: {
 						nombre: "Producto Test",
 						descripcion: null,
-						codigoInterno: "12345678901",
+						codigoInterno: null,
 						precioCosto: 120,
 						precioVenta: 180,
 						stock: 5,
@@ -1233,7 +1233,9 @@ describe("Productos Server Actions", () => {
 			// El producto retornado debe ser la nueva instancia
 			expect(expectActionSuccess(result).data!.producto.id).toBe("prod-new-1");
 			// Debe haber creado la nueva instancia
-			expect(mockTx.producto.create).toHaveBeenCalled();
+			expect(mockTx.producto.create).toHaveBeenCalledWith(expect.objectContaining({
+				data: expect.objectContaining({ codigoInterno: null, productoPadreId: "prod-1" }),
+			}));
 			// NO debe haber actualizado el original
 			expect(mockTx.producto.update).not.toHaveBeenCalled();
 		});

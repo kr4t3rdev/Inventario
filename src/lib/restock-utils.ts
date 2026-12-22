@@ -242,7 +242,8 @@ export function determineProductInstanceNeed(params: ProductInstanceParams): Pro
     const newInstanceData = {
       nombre: currentProduct.nombre,
       descripcion: currentProduct.descripcion,
-      codigoInterno: currentProduct.codigoInterno,
+      // La instancia nueva tiene identidad propia; el codigo es unico por tenant.
+      codigoInterno: null,
       precioCosto: newCostPrice ?? currentProduct.precioCosto,
       precioVenta: newSellingPrice ?? currentProduct.precioVenta,
       stock: 0,
@@ -294,7 +295,8 @@ export function determineProductInstanceNeed(params: ProductInstanceParams): Pro
   const newInstanceData = {
     nombre: currentProduct.nombre,
     descripcion: currentProduct.descripcion,
-    codigoInterno: currentProduct.codigoInterno,
+    // La instancia nueva tiene identidad propia; el codigo es unico por tenant.
+    codigoInterno: null,
     precioCosto: newCostPrice ?? currentProduct.precioCosto,
     precioVenta: newSellingPrice ?? currentProduct.precioVenta,
     stock: 0, // New instance starts with 0 stock, will be updated during restock

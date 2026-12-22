@@ -53,7 +53,7 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 
 - [x] 2.1 Reutilizar la corrección de #608 para SKU estable en reposición normal; no volver a portar `25f0794d1` ni la suma/Kardex duplicados de Server, salvo regresión demostrada.
-- [ ] 2.2 Fijar la política de SKU nulo y lote interno vs lote comercial. Mantener `nueva_instancia` de main hasta decisión explícita; alta de variante y reposición son operaciones distintas. Verificar clientes y contratos.
+- [x] 2.2 Política conservadora: SKU nulo no identifica ni agrupa; lote interno no equivale a lote comercial. Conservar `nueva_instancia` explícita, corrigiendo duplicación de código interno; no copiar códigos únicos. Verificar contrato web y modelo (evidencia-identidad-lotes.md).
 - [ ] 2.3 Caracterizar y portar selectivamente la procedencia de `4ff3bcde7` sobre Prisma 7. Probar una compra de reposición → un lote → asignación FIFO histórica → devolución/reverso sin duplicación; rollback si falla lote/contabilidad. Diseñar una migración nueva sobre las restricciones vigentes y probar upgrade, no copiar SQL existente.
 - [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
 
