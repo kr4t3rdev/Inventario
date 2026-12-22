@@ -96,7 +96,9 @@ jobs:
       BETTER_AUTH_URL: http://localhost:3001
       NEXTAUTH_URL: http://localhost:3001
       NEXT_TELEMETRY_DISABLED: '1'
-      E2E_RETAIN_FIXTURES: '0'
+      # La limpieza por filas está deshabilitada deliberadamente. El servicio
+      # PostgreSQL efímero de este job se destruye al finalizar la ejecución.
+      E2E_RETAIN_FIXTURES: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
