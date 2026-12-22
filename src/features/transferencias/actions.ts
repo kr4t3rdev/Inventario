@@ -31,6 +31,7 @@ import type {
 	RechazarTransferenciaInput,
 } from "./schemas";
 import { calcularUnidadesMovidas } from "./lib/stock-pv";
+import { filtroLecturaTraslados } from "./lib/filtro-lectura";
 import { validarReferenciasTraslado } from "./lib/validar-referencias";
 import { siguienteIndiceKardex } from "./lib/kardex-secuencia";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
@@ -113,9 +114,10 @@ export const getTransferenciasAction = withAction(
 		const page = input.page || 1;
 		const limit = input.limit || 10;
 		const skip = (page - 1) * limit;
+		const where = filtroLecturaTraslados(tenantId);
 
 		const transferencias = await prisma.transferencia.findMany({
-			where: { tenantId, deletedAt: null },
+			where,
 			select: TRANSFERENCIA_LIST_SELECT,
 			skip,
 			take: limit,
@@ -123,7 +125,7 @@ export const getTransferenciasAction = withAction(
 		});
 
 		const total = await prisma.transferencia.count({
-			where: { tenantId, deletedAt: null },
+			where,
 		});
 
 		const transferenciasProcessed = transferencias.map((t: any) => {
@@ -160,7 +162,7 @@ export const getTransferenciaByIdAction = withAction(
 	async (id: string, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
 		const t = await prisma.transferencia.findFirst({
-			where: { transferenciaId: id, tenantId, deletedAt: null },
+			where: { ...filtroLecturaTraslados(tenantId), transferenciaId: id },
 			include: TRANSFERENCIA_DETAIL_INCLUDE,
 		});
 		if (!t) throw new ActionError("Transferencia no encontrada", "NOT_FOUND");

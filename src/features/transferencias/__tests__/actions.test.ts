@@ -114,7 +114,7 @@ describe("Transferencias Server Actions", () => {
 			expect(result.success).toBe(true);
 			expect(expectActionSuccess(result).data!.pagination.total).toBe(0);
 			expect(prisma.transferencia.count).toHaveBeenCalledWith({
-				where: { tenantId: "tenant-test", deletedAt: null },
+				where: expect.objectContaining({ tenantId: "tenant-test", deletedAt: null, producto: { tenantId: "tenant-test" } }),
 			});
 		});
 	});

@@ -11,7 +11,7 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 | Web `updateTransferenciaAction` | No EN_TRANSITO/PARCIAL; guard gestión añadido en 3b.i | Reversa y reaplica si COMPLETADA | CAS de datos previos, compensación y nueva versión | R02 #04; relaciones nuevas verificadas en 3b.i; pendientes referencias históricas y hojas/costos al cambiar SKU |
 | Web `deleteTransferenciaAction` | Soft-delete idempotente; guard gestión añadido en 3b.i | Revierte cantidad movida (total/recibida); disponible estricto | CAS completo + compensación histórica | R02 #05; falta certificar reversión por hoja |
 | Móvil legado `DELETE /api/mobile/transfers/[id]` | Soft-delete idempotente, tenant; sin guard gestión explícito | Idéntico delta a web; reserva bloquea reversión | **Corregido:** CAS de producto/cantidad/ubicaciones y 409 para conflictos de stock | R03b.3a RED/GREEN real; permiso corregido en 3b.i; pendiente compensación exacta por hoja |
-| Móvil v1 `GET /api/mobile/v1/transferencias{,/id}`; legado GET | Lectura por tenant; sin escritura | Documento, no disponibilidad | Sin Kardex | Comparar proyecciones de recepción parcial y autorización |
+| Móvil v1 `GET /api/mobile/v1/transferencias{,/id}`; legado GET | Lectura por tenant; sin escritura | Documento, no disponibilidad | Sin Kardex | Lecturas con relaciones verificadas en 3b.v; comparar proyección de recepción parcial y autorización |
 | `upsertStockUbicacion` | Helper usado por web/móvil | StockUbicacion agregado, StockUbicacionDetalle hoja; debita disponible atómicamente, mantiene reserva sin delta explícito | Transacción del llamador; reserva explícita requiere caracterización separada | Caso saldo origen/destino + detalle y reserva comprobado; resto de escritores no certificado |
 
 ### Cobertura por topología
@@ -48,4 +48,9 @@ Base `d03a86fe7` (#643), Prisma 7.10.1. Esta matriz distingue inspección de có
 - 25/25 PostgreSQL (incluida caracterización extremos ambiguos), 100/100 unitarias; documento, saldos y Kardex intactos, sin crear stock asociado al PV ajeno. Un fixture unitario antiguo semánticamente inválido (sin destino) se hizo válido; sin debilitar asserts. Sin migraciones ni escrituras productivas.
 - No se repara información heredada automáticamente ni se certifican las lecturas. La anulación por hoja exacta permanece pendiente.
 
-Siguiente corte: lectores de documentos históricos y movimientos/reversión por hoja exacta. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.
+### 3b.v — Protección de las lecturas (base 49ef16e19 / #648)
+- RED real tras corregir fixture requerido: seis aserciones de lista/detalle web, móvil legado y móvil v1 aceptan documentos con producto o PV ajeno/extremos ambiguos. Contexto tenant real simulado en PostgreSQL descartable; 25 regresiones anteriores verdes.
+- GREEN: filtro compartido en las seis entradas, antes de consultar/paginar/contar: producto del tenant, exactamente un extremo por lado y sus relaciones del tenant, sin eliminados. Detalle inválido no encontrado, lista excluye filas y total/página de tamaño 1 coherentes, no expone nombres/IDs sintéticos ajenos. No se altera formato, permiso ni autoridad de saldo.
+- 31/31 PostgreSQL y 100/100 unitarias; sin migración o escrituras productivas. No certifica agregados del dashboard, consumidores distintos, estado histórico completo, self-loop legado ni reversión por hoja. No repara documentos inválidos.
+
+Siguiente corte: movimientos/reversión por hoja exacta. No cerrar P0-01.3b hasta completar los escritores restantes, copia anonimizada y aprobación de autoridad.

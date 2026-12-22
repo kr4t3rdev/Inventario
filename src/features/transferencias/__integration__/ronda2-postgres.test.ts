@@ -2,9 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createTransferenciaAction, completarTransferenciaAction, deleteTransferenciaAction, updateTransferenciaAction } from '../actions';
+import { getTransferenciasAction, getTransferenciaByIdAction, createTransferenciaAction, completarTransferenciaAction, deleteTransferenciaAction, updateTransferenciaAction } from '../actions';
 import { prisma } from '@/lib/prisma';
-import { DELETE as cancelarMobile } from '@/app/api/mobile/transfers/[id]/route';
+import { DELETE as cancelarMobile, GET as detalleLegacy } from '@/app/api/mobile/transfers/[id]/route';
+import { GET as listaLegacy } from '@/app/api/mobile/transfers/route';
+import { GET as listaV1 } from '@/app/api/mobile/v1/transferencias/route';
+import { GET as detalleV1 } from '@/app/api/mobile/v1/transferencias/[id]/route';
+import { runWithTenantContext } from '@/lib/db/tenant-context';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
@@ -499,5 +503,87 @@ describe('Traslados R2 con PostgreSQL', () => {
 		expect(await f.documento()).toMatchObject({ estado: 'EN_TRANSITO', cantidadRecibida: null });
 		expect(await f.saldos()).toEqual([20,10]);
 		expect(await f.kardex()).toHaveLength(0);
+	});
+
+	it.each([['web','lista'], ['web','detalle'], ['mobile-legacy','lista'], ['mobile-legacy','detalle'], ['mobile-v1','lista'], ['mobile-v1','detalle']] as const)('lector %s %s excluye documentos históricos con referencias ajenas', async (canal, modo) => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		const other = await prisma.tenant.create({ data: { nombre: randomUUID(), slug: randomUUID() } });
+		const tag = randomUUID();
+		const foreignPv = await prisma.puntoDeVenta.create({ data: { tenantId: other.tenantId, nombre: 'PV ' + tag } });
+		const category = await prisma.categoria.create({ data: { tenantId: other.tenantId, nombre: tag } });
+		const foreignWh = await prisma.almacen.create({ data: { tenantId: other.tenantId, nombre: 'Almacén ' + tag } });
+		const foreignProduct = await prisma.producto.create({ data: { tenantId: other.tenantId, categoriaId: category.catId, almacenId: foreignWh.almacenId,
+			nombre: 'Producto ' + tag, precioCosto: 70, precioVenta: 100, stock: 0 } });
+		const base = { tenantId, productoId, origenId, destinoId, cantidad: 1, estado: 'EN_TRANSITO' };
+		const malformed = await Promise.all([
+			prisma.transferencia.create({ data: { ...base, destinoId: null, puntoDeVentaDestinoId: foreignPv.pvId } }),
+			prisma.transferencia.create({ data: { ...base, productoId: foreignProduct.id } }),
+			prisma.transferencia.create({ data: { ...base, puntoDeVentaDestinoId: pvDestino } }),
+		]);
+		const ids = malformed.map(t => t.transferenciaId);
+		try {
+			const total = await prisma.transferencia.count({ where: { tenantId, deletedAt: null } });
+			// Los fixtures válidos son acumulativos; el total esperado no depende de la página.
+			const valid = await prisma.transferencia.count({ where: { tenantId, deletedAt: null,
+				producto: { tenantId },
+				OR: [{ destinoId: { not: null }, puntoDeVentaDestinoId: null, destino: { tenantId } },
+					{ destinoId: null, puntoDeVentaDestinoId: { not: null }, puntoDeVentaDestino: { tenantId } }],
+			} });
+			expect(valid).toBeLessThan(total);
+			if (canal === 'web') {
+				if (modo === 'lista') {
+					const listado = await getTransferenciasAction({ page: 1, limit: 100 });
+					expect(listado.success).toBe(true);
+					if (!listado.success) throw new Error(listado.error.message);
+					expect(listado.data!.transferencias.some(t => ids.includes(t.transferenciaId))).toBe(false);
+					expect(listado.data!.pagination.total).toBe(valid);
+					expect(JSON.stringify(listado)).not.toContain(tag);
+					const first = await getTransferenciasAction({ page: 1, limit: 1 });
+					expect(first.success).toBe(true);
+					if (!first.success) throw new Error(first.error.message);
+					expect(first.data!.pagination.total).toBe(valid);
+					expect(first.data!.transferencias).toHaveLength(1);
+					expect(ids).not.toContain(first.data!.transferencias[0].transferenciaId);
+				} else {
+					for (const id of ids) expect(await getTransferenciaByIdAction(id)).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+					expect((await getTransferenciaByIdAction(f.transferenciaId)).success).toBe(true);
+				}
+			} else {
+				const list = canal === 'mobile-v1' ? listaV1 : listaLegacy;
+				const detail = canal === 'mobile-v1' ? detalleV1 : detalleLegacy;
+				if (modo === 'lista') {
+					const listado = await runWithTenantContext(tenantId, () => list(new Request('http://localhost/transfers?limit=100')));
+					expect(listado.status).toBe(200);
+					const body = await listado.json();
+					expect(body.items.some((t: { transferenciaId: string }) => ids.includes(t.transferenciaId))).toBe(false);
+					if (canal === 'mobile-v1') {
+						expect(body.pagination.total).toBe(valid);
+						const first = await runWithTenantContext(tenantId, () => list(new Request('http://localhost/transfers?limit=1')));
+						const page = await first.json();
+						expect(page.pagination.total).toBe(valid);
+						expect(page.items).toHaveLength(1);
+						expect(ids).not.toContain(page.items[0].transferenciaId);
+					}
+					expect(JSON.stringify(body)).not.toContain(tag);
+				} else {
+					for (const id of ids) {
+						expect((await runWithTenantContext(tenantId, () => detail(new Request('http://localhost/transfers/' + id), {
+							params: Promise.resolve({ id }),
+						}))).status).toBe(404);
+					}
+					expect((await runWithTenantContext(tenantId, () => detail(new Request('http://localhost/transfers/' + f.transferenciaId), {
+						params: Promise.resolve({ id: f.transferenciaId }),
+					}))).status).toBe(200);
+				}
+			}
+		} finally {
+			await prisma.transferencia.deleteMany({ where: { transferenciaId: { in: ids }, tenantId } });
+			await prisma.producto.delete({ where: { id: foreignProduct.id } });
+			await prisma.categoria.delete({ where: { catId: category.catId } });
+			await prisma.almacen.delete({ where: { almacenId: foreignWh.almacenId } });
+			await prisma.puntoDeVenta.delete({ where: { pvId: foreignPv.pvId } });
+			await prisma.tenant.delete({ where: { tenantId: other.tenantId } });
+		}
 	});
 });

@@ -1,3 +1,4 @@
+import { filtroLecturaTraslados } from '@/features/transferencias/lib/filtro-lectura';
 import { authenticateUser } from "@/lib/auth-middleware";
 import { errorResponse, successResponse } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
     const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
     const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "20")));
 
-    const where: Record<string, unknown> = { tenantId, deletedAt: null };
+    const where = filtroLecturaTraslados(tenantId);
     if (estado) where.estado = estado;
 
     const [transferencias, total] = await Promise.all([
