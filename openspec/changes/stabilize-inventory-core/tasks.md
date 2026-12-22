@@ -30,7 +30,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.3b.ii Disponible PV y matriz de cuatro topologías (completada y parcial, reversión web/móvil), con reservas; [matriz](matriz-traslados-reservas.md).
   - [x] 1.3b.3b.iii Validación acumulada de SKU repetido por solicitud y ubicación, sin fusionar documentos; [matriz](matriz-traslados-reservas.md).
   - [x] 1.3b.3b.iv Guard de referencias históricas en edición/recepción/reversión y documentos ambiguos; [matriz](matriz-traslados-reservas.md).
-  - [ ] 1.3b.3b.v Lecturas históricas y reversión exacta por hoja, con informe de vales/traslados en copia anonimizada.
+  - [x] 1.3b.3b.v Lecturas web/móvil con producto/extremos del tenant y paginación coherente; [matriz](matriz-traslados-reservas.md).
+  - [ ] 1.3b.3b.vi Movimientos y reversión exacta por hoja; informe de vales/traslados en copia anonimizada.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

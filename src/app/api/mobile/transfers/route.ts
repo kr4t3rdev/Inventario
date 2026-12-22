@@ -1,3 +1,4 @@
+import { filtroLecturaTraslados } from '@/features/transferencias/lib/filtro-lectura';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import prisma from '@/lib/prisma';
@@ -78,7 +79,7 @@ export async function GET(request: Request) {
 
   try {
     const rows = await prisma.transferencia.findMany({
-      where: { tenantId, deletedAt: null },
+      where: filtroLecturaTraslados(tenantId),
       select: SELECT,
       orderBy: { createdAt: 'desc' },
     });

@@ -1,3 +1,4 @@
+import { filtroLecturaTraslados } from '@/features/transferencias/lib/filtro-lectura';
 import { authenticateUser } from "@/lib/auth-middleware";
 import { errorResponse, successResponse } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
@@ -26,7 +27,7 @@ export async function GET(
   try {
     const { id } = await params;
     const t = await prisma.transferencia.findFirst({
-      where: { transferenciaId: id, tenantId, deletedAt: null },
+      where: { ...filtroLecturaTraslados(tenantId), transferenciaId: id },
       include: {
         producto: { select: { nombre: true, codigoInterno: true } },
         origen: { select: { nombre: true } },
