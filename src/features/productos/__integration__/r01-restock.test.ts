@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/lib/prisma';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
-import { restockProductoAction } from '../actions-restock';
+import { restockProductoAction, anularRestockAction } from '../actions-restock';
+import { getRestockHistoryAction } from '../actions-stock';
 import { comprobarElegibilidadRestock } from '../services/restock-reversal-eligibility';
 import { anularRestockInterno } from '../services/restock-reversal';
 import { revertirMovimientoKardex } from '@/features/inventario/movimientos';
@@ -306,9 +308,11 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
     const [row] = await prisma.$queryRaw<Array<{ snapshot: unknown }>>`
       SELECT to_jsonb(l)->'restockReversalSnapshot' AS snapshot FROM "Lote" l
       WHERE l."tenantId" = ${tenantId} AND l."restockId" = ${compra.compraProductoId}`;
+    const detalle = await prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId: producto.id, ubicacionHijaId: movimiento.ubicacionHijaId! } });
     expect(row.snapshot).toEqual({
       version: 1, sourceProductId: original.id, movimientoId: movimiento.id,
       ubicacionId: almacenId, ubicacionHijaId: movimiento.ubicacionHijaId,
+      hoja: { id: detalle.id, cantidad: detalle.cantidad, reservada: detalle.cantidadReservada, disponible: detalle.cantidadDisponible, updatedAt: detalle.updatedAt.toISOString() },
       before: tipoRestock === 'nueva_instancia' ? null : { stock: 10, precioCosto: 100, precioVenta: 150 },
       after: { stock: producto.stock, precioCosto: producto.precioCosto, precioVenta: producto.precioVenta,
         updatedAt: producto.updatedAt.toISOString(), unidadId: producto.unidadId, productoPadreId: producto.productoPadreId },
@@ -352,10 +356,65 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
       expect(Number(deuda.montoPagado)).toBe(0);
       expect(await prisma.compraProducto.findUniqueOrThrow({ where: { compraProductoId: compra.compraProductoId } }))
         .toMatchObject({ estado: 'ANULADA', gastoCompraId: compra.gastoCompraId, cuentaPorPagarId: compra.cuentaPorPagarId, deletedAt: null });
+      await expect(prisma.cuentaPorPagar.update({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! }, data: { deletedAt: null } })).rejects.toThrow();
+      await expect(prisma.gastoCompra.update({ where: { gastoCompraId: compra.gastoCompraId! }, data: { deletedAt: null } })).rejects.toThrow();
+      await expect(prisma.lote.update({ where: { restockId: compra.compraProductoId }, data: { cantidadDisponible: 2 } })).rejects.toThrow();
+
       expect(await saldo()).toBe(antes);
       expect(await anular(compra.compraProductoId)).toEqual(resultado);
       expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: compra.gastoCompraId! } })).toBe(2);
       await expect(prisma.compraProducto.update({ where: { compraProductoId: compra.compraProductoId }, data: { estado: 'PENDIENTE' } })).rejects.toThrow();
+    });
+
+    it('la acción exige permiso, conserva historial y certifica reversión real en el diagnóstico', async () => {
+      const compra = await compraFixture();
+      const user = auth.user!;
+      auth.user = { ...user, role: 'regularUser', permissions: new Set() };
+      try {
+        expect(await anularRestockAction({ id: compra.compraProductoId, motivo: 'Prueba' })).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+      } finally { auth.user = user; }
+      expect(await anularRestockAction({ id: compra.compraProductoId, motivo: 'Prueba' })).toMatchObject({ success: true });
+      const history = expectActionSuccess(await getRestockHistoryAction({ productoId: compra.productoId })).data;
+      expect(history.history).toEqual(expect.arrayContaining([expect.objectContaining({
+        compraRestockId: compra.compraProductoId, estadoRestock: 'ANULADA', puedeAnular: false,
+      })]));
+      expect(history.summary.totalQuantityAdded).toBe(0);
+      const db = new URL(url);
+      const report = JSON.parse(execFileSync('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', '-v', 'tenant_id=' + tenantId,
+        '-f', 'scripts/ops/inventory-reconciliation.sql'], { encoding: 'utf8', env: {
+        NODE_ENV: "test", PATH: process.env.PATH, PGHOST: db.hostname, PGPORT: db.port, PGUSER: decodeURIComponent(db.username),
+        PGDATABASE: decodeURIComponent(db.pathname.slice(1)), ...(db.password ? { PGPASSWORD: decodeURIComponent(db.password) } : {}),
+      } }));
+      expect(report.reposiciones).toEqual(expect.arrayContaining([expect.objectContaining({
+        compra_id: compra.compraProductoId, reversion_certificada: true, alertas: [],
+      })]));
+    });
+
+    it('no acepta compensar otra hoja aunque coincidan el agregado y Kardex', async () => {
+      const input = await request();
+      const general = await prisma.ubicacion.findFirstOrThrow({ where: { tenantId, almacenId, nombre: 'General', tipo: 'HOJA' } });
+      const otra = await prisma.ubicacion.create({ data: { tenantId, almacenId, nombre: randomUUID(), tipo: 'HOJA' } });
+      await prisma.stockUbicacionDetalle.createMany({ data: [
+        { tenantId, productoId: input.productoId, almacenId, ubicacionHijaId: general.id, cantidad: 6, cantidadDisponible: 6 },
+        { tenantId, productoId: input.productoId, almacenId, ubicacionHijaId: otra.id, cantidad: 4, cantidadDisponible: 4 },
+      ] });
+      const { producto } = expectActionSuccess(await restockProductoAction({ ...input, formaPago: 'PAGO_PARCIAL' })).data;
+      const compra = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: producto.id } });
+      await expect(prisma.$transaction(async tx => {
+        const movimiento = await tx.stockMoveLine.findFirstOrThrow({ where: { tenantId, origenId: compra.gastoCompraId! } });
+        const now = new Date();
+        await tx.stockUbicacion.updateMany({ where: { tenantId, productoId: producto.id }, data: { cantidad: 10, cantidadDisponible: 10 } });
+        await tx.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId: producto.id, ubicacionHijaId: otra.id }, data: { cantidad: 2, cantidadDisponible: 2 } });
+        await tx.producto.update({ where: { id: producto.id }, data: { stock: 10, precioCosto: 100, precioVenta: 150 } });
+        await revertirMovimientoKardex(tx, { ...movimiento, tipoOrigen: 'COMPRA', creadoPorId: auth.user!.userId, createdAt: now });
+        await tx.lote.update({ where: { restockId: compra.compraProductoId }, data: { cantidadDisponible: 0 } });
+        await tx.cuentaPorPagar.update({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! }, data: { deletedAt: now } });
+        await tx.gastoCompra.update({ where: { gastoCompraId: compra.gastoCompraId! }, data: { deletedAt: now } });
+        await tx.compraProducto.update({ where: { compraProductoId: compra.compraProductoId }, data: { estado: 'ANULADA' } });
+      })).rejects.toThrow(/23514/);
+      await anular(compra.compraProductoId);
+      expect(await prisma.stockUbicacionDetalle.findMany({ where: { tenantId, productoId: producto.id }, select: { ubicacionHijaId: true, cantidad: true } }))
+        .toEqual(expect.arrayContaining([{ ubicacionHijaId: general.id, cantidad: 6 }, { ubicacionHijaId: otra.id, cantidad: 4 }]));
     });
 
     it('la barrera SQL rechaza una compensación ficticia aun con lote y finanzas retirados', async () => {

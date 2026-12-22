@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import { requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions/types';
 import { comprobarElegibilidadRestock } from './restock-reversal-eligibility';
@@ -74,4 +77,12 @@ export async function anularRestockInterno({ tenantId, compraId, userId, motivo 
       throw error;
     }
   }
+}
+
+export async function anularRestockAutorizado(input: unknown, user: AuthenticatedUser) {
+  const tenantId = requireTenant(user);
+  requirePermission(user, 'compras.compras.gestionar', 'anular reposiciones');
+  const parsed = z.object({ id: z.string().min(1), motivo: z.string().trim().min(1).max(500) }).safeParse(input);
+  if (!parsed.success) throw new ActionError('Identificador y motivo obligatorios', 'VALIDATION_ERROR');
+  return anularRestockInterno({ tenantId, compraId: parsed.data.id, userId: user.userId, motivo: parsed.data.motivo });
 }

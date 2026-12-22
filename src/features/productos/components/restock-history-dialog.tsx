@@ -5,6 +5,8 @@ import { History } from "lucide-react"
 import { LazyMotion, m as motion, AnimatePresence } from "framer-motion"
 
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { toast } from "sonner"
 import {
   Dialog,
   DialogContent,
@@ -14,7 +16,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { RestockHistory } from "./restock-history"
-import { getRestockHistoryAction } from "@/features/productos/actions"
+import { getRestockHistoryAction, anularRestockAction } from "@/features/productos/actions"
 
 interface RestockHistoryDialogProps {
   productoId: string
@@ -31,6 +33,24 @@ export function RestockHistoryDialog({
   const [data, setData] = useState<any>(undefined)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<any>(undefined)
+  const [seleccion, setSeleccion] = useState<string | null>(null)
+  const [motivo, setMotivo] = useState("")
+  const [anulando, setAnulando] = useState(false)
+  const [revision, setRevision] = useState(0)
+
+  async function confirmarAnulacion() {
+    if (!seleccion || !motivo.trim() || anulando) return
+    setAnulando(true)
+    try {
+      const r = await anularRestockAction({ id: seleccion, motivo })
+      if (!r.success) { toast.error(r.error.message); return }
+      toast.success("Reposición anulada y compensada")
+      setSeleccion(null)
+      setMotivo("")
+      setRevision(x => x + 1)
+    } catch { toast.error("No se pudo confirmar la anulación. Vuelve a consultar el historial.") }
+    finally { setAnulando(false) }
+  }
 
   // Fetch cuando se abre el dialog
   useEffect(() => {
@@ -54,10 +74,10 @@ export function RestockHistoryDialog({
         if (!cancelled) setIsLoading(false)
       })
     return () => { cancelled = true }
-  }, [open, productoId])
+  }, [open, productoId, revision])
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={next => { setOpen(next); if (!next) { setSeleccion(null); setMotivo("") } }}>
       <DialogTrigger asChild>
         {trigger || (
           <Button variant="outline" className="flex gap-2">
@@ -104,7 +124,16 @@ export function RestockHistoryDialog({
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.3, duration: 0.3 }}
               >
+                {seleccion && (
+                  <div className="space-y-2 rounded border p-3" role="group" aria-label="Confirmar anulación">
+                    <p>Se revertirán el stock y la deuda pendiente si la reposición aún es elegible.</p>
+                    <Input aria-label="Motivo de anulación" value={motivo} onChange={e => setMotivo(e.target.value)} maxLength={500} disabled={anulando} />
+                    <Button variant="destructive" disabled={!motivo.trim() || anulando} onClick={confirmarAnulacion}>Confirmar anulación</Button>
+                    <Button variant="outline" disabled={anulando} onClick={() => setSeleccion(null)}>Cancelar</Button>
+                  </div>
+                )}
                 <RestockHistory
+                  onAnular={id => { setSeleccion(id); setMotivo("") }}
                   data={data}
                   isLoading={isLoading}
                   error={error}

@@ -8,6 +8,9 @@ export type Producto = PrismaProducto;
 
 export interface RestockHistoryItem {
   id: string
+  compraRestockId?: string
+  estadoRestock?: string
+  puedeAnular?: boolean
   fecha: string
   cantidad: number
   precioCostoAnterior: number

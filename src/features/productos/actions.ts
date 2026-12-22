@@ -19,6 +19,7 @@ export {
 } from './actions-stock'
 export {
   restockProductoAction,
+  anularRestockAction,
 } from './actions-restock'
 export { getMastersHealthAction } from './actions-health'
 export type { MastersHealthMetrics } from './actions-health'
