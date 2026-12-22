@@ -437,6 +437,21 @@ export async function allocateFifoForVentaItem(
 
 	if (cantidad <= 0) return;
 
+	// Bloquear los lotes técnicos antes de leer sus asignaciones vigentes.
+	// La disponibilidad base no se decrementa por venta: FIFO resta allocations.
+	const restockLots = await tx.$queryRaw<Array<{
+		id: string; restockId: string; costoRestock: Prisma.Decimal; monedaRestock: string;
+		createdAt: Date; cantidadDisponible: number;
+	}>>`
+		SELECT l.id, l."restockId", l."costoRestock", l."monedaRestock", l."createdAt",
+			LEAST(l."cantidadDisponible", c.cantidad) AS "cantidadDisponible"
+		FROM "Lote" l JOIN "CompraProducto" c ON c."compraProductoId" = l."restockId"
+			AND c."tenantId" = l."tenantId" AND c."productoId" = l."productoId"
+		WHERE l."tenantId" = ${tenantId} AND l."productoId" = ${productoId}
+			AND l."cantidadDisponible" > 0 AND c."tipoOperacion" = 'RESTOCK'
+			AND c.estado <> 'ANULADA' AND c."deletedAt" IS NULL
+		ORDER BY l.id FOR UPDATE OF l`;
+
 	// 1. Obtener CompraDocumentoItem del producto ordenadas por fecha ASC.
 	// Las compras anuladas devolvieron su stock: no pueden alimentar el FIFO.
 	const purchaseItems = await tx.compraDocumentoItem.findMany({
@@ -545,6 +560,7 @@ export async function allocateFifoForVentaItem(
 	}
 	const receiptLots = receiptItems.flatMap((receiptItem) => receiptItem.lotes);
 	lots.push(...receiptLots.map((lot) => ({ ...lot, compraItemId: null })));
+	lots.push(...restockLots.map(lot => ({ ...lot, compraItemId: null, fechaVencimiento: null })));
 	const compareLots = (
 		a: { id: string; fechaVencimiento: Date | null; createdAt: Date },
 		b: { id: string; fechaVencimiento: Date | null; createdAt: Date },
@@ -697,6 +713,7 @@ export async function allocateFifoForVentaItem(
 	// 3. Construir fuentes físicas FIFO. Los items de una OC con recepciones
 	// trazadas no duplican stock: su fuente física son los lotes recibidos.
 	type AllocationSource =
+		| { kind: "restock"; date: Date; lot: (typeof restockLots)[number] }
 		| { kind: "initial"; date: Date; source: InitialInventorySourceIdentity }
 		| { kind: "purchase"; date: Date; item: (typeof purchaseItems)[number] }
 		| {
@@ -711,6 +728,7 @@ export async function allocateFifoForVentaItem(
 				}>;
 			};
 	const sources: AllocationSource[] = [];
+	for (const lot of restockLots) sources.push({ kind: "restock", date: lot.createdAt, lot });
 	for (const source of initialSources as InitialInventorySourceIdentity[]) {
 		sources.push({ kind: "initial", date: source.fechaCorte, source });
 	}
@@ -735,7 +753,7 @@ export async function allocateFifoForVentaItem(
 	sources.sort((a, b) => {
 		const byDate = a.date.getTime() - b.date.getTime();
 		if (byDate !== 0) return byDate;
-		const priority = { initial: 0, purchase: 1, receipt: 2 };
+		const priority = { initial: 0, purchase: 1, receipt: 2, restock: 3 };
 		return priority[a.kind] - priority[b.kind];
 	});
 
@@ -745,6 +763,7 @@ export async function allocateFifoForVentaItem(
 		tenantId: string;
 		compraDocumentoItemId: string | null;
 		inventarioInicialFuenteId?: string;
+		restockId?: string;
 		recepcionItemId?: string;
 		ventaItemId: string;
 		loteId?: string;
@@ -765,6 +784,25 @@ export async function allocateFifoForVentaItem(
 
 	for (const source of sources) {
 		if (remaining <= 0) break;
+		if (source.kind === "restock") {
+			const lot = source.lot;
+			const available = Math.max(0, lot.cantidadDisponible - (allocatedByLot.get(lot.id) ?? 0));
+			if (available <= 0) continue;
+			const toAllocate = Math.min(remaining, available);
+			const context = await resolveFifoRateContext(tx, tenantId, lot.monedaRestock, lot.createdAt);
+			const snapshot = context && buildFifoSnapshot({
+				amount: lot.costoRestock.times(toAllocate).toNumber(),
+				sourceCurrency: lot.monedaRestock, context,
+			});
+			allocations.push({
+				tenantId, ventaItemId, compraDocumentoItemId: null, restockId: lot.restockId, loteId: lot.id,
+				cantidad: toAllocate, costoUnitarioSnapshot: lot.costoRestock,
+				fifoMonedaOrigen: lot.monedaRestock, fifoFechaFuente: lot.createdAt,
+				...(snapshot ?? {}),
+			});
+			remaining -= toAllocate;
+			continue;
+		}
 		if (source.kind === "initial") {
 			const initial = source.source;
 			const sourceAvailable = Math.max(
@@ -1097,6 +1135,13 @@ export async function getCostoFifoVentaValorado(
 		select: {
 			tenantId: true,
 			ventaItemId: true,
+			restockId: true,
+			loteId: true,
+			loteRestock: { select: {
+				id: true, tenantId: true, productoId: true, restockId: true, cantidadInicial: true,
+				monedaRestock: true, costoRestock: true, createdAt: true,
+				restock: { select: { tenantId: true, productoId: true, tipoOperacion: true, deletedAt: true } },
+			} },
 			inventarioInicialFuenteId: true,
 			recepcionItemId: true,
 			purchaseReceiptInvoiceAllocationId: true,
@@ -1206,6 +1251,23 @@ export async function getCostoFifoVentaValorado(
 		const cantidad = asignacion.cantidad;
 		if (!Number.isSafeInteger(cantidad) || cantidad <= 0) { fuenteNoVerificable = true; continue; }
 		cantidadTotal += cantidad;
+		if (asignacion.restockId != null) {
+			const lot = asignacion.loteRestock;
+			if (!lot || lot.id !== asignacion.loteId || lot.restockId !== asignacion.restockId ||
+				lot.tenantId !== tenantId || lot.productoId !== asignacion.ventaItem?.productoId ||
+				lot.restock?.tenantId !== tenantId || lot.restock.productoId !== lot.productoId ||
+				lot.restock.tipoOperacion !== "RESTOCK" || lot.restock.deletedAt !== null ||
+				lot.cantidadInicial < cantidad || lot.costoRestock == null || asignacion.costoUnitarioSnapshot == null ||
+				Number(asignacion.costoUnitarioSnapshot) !== Number(lot.costoRestock) ||
+				asignacion.fifoMonedaOrigen !== lot.monedaRestock ||
+				asignacion.fifoFechaFuente?.getTime() !== lot.createdAt.getTime() || !monedaFuncional) {
+				fuenteNoVerificable = true; continue;
+			}
+			const snapshot = validateFifoSnapshot(asignacion, monedaFuncional);
+			if (!snapshot) { fuenteNoVerificable = true; continue; }
+			costoCapturado = costoCapturado.add(snapshot.amountFunctional);
+			continue;
+		}
 		if (asignacion.inventarioInicialFuenteId != null) {
 			const source = asignacion.inventarioInicialFuente;
 			if (!source || source.id !== asignacion.inventarioInicialFuenteId ||
