@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok } from 'node:assert/strict';
+import { deepEqual, equal, ok, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { before, test } from 'node:test';
@@ -496,4 +496,29 @@ test('ventas: identifica cabecera legacy sin detalle sin señalar venta de servi
   const rows = report().ventas;
   deepEqual(rows.find(v => v.venta_id === tenant + '-audit-legacy').alertas, ['VENTA_SIN_DETALLE']);
   deepEqual(rows.find(v => v.venta_id === tenant + '-audit-services').alertas, []);
+});
+
+
+test('conciliación QA de disponible exige huella, no cambia físico/reserva y es idempotente', () => {
+  const reconcile = fileURLToPath(new URL('../inventory-availability-reconcile-qa.sql', import.meta.url));
+  const run = extra => JSON.parse(psql(['-v', 'tenant_id=' + tenant, ...extra, '-f', reconcile]));
+  const broken = () => report().ubicaciones.find(x => x.producto_id === tenant + '-broken');
+  const initial = broken();
+  const plan = run([]);
+  equal(plan.candidates, 1);
+  equal(plan.applied, 0);
+  equal(broken().disponible, 5);
+  throws(() => run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=incorrecta']));
+  equal(broken().disponible, 5);
+  const result = run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=' + plan.fingerprint]);
+  equal(result.applied, 1);
+  deepEqual([broken().fisico, broken().reservado, broken().disponible], [initial.fisico, initial.reservado, 4]);
+  equal(report(other).ubicaciones[0].disponible, 90);
+  equal(run([]).candidates, 0);
+  throws(() => run(['-v', 'apply=true', '-v', 'expected_count=1', '-v', 'expected_fingerprint=' + plan.fingerprint]));
+  psql(['-v', 'a=' + tenant], `UPDATE "StockUbicacion" SET "cantidadReservada"=5
+    WHERE "tenantId"=:'a' AND "productoId"=:'a'||'-pos-only'`);
+  const invalid = run([]);
+  equal(invalid.candidates, 0);
+  equal(invalid.invalid, 1);
 });
