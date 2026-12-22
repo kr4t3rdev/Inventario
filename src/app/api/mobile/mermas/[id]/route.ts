@@ -1,8 +1,7 @@
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import prisma from '@/lib/prisma';
-import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
-import { revertirMovimientosDeOrigen } from '@/features/inventario/movimientos';
+import { reclamarMerma, revertirStockMerma } from '@/features/mermas/services/movimientos-merma';
 import { revertirMermaContableEnTransaccion } from '@/features/contabilidad-formal/services/inventory-adjustment-posting-service';
 import { mapMerma } from '../route';
 
@@ -74,7 +73,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     const { id } = await context.params;
     const existing = await prisma.merma.findFirst({
       where: { mermaId: id, tenantId },
-      select: { mermaId: true, productoId: true, cantidad: true, almacenId: true },
+      select: { mermaId: true, productoId: true, cantidad: true, almacenId: true, tenantId: true, updatedAt: true },
     });
     if (!existing) {
       return errorResponse('Merma no encontrada', 404, 'NOT_FOUND');
@@ -84,6 +83,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     // kardex y restaurar stock. El kardex y el stock requieren ubicación
     // (almacenId); la anulación del espejo no y siempre aplica.
     await prisma.$transaction(async (tx: any) => {
+      await reclamarMerma(tx, { ...existing, tenantId });
       await revertirMermaContableEnTransaccion(tx, {
         tenantId,
         userId: authResult.user.userId,
@@ -92,29 +92,15 @@ export async function DELETE(request: Request, context: RouteContext) {
         where: { tenantId, origenMermaId: id },
         data: { estado: 'ANULADO' },
       });
-      if (existing.almacenId) {
-        await revertirMovimientosDeOrigen(tx, {
-          tenantId,
-          tipoOrigen: 'MERMA',
-          origenId: id,
-          creadoPorId: authResult.user.userId,
-        });
-        await tx.merma.delete({ where: { mermaId: id } });
-        await upsertStockUbicacion(tx, {
-          tenantId,
-          productoId: existing.productoId,
-          tipoUbicacion: 'almacen',
-          ubicacionId: existing.almacenId!,
-          modo: 'increment',
-          delta: existing.cantidad,
-        });
-      } else {
-        await tx.merma.delete({ where: { mermaId: id } });
-      }
+      await revertirStockMerma(tx, { ...existing, tenantId, creadoPorId: authResult.user.userId });
+      await tx.merma.delete({ where: { mermaId: id } });
     });
 
     return successResponse({ success: true, mermaId: id });
   } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'CONFLICT' || code === 'STOCK_DETALLE_INCONSISTENTE' || code === 'UBICACION_HIJA_INVALIDA')
+      return errorResponse('La merma cambió o no permite una reversión verificable', 409, 'CONFLICT');
     console.error('Error eliminando merma (mobile):', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }

@@ -5,7 +5,7 @@ const { prismaMock } = vi.hoisted(() => {
   const prismaMock: any = {
     stockMoveLine: { findMany: vi.fn(async () => []) },
     transferencia: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
-    merma: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    merma: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), delete: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
     compraProducto: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
     producto: { findUnique: vi.fn(), findFirst: vi.fn(async () => ({ id: "p1" })) },
     almacen: { findFirst: vi.fn(async () => ({ almacenId: "a1" })) },
@@ -32,7 +32,7 @@ vi.mock('@/lib/auth-middleware', () => ({
 }));
 
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
-  upsertStockUbicacion: vi.fn(async () => undefined),
+  upsertStockUbicacion: vi.fn(async (_tx, opts) => { if (opts.tipoUbicacion === "almacen") opts.onDetalleDelta?.("hoja-" + opts.ubicacionId, opts.delta); }),
 }));
 
 vi.mock('@/features/inventario/movimientos', async () => ({
@@ -236,7 +236,7 @@ describe('Mobile API: transfers, mermas & purchases', () => {
         origenId: 'm1',
         cantidad: -2,
         costoUnitario: 50,
-        secuencia: 'SALIDA-0',
+        secuencia: 'SALIDA-0-HOJA-0',
         creadoPorId: 'user-test',
       }),
     );

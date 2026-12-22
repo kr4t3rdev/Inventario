@@ -10,13 +10,10 @@ import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
 import { requireTenant } from "@/lib/services/tenant-scope";
 import { notificarMerma } from "@/lib/notificaciones-utils";
-import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
 import {
 	mapearMotivoLegacy,
-	getMovimientosDeOrigen,
-	registrarMovimiento,
-	revertirMovimientosDeOrigen,
 } from "@/features/inventario/movimientos";
+import { reclamarMerma, revertirStockMerma, debitarMermaTrazada } from "./services/movimientos-merma";
 import { registrarMermaEnTransaccion, leerFisicoMerma } from "./services/registrar-merma-service";
 import {
 	emitirReconocimientoMerma,
@@ -137,6 +134,8 @@ export const updateMermaAction = withAction(
 				cantidad: true,
 				tenantId: true,
 				almacenId: true,
+				updatedAt: true,
+				costoTotal: true,
 			},
 		});
 		if (!mermaActual) throw new ActionError("Merma no encontrada", "NOT_FOUND");
@@ -151,6 +150,7 @@ export const updateMermaAction = withAction(
 		const almacenCambia = data.almacenId !== undefined && nuevoAlmacenId !== oldAlmacenId;
 
 		if (productoCambia || cantidadCambia || almacenCambia) {
+			if (!mermaActual.almacenId) throw new ActionError("Merma sin almacén verificable", "STOCK_DETALLE_INCONSISTENTE");
 			// Resolver almacén destino: si cambia producto, puede venir del producto nuevo
 			let resolvedAlmacenId = nuevoAlmacenId as string;
 			// Precio de costo vigente al momento de la edición para recalcular el costo.
@@ -206,6 +206,7 @@ export const updateMermaAction = withAction(
 			}
 
 			const merma = await prisma.$transaction(async (tx: any) => {
+			const updatedAt = await reclamarMerma(tx, mermaActual);
 			await revertirMermaContableEnTransaccion(tx, {
 				tenantId,
 				userId: user.userId,
@@ -215,6 +216,7 @@ export const updateMermaAction = withAction(
 				data: {
 					productoId,
 					cantidad,
+					updatedAt,
 					motivo: data.motivo ?? undefined,
 					almacenId: resolvedAlmacenId,
 					...(precioCostoVigente !== null && {
@@ -224,58 +226,22 @@ export const updateMermaAction = withAction(
 				include: MERMA_INCLUDE,
 			});
 
-			// Revertir stock del producto/almacén anterior
-			await upsertStockUbicacion(tx, {
-				productoId: mermaActual.productoId,
-				tipoUbicacion: "almacen",
-				ubicacionId: oldAlmacenId,
-				modo: "increment",
-				delta: mermaActual.cantidad,
-			});
-			// Compensar kardex de la merma original con su costo histórico
-			const movimientosOriginales = await getMovimientosDeOrigen(tx, {
-				tenantId,
-				tipoOrigen: "MERMA",
-				origenId: mermaId,
-			});
-			await revertirMovimientosDeOrigen(tx, {
-				tenantId,
-				tipoOrigen: "MERMA",
-				origenId: mermaId,
-				creadoPorId: user.userId,
-			});
-
-			// Aplicar stock al nuevo producto/almacén
-			await upsertStockUbicacion(tx, {
-				productoId,
-				tipoUbicacion: "almacen",
-				ubicacionId: resolvedAlmacenId,
-				modo: "increment",
-				delta: -cantidad,
-			});
+			const movimientosOriginales = await revertirStockMerma(tx, { ...mermaActual, tenantId, creadoPorId: user.userId });
 
 			// Kardex de la merma editada: costo vigente si se recalculó,
 			// si no, el costo histórico del movimiento original.
 			const ultimo = movimientosOriginales.reduce<{ indice: number; costo?: number }>((actual, m) => {
-				const match = /^SALIDA-(\d+)$/.exec(m.secuencia);
+				const match = /^SALIDA-(\d+)(?:-HOJA-\d+)?$/.exec(m.secuencia);
 				const indice = match ? Number(match[1]) : -1;
 				return indice > actual.indice ? { indice, costo: m.costoUnitario } : actual;
 			}, { indice: -1 });
-			const costoUnitarioNuevo = precioCostoVigente ?? ultimo.costo;
-			if (costoUnitarioNuevo !== undefined && costoUnitarioNuevo !== null) {
-				await registrarMovimiento(tx, {
-					tenantId,
-					productoId,
-					tipoOrigen: "MERMA",
-					origenId: mermaId,
-					tipoUbicacion: "almacen",
-					ubicacionId: resolvedAlmacenId,
-					cantidad: -cantidad,
-					costoUnitario: costoUnitarioNuevo,
-					secuencia: `SALIDA-${ultimo.indice + 1}`,
-					creadoPorId: user.userId,
-				});
-			}
+			const costoDocumento = mermaActual.costoTotal !== null && mermaActual.costoTotal >= 0 && mermaActual.cantidad > 0 &&
+				Number.isSafeInteger(mermaActual.costoTotal / mermaActual.cantidad) ? mermaActual.costoTotal / mermaActual.cantidad : undefined;
+			const costoUnitarioNuevo = precioCostoVigente ?? ultimo.costo ?? costoDocumento;
+			if (costoUnitarioNuevo === undefined || costoUnitarioNuevo === null)
+				throw new ActionError("Costo histórico de la merma no verificable", "STOCK_DETALLE_INCONSISTENTE");
+			await debitarMermaTrazada(tx, { tenantId, productoId, almacenId: resolvedAlmacenId, cantidad,
+				mermaId, creadoPorId: user.userId, costoUnitario: costoUnitarioNuevo, indice: ultimo.indice + 1 });
 
 			// Espejo: los ajustes previos de la merma quedan anulados y se
 			// registra la nueva versión con los valores editados.
@@ -324,7 +290,7 @@ export const updateMermaAction = withAction(
 
 		// Solo cambió el motivo — no tocar stock
 		const merma = await prisma.merma.update({
-			where: { mermaId },
+			where: { mermaId, tenantId, updatedAt: mermaActual.updatedAt, productoId: mermaActual.productoId, cantidad: mermaActual.cantidad, almacenId: mermaActual.almacenId },
 			data: { motivo: data.motivo ?? undefined },
 			include: MERMA_INCLUDE,
 		});
@@ -344,33 +310,24 @@ export const deleteMermaAction = withAction(
 				productoId: true,
 				cantidad: true,
 				almacenId: true,
+				tenantId: true,
+				updatedAt: true,
 			},
 		});
 		if (!merma) throw new ActionError("Merma no encontrada", "NOT_FOUND");
 
 		await prisma.$transaction(async (tx: any) => {
+			await reclamarMerma(tx, merma);
 			await revertirMermaContableEnTransaccion(tx, {
 				tenantId,
 				userId: user.userId,
 			}, merma.mermaId);
-			await revertirMovimientosDeOrigen(tx, {
-				tenantId,
-				tipoOrigen: "MERMA",
-				origenId: merma.mermaId,
-				creadoPorId: user.userId,
-			});
+			await revertirStockMerma(tx, { ...merma, tenantId, creadoPorId: user.userId });
 			await tx.ajusteInventario.updateMany({
 				where: { tenantId, origenMermaId: merma.mermaId },
 				data: { estado: "ANULADO" },
 			});
 			await tx.merma.delete({ where: { mermaId: id } });
-			await upsertStockUbicacion(tx, {
-				productoId: merma.productoId,
-				tipoUbicacion: "almacen",
-				ubicacionId: merma.almacenId!,
-				modo: "increment",
-				delta: merma.cantidad,
-			});
 		});
 
 		revalidatePath("/busy/mermas");

@@ -8,7 +8,7 @@ vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/notificaciones-utils', () => ({ notificarMerma: vi.fn() }));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
-	upsertStockUbicacion: vi.fn(),
+	upsertStockUbicacion: vi.fn(async (_tx, opts) => { opts.onDetalleDelta?.("hoja-" + opts.ubicacionId, opts.delta); }),
 }));
 vi.mock('@/features/contabilidad-formal/services/inventory-adjustment-posting-service', () => ({
 	emitirReconocimientoMerma: vi.fn(),
@@ -19,6 +19,7 @@ vi.mock('@/features/contabilidad-formal/services/inventory-adjustment-posting-se
 const { mockTx } = vi.hoisted(() => ({
 	mockTx: {
 		merma: {
+			updateMany: vi.fn(async () => ({ count: 1 })),
 			create: vi.fn(),
 			delete: vi.fn(),
 			update: vi.fn(),
@@ -172,7 +173,7 @@ describe('Mermas Server Actions', () => {
           create: expect.objectContaining({
             cantidad: -5,
             costoUnitario: 1000,
-            secuencia: 'SALIDA-0',
+            secuencia: 'SALIDA-0-HOJA-0',
           }),
           update: {},
         }),
@@ -348,6 +349,7 @@ describe('Mermas Server Actions', () => {
         cantidad: 5,
         tenantId: 'tenant-test',
         almacenId: 'alm-1',
+        costoTotal: 5000,
       } as any);
       vi.mocked(prisma.stockUbicacion.findUnique).mockResolvedValue({
         cantidadDisponible: 10,
@@ -500,13 +502,13 @@ describe('Mermas: compensación kardex en ciclo de vida', () => {
       (c: any) => c[0].where.eventoKey.secuencia,
     );
     expect(secuencias).toContain('REV-SALIDA-0');
-    expect(secuencias).toContain('SALIDA-1');
+    expect(secuencias).toContain('SALIDA-1-HOJA-0');
     const compensacion = mockTx.stockMoveLine.upsert.mock.calls.find(
       (c: any) => c[0].where.eventoKey.secuencia === 'REV-SALIDA-0',
     );
     expect(compensacion![0].create.cantidad).toBe(3);
     const nueva = mockTx.stockMoveLine.upsert.mock.calls.find(
-      (c: any) => c[0].where.eventoKey.secuencia === 'SALIDA-1',
+      (c: any) => c[0].where.eventoKey.secuencia === 'SALIDA-1-HOJA-0',
     );
     expect(nueva![0].create.cantidad).toBe(-8);
   });
