@@ -23,7 +23,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
 - [ ] 1.3b Caracterizar las otras rutas de la matriz según el informe en sombra. Verificar traslados, reservas, reversos, aislamiento y apertura. Ningún cambio de fuente o cutover hasta aceptar el informe.
   - [x] 1.3b.1 Vales: POST y Server Actions, compensación por hoja y costo histórico, rollback y carrera de anulación; [evidencia](evidencia-vales-p0-01.md).
   - [x] 1.3b.2a Paridad de consultas y edición de vales, permisos, alcance y estado; [evidencia](evidencia-vales-p0-01.md).
-  - [ ] 1.3b.2b Revisar históricos sin Kardex en copia anonimizada (producción sin vales al 22/12/2026).
+  - [x] 1.3b.2b.i Diagnóstico histórico de vales y movimientos huérfanos de solo lectura; [evidencia](evidencia-vales-p0-01.md).
+  - [ ] 1.3b.2b.ii Ejecutar el diagnóstico en copia representativa anonimizada (producción sin vales al 22/12/2026); no corregir sin trazabilidad y autorización.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 
