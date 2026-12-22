@@ -82,6 +82,13 @@ describe('createAjusteAction', () => {
 		mockTx.ajusteInventario.create.mockResolvedValue({ id: 'aj-1' } as any);
 	});
 
+	it('traduce conflicto de escritura del COMMIT en alta', async () => {
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce(Object.assign(new Error('TransactionWriteConflict'), {
+			name: 'DriverAdapterError', cause: { kind: 'TransactionWriteConflict', originalCode: '40001' },
+		}));
+		expect(await createAjusteAction(baseInput as any)).toMatchObject({ success: false, error: { code: 'CONFLICT' } });
+	});
+
 	it('crea el ajuste, mueve stock y kardex con la diferencia', async () => {
 		const result = await createAjusteAction(baseInput as any);
 
@@ -153,6 +160,18 @@ describe('anularAjusteAction', () => {
 		mockTx.conteoInventario.findFirst.mockResolvedValue(null);
 		mockTx.ajusteInventario.updateMany.mockResolvedValue({ count: 1 });
 		vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+	});
+
+	it.each(['APLICADO', 'ANULADO'])('traduce conflicto del COMMIT al anular según estado real %s', async estado => {
+		const original = { id: 'aj-1', tenantId: 'tenant-1', estado: 'APLICADO', productoId: 'prod-1',
+			tipoUbicacion: 'almacen', ubicacionId: 'alm-1', diferencia: -3 } as any;
+		vi.mocked(prisma.ajusteInventario.findFirst).mockResolvedValueOnce(original).mockResolvedValueOnce({ ...original, estado });
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce(Object.assign(new Error('TransactionWriteConflict'), {
+			name: 'DriverAdapterError', cause: { kind: 'TransactionWriteConflict', originalCode: '40001' },
+		}));
+		expect(await anularAjusteAction('aj-1')).toMatchObject({
+			success: false, error: { code: estado === 'ANULADO' ? 'AJUSTE_NO_ANULABLE' : 'CONFLICT' },
+		});
 	});
 
 	it('reversa stock y kardex con el costo de la línea original', async () => {
