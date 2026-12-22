@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 
-vi.mock('@/features/inventario', () => ({
+vi.mock('@/features/inventario', () => { throw new Error('No importar barrel de servidor desde KardexPageClient') })
+
+vi.mock('@/features/inventario/actions-kardex', () => ({
   getKardexAction: vi.fn(),
 }))
 
@@ -17,7 +19,7 @@ vi.mock('@/features/inventario/lib/kardex-pdf', () => ({
   exportarKardexPdf: vi.fn(),
 }))
 
-import { getKardexAction } from '@/features/inventario'
+import { getKardexAction } from '@/features/inventario/actions-kardex'
 import { getUbicacionesHijasAction } from '@/features/inventario/actions-ubicaciones'
 import { getAlertasVencimientoAction } from '@/features/inventario/actions-alertas'
 import { KardexPageClient } from '@/features/inventario/components/kardex-page-client'
