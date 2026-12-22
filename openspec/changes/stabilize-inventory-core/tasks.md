@@ -57,7 +57,10 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
 - [ ] 2.3 Caracterizar y portar selectivamente la procedencia de `4ff3bcde7` sobre Prisma 7. Probar una compra de reposición → un lote → asignación FIFO histórica → devolución/reverso sin duplicación; rollback si falla lote/contabilidad. Diseñar una migración nueva sobre las restricciones vigentes y probar upgrade, no copiar SQL existente.
   - [x] 2.3a Esquema RESTOCK aditivo y fuente exclusiva: FK tenant/compra/producto/lote, costo y moneda persistidos, no mezclar fuentes; validar upgrade 239→241.
   - [ ] 2.3b Integrar creación de lote, consumo FIFO y valoración/reversión; no activar escritor antes del consumidor.
+  - [ ] 2.3c Auditar y corregir pagos RESTOCK en moneda funcional distinta de CUP y definir/validar reversión operativa física y financiera antes de desplegar el escritor.
 - [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
+  - [x] 2.4a Diagnóstico SQL de solo lectura por compra, con vínculos explícitos, alertas de gasto/Kardex/lote/FIFO, aislamiento por tenant y pruebas sintéticas.
+  - [ ] 2.4b Ejecutar diagnóstico sobre copia representativa anonimizada; evaluar evidencia y proponer tratamiento de casos ambiguos sin cambiar datos.
 
 ## 3. P0-02 — Certificación de ventas y FIFO
 

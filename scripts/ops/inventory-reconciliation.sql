@@ -77,6 +77,65 @@ candidatos AS (
     AND padre."productoPadreId" IS NULL
   GROUP BY hijo.id, padre.id
 ),
+-- RESTOCK: relaciones explícitas, nunca coincidencias de nombre/SKU ni saldos actuales.
+reposiciones AS (
+  SELECT c."compraProductoId" AS compra_id, p.id AS producto_id, p.sku,
+    padre.id AS padre_id, p."esVariante" AS es_variante, p."plantillaId" IS NOT NULL AS tiene_plantilla,
+    c.estado, (c."deletedAt" IS NULL AND c.estado <> 'ANULADA') AS activa,
+    c."fechaCompra" AS fecha_compra, c.cantidad AS cantidad_compra, c."precioUnitario" AS costo_compra,
+    g."gastoCompraId" AS gasto_id, g.cantidad AS cantidad_gasto, g."precioUnitario" AS costo_gasto,
+    l.id AS lote_id, l."cantidadInicial" AS cantidad_lote, l."cantidadDisponible" AS capacidad_base_lote,
+    l."monedaRestock" AS moneda_lote, l."costoRestock" AS costo_lote, k.cantidad AS cantidad_kardex,
+    k.movimientos AS movimientos_kardex, a.cantidad AS cantidad_asignada_observada,
+    array_remove(ARRAY[
+      CASE WHEN c."deletedAt" IS NOT NULL OR c.estado = 'ANULADA' THEN 'REPOSICION_INACTIVA' END,
+      CASE WHEN c.estado NOT IN ('PENDIENTE','PAGADA','ANULADA') THEN 'ESTADO_NO_RECONOCIDO' END,
+      CASE WHEN p.id IS NULL THEN 'PRODUCTO_NO_VINCULADO' END,
+      CASE WHEN p."productoPadreId" IS NOT NULL AND padre.id IS NULL THEN 'PADRE_NO_VINCULADO' END,
+      CASE WHEN c.cantidad <= 0 OR c."precioUnitario" < 0
+        OR c.total::bigint <> c.cantidad::bigint * c."precioUnitario" THEN 'COMPRA_DATOS_INVALIDOS' END,
+      CASE WHEN g."gastoCompraId" IS NULL THEN 'GASTO_NO_VINCULADO' END,
+      CASE WHEN g."gastoCompraId" IS NOT NULL AND (
+        g."deletedAt" IS NOT NULL OR g.cantidad <> c.cantidad OR g."precioUnitario" <> c."precioUnitario"
+        OR g.total <> c.total OR g."vendorId" <> c."proveedorId") THEN 'GASTO_DATOS_DISTINTOS' END,
+      CASE WHEN k.movimientos = 0 THEN 'KARDEX_SIN_EVIDENCIA'
+        WHEN k.cantidad IS DISTINCT FROM c.cantidad::bigint OR NOT k.coherente THEN 'KARDEX_DATOS_DISTINTOS' END,
+      CASE WHEN l.id IS NULL THEN 'RESTOCK_SIN_LOTE'
+        WHEN l."cantidadInicial" <> c.cantidad OR l."costoRestock" IS DISTINCT FROM c."precioUnitario"::numeric
+          OR l."createdAt" <> c."fechaCompra" THEN 'LOTE_DATOS_DISTINTOS' END,
+      CASE WHEN a.cantidad > l."cantidadDisponible" THEN 'FIFO_EXCEDE_CAPACIDAD' END,
+      CASE WHEN a.cantidad > 0 AND NOT a.coherente THEN 'FIFO_PROCEDENCIA_INCOMPATIBLE' END
+    ], NULL) AS alertas
+  FROM public."CompraProducto" c CROSS JOIN corte
+  LEFT JOIN productos p ON p.id = c."productoId"
+  LEFT JOIN productos padre ON padre.id = p."productoPadreId"
+  LEFT JOIN public."GastoCompra" g ON g."gastoCompraId" = c."gastoCompraId"
+    AND g."tenantId" = c."tenantId" AND g."productoId" = p.id
+  LEFT JOIN public."Lote" l ON l."restockId" = c."compraProductoId"
+    AND l."tenantId" = c."tenantId" AND l."productoId" = p.id
+  LEFT JOIN LATERAL (
+    SELECT count(*) AS movimientos, sum(m.cantidad) AS cantidad,
+      bool_and(m."productoTenantId" = c."tenantId" AND m."productoId" = p.id
+        AND m.cantidad > 0 AND m."costoUnitario" = c."precioUnitario"
+        AND m."costoTotal"::bigint = m.cantidad::bigint * m."costoUnitario"
+        AND m."tipoUbicacion" = 'almacen') AS coherente
+    FROM public."StockMoveLine" m WHERE m."tenantId" = c."tenantId"
+      AND m."tipoOrigen" = 'COMPRA' AND m."origenId" = g."gastoCompraId"
+      AND m."createdAt" <= corte.ts AT TIME ZONE 'UTC'
+  ) k ON true
+  LEFT JOIN LATERAL (
+    SELECT coalesce(sum(a.cantidad), 0) AS cantidad,
+      bool_and(coalesce(v."ventaId" IS NOT NULL AND i."productoId" = p.id
+        AND a."costoUnitarioSnapshot" IS NOT DISTINCT FROM l."costoRestock"
+        AND a."fifoMonedaOrigen" IS NOT DISTINCT FROM l."monedaRestock"
+        AND a."fifoFechaFuente" IS NOT DISTINCT FROM l."createdAt", false)) AS coherente
+    FROM public.purchase_allocations a
+    LEFT JOIN public.venta_items i ON i.id = a."ventaItemId"
+    LEFT JOIN public."Venta" v ON v."ventaId" = i."ventaId" AND v."tenantId" = c."tenantId"
+    WHERE a."tenantId" = c."tenantId" AND a."restockId" = c."compraProductoId" AND a."loteId" = l.id
+  ) a ON true
+  WHERE c."tenantId" = :'tenant_id' AND c."tipoOperacion" = 'RESTOCK'
+),
 -- Vales: la presencia de movimientos netos no acredita el reverso de cada línea.
 vales_base AS (
   SELECT v."valeSalidaId", lower(v.estado) AS estado
@@ -523,6 +582,11 @@ SELECT json_build_object(
     FROM (SELECT * FROM conteo_resumen ORDER BY cardinality(alertas) DESC, conteo_id LIMIT 500) c), '[]'::json),
   'movimientosConteoSinDocumento', (SELECT count(*) FROM hist_mov m WHERE m."tipoOrigen" = 'CONTEO'
     AND NOT EXISTS (SELECT 1 FROM conteos_base c WHERE c.id = m."origenId")),
+  'totalReposiciones', (SELECT count(*) FROM reposiciones),
+  'reposicionesActivasSinLote', (SELECT count(*) FROM reposiciones WHERE activa AND lote_id IS NULL),
+  'reposicionesConAlertas', (SELECT count(*) FROM reposiciones WHERE cardinality(alertas) > 0),
+  'reposiciones', coalesce((SELECT json_agg(r ORDER BY cardinality(r.alertas) DESC, r.compra_id)
+    FROM (SELECT * FROM reposiciones ORDER BY cardinality(alertas) DESC, compra_id LIMIT 500) r), '[]'::json),
   'totalCandidatos', (SELECT count(*) FROM candidatos),
   'ubicaciones', coalesce((SELECT json_agg(u ORDER BY cardinality(u.alertas) DESC,
     u.producto_id, u.tipo_ubicacion, u.ubicacion_id)

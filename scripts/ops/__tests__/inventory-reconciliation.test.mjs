@@ -92,6 +92,33 @@ before(() => {
       :'a' || '-vendor', 'PAGO_COMPLETO', state, 'RESTOCK'
     FROM (VALUES ('buy', 'child', 'PAGADA'), ('void', 'child', 'ANULADA'),
       ('variant-buy', 'variant', 'PAGADA')) x(n,p,state);
+    INSERT INTO "Vendor" ("vendorId","tenantId",nombre,"updatedAt")
+    VALUES (:'b' || '-vendor',:'b','Proveedor ajeno',now());
+    INSERT INTO "Producto" (id,"tenantId",nombre,"precioCosto","precioVenta",stock,"categoriaId","almacenId","updatedAt")
+    SELECT :'a' || '-' || n,:'a','Mismo nombre',999,150,10,:'a' || '-cat',:'a' || '-wh',now()
+    FROM (VALUES ('restock-root'),('restock-ambiguous')) v(n);
+    INSERT INTO "GastoCompra" ("gastoCompraId","tenantId","productoId","vendorId",cantidad,"precioUnitario",total,"updatedAt")
+    SELECT :'a' || '-' || n || '-gasto',:'a',:'a' || '-restock-root',:'a' || '-vendor',3,80,240,now()
+    FROM (VALUES ('legacy-direct'),('mapped'),('bad-lot')) v(n);
+    INSERT INTO "GastoCompra" ("gastoCompraId","tenantId","productoId","vendorId",cantidad,"precioUnitario",total,"updatedAt")
+    VALUES (:'b' || '-gasto',:'b',:'b' || '-secret',:'b' || '-vendor',3,80,240,now());
+    INSERT INTO "CompraProducto" ("compraProductoId","tenantId","productoId","numeroFactura","facturaUrl",
+      cantidad,"precioUnitario",total,"updatedAt","proveedorId","formaPago",estado,"tipoOperacion","gastoCompraId")
+    SELECT :'a' || '-' || n,:'a',CASE WHEN n='foreign-product' THEN :'b' || '-secret' ELSE :'a' || '-restock-root' END,
+      '', '',3,80,240,now(),:'a' || '-vendor','PAGO_COMPLETO','PAGADA','RESTOCK',
+      CASE WHEN n='foreign-expense' THEN :'b' || '-gasto'
+        WHEN n='foreign-product' THEN NULL ELSE :'a' || '-' || n || '-gasto' END
+    FROM (VALUES ('legacy-direct'),('mapped'),('bad-lot'),('foreign-expense'),('foreign-product')) v(n);
+    INSERT INTO "CompraProducto" ("compraProductoId","tenantId","productoId","numeroFactura","facturaUrl",
+      cantidad,"precioUnitario",total,"updatedAt","proveedorId","formaPago",estado,"tipoOperacion")
+    VALUES (:'b' || '-restock-secret',:'b',:'b' || '-secret','','',3,80,240,now(),:'b' || '-vendor','PAGO_COMPLETO','PAGADA','RESTOCK');
+    INSERT INTO "Lote" (id,"tenantId","productoId",codigo,"cantidadInicial","cantidadDisponible","restockId","monedaRestock","costoRestock","updatedAt")
+    SELECT :'a' || '-' || n || '-lot',:'a',:'a' || '-restock-root','RESTOCK-' || n,qty,qty,:'a' || '-' || n,'CUP',cost,now()
+    FROM (VALUES ('mapped',3,80),('bad-lot',2,90)) v(n,qty,cost);
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen","origenId",
+      "tipoUbicacion","ubicacionId",cantidad,"costoUnitario","costoTotal")
+    SELECT :'a' || '-' || n || '-move',:'a',:'a',:'a' || '-restock-root','COMPRA',:'a' || '-' || n || '-gasto',
+      'almacen',:'a' || '-wh',3,80,240 FROM (VALUES ('legacy-direct'),('mapped')) v(n);
     INSERT INTO "ValeSalida" ("valeSalidaId", "tenantId", concepto, estado, "updatedAt")
     SELECT :'a' || '-' || n, :'a', n, state, now()
     FROM (VALUES ('vale-ok','COMPLETADA'), ('vale-legacy','COMPLETADA'), ('vale-partial','COMPLETADA'),
@@ -363,4 +390,86 @@ test('conteos: valida referencias, pasadas, espejos y movimientos por línea sin
   equal(result.historialCertificado, false);
   ok(!JSON.stringify(result.conteos).includes(other));
   deepEqual(report('ausente-' + suffix).conteos, []);
+});
+
+test('reposiciones: inventario de compras activas e históricas con vínculos explícitos, sin inferir fuentes', () => {
+  const result = report();
+  const r = name => result.reposiciones.find(x => x.compra_id === tenant + '-' + name);
+  equal(result.totalReposiciones, 8);
+  equal(result.reposicionesActivasSinLote, 5);
+  equal(result.reposicionesConAlertas, 7);
+  deepEqual(r('mapped').alertas, []);
+  deepEqual([r('mapped').lote_id,r('mapped').moneda_lote,r('mapped').costo_lote],
+    [tenant + '-mapped-lot','CUP',80]);
+  deepEqual(r('legacy-direct').alertas, ['RESTOCK_SIN_LOTE']);
+  deepEqual([r('legacy-direct').sku,r('legacy-direct').padre_id,r('legacy-direct').gasto_id,
+    r('legacy-direct').cantidad_kardex,r('legacy-direct').lote_id],
+    [null,null,tenant + '-legacy-direct-gasto',3,null]);
+  equal(r('buy').padre_id, tenant + '-ok');
+  equal(r('variant-buy').es_variante, true);
+  equal(r('void').activa, false);
+  ok(r('void').alertas.includes('REPOSICION_INACTIVA'));
+  ok(r('bad-lot').alertas.includes('LOTE_DATOS_DISTINTOS'));
+  ok(r('bad-lot').alertas.includes('KARDEX_SIN_EVIDENCIA'));
+  ok(r('foreign-product').alertas.includes('PRODUCTO_NO_VINCULADO'));
+  equal(r('foreign-product').producto_id, null);
+  ok(r('foreign-expense').alertas.includes('GASTO_NO_VINCULADO'));
+  equal(r('foreign-expense').gasto_id, null);
+  equal(result.historialCertificado, false);
+  ok(!JSON.stringify(result.reposiciones).includes(other));
+  ok(!JSON.stringify(result.reposiciones).includes(tenant + '-restock-ambiguous'));
+  equal(report(other).totalReposiciones, 1);
+  deepEqual(report('ausente-' + suffix).reposiciones, []);
+});
+
+test('reposiciones: detecta sobreasignación y Kardex neto correcto con costo incorrecto sin reparar datos', () => {
+  psql(['-v', 'a=' + tenant], `
+    BEGIN;
+    INSERT INTO "PuntoDeVenta" ("pvId","tenantId",nombre,"updatedAt")
+    VALUES (:'a' || '-restock-pos',:'a','POS',now());
+    INSERT INTO "Venta" ("ventaId","tenantId","puntoDeVentaId",cantidad,total,"updatedAt")
+    VALUES (:'a' || '-restock-sale',:'a',:'a' || '-restock-pos',4,600,now());
+    INSERT INTO venta_items (id,"ventaId","productoId",cantidad,"precioUnitario",total,"updatedAt")
+    VALUES (:'a' || '-restock-item',:'a' || '-restock-sale',:'a' || '-restock-root',4,150,600,now());
+    INSERT INTO purchase_allocations (id,"tenantId","ventaItemId","restockId","loteId",cantidad,
+      "costoUnitarioSnapshot","fifoMonedaOrigen","fifoFechaFuente","updatedAt")
+    SELECT :'a' || '-allocation',:'a',:'a' || '-restock-item',:'a' || '-mapped',id,4,80,'CUP',"createdAt",now()
+    FROM "Lote" WHERE id=:'a' || '-mapped-lot';
+    INSERT INTO "StockMoveLine" (id,"tenantId","productoTenantId","productoId","tipoOrigen","origenId",
+      "tipoUbicacion","ubicacionId",cantidad,"costoUnitario","costoTotal")
+    VALUES (:'a' || '-bad-lot-move',:'a',:'a',:'a' || '-restock-root','COMPRA',:'a' || '-bad-lot-gasto',
+      'almacen',:'a' || '-wh',3,81,243);
+    COMMIT;
+  `);
+  const snapshot = () => psql(['-v', 'a=' + tenant], `
+    SELECT json_build_array(
+      (SELECT json_agg(c ORDER BY c."compraProductoId") FROM "CompraProducto" c WHERE c."tenantId"=:'a'),
+      (SELECT json_agg(l ORDER BY l.id) FROM "Lote" l WHERE l."tenantId"=:'a'),
+      (SELECT json_agg(a ORDER BY a.id) FROM purchase_allocations a WHERE a."tenantId"=:'a'),
+      (SELECT json_agg(m ORDER BY m.id) FROM "StockMoveLine" m WHERE m."tenantId"=:'a')
+    );
+  `);
+  const before = snapshot();
+  const rows = report().reposiciones;
+  const result = rows.find(r => r.compra_id === tenant + '-mapped');
+  deepEqual(result.alertas, ['FIFO_EXCEDE_CAPACIDAD']);
+  deepEqual(rows.find(r => r.compra_id === tenant + '-bad-lot').alertas, ['KARDEX_DATOS_DISTINTOS','LOTE_DATOS_DISTINTOS']);
+  deepEqual([result.cantidad_kardex, result.cantidad_asignada_observada, result.capacidad_base_lote], [3,4,3]);
+  equal(snapshot(), before);
+});
+
+test('reposiciones: no certifica asignaciones con huella válida pero producto de venta distinto', () => {
+  psql(['-v', 'a=' + tenant], `
+    BEGIN;
+    INSERT INTO venta_items (id,"ventaId","productoId",cantidad,"precioUnitario",total,"updatedAt")
+    VALUES (:'a' || '-wrong-item',:'a' || '-restock-sale',:'a' || '-restock-ambiguous',1,150,150,now());
+    INSERT INTO purchase_allocations (id,"tenantId","ventaItemId","restockId","loteId",cantidad,
+      "costoUnitarioSnapshot","fifoMonedaOrigen","fifoFechaFuente","updatedAt")
+    SELECT :'a' || '-wrong-allocation',:'a',:'a' || '-wrong-item',:'a' || '-mapped',id,1,80,'CUP',"createdAt",now()
+    FROM "Lote" WHERE id=:'a' || '-mapped-lot';
+    COMMIT;
+  `);
+  const r = report().reposiciones.find(x => x.compra_id === tenant + '-mapped');
+  ok(r.alertas.includes('FIFO_PROCEDENCIA_INCOMPATIBLE'));
+  equal(r.cantidad_asignada_observada, 5);
 });
