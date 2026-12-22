@@ -397,4 +397,39 @@ describe('Traslados R2 con PostgreSQL', () => {
 		});
 		expect(await prisma.transferencia.count({ where: { tenantId, productoId } })).toBe(before);
 	});
+
+	it.each(['almacen', 'punto_venta'] as const)('no admite una solicitud pendiente que exceda disponible al repetir SKU en %s', async tipoOrigen => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		const origen = tipoOrigen === 'almacen' ? origenId : pvOrigen;
+		const data = { cantidad: 20, cantidadReservada: 15, cantidadDisponible: 5 };
+		if (tipoOrigen === 'almacen') {
+			await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId, ubicacionId: origen }, data });
+			await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId, almacenId: origen }, data });
+		} else {
+			await prisma.stockUbicacion.create({ data: { tenantId, productoId, tipoUbicacion: tipoOrigen, ubicacionId: origen, ...data } });
+		}
+		const antes = await prisma.transferencia.count({ where: { tenantId, productoId } });
+		const crear = (cantidades: number[], estado: 'COMPLETADA' | 'PENDIENTE') => createTransferenciaAction({
+			productos: cantidades.map(cantidad => ({ productoId, cantidad })), tipoOrigen, origenId: origen,
+			tipoDestino: 'almacen', destinoId, estado,
+		});
+		expect(await crear([3, 3], 'PENDIENTE')).toMatchObject({ success: false, error: { code: 'STOCK_INSUFICIENTE' } });
+		expect(await prisma.transferencia.count({ where: { tenantId, productoId } })).toBe(antes);
+		expect(await crear([3, 3], 'COMPLETADA')).toMatchObject({ success: false, error: { code: 'STOCK_INSUFICIENTE' } });
+		expect(await prisma.transferencia.count({ where: { tenantId, productoId } })).toBe(antes);
+		expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId } })).toBe(0);
+		expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId: origen } })).toMatchObject(data);
+
+		// Dos líneas legítimas conservan documentos y movimientos separados.
+		const result = await crear([2, 3], 'COMPLETADA');
+		expect(result.success).toBe(true);
+		if (!result.success) throw new Error(result.error.message);
+		const ids = result.data!.transferencias.map(t => t.transferenciaId);
+		expect(new Set(ids).size).toBe(2);
+		const saldos = await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId: origen } });
+		expect(saldos).toMatchObject({ cantidad: 15, cantidadReservada: 15, cantidadDisponible: 0 });
+		const movimientos = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId, origenId: { in: ids } } });
+		expect(movimientos.map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-3,-2,2,3]);
+	});
 });

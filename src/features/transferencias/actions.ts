@@ -188,7 +188,13 @@ export const createTransferenciaAction = withAction(
 			);
 		}
 
-		// Validar productos
+		// Validar disponibilidad del conjunto de líneas, no solo de cada ítem.
+		// Conservar documentos separados: el agrupado solo decide admisibilidad.
+		const solicitadasPorProducto = new Map<string, number>();
+		for (const item of productos) {
+			solicitadasPorProducto.set(item.productoId,
+				(solicitadasPorProducto.get(item.productoId) ?? 0) + item.cantidad);
+		}
 		const productosValidados: any[] = [];
 		for (const item of productos) {
 			const producto = await prisma.producto.findUnique({
@@ -222,7 +228,7 @@ export const createTransferenciaAction = withAction(
 			if (!stockOrigen) {
 				throw new ActionError(`El producto ${producto.nombre} no tiene registro de stock en el origen`, "STOCK_INCONSISTENTE");
 			}
-			if (stockOrigen.cantidadDisponible < item.cantidad) {
+			if (stockOrigen.cantidadDisponible < solicitadasPorProducto.get(item.productoId)!) {
 				throw new ActionError(
 					`Stock insuficiente para ${producto.nombre}. Disponible: ${stockOrigen.cantidadDisponible}`,
 					"STOCK_INSUFICIENTE",
