@@ -26,6 +26,7 @@ vi.mock('@/features/inventario/actions-ajustes', () => ({
 	getAjustesAction: getAjustesActionMock,
 }));
 
+import { Prisma } from '@/generated/prisma/client';
 import AjustesPage from '@/app/busy/inventario/ajustes/page';
 
 describe('AjustesPage serialization', () => {
@@ -43,6 +44,7 @@ describe('AjustesPage serialization', () => {
 						cantidadTeorica: 10,
 						cantidadContada: 8,
 						diferencia: -2,
+						costoUnitario: 50,
 						costoTotal: -100,
 						estado: 'APLICADO',
 						createdAt: '2026-09-14T10:00:00.000Z',
@@ -78,7 +80,8 @@ describe('AjustesPage serialization', () => {
 						cantidadTeorica: 10,
 						cantidadContada: 8,
 						diferencia: -2,
-						costoTotal: -100,
+						costoUnitario: new Prisma.Decimal('50.125'),
+						costoTotal: new Prisma.Decimal('-100.25'),
 						estado: 'APLICADO',
 						createdAt: new Date('2026-09-14T10:00:00.000Z'),
 					},
@@ -93,6 +96,8 @@ describe('AjustesPage serialization', () => {
 
 		expect(page.props.ajustesIniciales).toEqual([
 			expect.objectContaining({
+				costoUnitario: 50.125,
+				costoTotal: -100.25,
 				createdAt: '2026-09-14T10:00:00.000Z',
 			}),
 		]);
