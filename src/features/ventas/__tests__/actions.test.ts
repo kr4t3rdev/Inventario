@@ -25,6 +25,7 @@ const { mockTx } = vi.hoisted(() => {
 			updateMany: vi.fn().mockResolvedValue({ count: 1 }),
 		},
 		factura: { update: vi.fn(), updateMany: vi.fn() },
+		puntoDeVenta: { findFirst: vi.fn().mockResolvedValue({ pvId: "pv-1" }) },
 		devolucionVenta: { count: vi.fn().mockResolvedValue(0) },
 		cuentaPorCobrar: { findMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
 		reconciliacionVenta: { deleteMany: vi.fn() },
@@ -446,6 +447,13 @@ describe("Ventas Server Actions", () => {
 	});
 
 	describe("anularVentaAction", () => {
+		beforeEach(() => {
+			mockTx.stockMoveLine.findMany.mockResolvedValue([{
+				id: "m-venta-1", productoId: "prod-1", tipoUbicacion: "punto_venta", ubicacionId: "pv-1",
+				cantidad: -2, costoUnitario: 800, costoTotal: -1600, secuencia: "ITEM-0", createdAt: new Date(),
+			}]);
+		});
+
 		it.each([
 			["turno cerrado", { turno: { estado: "CERRADO", arqueos: [] } }],
 			["turno con arqueo", { turno: { estado: "ABIERTO", arqueos: [{ id: "arqueo-1" }] } }],
@@ -645,6 +653,7 @@ describe("Ventas Server Actions", () => {
 				ubicacionId: "pv-1",
 				cantidad: -2,
 				costoUnitario: 900,
+				costoTotal: -1800,
 				secuencia: "ITEM-0",
 				createdAt: new Date("2026-01-01"),
 			},
