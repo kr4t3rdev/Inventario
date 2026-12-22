@@ -120,6 +120,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec prisma migrate deploy
+          pnpm run seed:plans
           pnpm exec playwright install --with-deps chromium
       - name: Ejecutar suite E2E completa
         run: pnpm run test:e2e
