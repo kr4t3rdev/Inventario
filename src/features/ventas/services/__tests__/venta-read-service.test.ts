@@ -20,11 +20,11 @@ describe('VentaReadService', () => {
   });
 
   it('lists tenant sales ordered by creation date desc', async () => {
-    vi.mocked(mockPrisma.venta.findMany).mockResolvedValue([{ ventaId: 'v-1', total: 100 }] as never);
+    vi.mocked(mockPrisma.venta.findMany).mockResolvedValue([{ ventaId: 'v-1', total: 100, items: [], productoId: null }] as never);
 
     const result = await VentaReadService.list('tenant-1');
 
-    expect(result).toEqual([{ ventaId: 'v-1', total: 100 }]);
+    expect(result).toEqual([{ ventaId: 'v-1', total: 100, items: [], productoId: null, producto: null }]);
     expect(mockPrisma.venta.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { tenantId: 'tenant-1', deletedAt: null },
@@ -34,7 +34,7 @@ describe('VentaReadService', () => {
   });
 
   it('applies read filters for sales list', async () => {
-    vi.mocked(mockPrisma.venta.findMany).mockResolvedValue([{ ventaId: 'v-2', total: 200 }] as never);
+    vi.mocked(mockPrisma.venta.findMany).mockResolvedValue([{ ventaId: 'v-2', total: 200, items: [], productoId: null }] as never);
 
     await VentaReadService.list('tenant-1', {
       puntoDeVentaId: 'pv-1',
@@ -73,11 +73,11 @@ describe('VentaReadService', () => {
   });
 
   it('returns a tenant sale by id', async () => {
-    vi.mocked(mockPrisma.venta.findFirst).mockResolvedValue({ ventaId: 'v-3', total: 300 } as never);
+    vi.mocked(mockPrisma.venta.findFirst).mockResolvedValue({ ventaId: 'v-3', total: 300, items: [], productoId: null } as never);
 
     const result = await VentaReadService.getById({ tenantId: 'tenant-1', ventaId: 'v-3' });
 
-    expect(result).toEqual({ ventaId: 'v-3', total: 300 });
+    expect(result).toEqual({ ventaId: 'v-3', total: 300, items: [], productoId: null, producto: null });
     expect(mockPrisma.venta.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { ventaId: 'v-3', tenantId: 'tenant-1', deletedAt: null },
