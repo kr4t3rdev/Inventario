@@ -261,6 +261,7 @@ export async function getReconciledResultForYear(params: {
                 cantidad: true,
                 total: true,
                 producto: { select: { precioCosto: true } },
+                devoluciones: { where: { devolucion: { tenantId: params.tenantId, estado: 'REGISTRADA' } }, select: { cantidad: true } },
                 allocations: {
                   orderBy: { createdAt: 'asc' },
                   select: {
@@ -363,6 +364,7 @@ export async function getReconciledResultForYear(params: {
                 select: {
                   id: true, cantidad: true, total: true,
                   producto: { select: { precioCosto: true } },
+                  devoluciones: { where: { devolucion: { tenantId: params.tenantId, estado: 'REGISTRADA' } }, select: { cantidad: true } },
                   allocations: {
                     orderBy: { createdAt: 'asc' },
                     select: {

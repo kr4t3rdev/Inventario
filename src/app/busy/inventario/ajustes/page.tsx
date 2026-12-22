@@ -33,6 +33,8 @@ export default async function AjustesPage() {
 			ajustesIniciales={ajustes.success
 				? (ajustes.data?.items ?? []).map((ajuste) => ({
 					...ajuste,
+					costoUnitario: Number(ajuste.costoUnitario),
+					costoTotal: Number(ajuste.costoTotal),
 					createdAt: toIsoString(ajuste.createdAt),
 				}))
 				: []}
