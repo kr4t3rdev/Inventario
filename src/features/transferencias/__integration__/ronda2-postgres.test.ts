@@ -4,11 +4,13 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { completarTransferenciaAction, deleteTransferenciaAction, updateTransferenciaAction } from '../actions';
 import { prisma } from '@/lib/prisma';
+import { DELETE as cancelarMobile } from '@/app/api/mobile/transfers/[id]/route';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
 const { auth } = vi.hoisted(() => ({ auth: { user: null as AuthenticatedUser | null } }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
+vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: async () => ({ user: auth.user }) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 const dbUrl = assertDisposableDatabase(process.env);
 
@@ -152,5 +154,83 @@ describe('Traslados R2 con PostgreSQL', () => {
 		expect(await f.documento()).toMatchObject({ estado: 'PARCIAL', cantidadRecibida: 8 });
 		expect(await f.saldos()).toEqual([12, 18]);
 		expect(await f.kardex()).toHaveLength(4);
+	});
+
+	it('cancelación móvil no revierte una versión anterior después de editar en web', async () => {
+		const f = await fixture('COMPLETADA');
+		const cancelar = () => cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }), {
+			params: Promise.resolve({ id: f.transferenciaId }),
+		});
+		const [editada, cancelada] = await carrera(f.transferenciaId, () => f.editar(7), cancelar);
+		expect(editada.success).toBe(true);
+		expect(await f.saldos()).toEqual([13, 17]);
+		expect(cancelada.status).toBe(409);
+		expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', cantidad: 7 });
+		expect(await f.kardex()).toHaveLength(6);
+		expect((await cancelar()).status).toBe(200);
+		expect(await f.saldos()).toEqual([20, 10]);
+	});
+
+	it('reserva en destino bloquea cancelación móvil y conserva documento, saldo y Kardex', async () => {
+		const f = await fixture('COMPLETADA');
+		const { productoId } = await f.documento();
+		await prisma.stockUbicacion.updateMany({
+			where: { tenantId, productoId, ubicacionId: destinoId },
+			data: { cantidadReservada: 12, cantidadDisponible: 3 },
+		});
+		await prisma.stockUbicacionDetalle.updateMany({
+			where: { tenantId, productoId, almacenId: destinoId },
+			data: { cantidadReservada: 12, cantidadDisponible: 3 },
+		});
+		const response = await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }), {
+			params: Promise.resolve({ id: f.transferenciaId }),
+		});
+		expect(await f.documento()).toMatchObject({ estado: 'COMPLETADA', deletedAt: null });
+		expect(await f.saldos()).toEqual([15, 15]);
+		expect(await f.kardex()).toHaveLength(2);
+		expect(await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId: destinoId } }))
+			.toMatchObject({ cantidad: 15, cantidadReservada: 12, cantidadDisponible: 3 });
+		expect(response.status).toBe(409);
+	});
+
+	it('recepción parcial usa disponible, no consume la reserva y conserva físico en origen/destino', async () => {
+		const f = await fixture('EN_TRANSITO');
+		const { productoId } = await f.documento();
+		for (const [almacenId, reservada, disponible] of [[origenId, 17, 3], [destinoId, 2, 8]] as const) {
+			const data = { cantidadReservada: reservada, cantidadDisponible: disponible };
+			await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId, ubicacionId: almacenId }, data });
+			await prisma.stockUbicacionDetalle.updateMany({ where: { tenantId, productoId, almacenId }, data });
+		}
+		const recibir = (cantidadRecibida: number) => completarTransferenciaAction({
+			transferenciaId: f.transferenciaId, cantidadRecibida, claveRecepcion: randomUUID(),
+		});
+		expect(await recibir(4)).toMatchObject({ success: false, error: { code: 'STOCK_INSUFICIENTE' } });
+		expect(await f.documento()).toMatchObject({ estado: 'EN_TRANSITO', cantidadRecibida: null });
+		expect(await f.saldos()).toEqual([20, 10]);
+		expect(await f.kardex()).toHaveLength(0);
+		expect((await recibir(3)).success).toBe(true);
+		expect(await f.documento()).toMatchObject({ estado: 'PARCIAL', cantidadRecibida: 3 });
+		const saldos = async () => Promise.all([origenId, destinoId].map(ubicacionId =>
+			prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId } })));
+		const detalle = async () => Promise.all([origenId, destinoId].map(almacenId =>
+			prisma.stockUbicacionDetalle.findFirstOrThrow({ where: { tenantId, productoId, almacenId } })));
+		const esperado = [
+			{ cantidad: 17, cantidadReservada: 17, cantidadDisponible: 0 },
+			{ cantidad: 13, cantidadReservada: 2, cantidadDisponible: 11 },
+		];
+		expect(await saldos()).toMatchObject(esperado);
+		expect(await detalle()).toMatchObject(esperado);
+		expect((await f.kardex()).map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-3, 3]);
+		const cancel = await cancelarMobile(new Request('http://localhost/api/mobile/transfers/' + f.transferenciaId, { method: 'DELETE' }), {
+			params: Promise.resolve({ id: f.transferenciaId }),
+		});
+		expect(cancel.status).toBe(200);
+		const restaurado = [
+			{ cantidad: 20, cantidadReservada: 17, cantidadDisponible: 3 },
+			{ cantidad: 10, cantidadReservada: 2, cantidadDisponible: 8 },
+		];
+		expect(await saldos()).toMatchObject(restaurado);
+		expect(await detalle()).toMatchObject(restaurado);
+		expect((await f.kardex()).map(m => m.cantidad).sort((a,b) => a-b)).toEqual([-3,-3,3,3]);
 	});
 });
