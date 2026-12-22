@@ -24,3 +24,10 @@ GREEN: se bloquean espejos en servidor/CAS y se oculta su anulación en la UI; n
 - GREEN: consulta de alcance activo y creación de cabecera/líneas dentro de la misma transacción Serializable, P2034 se traduce a CONFLICT recuperable. Agregado excluye cualquier hoja; hoja excluye agregado o misma hoja. Hojas distintas pueden coexistir; cancelación permite abrir de nuevo.
 - 14/14 PostgreSQL en dos ejecuciones, 21/21 unitarias/UI, TypeScript focal y ESLint verdes; sin migración. No certifica todavía exclusión con escritores de stock que usan otras transacciones.
 - Pendiente: apertura vs ajuste manual y conciliación vs movimientos de venta, incluyendo stock teórico obsoleto y referencias durante capturas.
+
+## Corte conteos 03 — apertura contra ajustes manuales
+- Base 3edfb7990; PostgreSQL 17 desechable. RED 3: ajuste tardío tras apertura exitoso; conteo con teórico 10 pese al ajuste a 7; anulación durante conteo activo exitosa.
+- GREEN: comprobar conteos activos dentro de transacciones Serializable de alta y anulación. P2034 -> CONFLICT recuperable; si la anulación perdió contra otra, conserva AJUSTE_NO_ANULABLE. CAS de saldo y ubicación/tenant se mantienen.
+- Prueba adicional de caracteriza la carrera entre anulación tardía y apertura: ajuste permanece APLICADO, sin compensación Kardex ni cambio en saldo 7.
+- 31/31 PostgreSQL (18 conteos + 13 ajustes), 43/43 unitarias/UI, TypeScript focal, ESLint y diff check aprobados. Sin migración; sin datos reales.
+- Ventas y restantes escritores no adoptan necesariamente esta garantía; pendiente validar conciliación con stock que cambió durante conteo.
