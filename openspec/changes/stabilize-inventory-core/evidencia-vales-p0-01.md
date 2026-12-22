@@ -39,3 +39,9 @@ procedencia General, omita la compensación o debilite el aislamiento.
 - Cluster desechable detenido al finalizar; datos únicamente sintéticos,
   sin conexión a producción. Dependencias físicas en Volume Server con
   lockfile idéntico al de main, sin compartir .pnpm con otros worktrees.
+
+## 1.3b.2a — Consulta y edición (base 4fbb5bc2)
+- RED PostgreSQL 17 descartable: 5 fallos de comportamiento (lectura sin permiso, edición COMPLETADA, concepto vacío, filtro parcial, línea de otro tenant); 5 regresiones previas verdes.
+- Un único servicio para HTTP y Server Actions: permiso y tenant activo en cada entrada, consultas por tenant con proyección limitada y comprobación de relaciones; edición Zod y CAS del estado pendiente en transacción, incluyendo `updatedAt`. No modifica saldos ni Kardex.
+- GREEN: 11/11 PostgreSQL (incluida paridad HTTP/acción), 49/49 unitarias; lint y TypeScript focalizado. Una corrida intermedia agotó el timeout de 5 s en el POST previo (P2028); repetición secuencial 11/11 sin cambiar timeouts.
+- Sin migración ni contratos OpenAPI nuevos; rollback por revert. Sin escrituras en producción; instancia PostgreSQL de prueba detenida. La copia representativa anonimizada y conciliación de históricos siguen pendientes.

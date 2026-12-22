@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withAuthGet, withAuthPost, type AuthenticatedUser } from '@/lib/auth-middleware';
 import { requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { ActionError } from '@/lib/server-actions/types';
-import { prisma } from '@/lib/prisma';
+import { consultarVales } from '@/features/produccion/services/vale-salida-query';
 import { createValeSchema, crearValeWorkflow } from '@/features/produccion/services/vale-salida-workflow';
 import { z } from 'zod';
 
@@ -17,54 +17,10 @@ export const GET = withAuthGet(async (request: NextRequest, _ctx: any, user: Aut
     const tenantId = requireTenant(user);
     requirePermission(user, 'produccion.vales.gestionar', 'gestionar vales de salida');
     const searchParams = request.nextUrl.searchParams;
-    const concepto = searchParams.get('concepto')?.trim();
-    const estado = searchParams.get('estado')?.trim();
-
-    const whereClause: any = { tenantId };
-
-    if (concepto) {
-      whereClause.concepto = {
-        contains: concepto,
-        mode: 'insensitive',
-      };
-    }
-
-    if (estado) {
-      whereClause.estado = estado;
-    }
-
-    const vales = await prisma.valeSalida.findMany({
-      where: whereClause,
-      include: {
-        ValeSalidaItem: {
-          include: {
-            Producto: {
-              select: {
-                id: true,
-                nombre: true,
-                precioCosto: true,
-                stock: true,
-                tenantId: true,
-              },
-            },
-          },
-        },
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-    });
-
-    const safeVales = vales.filter((vale) =>
-      vale.ValeSalidaItem.every((item) => item.tenantId === tenantId && item.Producto?.tenantId === tenantId)
-    ).map((vale) => ({
-      ...vale,
-      ValeSalidaItem: vale.ValeSalidaItem.map(({ Producto, ...item }) => ({
-        ...item,
-        Producto: Producto ? (({ tenantId: _tenantId, ...product }) => product)(Producto) : null,
-      })),
+    return NextResponse.json(await consultarVales(tenantId, {
+      concepto: searchParams.get('concepto') ?? undefined,
+      estado: searchParams.get('estado') ?? undefined,
     }));
-    return NextResponse.json(safeVales);
   } catch (error) {
     if (error instanceof ActionError) {
       return NextResponse.json({ error: error.message }, { status: error.code === 'FORBIDDEN' ? 403 : 400 });
