@@ -205,7 +205,7 @@ export const getHistorialReconciliadoAction = withAction(
         const g = gastosPorId.get(gastoId)
         if (!g || !g.cantidad) continue
         gastosPorDocumento.set(docId, {
-          total: g.total,
+          total: Number(g.total),
           cantidad: g.cantidad,
         })
       }

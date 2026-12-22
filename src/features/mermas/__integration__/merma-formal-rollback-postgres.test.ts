@@ -344,7 +344,7 @@ describe(
       const candidato = (await recolectarCandidatos(tenantId))
         .find((item) => item.origenTipo === 'ajuste_merma_reversado' && item.origenId === ajuste.id);
       expect(candidato).toMatchObject({ fecha: asiento.fecha,
-        evento: { tipo: 'MERMA_INVENTARIO_REVERSADA', montoFuncional: Math.abs(ajuste.costoTotal) } });
+        evento: { tipo: 'MERMA_INVENTARIO_REVERSADA', montoFuncional: Math.abs(Number(ajuste.costoTotal)) } });
       expect(candidato?.causaOmision).toBeUndefined();
     });
 
@@ -392,7 +392,7 @@ describe(
       const mermaId = (creada as { data?: { mermaId?: string } }).data?.mermaId as string;
       const ajuste = await prisma.ajusteInventario.findFirstOrThrow({ where: { tenantId, origenMermaId: mermaId } });
       await prisma.$transaction((tx) => emitirReversionMermaSiContabilizada(tx, { tenantId, userId }, {
-        ajusteInventarioId: ajuste.id, fecha: new Date(), costoTotal: ajuste.costoTotal,
+        ajusteInventarioId: ajuste.id, fecha: new Date(), costoTotal: Number(ajuste.costoTotal),
         fechaValoracionOriginal: ajuste.createdAt,
       }));
       const before = await readSnapshot();

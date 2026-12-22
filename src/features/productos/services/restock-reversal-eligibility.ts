@@ -4,7 +4,7 @@ import { ActionError } from '@/lib/server-actions/types';
 import { verifyAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 
 const id = z.string().min(1);
-const valores = z.object({ stock: z.number().int().nonnegative(), precioCosto: z.number().int().nonnegative(), precioVenta: z.number().int().nonnegative() });
+const valores = z.object({ stock: z.number().int().nonnegative(), precioCosto: z.number().nonnegative(), precioVenta: z.number().int().nonnegative() });
 const snapshotSchema = z.object({
   version: z.literal(1), sourceProductId: id, movimientoId: id, ubicacionId: id, ubicacionHijaId: id,
   before: valores.nullable(),
@@ -45,10 +45,10 @@ export async function comprobarElegibilidadRestock(tx: Prisma.TransactionClient,
   const parsed = snapshotSchema.safeParse(lote.restockReversalSnapshot);
   if (!parsed.success) rechazar('evidencia histórica incompleta');
   const s = parsed.data, n = compra.cantidad;
-  if (n <= 0 || compra.total !== n * compra.precioUnitario || lote.cantidadInicial !== n || lote.cantidadDisponible !== n ||
+  if (n <= 0 || !compra.total.eq(compra.precioUnitario.times(n)) || lote.cantidadInicial !== n || lote.cantidadDisponible !== n ||
     !lote.costoRestock?.eq(compra.precioUnitario) || !lote.monedaRestock || lote.createdAt.getTime() !== compra.fechaCompra.getTime() ||
-    !gasto || gasto.deletedAt || gasto.vendorId !== compra.proveedorId || gasto.cantidad !== n || gasto.precioUnitario !== compra.precioUnitario ||
-    gasto.total !== compra.total || gasto.fechaCompra.getTime() !== compra.fechaCompra.getTime() || gasto.reconciliaciones.length ||
+    !gasto || gasto.deletedAt || gasto.vendorId !== compra.proveedorId || gasto.cantidad !== n || !gasto.precioUnitario.eq(compra.precioUnitario) ||
+    !gasto.total.eq(compra.total) || gasto.fechaCompra.getTime() !== compra.fechaCompra.getTime() || gasto.reconciliaciones.length ||
     !deuda || deuda.deletedAt || deuda.estado !== 'PENDIENTE' || deuda.proveedorId !== compra.proveedorId || deuda.tipo !== 'compra' ||
     !deuda.montoPagado.eq(0) || !deuda.montoPagadoFuncional?.eq(0) || !deuda.saldoPendiente.eq(deuda.montoDeuda) ||
     !deuda.montoDeudaFuncional?.eq(compra.total) || deuda.monedaFuncional !== lote.monedaRestock || deuda.monedaOriginal !== deuda.moneda ||

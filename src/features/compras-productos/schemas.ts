@@ -6,7 +6,7 @@ import { z } from 'zod';
 const itemSchema = z.object({
   productoId: z.string().min(1, 'Seleccione un producto'),
   unidadId: z.string().min(1).optional(),
-  precioCosto: z.coerce.number().positive('El precio de costo debe ser mayor a 0'),
+  precioCosto: z.coerce.number().int('El precio de factura se expresa en centavos enteros').positive('El precio de costo debe ser mayor a 0').max(2147483647),
   cantidad: z.coerce.number().int('Debe ser un entero').positive('Debe ser mayor a 0'),
   codigoLote: z.string().trim().min(1).max(128).optional(),
   fechaVencimiento: z.coerce.date().optional(),

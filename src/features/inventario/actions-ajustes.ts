@@ -2,7 +2,7 @@
 
 import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import { revalidatePath } from 'next/cache';
-import type { Prisma } from '@/generated/prisma/client';
+import { Prisma } from '@/generated/prisma/client';
 
 import { prisma } from '@/lib/prisma';
 import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
@@ -151,7 +151,7 @@ export const createAjusteAction = withAction(
 					cantidadContada: parsed.cantidadContada,
 					diferencia,
 					costoUnitario,
-					costoTotal: diferencia * costoUnitario,
+					costoTotal: new Prisma.Decimal(costoUnitario).times(diferencia).toNumber(),
 					estado: 'APLICADO',
 					creadoPorId: user.userId,
 				},
@@ -234,7 +234,7 @@ export const anularAjusteAction = withAction(
 					m.tipoUbicacion !== tipoUbicacion || m.ubicacionId !== ajuste.ubicacionId ||
 					(tipoUbicacion === 'almacen') !== Boolean(m.ubicacionHijaId) ||
 					!Number.isSafeInteger(m.cantidad) || Math.sign(m.cantidad) !== Math.sign(ajuste.diferencia) ||
-					m.costoUnitario !== ajuste.costoUnitario || !costoMovimientoConsistente(m.cantidad, m.costoUnitario, m.costoTotal)) ||
+					m.costoUnitario !== Number(ajuste.costoUnitario) || !costoMovimientoConsistente(m.cantidad, m.costoUnitario, m.costoTotal)) ||
 					originales.reduce((sum, m) => sum + m.cantidad, 0) !== ajuste.diferencia)
 					throw new ActionError('Trazabilidad del ajuste inconsistente', 'STOCK_DETALLE_INCONSISTENTE');
 				for (const m of originales.sort((a,b) => (a.ubicacionHijaId ?? '').localeCompare(b.ubicacionHijaId ?? ''))) {

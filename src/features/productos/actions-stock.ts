@@ -175,7 +175,7 @@ export const getRestockHistoryAction = withAction(
 		for (let i = 1; i < allRecords.length; i++) {
 			precioAnteriorMap.set(
 				allRecords[i].gastoCompraId,
-				allRecords[i - 1].precioUnitario,
+				Number(allRecords[i - 1].precioUnitario),
 			);
 		}
 
@@ -187,7 +187,7 @@ export const getRestockHistoryAction = withAction(
 				precioAnteriorMap.get(record.gastoCompraId) ?? 0;
 			const precioCambio =
 				precioCostoAnterior !== 0 &&
-				record.precioUnitario !== precioCostoAnterior;
+				Number(record.precioUnitario) !== precioCostoAnterior;
 
 			// Determinar tipo de operación según si hubo cambio de precio
 			let tipoOperacion: RestockHistoryItem["tipoOperacion"] =
@@ -205,10 +205,10 @@ export const getRestockHistoryAction = withAction(
 				fecha: record.createdAt.toISOString(),
 				cantidad: record.cantidad,
 				precioCostoAnterior,
-				precioCostoNuevo: record.precioUnitario,
+				precioCostoNuevo: Number(record.precioUnitario),
 				precioVentaAnterior: record.producto?.precioVenta ?? 0,
 				precioVentaNuevo: record.producto?.precioVenta ?? 0,
-				totalCompra: record.total,
+				totalCompra: Number(record.total),
 				descripcion: record.descripcion,
 				tipoOperacion,
 				vendor: {
@@ -221,7 +221,7 @@ export const getRestockHistoryAction = withAction(
 		const totalPages = Math.ceil(totalItems / limit);
 		const totalRestocks = summary._count.productoId || 0;
 		const totalQuantityAdded = summary._sum.cantidad || 0;
-		const totalCostSpent = summary._sum.total || 0;
+		const totalCostSpent = Number(summary._sum.total ?? 0);
 
 		return {
 			history,

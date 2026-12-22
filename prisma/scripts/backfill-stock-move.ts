@@ -114,7 +114,7 @@ export async function backfillStockMoves(
 		orderBy: { createdAt: 'asc' },
 	});
 	for (const t of transferencias) {
-		const costo = t.costoUnitario ?? t.producto.precioCosto;
+		const costo = Number(t.costoUnitario ?? t.producto.precioCosto);
 		const unidades = calcularUnidadesMovidas(t);
 		if (unidades <= 0) continue;
 		const origen = t.origenId

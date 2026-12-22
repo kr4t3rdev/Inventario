@@ -14,7 +14,7 @@
 import { mapearMotivoLegacy, registrarMovimiento } from '@/features/inventario/movimientos';
 import { emitirReconocimientoMerma } from '@/features/contabilidad-formal/services/inventory-adjustment-posting-service';
 import { debitarMermaTrazada } from './movimientos-merma';
-import type { Prisma } from '@/generated/prisma/client';
+import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import type { PostingTx } from '@/features/contabilidad-formal/services/posting-engine';
 
@@ -75,7 +75,7 @@ export async function registrarMermaEnTransaccion<
 			productoId,
 			cantidad,
 			motivo,
-			costoTotal: costoUnitario * cantidad,
+			costoTotal: new Prisma.Decimal(costoUnitario).times(cantidad).toNumber(),
 			tenantId,
 			almacenId,
 			creadoPorId,
@@ -107,7 +107,7 @@ export async function registrarMermaEnTransaccion<
 			cantidadContada: fisicoPosterior,
 			diferencia: -cantidad,
 			costoUnitario,
-			costoTotal: -cantidad * costoUnitario,
+			costoTotal: new Prisma.Decimal(costoUnitario).times(-cantidad).toNumber(),
 			estado: 'APLICADO',
 			origenMermaId: mermaId,
 			creadoPorId,
@@ -123,7 +123,7 @@ export async function registrarMermaEnTransaccion<
 	}, {
 		ajusteInventarioId: ajusteRow.id,
 		fecha: ajusteRow.createdAt instanceof Date ? ajusteRow.createdAt : new Date(),
-		costoTotal: -cantidad * costoUnitario,
+		costoTotal: new Prisma.Decimal(costoUnitario).times(-cantidad).toNumber(),
 	});
 
 	return creada;

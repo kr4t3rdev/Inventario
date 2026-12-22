@@ -8,6 +8,9 @@ import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { restockProductoAction, anularRestockAction } from '../actions-restock';
 import { createCompraProductoAction, anularCompraProductoAction } from '@/features/compras-productos/actions';
+import { createTransferenciaAction, deleteTransferenciaAction } from '@/features/transferencias/actions';
+import { createMermaAction, deleteMermaAction } from '@/features/mermas/actions';
+import { createAjusteAction, anularAjusteAction } from '@/features/inventario/actions-ajustes';
 import { getRestockHistoryAction } from '../actions-stock';
 import { comprobarElegibilidadRestock } from '../services/restock-reversal-eligibility';
 import { anularRestockInterno } from '../services/restock-reversal';
@@ -19,6 +22,7 @@ import { allocateFifoForVentaItem, getCostoFifoVentaValorado, restaurarAllocacio
 
 const { auth } = vi.hoisted(() => ({ auth: { user: null as AuthenticatedUser | null } }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
+vi.mock('@/lib/notificaciones-utils', async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), notificarTransferencia: vi.fn(), notificarMerma: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 const url = assertDisposableDatabase(process.env);
 
@@ -176,6 +180,71 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     expect(await anularCompraProductoAction({ id: compra.compraDocumentoId })).toMatchObject({ success: false, error: { code: 'HAS_FIFO_HISTORY' } });
     expect(await prisma.compraDocumento.findUniqueOrThrow({ where: { compraDocumentoId: compra.compraDocumentoId } })).toMatchObject({ estado: 'PENDIENTE' });
     expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id } })).toMatchObject({ cantidad: 120 });
+  });
+
+  it('CPP fraccionario persiste 100.50 y reposición implícita conserva 301.50 sin truncar', async () => {
+    const id = await fixture();
+    await prisma.producto.update({ where: { id }, data: { stock: 1 } });
+    await prisma.stockUbicacion.updateMany({ where: { tenantId, productoId: id }, data: { cantidad: 1, cantidadDisponible: 1 } });
+    expectActionSuccess(await createCompraProductoAction({ facturaUrl: '', moneda: 'CUP', proveedorId: vendorId,
+      numeroFactura: randomUUID(), formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+      items: [{ productoId: id, cantidad: 1, precioCosto: 101 }] }));
+    expect(Number((await prisma.producto.findUniqueOrThrow({ where: { id } })).precioCosto)).toBe(100.5);
+    const replenishment = expectActionSuccess(await restockProductoAction(request(id, 3))).data;
+    expect(Number(replenishment.producto.precioCosto)).toBe(100.5);
+    expect(Number(replenishment.gastoCompra.total)).toBe(301.5);
+    const doc = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: id, tipoOperacion: 'RESTOCK' } });
+    expect(Number(doc.precioUnitario)).toBe(100.5);
+    expect(Number(doc.total)).toBe(301.5);
+    expect(Number((await prisma.lote.findFirstOrThrow({ where: { tenantId, restockId: doc.compraProductoId } })).costoRestock)).toBe(100.5);
+    const saldo = await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId: id } });
+    expect(saldo.cantidad).toBe(5);
+    expectActionSuccess(await anularRestockAction({ id: doc.compraProductoId, motivo: 'Prueba CPP decimal' }));
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id } })).toMatchObject({ stock: 2, precioCosto: 100.5 });
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id } })).toMatchObject({ cantidad: 2 });
+  });
+
+  it('precio explícito fraccionario de reposición conserva gasto y CPP exactos', async () => {
+    const id = await fixture();
+    const result = expectActionSuccess(await restockProductoAction({ ...request(id, 2), precioCosto: 100.25 })).data;
+    expect(Number(result.gastoCompra.total)).toBe(200.5);
+    expect(Number(result.producto.precioCosto)).toBe(100.0049);
+  });
+
+  it('rechaza factura de compra con precio subcentavo no representable antes de crear documentos', async () => {
+    const id = await fixture(), numeroFactura = randomUUID();
+    const response = await createCompraProductoAction({ facturaUrl: '', moneda: 'CUP', proveedorId: vendorId,
+      numeroFactura, formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+      items: [{ productoId: id, cantidad: 1, precioCosto: 100.5 }] });
+    expect(response).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(await prisma.compraDocumento.count({ where: { tenantId, numeroFactura } })).toBe(0);
+  });
+
+  it('ajuste de una unidad a CPP decimal conserva costo y permite reversión exacta', async () => {
+    const id = await fixture();
+    await prisma.producto.update({ where: { id }, data: { precioCosto: 100.5 } });
+    const ajuste = expectActionSuccess(await createAjusteAction({ productoId: id, tipoUbicacion: 'almacen',
+      ubicacionId: almacenId, motivo: 'PERDIDA', cantidadContada: 99 })).data;
+    const doc = await prisma.ajusteInventario.findUniqueOrThrow({ where: { id: ajuste.id } });
+    expect(Number(doc.costoUnitario)).toBe(100.5);
+    expect(Number(doc.costoTotal)).toBe(-100.5);
+    expectActionSuccess(await anularAjusteAction(ajuste.id));
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id } })).toMatchObject({ cantidad: 100 });
+  });
+
+  it('traslado y merma con CPP 100.50 mantienen valor documental y reversión física', async () => {
+    const id = await fixture();
+    await prisma.producto.update({ where: { id }, data: { precioCosto: 100.5 } });
+    const dest = await prisma.almacen.create({ data: { tenantId, nombre: randomUUID() } });
+    expectActionSuccess(await createTransferenciaAction({ productos: [{ productoId: id, cantidad: 1 }],
+      tipoOrigen: 'almacen', origenId: almacenId, tipoDestino: 'almacen', destinoId: dest.almacenId, estado: 'COMPLETADA' }));
+    const t = await prisma.transferencia.findFirstOrThrow({ where: { tenantId, productoId: id } });
+    expect(Number(t.costoUnitario)).toBe(100.5); expect(Number(t.costoTotal)).toBe(100.5);
+    expectActionSuccess(await deleteTransferenciaAction(t.transferenciaId));
+    const m = expectActionSuccess(await createMermaAction({ productoId: id, cantidad: 1, almacenId, motivo: 'PERDIDA' })).data;
+    expect(Number((await prisma.merma.findUniqueOrThrow({ where: { mermaId: m.mermaId } })).costoTotal)).toBe(100.5);
+    expectActionSuccess(await deleteMermaAction(m.mermaId));
+    expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id, ubicacionId: almacenId } })).toMatchObject({ cantidad: 100 });
   });
 
   it('conserva ambas reposiciones concurrentes en producto, ubicación y Kardex', async () => {
@@ -407,7 +476,8 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
       expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: producto.id } })).toMatchObject({ cantidad: producto.stock, cantidadDisponible: producto.stock });
       expect(await prisma.stockUbicacionDetalle.findFirst({ where: { tenantId, productoId: producto.id, ubicacionHijaId: kardex[0].ubicacionHijaId! } })).toMatchObject({ cantidad: producto.stock, cantidadDisponible: producto.stock });
       expect(await prisma.lote.findUniqueOrThrow({ where: { restockId: compra.compraProductoId } })).toMatchObject({ cantidadInicial: 2, cantidadDisponible: 0 });
-      expect(await prisma.gastoCompra.findUniqueOrThrow({ where: { gastoCompraId: compra.gastoCompraId! } })).toMatchObject({ deletedAt: expect.any(Date), total: 100 });
+      const gastoAnulado = await prisma.gastoCompra.findUniqueOrThrow({ where: { gastoCompraId: compra.gastoCompraId! } });
+      expect({ ...gastoAnulado, total: Number(gastoAnulado.total) }).toMatchObject({ deletedAt: expect.any(Date), total: 100 });
       const deuda = await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! } });
       expect(deuda.deletedAt).toBeInstanceOf(Date);
       expect(Number(deuda.montoDeuda)).toBe(100);
