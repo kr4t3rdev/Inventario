@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { serializePrismaData } from "@/lib/prisma-utils";
 import { requireTenant, requirePermission, requireFeature } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
@@ -12,7 +13,7 @@ import { registrarMovimiento } from "@/features/inventario/movimientos";
 import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
 import { executeProductInstanceCreationWorkflow } from "@/lib/restock-utils";
 import { recordCostChange, CostChangeReason } from "@/lib/cost-history-utils";
-import { buildPersistedAccountingAmount } from "@/features/contabilidad/services/accounting-reconciliation-service";
+import { buildAppliedFxEvidence } from "@/features/contabilidad/domain/fx-evidence";
 import { emitirEventoLiquidacion } from "@/features/contabilidad-formal/services/settlement-posting-service";
 import { restockSchema } from "./schemas";
 import type { RestockInput } from "./schemas";
@@ -113,6 +114,9 @@ export const restockProductoAction = withAction(
 					});
 					if (!policy) {
 						throw new ActionError("Configura la moneda funcional antes de reponer productos.", "MONEDA_FUNCIONAL_NO_CONFIGURADA");
+					}
+					if (moneda && monedaOriginal && moneda.trim().toUpperCase() !== monedaOriginal.trim().toUpperCase()) {
+						throw new ActionError("La moneda de origen es contradictoria", "INCONSISTENT_CONVERSION");
 					}
 					// Mismo lock que la compra directa: leer saldo y costo solo después de tomarlo.
 					await tx.$queryRaw`SELECT "id" FROM "Producto" WHERE "id" = ${productoId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
@@ -261,7 +265,8 @@ export const restockProductoAction = withAction(
 							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
 							cuentaIdParam,
 							totalCost,
-							monedaOriginal,
+							monedaOriginal: monedaOriginal ?? moneda,
+							functionalCurrency: policy.functionalCurrencyCode,
 							montoOriginal,
 							tasaCambio,
 							montoConvertido,
@@ -384,7 +389,8 @@ export const restockProductoAction = withAction(
 							formaPagoFinal: (formaPago || "PAGO_COMPLETO").toUpperCase(),
 							cuentaIdParam,
 							totalCost,
-							monedaOriginal,
+							monedaOriginal: monedaOriginal ?? moneda,
+							functionalCurrency: policy.functionalCurrencyCode,
 							montoOriginal,
 							tasaCambio,
 							montoConvertido,
@@ -462,6 +468,7 @@ interface PaymentParams {
 	formaPagoFinal: string;
 	cuentaIdParam?: string;
 	totalCost: number;
+	functionalCurrency: string;
 	monedaOriginal?: string;
 	montoOriginal?: number;
 	tasaCambio?: number;
@@ -486,13 +493,14 @@ interface PaymentParams {
  * - PAGO_PARCIAL: crea CuentaPorPagar.
  */
 async function handlePaymentInTransaction(
-	tx: any,
+	tx: Prisma.TransactionClient,
 	params: PaymentParams,
 ): Promise<void> {
 	const {
 		formaPagoFinal,
 		cuentaIdParam,
 		totalCost,
+		functionalCurrency,
 		monedaOriginal,
 		montoOriginal,
 		tasaCambio,
@@ -508,6 +516,32 @@ async function handlePaymentInTransaction(
 		compraProductoId,
 		tenantId,
 	} = params;
+
+	const currency = (monedaOriginal ?? functionalCurrency).trim().toUpperCase();
+	const foreign = currency !== functionalCurrency;
+	if (foreign && (montoOriginal == null || tasaCambio == null)) {
+		throw new ActionError("Se requiere importe original y tasa de cambio", "FX_EVIDENCE_REQUIRED");
+	}
+	if (foreign && !(await tx.moneda.findUnique({ where: { codigo: currency }, select: { isActive: true } }))?.isActive) {
+		throw new ActionError("La moneda de origen no está disponible", "FX_CURRENCY_INVALID");
+	}
+	const originalAmount = montoOriginal ?? totalCost;
+	// CxP conserva la tasa a 10 decimales y el valor funcional a 4.
+	const rate = foreign ? Number(tasaCambio!.toFixed(10)) : 1;
+	const matchesCost = (amount: number) => Number.isFinite(amount) && Number(amount.toFixed(4)) === totalCost;
+	if (rate <= 0 || (!foreign && tasaCambio != null && tasaCambio !== 1)
+		|| !matchesCost(originalAmount * rate)
+		|| (foreign && !matchesCost(originalAmount * tasaCambio!))
+		|| (montoConvertido != null && !matchesCost(montoConvertido))) {
+		throw new ActionError("El monto convertido no coincide con el costo de reposición", "INCONSISTENT_CONVERSION");
+	}
+	const { rateEffectiveAt, ...evidence } = buildAppliedFxEvidence({
+		originalAmount, originalCurrency: currency, functionalCurrency,
+		exchangeRate: rate, convertedAmount: totalCost, rateEffectiveAt: now, source: "restock-payment",
+	});
+	const conversion = { montoConvertido: totalCost, tasaCambio: rate, fxEvidence: {
+		...evidence, ...(rateEffectiveAt ? { rateEffectiveAt: new Date(rateEffectiveAt) } : {}),
+	} };
 
 	const canRun =
 		!!tx.tipoPago?.findFirst &&
@@ -528,10 +562,10 @@ async function handlePaymentInTransaction(
 			});
 
 			if (tipoPago) {
-				cuentaId = tipoPago.cuentaDefecto;
+				cuentaId = tipoPago.cuentaDefecto ?? undefined;
 				if (!cuentaId) {
 					const fallback = await tx.cuentaBancaria.findFirst({
-						where: { isActive: true, tenantId },
+						where: { isActive: true, tenantId, moneda: functionalCurrency },
 						orderBy: { createdAt: "asc" },
 						select: { cuentaId: true },
 					});
@@ -548,7 +582,7 @@ async function handlePaymentInTransaction(
 		}
 
 		const cuentaBancaria = await tx.cuentaBancaria.findUnique({
-			where: { cuentaId },
+			where: { cuentaId, tenantId },
 			select: { cuentaId: true, isActive: true, tipoCuenta: true, moneda: true },
 		});
 
@@ -559,41 +593,17 @@ async function handlePaymentInTransaction(
 			);
 		}
 
+		if (cuentaBancaria.moneda !== functionalCurrency) {
+			throw new ActionError("La cuenta debe estar en la moneda funcional", "PAYMENT_ACCOUNT_CURRENCY_MISMATCH");
+		}
+
 		const tipoPagoData = await tx.tipoPago.findFirst({
 			where: { isActive: true, tenantId },
 			orderBy: { createdAt: "asc" },
 			select: { tipoId: true },
 		});
 
-		const isForeignCurrency = monedaOriginal && monedaOriginal !== "CUP";
-
-		const reconciliacionMonto = isForeignCurrency ? montoOriginal! : totalCost;
-		const reconciliacionMoneda = isForeignCurrency ? monedaOriginal! : "CUP";
-		const reconciliacionTasaCambio = isForeignCurrency
-			? (tasaCambio ?? null)
-			: null;
-		const conversion = buildPersistedAccountingAmount(
-			Number(reconciliacionMonto),
-			reconciliacionMoneda,
-			reconciliacionTasaCambio ?? undefined,
-			now,
-		);
-		if (
-			isForeignCurrency &&
-			montoConvertido != null &&
-			conversion.montoConvertido != null &&
-			Math.abs(montoConvertido - conversion.montoConvertido) >
-				Math.max(0.01, Math.abs(conversion.montoConvertido) * 0.000001)
-		) {
-			throw new ActionError(
-				"El monto convertido no coincide con la tasa de cambio aplicada",
-				"INCONSISTENT_CONVERSION",
-			);
-		}
-
-		const saldoADescontar = isForeignCurrency
-			? (conversion.montoConvertido ?? montoConvertido ?? totalCost)
-			: totalCost;
+		const saldoADescontar = conversion.montoConvertido;
 
 		const reconciliacion = await tx.reconciliacionGasto.create({
 			data: {
@@ -602,14 +612,14 @@ async function handlePaymentInTransaction(
 				cuentaId,
 				tipoPagoId: tipoPagoData?.tipoId ?? "",
 				gastoCompraId,
-				monto: reconciliacionMonto,
+				monto: originalAmount,
 				montoBanco: String(saldoADescontar),
 				monedaBanco: cuentaBancaria.moneda,
 				fechaReconciliacion: now,
-				moneda: reconciliacionMoneda,
+				moneda: currency,
 				tasaCambio: conversion.tasaCambio,
 				montoConvertido: conversion.montoConvertido,
-				...(conversion.fxEvidence ?? {}),
+				...conversion.fxEvidence,
 				descripcion: `Restock pagado - ${productoNombre}`,
 				periodo,
 				estado: "PAGADA",
@@ -619,7 +629,7 @@ async function handlePaymentInTransaction(
 		});
 
 		await tx.cuentaBancaria.update({
-			where: { cuentaId },
+			where: { cuentaId, tenantId, isActive: true, moneda: functionalCurrency },
 			data: { saldo: { decrement: saldoADescontar } },
 		});
 
@@ -635,10 +645,7 @@ async function handlePaymentInTransaction(
 			},
 		);
 	} else if (formaPagoFinal === "PAGO_PARCIAL" && canRun) {
-		const isForeignCurrency = monedaOriginal && monedaOriginal !== "CUP";
-
-		const deudaMonto = isForeignCurrency ? montoOriginal! : totalCost;
-		const deudaMoneda = isForeignCurrency ? monedaOriginal! : "CUP";
+		const { functionalCurrency: monedaFuncional, ...fxEvidence } = conversion.fxEvidence;
 
 		const cuentaPorPagar = await tx.cuentaPorPagar.create({
 			data: {
@@ -647,10 +654,16 @@ async function handlePaymentInTransaction(
 				gastoCompraId,
 				proveedorId: vendorId,
 				proveedorNombre: vendorNombre,
-				montoDeuda: deudaMonto,
+				montoDeuda: originalAmount,
+				montoDeudaFuncional: conversion.montoConvertido,
+				montoPagadoFuncional: 0,
+				monedaOriginal: currency,
+				monedaFuncional,
+				tasaCambio: conversion.tasaCambio,
+				...fxEvidence,
 				montoPagado: 0,
-				saldoPendiente: deudaMonto,
-				moneda: deudaMoneda,
+				saldoPendiente: originalAmount,
+				moneda: currency,
 				fechaEmision: now,
 				estado: "PENDIENTE",
 				tenantId,

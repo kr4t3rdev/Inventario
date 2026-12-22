@@ -6,6 +6,8 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { restockProductoAction } from '../actions-restock';
+import { verifyAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
+import { construirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service';
 import { allocateFifoForVentaItem, getCostoFifoVentaValorado, restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
 
 const { auth } = vi.hoisted(() => ({ auth: { user: null as AuthenticatedUser | null } }));
@@ -253,5 +255,110 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: id } })).toBe(1);
     expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: id } })).toBe(1);
     expect(await prisma.lote.count({ where: { tenantId, productoId: id } })).toBe(1);
+  });
+});
+
+describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
+  const nombre = 'restock-usd-' + randomUUID();
+  let tenantId: string, categoriaId: string, almacenId: string, vendorId: string, cuentaId: string;
+  beforeAll(async () => {
+    const [identity] = await prisma.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`
+      SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
+    assertDisposableDatabaseIdentity(identity, process.env);
+    ({ tenantId } = await prisma.tenant.create({ data: { nombre, slug: nombre } }));
+    await prisma.moneda.upsert({ where: { codigo: 'CUP' }, create: { codigo: 'CUP', nombre: 'Peso', simbolo: '$' }, update: {} });
+    await prisma.moneda.upsert({ where: { codigo: 'USD' }, create: { codigo: 'USD', nombre: 'Dólar', simbolo: '$' }, update: {} });
+    await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: 'USD', updatedBy: nombre } });
+    const now = new Date(), year = now.getUTCFullYear(), month = now.getUTCMonth();
+    await prisma.periodoContable.create({ data: { tenantId, tipo: 'MENSUAL', estado: 'ABIERTO',
+      fechaInicio: new Date(Date.UTC(year, month, 1)), fechaFin: new Date(Date.UTC(year, month + 1, 1) - 1) } });
+    ({ catId: categoriaId } = await prisma.categoria.create({ data: { tenantId, nombre } }));
+    ({ almacenId } = await prisma.almacen.create({ data: { tenantId, nombre } }));
+    ({ vendorId } = await prisma.vendor.create({ data: { tenantId, nombre } }));
+    ({ cuentaId } = await prisma.cuentaBancaria.create({ data: { tenantId, nombreBanco: nombre,
+      numeroCuenta: nombre, tipoCuenta: 'EFECTIVO', moneda: 'USD', saldo: 5000 } }));
+    await prisma.tipoPago.create({ data: { tenantId, nombre, cuentaDefecto: cuentaId } });
+    const { userId } = await prisma.user.create({ data: { name: nombre, email: nombre + '@test.local', password: 'fixture' } });
+    auth.user = { userId, tenantId, name: nombre, email: nombre + '@test.local', role: 'admin',
+      tenantRole: 'manager', isActive: true, planFeatures: { 'cuentas-pagar': true } };
+  });
+  afterAll(() => prisma.$disconnect());
+  async function request() {
+    const { id } = await prisma.producto.create({ data: { tenantId, categoriaId, almacenId, vendorId,
+      nombre, precioCosto: 100, precioVenta: 150, stock: 10 } });
+    await prisma.stockUbicacion.create({ data: { tenantId, productoId: id, tipoUbicacion: 'almacen',
+      ubicacionId: almacenId, cantidad: 10, cantidadDisponible: 10 } });
+    return { productoId: id, cantidad: 2, precioCosto: 50, idempotencyKey: randomUUID() };
+  }
+  async function saldo(id = cuentaId) { return (await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: id } })).saldo; }
+  const fx = { moneda: 'CUP', monedaOriginal: 'CUP', montoOriginal: 10000, tasaCambio: 0.01, montoConvertido: 100 };
+  it.each([false, true])('deuda parcial en USD, moneda extranjera=%s', async (foreign) => {
+    const input = { ...await request(), ...(foreign ? fx : {}), formaPago: 'PAGO_PARCIAL' as const, estado: 'PENDIENTE' as const };
+    const { gastoCompra } = expectActionSuccess(await restockProductoAction(input)).data;
+    const deuda = await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { gastoCompraId: gastoCompra.gastoCompraId } });
+    expect(deuda).toMatchObject({ moneda: foreign ? 'CUP' : 'USD',
+      monedaOriginal: foreign ? 'CUP' : 'USD', monedaFuncional: 'USD', fxEvidenceFingerprint: expect.any(String) });
+    expect(Number(deuda.montoDeuda)).toBe(foreign ? 10000 : 100);
+    expect(Number(deuda.montoDeudaFuncional)).toBe(100);
+    expect(Number(deuda.tasaCambio)).toBe(foreign ? 0.01 : 1);
+    expect(verifyAppliedFxEvidence({ ...deuda, originalAmount: Number(deuda.montoDeuda),
+      originalCurrency: deuda.moneda, functionalCurrency: deuda.monedaFuncional!, convertedAmount: Number(deuda.montoDeudaFuncional),
+      exchangeRate: Number(deuda.tasaCambio) })).toBe(true);
+  });
+  it.each([false, true])('pago completo desde cuenta USD, moneda extranjera=%s', async (foreign) => {
+    const input = { ...await request(), ...(foreign ? fx : {}), cuentaId, formaPago: 'PAGO_COMPLETO' as const };
+    const antes = await saldo();
+    const { gastoCompra } = expectActionSuccess(await restockProductoAction(input)).data;
+    const pago = await prisma.reconciliacionGasto.findFirstOrThrow({ where: { tenantId, gastoCompraId: gastoCompra.gastoCompraId } });
+    expect(pago).toMatchObject({ moneda: foreign ? 'CUP' : 'USD', monedaBanco: 'USD',
+      functionalCurrency: 'USD', fxEvidenceFingerprint: expect.any(String) });
+    expect(Number(pago.monto)).toBe(foreign ? 10000 : 100);
+    expect(Number(pago.montoConvertido)).toBe(100);
+    expect(Number(pago.montoBanco)).toBe(100);
+    expect(verifyAppliedFxEvidence({ ...pago, originalAmount: Number(pago.monto), originalCurrency: pago.moneda,
+      functionalCurrency: pago.functionalCurrency!, convertedAmount: Number(pago.montoConvertido),
+      exchangeRate: Number(pago.tasaCambio) })).toBe(true);
+    const evento = await prisma.$transaction(tx => construirEventoLiquidacion(tx, { tenantId, userId: auth.user!.userId },
+      { tipo: 'PAGO_CXP', reconciliacion: pago, treasuryAccountType: 'EFECTIVO' }));
+    expect(evento).toMatchObject({ moneda: foreign ? 'CUP' : 'USD', monedaFuncional: 'USD', medioCobro: 'CAJA',
+      fxEvidenceFingerprint: pago.fxEvidenceFingerprint });
+    expect(Number(evento.montoFuncional)).toBe(100);
+    expect(await saldo()).toBe(antes - 100);
+    expectActionSuccess(await restockProductoAction(input));
+    expect(await saldo()).toBe(antes - 100);
+  });
+  it.each(['PAGO_PARCIAL', 'PAGO_COMPLETO'] as const)('rechaza FX contrario al costo persistido: %s', async (formaPago) => {
+    const input = { ...await request(), ...fx, montoOriginal: 20000, montoConvertido: 200, formaPago, cuentaId };
+    expect(await restockProductoAction(input)).toMatchObject({ success: false, error: { code: 'INCONSISTENT_CONVERSION' } });
+    expect((await prisma.producto.findUniqueOrThrow({ where: { id: input.productoId } })).stock).toBe(10);
+    expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: input.productoId } })).toBe(0);
+  });
+  it('rechaza moneda extranjera sin tasa ni monto original', async () => {
+    const input = { ...await request(), monedaOriginal: 'CUP', formaPago: 'PAGO_PARCIAL' as const };
+    expect(await restockProductoAction(input)).toMatchObject({ success: false, error: { code: 'FX_EVIDENCE_REQUIRED' } });
+    expect(await prisma.compraProducto.count({ where: { tenantId, productoId: input.productoId } })).toBe(0);
+  });
+  it.each([
+    { ...fx, montoOriginal: 10000.4, montoConvertido: 100.004, code: 'INCONSISTENT_CONVERSION' },
+    { ...fx, moneda: 'XXX', monedaOriginal: 'XXX', code: 'FX_CURRENCY_INVALID' },
+  ])('rechaza diferencia subcentavo o moneda inexistente: $code', async ({ code, ...conversion }) => {
+    const input = { ...await request(), ...conversion, formaPago: 'PAGO_PARCIAL' as const };
+    expect(await restockProductoAction(input)).toMatchObject({ success: false, error: { code } });
+    expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: input.productoId } })).toBe(0);
+  });
+
+  it('no descuenta una cuenta ajena ni una cuenta de moneda distinta 1:1', async () => {
+    const otro = await prisma.tenant.create({ data: { nombre: nombre + '-otro', slug: nombre + '-otro' } });
+    for (const bank of [
+      { tenantId: otro.tenantId, moneda: 'USD', code: 'INACTIVE_ACCOUNT' },
+      { tenantId, moneda: 'CUP', code: 'PAYMENT_ACCOUNT_CURRENCY_MISMATCH' },
+    ]) {
+      const cuenta = await prisma.cuentaBancaria.create({ data: { tenantId: bank.tenantId, nombreBanco: nombre,
+        numeroCuenta: randomUUID(), moneda: bank.moneda, tipoCuenta: 'EFECTIVO', saldo: 1000 } });
+      const input = { ...await request(), cuentaId: cuenta.cuentaId, formaPago: 'PAGO_COMPLETO' as const };
+      expect(await restockProductoAction(input)).toMatchObject({ success: false, error: { code: bank.code } });
+      expect(await saldo(cuenta.cuentaId)).toBe(1000);
+      expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: input.productoId } })).toBe(0);
+    }
   });
 });
