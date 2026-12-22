@@ -36,9 +36,7 @@ function redirectAfterOAuth(
   error?: string,
   query: Record<string, string> = {},
 ): NextResponse {
-  const destination = request.nextUrl.clone()
-  destination.pathname = path
-  destination.search = ''
+  let destination = new URL(path, request.url)
 
   try {
     const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL
@@ -47,8 +45,7 @@ function redirectAfterOAuth(
       if (process.env.NODE_ENV === 'production' && configuredOrigin.protocol !== 'https:') {
         throw new Error('NEXT_PUBLIC_APP_URL must use HTTPS in production')
       }
-      destination.protocol = configuredOrigin.protocol
-      destination.host = configuredOrigin.host
+      destination = new URL(path, configuredOrigin.origin)
     } else if (process.env.NODE_ENV === 'production') {
       throw new Error('NEXT_PUBLIC_APP_URL is required in production')
     }
