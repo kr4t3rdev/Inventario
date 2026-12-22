@@ -637,6 +637,7 @@ describe("Productos Server Actions", () => {
 			},
 			stockMoveLine: { upsert: vi.fn() },
 			tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: "CUP" }) },
+			moneda: { findUnique: vi.fn().mockResolvedValue({ isActive: true }) },
 			lote: { create: vi.fn() },
 			producto: {
 				findUnique: vi.fn(),
@@ -772,6 +773,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 			});
 			mockTx.reconciliacionGasto.create.mockResolvedValue({});
@@ -838,6 +840,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "BANCOS",
 			});
@@ -958,7 +961,8 @@ describe("Productos Server Actions", () => {
 			mockTx.gastoCompra.create.mockResolvedValue({
 				...mockGastoCompra,
 				gastoCompraId: "gasto-usd-1",
-				total: 250, // 5 * 50 USD
+				precioUnitario: 1200,
+				total: 6000, // 5 * 50 USD * 24 CUP/USD
 			});
 			mockTx.compraProducto.create.mockResolvedValue({
 				compraProductoId: "compra-usd-1",
@@ -969,6 +973,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "EFECTIVO",
 			});
@@ -983,7 +988,7 @@ describe("Productos Server Actions", () => {
 				gastoCompra: {
 					...mockGastoCompra,
 					gastoCompraId: "gasto-usd-1",
-					total: 250,
+					total: 6000,
 				},
 				newProductInstance: null,
 				compraProducto: { compraProductoId: "compra-usd-1" },
@@ -994,7 +999,7 @@ describe("Productos Server Actions", () => {
 				...validRestockInput,
 				productoId: "prod-1",
 				cantidad: 5,
-				precioCosto: 50,
+				precioCosto: 1200,
 				formaPago: "PAGO_COMPLETO",
 				moneda: "USD",
 				tasaCambio: 24,
@@ -1050,6 +1055,7 @@ describe("Productos Server Actions", () => {
 			mockTx.tipoPago.findFirst.mockResolvedValue({ tipoId: "tipo-1", cuentaDefecto: "cuenta-1" });
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "BANCOS",
 			});
@@ -1085,6 +1091,7 @@ describe("Productos Server Actions", () => {
 			mockTx.tipoPago.findFirst.mockResolvedValue({ tipoId: "tipo-1", cuentaDefecto: "cuenta-1" });
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 				tipoCuenta: "BANCOS",
 			});
@@ -1202,6 +1209,7 @@ describe("Productos Server Actions", () => {
 			});
 			mockTx.cuentaBancaria.findUnique.mockResolvedValue({
 				cuentaId: "cuenta-1",
+				moneda: "CUP",
 				isActive: true,
 			});
 			mockTx.reconciliacionGasto.create.mockResolvedValue({});
