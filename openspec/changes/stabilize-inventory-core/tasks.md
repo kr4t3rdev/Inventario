@@ -37,7 +37,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.4a Mermas: espejo físico transaccional y secuencia de Kardex en ediciones sucesivas; [evidencia](evidencia-mermas-p0-01.md).
   - [x] 1.3b.4b.i Mermas: CAS edición/anulación y movimientos/reversión exacta por hoja certificada.
   - [x] 1.3b.4b.ii Mermas: permisos en web/móvil y filtro de referencias históricas por tenant.
-  - [ ] 1.3b.4b.iii Mermas: diagnóstico de historial no certificado.
+  - [x] 1.3b.4b.iii Mermas: diagnóstico histórico de solo lectura, incluyendo anulaciones con evidencia.
+  - [ ] 1.3b.4b.iv Validar las mermas históricas sobre copia representativa anonimizada.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

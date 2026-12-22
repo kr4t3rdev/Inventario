@@ -23,3 +23,8 @@ Sin nuevas migraciones; no se certifican ni reparan espejos históricos. Sigue C
 Base #653 (067872b4). RED: 12 accesos sin permiso aceptados (mutaciones web/móvil y lectores/estadísticas), 3 canales de lectura devolvían relaciones ajenas, y 3 mutaciones sobre una merma con almacén ajeno no devolvían NOT_FOUND.
 GREEN: permisos existentes registrar (alta/lectura), editar, eliminar en cada entrada; no se amplían roles. Filtro común por tenant del documento, producto y almacén cuando existe; estadísticas con misma población; verificación transaccional de referencias después del CAS. Legacy sin almacén no se presenta como trazabilidad certificada.
 35/35 PostgreSQL real con fixtures sintéticos; 78/78 unitarias/contrato de permisos; lint y tipos focalizados; AS-03 vigente. No se exponen datos ajenos, se mantienen rutas y formato, sin migración. Falta el diagnóstico del historial no certificado; no reparar registros.
+
+## Corte 1.3b.4b.iii — Diagnóstico histórico
+- El reporte SQL común de solo lectura incorpora la unión de mermas vigentes, sus espejos y movimientos por tenant; no trata toda merma borrada como huérfana. Contrasta originales/compensaciones exactas (producto, ubicación, hoja, cantidad, costo y secuencia), saldo activo y espejo presente/histórico.
+- RED por sección ausente; GREEN 7/7 PostgreSQL 17 sintético. Siete orígenes: vigente y anulado con evidencia coherente sin alertas; legacy, sin movimientos/espejo, referencia ajena, reversión de costo distinto y huérfano sin espejo generan alertas. Mantiene aislamiento, snapshot READ ONLY, timeout, límite 500 y totales.
+- No certifica evidencia física por saldo neto, ni reconstruye hoja o corrige datos. Una copia representativa anonimizada continúa pendiente.
