@@ -25,6 +25,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [x] 1.3b.2a Paridad de consultas y edición de vales, permisos, alcance y estado; [evidencia](evidencia-vales-p0-01.md).
   - [x] 1.3b.2b.i Diagnóstico histórico de vales y movimientos huérfanos de solo lectura; [evidencia](evidencia-vales-p0-01.md).
   - [ ] 1.3b.2b.ii Ejecutar el diagnóstico en copia representativa anonimizada (producción sin vales al 22/12/2026); no corregir sin trazabilidad y autorización.
+  - [x] 1.3b.3a Matriz inicial traslados/reservas; cancelación móvil CAS completo, conflicto de disponibilidad 409 y caracterización parcial; [matriz](matriz-traslados-reservas.md).
+  - [ ] 1.3b.3b Caracterizar permisos, relaciones, origen PV, cuatro topologías y reversión exacta por hoja.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

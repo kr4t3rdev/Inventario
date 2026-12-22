@@ -121,9 +121,8 @@ export async function DELETE(request: Request, context: RouteContext) {
     }
 
     await prisma.$transaction(async (tx: any) => {
-      // Reclamo atómico y tenant-scoped: incluye la cantidad recibida porque
-      // una PARCIAL puede recibir más unidades sin cambiar de estado, y sin
-      // ese dato dos cancelaciones concurrentes podrían revertir dos veces.
+      // Reclamar la versión física completa: una edición web puede cambiar
+      // cantidad, producto u origen/destino sin cambiar estado ni recepción.
       const claim = await tx.transferencia.updateMany({
         where: {
           transferenciaId: id,
@@ -131,6 +130,12 @@ export async function DELETE(request: Request, context: RouteContext) {
           deletedAt: null,
           estado: existing.estado,
           cantidadRecibida: existing.cantidadRecibida ?? null,
+          productoId: existing.productoId,
+          cantidad: existing.cantidad,
+          origenId: existing.origenId,
+          destinoId: existing.destinoId,
+          puntoDeVentaOrigenId: existing.puntoDeVentaOrigenId,
+          puntoDeVentaDestinoId: existing.puntoDeVentaDestinoId,
         },
         data: { estado: 'CANCELADA', deletedAt: new Date() },
       });
@@ -200,6 +205,9 @@ export async function DELETE(request: Request, context: RouteContext) {
         409,
         'CONFLICT',
       );
+    }
+    if (code === 'STOCK_INSUFICIENTE' || code === 'STOCK_CONCURRENCIA' || code === 'STOCK_DETALLE_INCONSISTENTE') {
+      return errorResponse('El stock disponible no permite revertir la transferencia', 409, 'CONFLICT');
     }
     console.error('Error eliminando transferencia (mobile):', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
