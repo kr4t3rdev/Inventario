@@ -7,6 +7,9 @@ import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { restockProductoAction } from '../actions-restock';
 import { comprobarElegibilidadRestock } from '../services/restock-reversal-eligibility';
+import { anularRestockInterno } from '../services/restock-reversal';
+import { revertirMovimientoKardex } from '@/features/inventario/movimientos';
+import { applyPagoGastoWorkflow } from '@/lib/services/pago-gastos-workflow';
 import { verifyAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { construirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service';
 import { allocateFifoForVentaItem, getCostoFifoVentaValorado, restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
@@ -325,6 +328,102 @@ describe('RESTOCK con moneda funcional USD — PostgreSQL', () => {
     }
     const validar = (id: string, tenant = tenantId) => prisma.$transaction(tx => comprobarElegibilidadRestock(tx, tenant, id));
     const noEligible = { code: 'RESTOCK_NOT_REVERSIBLE' };
+
+    const anular = (compraId: string, tenant = tenantId) => anularRestockInterno({ tenantId: tenant, compraId, userId: auth.user!.userId, motivo: 'Prueba de corrección' });
+    it.each(['sumar_stock', 'nueva_instancia'] as const)('compensa exactamente stock, precio, lote, gasto y CxP sin borrar enlaces %s', async tipo => {
+      const compra = await compraFixture(tipo);
+      const antes = await saldo();
+      const resultado = await anular(compra.compraProductoId);
+      expect(resultado).toEqual({ id: compra.compraProductoId, estado: 'ANULADA' });
+      const producto = await prisma.producto.findUniqueOrThrow({ where: { id: compra.productoId } });
+      expect(producto.stock).toBe(tipo === 'nueva_instancia' ? 0 : 10);
+      if (tipo === 'sumar_stock') expect(producto).toMatchObject({ precioCosto: 100, precioVenta: 150 });
+      const kardex = await prisma.stockMoveLine.findMany({ where: { tenantId, origenId: compra.gastoCompraId! }, orderBy: { secuencia: 'asc' } });
+      expect(kardex.map(m => [m.cantidad, m.costoUnitario, m.ubicacionHijaId])).toEqual([
+        [2,50,kardex[0].ubicacionHijaId],[-2,50,kardex[0].ubicacionHijaId],
+      ]);
+      expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: producto.id } })).toMatchObject({ cantidad: producto.stock, cantidadDisponible: producto.stock });
+      expect(await prisma.stockUbicacionDetalle.findFirst({ where: { tenantId, productoId: producto.id, ubicacionHijaId: kardex[0].ubicacionHijaId! } })).toMatchObject({ cantidad: producto.stock, cantidadDisponible: producto.stock });
+      expect(await prisma.lote.findUniqueOrThrow({ where: { restockId: compra.compraProductoId } })).toMatchObject({ cantidadInicial: 2, cantidadDisponible: 0 });
+      expect(await prisma.gastoCompra.findUniqueOrThrow({ where: { gastoCompraId: compra.gastoCompraId! } })).toMatchObject({ deletedAt: expect.any(Date), total: 100 });
+      const deuda = await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! } });
+      expect(deuda.deletedAt).toBeInstanceOf(Date);
+      expect(Number(deuda.montoDeuda)).toBe(100);
+      expect(Number(deuda.montoPagado)).toBe(0);
+      expect(await prisma.compraProducto.findUniqueOrThrow({ where: { compraProductoId: compra.compraProductoId } }))
+        .toMatchObject({ estado: 'ANULADA', gastoCompraId: compra.gastoCompraId, cuentaPorPagarId: compra.cuentaPorPagarId, deletedAt: null });
+      expect(await saldo()).toBe(antes);
+      expect(await anular(compra.compraProductoId)).toEqual(resultado);
+      expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: compra.gastoCompraId! } })).toBe(2);
+      await expect(prisma.compraProducto.update({ where: { compraProductoId: compra.compraProductoId }, data: { estado: 'PENDIENTE' } })).rejects.toThrow();
+    });
+
+    it('la barrera SQL rechaza una compensación ficticia aun con lote y finanzas retirados', async () => {
+      const compra = await compraFixture();
+      await expect(prisma.$transaction(async tx => {
+        const movimiento = await tx.stockMoveLine.findFirstOrThrow({ where: { tenantId, origenId: compra.gastoCompraId! } });
+        const now = new Date();
+        await revertirMovimientoKardex(tx, { ...movimiento, tipoOrigen: 'COMPRA', creadoPorId: auth.user!.userId, createdAt: now });
+        await tx.lote.update({ where: { restockId: compra.compraProductoId }, data: { cantidadDisponible: 0 } });
+        await tx.cuentaPorPagar.update({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! }, data: { deletedAt: now } });
+        await tx.gastoCompra.update({ where: { gastoCompraId: compra.gastoCompraId! }, data: { deletedAt: now } });
+        // No se registra el delta físico ni se restauran precios.
+        await tx.compraProducto.update({ where: { compraProductoId: compra.compraProductoId }, data: { estado: 'ANULADA' } });
+      })).rejects.toThrow(/23514/);
+      expect(await prisma.compraProducto.findUniqueOrThrow({ where: { compraProductoId: compra.compraProductoId } })).toEqual(compra);
+      expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: compra.gastoCompraId! } })).toBe(1);
+    });
+
+    it('no permite liquidar el gasto anulado ni lo cuenta como deuda activa', async () => {
+      const compra = await compraFixture();
+      const antes = await saldo();
+      await anular(compra.compraProductoId);
+      expect(await prisma.cuentaPorPagar.count({ where: { tenantId, cuentaPorPagarId: compra.cuentaPorPagarId!, deletedAt: null } })).toBe(0);
+      await expect(prisma.$transaction(tx => applyPagoGastoWorkflow(tx, { tenantId, tipoGasto: 'compra',
+        referenciaId: compra.gastoCompraId!, gastoCompraId: compra.gastoCompraId!, cuentaPorPagarId: compra.cuentaPorPagarId!,
+        cuentaId, reconciliadoPor: auth.user!.userId, descripcion: 'Pago posterior', monto: 1, moneda: 'CUP' })))
+        .rejects.toMatchObject({ code: 'REFERENCIA_NO_ENCONTRADA' });
+      expect(await saldo()).toBe(antes);
+    });
+
+    it('rechaza anulación real al cerrar el período de origen', async () => {
+      const compra = await compraFixture();
+      const periodo = await prisma.periodoContable.findFirstOrThrow({ where: { tenantId, estado: 'ABIERTO' } });
+      await prisma.periodoContable.update({ where: { periodoId: periodo.periodoId }, data: { estado: 'CERRADO' } });
+      try {
+        await expect(anular(compra.compraProductoId)).rejects.toMatchObject({ code: 'PERIODO_CERRADO' });
+        expect((await prisma.producto.findUniqueOrThrow({ where: { id: compra.productoId } })).stock).toBe(12);
+        expect(await prisma.compraProducto.findUniqueOrThrow({ where: { compraProductoId: compra.compraProductoId } })).toEqual(compra);
+      } finally { await prisma.periodoContable.update({ where: { periodoId: periodo.periodoId }, data: { estado: 'ABIERTO' } }); }
+    });
+
+    it('dos anulaciones simultáneas no duplican efectos', async () => {
+      const compra = await compraFixture();
+      const resultados = await Promise.all([anular(compra.compraProductoId), anular(compra.compraProductoId)]);
+      expect(resultados[0]).toEqual(resultados[1]);
+      expect((await prisma.producto.findUniqueOrThrow({ where: { id: compra.productoId } })).stock).toBe(10);
+      expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: compra.gastoCompraId! } })).toBe(2);
+    });
+
+    it('el fallo tardío de persistencia revierte toda la compensación', async () => {
+      const compra = await compraFixture();
+      const before = await prisma.producto.findUniqueOrThrow({ where: { id: compra.productoId } });
+      const db = new Client({ connectionString: url }); await db.connect();
+      try {
+        await db.query(`ALTER TABLE "CompraProducto" ADD CONSTRAINT r01_reject_void_test CHECK (estado <> 'ANULADA') NOT VALID`);
+        try {
+          await expect(anular(compra.compraProductoId)).rejects.toThrow();
+          expect(await prisma.producto.findUniqueOrThrow({ where: { id: compra.productoId } })).toEqual(before);
+          expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: compra.productoId } })).toMatchObject({ cantidad: 12, cantidadDisponible: 12 });
+          expect(await prisma.lote.findUniqueOrThrow({ where: { restockId: compra.compraProductoId } })).toMatchObject({ cantidadDisponible: 2 });
+          expect(await prisma.gastoCompra.findUniqueOrThrow({ where: { gastoCompraId: compra.gastoCompraId! } })).toMatchObject({ deletedAt: null });
+          expect(await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { cuentaPorPagarId: compra.cuentaPorPagarId! } })).toMatchObject({ deletedAt: null });
+          expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: compra.gastoCompraId! } })).toBe(1);
+          expect(await prisma.compraProducto.findUniqueOrThrow({ where: { compraProductoId: compra.compraProductoId } })).toEqual(compra);
+        } finally { await db.query('ALTER TABLE "CompraProducto" DROP CONSTRAINT r01_reject_void_test'); }
+      } finally { await db.end(); }
+      expect(await anular(compra.compraProductoId)).toEqual({ id: compra.compraProductoId, estado: 'ANULADA' });
+    });
 
     it.each(['sumar_stock', 'nueva_instancia'] as const)('acepta solo la reposición íntegra, pendiente y sin efectos posteriores %s', async tipo => {
       const compra = await compraFixture(tipo);

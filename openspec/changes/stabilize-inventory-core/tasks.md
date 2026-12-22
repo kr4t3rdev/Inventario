@@ -62,7 +62,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
   - [ ] 2.3e Definir y probar reversión operativa física y financiera antes de desplegar el escritor; mantener protección de anulación ficticia.
     - [x] 2.3e.1 Persistir snapshot prospectivo de reversión con estado anterior/posterior y Kardex por hoja; no reconstruir históricos.
     - [x] 2.3e.2 Validar elegibilidad bajo bloqueo y detectar incluso efectos neto cero; no exponer todavía acción.
-    - [ ] 2.3e.3 Implementar compensación física y financiera transaccional con evidencia persistida, guard de estado y pruebas de rollback/concurrencia.
+    - [x] 2.3e.3 Motor interno de compensación física y financiera serializable, guard SQL, rollback y doble anulación.
+    - [ ] 2.3e.4 Endurecer prueba persistida por hoja y terminalidad financiera, adaptar diagnóstico y validar permisos/paridad web-móvil y carreras integrales; después exponer acción.
 - [ ] 2.4 Inventariar fragmentación y compras RESTOCK sin lote. Ensayar mapeo de solo lectura con vínculos y documentos comprobables, SKU nulos y casos ambiguos; no fusionar por nombre ni reasignar históricos sin autorización.
   - [x] 2.4a Diagnóstico SQL de solo lectura por compra, con vínculos explícitos, alertas de gasto/Kardex/lote/FIFO, aislamiento por tenant y pruebas sintéticas.
   - [ ] 2.4b Ejecutar diagnóstico sobre copia representativa anonimizada; evaluar evidencia y proponer tratamiento de casos ambiguos sin cambiar datos.
