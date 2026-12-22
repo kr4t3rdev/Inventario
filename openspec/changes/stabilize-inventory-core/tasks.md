@@ -46,7 +46,8 @@ Implementación iniciada: [matriz inicial, ejecución y evidencia RED/GREEN](con
     - [x] Carreras de apertura frente a alta/anulación manual de ajustes: misma garantía transaccional serializable; conserva CAS y compensaciones.
     - [x] Conciliación obsoleta por movimientos: lock de saldos, verificación del teórico y Kardex, rechazo atómico y recuento.
     - [x] Saldos legacy sin desglose: apertura y conciliación por hoja exigen igualdad de físico y reservado agregado/detalle.
-    - [ ] Capturas y diagnóstico histórico de referencias y trazabilidad.
+    - [x] Capturas: referencias válidas del tenant y ubicación, segunda captura con primera completa y autor distinto, conciliación con dos cantidades reales.
+    - [ ] Diagnóstico histórico de referencias, autores y trazabilidad.
 
 ## 2. P0-04 — Procedencia de reposición e identidad histórica
 

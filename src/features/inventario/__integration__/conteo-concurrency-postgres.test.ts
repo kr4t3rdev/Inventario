@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
-import { cancelarConteoAction, conciliarConteoAction, iniciarConteoAction, registrarConteoAction } from '@/features/inventario/actions-conteos';
+import { cancelarConteoAction, conciliarConteoAction, getConteoLineasAction, iniciarConteoAction, registrarConteoAction } from '@/features/inventario/actions-conteos';
 import { anularAjusteAction, createAjusteAction } from '@/features/inventario/actions-ajustes';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
@@ -186,6 +186,80 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     expect(await captura).toMatchObject({ success: false, error: { code: 'ESTADO_INVALIDO' } });
     expect(await balance(conteoId, stockId)).toEqual({ estado: 'CANCELADO', saldo: 10, ajustes: 0, kardex: [] });
     expect(await prisma.conteoLinea.findFirstOrThrow({ where: { conteoId } })).toMatchObject({ conteo2: null });
+  });
+
+  it.each(['producto inexistente', 'tenant de línea ajeno', 'ubicación ajena'])(
+    'rechaza capturar un conteo histórico con %s sin mutar cabecera ni líneas', async caso => {
+      const { conteoId, stockId, productoId } = await fixture(12, true);
+      const idInvalido = randomUUID();
+      await prisma.conteoInventario.update({ where: { id: conteoId }, data: {
+        estado: 'BORRADOR', ...(caso === 'ubicación ajena' ? { ubicacionId: idInvalido } : {}),
+      } });
+      await prisma.conteoLinea.updateMany({ where: { conteoId }, data: {
+        conteo1: null, conteo2: null,
+        ...(caso === 'producto inexistente' ? { productoId: idInvalido } : {}),
+        ...(caso === 'tenant de línea ajeno' ? { tenantId: idInvalido } : {}),
+      } });
+      const result = await registrarConteoAction({ conteoId, lineas: [
+        { productoId: caso === 'producto inexistente' ? idInvalido : productoId, cantidad: 9 },
+      ] });
+      expect(await balance(conteoId, stockId)).toEqual({ estado: 'BORRADOR', saldo: 10, ajustes: 0, kardex: [] });
+      expect(await prisma.conteoLinea.findFirstOrThrow({ where: { conteoId } })).toMatchObject({
+        conteo1: null, conteo2: null, usuario1Id: null,
+      });
+      expect(result).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+    },
+  );
+
+  it.each(['productoId', 'tenantId'] as const)('no presenta línea histórica con %s inválido como captura válida', async campo => {
+    const { conteoId } = await fixture(12, true);
+    await prisma.conteoLinea.updateMany({ where: { conteoId }, data: { [campo]: randomUUID() } });
+    expect(await getConteoLineasAction({ conteoId })).toMatchObject({ success: false, error: { code: 'NOT_FOUND' } });
+  });
+
+  it.each(['sin autor', 'sin cantidad'])('rechaza segunda pasada con primera captura %s', async caso => {
+    const { conteoId, stockId, productoId } = await fixture(12, true);
+    await prisma.conteoInventario.update({ where: { id: conteoId }, data: { estado: 'CONTEO_1' } });
+    await prisma.conteoLinea.updateMany({ where: { conteoId }, data: {
+      conteo1: caso === 'sin cantidad' ? null : 12,
+      usuario1Id: caso === 'sin autor' ? null : randomUUID(), conteo2: null,
+    } });
+    const result = await registrarConteoAction({ conteoId, lineas: [{ productoId, cantidad: 12 }] });
+    expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_1', saldo: 10, ajustes: 0, kardex: [] });
+    expect(await prisma.conteoLinea.findFirstOrThrow({ where: { conteoId } })).toMatchObject({ conteo2: null, usuario2Id: null });
+    expect(result).toMatchObject({ success: false, error: { code: 'CAPTURA_INCOMPLETA' } });
+  });
+
+  it('registra dos capturas ciegas legítimas de cero con autores distintos', async () => {
+    const { conteoId, stockId, productoId } = await fixture(12, true);
+    const segundo = await prisma.user.create({ data: { name: nombre, email: `${randomUUID()}@test.local`, password: 'fixture' } });
+    const primero = control.user!;
+    await prisma.conteoInventario.update({ where: { id: conteoId }, data: { estado: 'BORRADOR' } });
+    await prisma.conteoLinea.updateMany({ where: { conteoId }, data: { conteo1: null, conteo2: null } });
+    const entrada = { conteoId, lineas: [{ productoId, cantidad: 0 }] };
+    try {
+      expect((await registrarConteoAction(entrada)).success).toBe(true);
+      const ciega = expectActionSuccess(await getConteoLineasAction({ conteoId })).data;
+      expect(ciega.lineas[0]).not.toHaveProperty('conteo1');
+      expect(await registrarConteoAction(entrada)).toMatchObject({ success: false, error: { code: 'MISMO_CONTADOR' } });
+      control.user = { ...primero, userId: segundo.userId };
+      expect((await registrarConteoAction(entrada)).success).toBe(true);
+      expect(await prisma.conteoLinea.findFirstOrThrow({ where: { conteoId } })).toMatchObject({
+        conteo1: 0, conteo2: 0, usuario1Id: primero.userId, usuario2Id: segundo.userId,
+      });
+      expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+    } finally {
+      control.user = primero;
+      await prisma.user.delete({ where: { userId: segundo.userId } });
+    }
+  });
+
+  it('no permite reemplazar una pasada inexistente por el valor final', async () => {
+    const { conteoId, stockId, productoId } = await fixture(12, true);
+    await prisma.conteoLinea.updateMany({ where: { conteoId }, data: { conteo2: null } });
+    const result = await conciliarConteoAction({ conteoId, finales: [{ productoId, contadoFinal: 12 }] });
+    expect(await balance(conteoId, stockId)).toEqual({ estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [] });
+    expect(result).toMatchObject({ success: false, error: { code: 'CAPTURA_INCOMPLETA' } });
   });
 
   it('revierte la transición si faltan valores finales y permite volver a conciliar', async () => {

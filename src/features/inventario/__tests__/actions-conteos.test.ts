@@ -172,13 +172,15 @@ describe('iniciarConteoAction', () => {
 describe('registrarConteoAction (doble captura ciega)', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockTx.producto.findMany.mockResolvedValue([{ id: 'prod-1' }, { id: 'prod-2' }]);
+		mockTx.conteoLinea.updateMany.mockResolvedValue({ count: 1 });
 	});
 
 	it('primera captura pasa el conteo a CONTEO_1 con usuario1Id', async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue(manager);
 		vi.mocked(prisma.conteoInventario.findFirst).mockResolvedValue(conteoBase as any);
 		mockTx.conteoLinea.findMany.mockResolvedValue([
-			{ productoId: 'prod-1', usuario1Id: null },
+			{ tenantId: 'tenant-1', productoId: 'prod-1', usuario1Id: null, conteo1: null },
 		]);
 		mockTx.conteoInventario.findFirstOrThrow.mockResolvedValue({ ...conteoBase, estado: 'CONTEO_1' } as any);
 
@@ -189,7 +191,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 
 		expect(result.success).toBe(true);
 		expect(mockTx.conteoLinea.updateMany).toHaveBeenCalledWith({
-			where: { conteoId: 'conteo-1', productoId: 'prod-1' },
+			where: { conteoId: 'conteo-1', tenantId: 'tenant-1', productoId: 'prod-1' },
 			data: { conteo1: 9, usuario1Id: 'manager-1' },
 		});
 		expect(mockTx.conteoInventario.updateMany).toHaveBeenCalledWith({
@@ -202,8 +204,8 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 		vi.mocked(getCurrentUser).mockResolvedValue(manager);
 		vi.mocked(prisma.conteoInventario.findFirst).mockResolvedValue(conteoBase as any);
 		mockTx.conteoLinea.findMany.mockResolvedValue([
-			{ productoId: 'prod-1', usuario1Id: null },
-			{ productoId: 'prod-2', usuario1Id: null },
+			{ tenantId: 'tenant-1', productoId: 'prod-1', usuario1Id: null, conteo1: null },
+			{ tenantId: 'tenant-1', productoId: 'prod-2', usuario1Id: null, conteo1: null },
 		]);
 
 		const result = await registrarConteoAction({
@@ -220,7 +222,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 		vi.mocked(getCurrentUser).mockResolvedValue(manager);
 		vi.mocked(prisma.conteoInventario.findFirst).mockResolvedValue(conteoBase as any);
 		mockTx.conteoLinea.findMany.mockResolvedValue([
-			{ productoId: 'prod-1', usuario1Id: null },
+			{ tenantId: 'tenant-1', productoId: 'prod-1', usuario1Id: null, conteo1: null },
 		]);
 
 		const result = await registrarConteoAction({
@@ -239,7 +241,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 			estado: 'CONTEO_1',
 		} as any);
 		mockTx.conteoLinea.findMany.mockResolvedValue([
-			{ productoId: 'prod-1', usuario1Id: 'manager-1' },
+			{ tenantId: 'tenant-1', productoId: 'prod-1', usuario1Id: 'manager-1', conteo1: 9 },
 		]);
 		mockTx.conteoInventario.findFirstOrThrow.mockResolvedValue({ ...conteoBase, estado: 'CONTEO_2' } as any);
 
@@ -250,7 +252,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 
 		expect(result.success).toBe(true);
 		expect(mockTx.conteoLinea.updateMany).toHaveBeenCalledWith({
-			where: { conteoId: 'conteo-1', productoId: 'prod-1' },
+			where: { conteoId: 'conteo-1', tenantId: 'tenant-1', productoId: 'prod-1' },
 			data: { conteo2: 9, usuario2Id: 'manager-2' },
 		});
 	});
@@ -262,7 +264,7 @@ describe('registrarConteoAction (doble captura ciega)', () => {
 			estado: 'CONTEO_1',
 		} as any);
 		mockTx.conteoLinea.findMany.mockResolvedValue([
-			{ productoId: 'prod-1', usuario1Id: 'manager-1' },
+			{ tenantId: 'tenant-1', productoId: 'prod-1', usuario1Id: 'manager-1', conteo1: 9 },
 		]);
 
 		const result = await registrarConteoAction({
@@ -287,7 +289,7 @@ describe('getConteoLineasAction', () => {
 			estado: 'CONTEO_1',
 		} as any);
 		vi.mocked(prisma.conteoLinea.findMany).mockResolvedValue([
-			{ productoId: 'prod-1', conteo1: 8, conteo2: null },
+			{ tenantId: 'tenant-1', productoId: 'prod-1', conteo1: 8, conteo2: null },
 		] as any);
 		vi.mocked(prisma.producto.findMany).mockResolvedValue([
 			{ id: 'prod-1', nombre: 'Producto 1', codigoInterno: 'P-1', codigoNegocio: null },
