@@ -35,6 +35,7 @@ export interface ConsultaStockBatchOpts {
 }
 
 export interface ConsultaStockTotalOpts {
+  tenantId?: string
   productoId: string
 }
 
@@ -192,7 +193,7 @@ export async function getStockTotalProducto(
   tx: {
     stockUbicacion: {
       findMany: (args: {
-        where: { productoId: string }
+        where: { productoId: string; tenantId?: string }
         select: { productoId: true; cantidad: true }
       }) => Promise<Array<{ productoId: string; cantidad: number }>>
     }
@@ -200,7 +201,7 @@ export async function getStockTotalProducto(
   opts: ConsultaStockTotalOpts,
 ): Promise<number> {
   const registros = await tx.stockUbicacion.findMany({
-    where: { productoId: opts.productoId },
+    where: { productoId: opts.productoId, ...(opts.tenantId ? { tenantId: opts.tenantId } : {}) },
     select: { productoId: true, cantidad: true },
   })
 

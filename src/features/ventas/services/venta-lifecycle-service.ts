@@ -1,3 +1,4 @@
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -152,6 +153,7 @@ export const VentaLifecycleService = {
 
       // Validación de disponibilidad en el momento de la entrega (sin reserva).
       // Se guarda el costo leído dentro de la tx para que el kardex no derive.
+      await lockInventoryProducts(tx, tenantId, venta.items.map(item => item.productoId));
       const costosEnTx = new Map<string, number>();
       for (const item of venta.items) {
         const producto = await tx.producto.findUnique({
@@ -742,6 +744,7 @@ export const VentaLifecycleService = {
         if (item.producto.tenantId !== tenantId) throw new ActionError('Producto de venta no verificable', 'KARDEX_NO_CERTIFICADO');
         esperadas.set(item.productoId, (esperadas.get(item.productoId) ?? 0) + item.cantidad);
       }
+      await lockInventoryProducts(tx, tenantId, [...esperadas.keys()]);
       const filtros = { tenantId, tipoOrigen: 'VENTA' as const, origenId: venta.ventaId };
       const movimientos = await getMovimientosDeOrigen(tx, filtros);
       const observadas = new Map<string, number>();

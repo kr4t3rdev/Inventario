@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
@@ -12,7 +13,7 @@ import {
 const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-assertDisposableDatabase(process.env);
+const url = assertDisposableDatabase(process.env);
 
 describe('Validez y procedencia FIFO — PostgreSQL', () => {
   const nombre = `r09-${randomUUID()}`;
@@ -90,6 +91,42 @@ describe('Validez y procedencia FIFO — PostgreSQL', () => {
     });
     return { item, lote };
   }
+
+  it('dos allocators concurrentes no sobreasignan la primera compra regular', async () => {
+    const p = await producto(), a = await compra(p.id, 1), b = await compra(p.id, 1);
+    const v1 = await venta(p.id, 1), v2 = await venta(p.id, 1);
+    const holder = new Client({ connectionString: url }), observer = new Client({ connectionString: url });
+    await Promise.all([holder.connect(), observer.connect()]);
+    const suffix = randomUUID().replaceAll('-', ''), key = Math.floor(Math.random() * 1000000000);
+    const fn = 'fifo_barrier_' + suffix, tr = 'fifo_trigger_' + suffix;
+    let pending: Promise<unknown>[] = [];
+    try {
+      await holder.query(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW."tenantId" = TG_ARGV[0] THEN PERFORM pg_advisory_xact_lock(${key}); END IF; RETURN NEW; END; $$`);
+      // tenantId proviene del fixture CUID y no de entradas externas.
+      expect(tenantId).toMatch(/^[a-zA-Z0-9_-]+$/);
+      await holder.query(`CREATE TRIGGER ${tr} BEFORE INSERT ON purchase_allocations FOR EACH ROW EXECUTE FUNCTION ${fn}('${tenantId}')`);
+      await holder.query('SELECT pg_advisory_lock($1)', [key]);
+      pending = [v1, v2].map(v => prisma.$transaction(tx => allocateFifoForVentaItem(tx, {
+        tenantId, productoId: p.id, ventaItemId: v.items[0].id, cantidad: 1,
+      })));
+      await vi.waitFor(async () => {
+        const { rows } = await observer.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()
+          AND wait_event_type = 'Lock' AND (query LIKE '%purchase_allocations%' OR query LIKE '%"Producto"%')`);
+        expect(rows[0].n).toBe(2);
+      }, { timeout: 5000 });
+      await holder.query('SELECT pg_advisory_unlock($1)', [key]);
+      await Promise.all(pending);
+      const asignaciones = await prisma.purchaseAllocation.findMany({ where: { tenantId, ventaItemId: { in: [v1.items[0].id,v2.items[0].id] } } });
+      expect(asignaciones).toHaveLength(2);
+      expect(asignaciones.map(x => x.compraDocumentoItemId).sort()).toEqual([a.items[0].compraDocumentoItemId,b.items[0].compraDocumentoItemId].sort());
+    } finally {
+      await holder.query('SELECT pg_advisory_unlock_all()');
+      await Promise.allSettled(pending);
+      await holder.query(`DROP TRIGGER IF EXISTS ${tr} ON purchase_allocations; DROP FUNCTION IF EXISTS ${fn}()`);
+      await Promise.all([holder.end(), observer.end()]);
+    }
+  });
 
   it('#29 no valora dos unidades como costo completo de una venta de tres', async () => {
     const { id } = await producto();

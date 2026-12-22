@@ -1,3 +1,4 @@
+import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import type { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
@@ -54,6 +55,7 @@ export async function compensarTrazasTraslado(
 export async function revertirStockTraslado(
 	tx: Prisma.TransactionClient, tenantId: string, origenId: string, creadoPorId: string, traslado: Traslado,
 ) {
+	await lockInventoryProducts(tx, tenantId, [traslado.productoId]);
 	const filtros = { tenantId, tipoOrigen: 'TRANSFERENCIA' as const, origenId };
 	const activos = trazasActivas(await getMovimientosDeOrigen(tx, filtros), traslado);
 	if (activos) {

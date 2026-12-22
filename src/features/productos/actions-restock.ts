@@ -10,6 +10,7 @@ import { serializePrismaData } from "@/lib/prisma-utils";
 import { requireTenant, requirePermission, requireFeature } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
 import { registrarMovimiento } from "@/features/inventario/movimientos";
+import { getStockTotalProducto } from "@/lib/services/stock-ubicacion-queries";
 import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
 import { executeProductInstanceCreationWorkflow } from "@/lib/restock-utils";
 import { recordCostChange, CostChangeReason } from "@/lib/cost-history-utils";
@@ -142,6 +143,7 @@ export const restockProductoAction = withAction(
 					}
 
 					// ── 2. Ejecutar workflow de instancia ──
+					const stockAntes = await getStockTotalProducto(tx, { tenantId, productoId });
 					const forceNewInstance = tipoRestock === "nueva_instancia";
 					const forceSumStock = !forceNewInstance;
 
@@ -153,7 +155,7 @@ export const restockProductoAction = withAction(
 							codigoInterno: producto.codigoInterno,
 							precioCosto: producto.precioCosto,
 							precioVenta: producto.precioVenta,
-							stock: producto.stock,
+							stock: stockAntes,
 							stockMinimo: producto.stockMinimo,
 							fotos: producto.fotos || [],
 							categoriaId: producto.categoriaId,
@@ -295,7 +297,7 @@ export const restockProductoAction = withAction(
 					} else {
 						// ── 3b. Actualizar stock del producto original ──
 						const updateData: Record<string, unknown> = {
-							stock: { increment: cantidad },
+							stock: stockAntes + cantidad,
 						};
 						if (precioCosto !== undefined) {
 							updateData.precioCosto =
@@ -446,7 +448,7 @@ export const restockProductoAction = withAction(
 								hoja: { id: detalle.id, cantidad: detalle.cantidad, reservada: detalle.cantidadReservada,
 									disponible: detalle.cantidadDisponible, updatedAt: detalle.updatedAt.toISOString() },
 								before: newProductInstance ? null : {
-									stock: producto.stock, precioCosto: producto.precioCosto, precioVenta: producto.precioVenta,
+									stock: stockAntes, precioCosto: producto.precioCosto, precioVenta: producto.precioVenta,
 								},
 								after: {
 									stock: productoFinal.stock, precioCosto: productoFinal.precioCosto, precioVenta: productoFinal.precioVenta,
@@ -466,7 +468,7 @@ export const restockProductoAction = withAction(
 							precioVenta: workflowResult.weightedAverages.sellingPrice.weightedAverage,
 						},
 						restockDetails: {
-							cantidadAnterior: producto.stock,
+							cantidadAnterior: stockAntes,
 							cantidadNueva: productoFinal.stock,
 							cantidadAgregada: cantidad,
 							costoTotal: gastoCompra.total,

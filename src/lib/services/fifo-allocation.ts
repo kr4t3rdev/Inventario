@@ -1,3 +1,4 @@
+import { lockInventoryProducts } from './inventory-product-lock';
 /**
  * @description Servicio de asignación FIFO (First In, First Out) para inventario.
  *
@@ -467,6 +468,7 @@ export async function allocateFifoForVentaItem(
 	const { tenantId, ventaItemId, productoId, cantidad } = params;
 
 	if (cantidad <= 0) return;
+	await lockInventoryProducts(tx, tenantId, [productoId]);
 
 	// Bloquear los lotes técnicos antes de leer sus asignaciones vigentes.
 	// La disponibilidad base no se decrementa por venta: FIFO resta allocations.
@@ -1127,10 +1129,11 @@ export async function allocateFifoForSale(
 	ventaId: string,
 ): Promise<void> {
 	const ventaItems = await tx.ventaItem.findMany({
-		where: { ventaId },
+		where: { ventaId, venta: { tenantId } },
 		select: { id: true, productoId: true, cantidad: true },
 	});
 
+	await lockInventoryProducts(tx, tenantId, ventaItems.map(item => item.productoId));
 	for (const item of ventaItems) {
 		await allocateFifoForVentaItem(tx, {
 			tenantId,
