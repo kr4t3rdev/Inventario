@@ -1,6 +1,7 @@
 import { deepEqual, equal, ok, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -501,7 +502,25 @@ test('ventas: identifica cabecera legacy sin detalle sin señalar venta de servi
 
 test('conciliación QA de disponible exige huella, no cambia físico/reserva y es idempotente', () => {
   const reconcile = fileURLToPath(new URL('../inventory-availability-reconcile-qa.sql', import.meta.url));
-  const run = extra => JSON.parse(psql(['-v', 'tenant_id=' + tenant, ...extra, '-f', reconcile]));
+  // GitHub's local client URL forwards to a bridge IP. Run the guarded
+  // mutation through loopback INSIDE the disposable PostgreSQL service,
+  // rather than weakening the SQL's local-only restriction.
+  const container = process.env.INVENTORY_QA_PG_CONTAINER;
+  const run = extra => {
+    const vars = ['-v', 'tenant_id=' + tenant, ...extra];
+    if (!container) return JSON.parse(psql([...vars, '-f', reconcile]));
+    ok(process.env.CI === 'true' && /^[a-f0-9]{64}$/.test(container));
+    equal(url.hostname, '127.0.0.1');
+    equal(url.port, '5432');
+    equal(url.pathname, '/tcp_test_ci');
+    equal(decodeURIComponent(url.username), 'test');
+    const inside = (args, input) => execFileSync('docker', [
+      'exec', '-i', '-e', 'PGPASSWORD', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
+      '-h', '127.0.0.1', '-U', 'test', '-d', 'tcp_test_ci', ...args,
+    ], { input, encoding: 'utf8', env: { PATH: process.env.PATH, PGPASSWORD: decodeURIComponent(url.password) } }).trim();
+    assertDisposableDatabaseIdentity(JSON.parse(inside(['-c', "SELECT json_build_object('databaseName', current_database(), 'roleName', current_user, 'serverPort', inet_server_port())"])), process.env);
+    return JSON.parse(inside([...vars, '-f', '-'], readFileSync(reconcile, 'utf8')));
+  };
   const broken = () => report().ubicaciones.find(x => x.producto_id === tenant + '-broken');
   const initial = broken();
   const plan = run([]);
