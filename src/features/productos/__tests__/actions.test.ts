@@ -636,6 +636,8 @@ describe("Productos Server Actions", () => {
 				update: vi.fn(),
 			},
 			stockMoveLine: { upsert: vi.fn() },
+			tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: "CUP" }) },
+			lote: { create: vi.fn() },
 			producto: {
 				findUnique: vi.fn(),
 				update: vi.fn(),

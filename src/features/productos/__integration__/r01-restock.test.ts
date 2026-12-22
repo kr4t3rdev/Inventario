@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { expectActionSuccess } from '@/test/action-response';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { restockProductoAction } from '../actions-restock';
+import { allocateFifoForVentaItem, getCostoFifoVentaValorado, restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
 
 const { auth } = vi.hoisted(() => ({ auth: { user: null as AuthenticatedUser | null } }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
@@ -23,6 +24,8 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
       SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
     assertDisposableDatabaseIdentity(identity, process.env);
     ({ tenantId } = await prisma.tenant.create({ data: { nombre, slug: nombre } }));
+    await prisma.moneda.upsert({ where: { codigo: 'CUP' }, create: { codigo: 'CUP', nombre: 'Peso', simbolo: '$' }, update: {} });
+    await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: 'CUP', updatedBy: nombre } });
     const now = new Date();
     const year = now.getUTCFullYear(), month = now.getUTCMonth();
     await prisma.periodoContable.create({ data: {
@@ -103,6 +106,10 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     expect(await prisma.producto.count({ where: { tenantId, productoPadreId: id } })).toBe(1);
     expect(await prisma.compraProducto.count({ where: { tenantId, productoId: first.producto.id } })).toBe(1);
     expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: first.producto.id } })).toBe(1);
+    expect(await prisma.lote.count({ where: { tenantId, productoId: id } })).toBe(0);
+    expect(await prisma.lote.findFirst({ where: { tenantId, productoId: first.producto.id } })).toMatchObject({
+      cantidadInicial: 5, cantidadDisponible: 5, monedaRestock: 'CUP',
+    });
   });
 
   it('conserva ambas reposiciones concurrentes en producto, ubicación y Kardex', async () => {
@@ -130,6 +137,9 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
         .toEqual({ cantidad: 150, cantidadDisponible: 150 });
       const kardex = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId: id }, orderBy: { cantidad: 'asc' } });
       expect(kardex.map(m => m.cantidad)).toEqual([20, 30]);
+      const lotes = await prisma.lote.findMany({ where: { tenantId, productoId: id }, orderBy: { cantidadInicial: 'asc' } });
+      expect(lotes.map(l => [l.cantidadInicial, l.cantidadDisponible, Number(l.costoRestock)])).toEqual([[20,20,160],[30,30,230]]);
+      expect(new Set(lotes.map(l => l.restockId)).size).toBe(2);
     } finally {
       await holder.end();
       await Promise.allSettled(calls);
@@ -147,8 +157,80 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: id } })).toBe(1);
     expect(await prisma.compraProducto.count({ where: { tenantId, productoId: id } })).toBe(1);
     expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: id } })).toBe(1);
+    const compra = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: id } });
+    const lotes = await prisma.lote.findMany({ where: { tenantId, productoId: id } });
+    expect(lotes).toHaveLength(1);
+    expect(lotes[0]).toMatchObject({ restockId: compra.compraProductoId, cantidadInicial: 20, cantidadDisponible: 20,
+      monedaRestock: 'CUP', fechaVencimiento: null, createdAt: compra.fechaCompra });
+    expect(Number(lotes[0].costoRestock)).toBe(100);
     const conflict = await restockProductoAction({ ...input, cantidad: 21 });
     expect(conflict).toMatchObject({ success: false, error: { code: "IDEMPOTENCIA_CONFLICTO" } });
+  });
+
+  it('conserva costo funcional ya convertido en el lote y permite su consumo y retorno FIFO', async () => {
+    const id = await fixture();
+    const { producto } = expectActionSuccess(await restockProductoAction({
+      ...request(id, 3), tipoRestock: 'nueva_instancia', precioCosto: 240,
+      moneda: 'USD', monedaOriginal: 'USD', montoOriginal: 30, tasaCambio: 24, montoConvertido: 720,
+    })).data;
+    const compra = await prisma.compraProducto.findFirstOrThrow({ where: { tenantId, productoId: producto.id } });
+    const lote = await prisma.lote.findUniqueOrThrow({ where: { restockId: compra.compraProductoId } });
+    expect(Number(lote.costoRestock)).toBe(240);
+    expect(lote.monedaRestock).toBe('CUP');
+    const { pvId } = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: 'POS-' + randomUUID() } });
+    const venta = await prisma.venta.create({ data: {
+      tenantId, puntoDeVentaId: pvId, cantidad: 2, total: 600,
+      items: { create: { productoId: producto.id, cantidad: 2, precioUnitario: 300, total: 600 } },
+    }, include: { items: true } });
+    const ventaItemId = venta.items[0].id;
+    await prisma.$transaction(tx => allocateFifoForVentaItem(tx, { tenantId, productoId: producto.id, ventaItemId, cantidad: 2 }));
+    expect(await prisma.purchaseAllocation.findFirst({ where: { tenantId, ventaItemId } })).toMatchObject({
+      restockId: compra.compraProductoId, loteId: lote.id, cantidad: 2,
+    });
+    expect(await getCostoFifoVentaValorado(prisma, tenantId, venta.ventaId)).toMatchObject({ montoFuncional: 480, cantidad: 2, fuentesSinTasa: [] });
+    expect(await prisma.$transaction(tx => restaurarAllocacionesFifo(tx, { tenantId, ventaItemId, cantidad: 1 })))
+      .toMatchObject({ restaurado: 1, costoTotal: 240 });
+    expect((await prisma.lote.findUniqueOrThrow({ where: { id: lote.id } })).cantidadDisponible).toBe(3);
+  });
+
+  it('rechaza una reposición sin política monetaria y permite reintentar tras configurarla', async () => {
+    const id = await fixture();
+    const input = request(id, 5);
+    const policy = await prisma.tenantAccountingPolicy.delete({ where: { tenantId } });
+    try {
+      expect(await restockProductoAction(input)).toMatchObject({ success: false, error: { code: 'MONEDA_FUNCIONAL_NO_CONFIGURADA' } });
+      expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).stock).toBe(100);
+      expect(await prisma.compraProducto.count({ where: { tenantId, productoId: id } })).toBe(0);
+      expect(await prisma.restockIdempotencia.count({ where: { tenantId, idempotencyKey: input.idempotencyKey } })).toBe(0);
+    } finally {
+      await prisma.tenantAccountingPolicy.create({ data: policy });
+    }
+    expectActionSuccess(await restockProductoAction(input));
+  });
+
+  it('revierte saldo, gasto, CxP y recibo si PostgreSQL rechaza la creación del lote', async () => {
+    const id = await fixture();
+    const input = request(id, 5);
+    const deudas = await prisma.cuentaPorPagar.count({ where: { tenantId } });
+    const db = new Client({ connectionString: url });
+    await db.connect();
+    try {
+      await db.query(`ALTER TABLE "Lote" ADD CONSTRAINT r01_reject_restock_test CHECK ("restockId" IS NULL) NOT VALID`);
+      try {
+        expect(await restockProductoAction(input)).toMatchObject({ success: false });
+        expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).stock).toBe(100);
+        expect(await prisma.stockUbicacion.findFirst({ where: { tenantId, productoId: id } })).toMatchObject({ cantidad: 100, cantidadDisponible: 100 });
+        expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: id } })).toBe(0);
+        expect(await prisma.compraProducto.count({ where: { tenantId, productoId: id } })).toBe(0);
+        expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: id } })).toBe(0);
+        expect(await prisma.cuentaPorPagar.count({ where: { tenantId } })).toBe(deudas);
+        expect(await prisma.restockIdempotencia.count({ where: { tenantId, idempotencyKey: input.idempotencyKey } })).toBe(0);
+      } finally {
+        await db.query('ALTER TABLE "Lote" DROP CONSTRAINT r01_reject_restock_test');
+      }
+    } finally { await db.end(); }
+    expectActionSuccess(await restockProductoAction(input));
+    expect(await prisma.lote.count({ where: { tenantId, productoId: id } })).toBe(1);
   });
 
   it('rechaza una reposición sin clave antes de escribir', async () => {
@@ -170,5 +252,6 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     expect((await prisma.producto.findUniqueOrThrow({ where: { id } })).stock).toBe(120);
     expect(await prisma.gastoCompra.count({ where: { tenantId, productoId: id } })).toBe(1);
     expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: id } })).toBe(1);
+    expect(await prisma.lote.count({ where: { tenantId, productoId: id } })).toBe(1);
   });
 });
