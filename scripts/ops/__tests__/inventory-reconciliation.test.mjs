@@ -45,7 +45,7 @@ before(() => {
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     SELECT :'a' || '-' || n, :'a', n, 100, 150, qty, :'a' || '-cat', :'a' || '-wh', now(),
-      NULL, false FROM (VALUES ('ok', 10), ('broken', 8), ('orphan', 0), ('vale-product', 0)) x(n, qty);
+      NULL, false FROM (VALUES ('ok', 12), ('pos-only', 4), ('broken', 8), ('orphan', 0), ('vale-product', 0)) x(n, qty);
     INSERT INTO "Producto" (id, "tenantId", nombre, "precioCosto", "precioVenta", stock,
       "categoriaId", "almacenId", "updatedAt", "productoPadreId", "esVariante")
     VALUES (:'b' || '-secret', :'b', 'Ajeno', 100, 150, 90, :'b' || '-cat',
@@ -63,6 +63,7 @@ before(() => {
       "ubicacionId", cantidad, "cantidadReservada", "cantidadDisponible", "updatedAt")
     VALUES (:'a' || '-s1', :'a', :'a' || '-ok', 'almacen', :'a' || '-wh', 10, 2, 8, now()),
       (:'a' || '-s2', :'a', :'a' || '-ok', 'punto_venta', :'a' || '-pos', 2, 0, 2, now()),
+      (:'a' || '-s-pos', :'a', :'a' || '-pos-only', 'punto_venta', :'a' || '-pos', 4, 0, 4, now()),
       (:'a' || '-s3', :'a', :'a' || '-broken', 'almacen', :'a' || '-wh', 6, 2, 5, now()),
       (:'b' || '-s1', :'b', :'b' || '-secret', 'almacen', :'b' || '-wh', 90, 0, 90, now());
     INSERT INTO "Ubicacion" (id, "tenantId", "almacenId", nombre, tipo, "updatedAt")
@@ -273,6 +274,15 @@ test('mantiene físico y disponible separados, no suma el detalle ni pierde sign
     [10, 2, 8, 10, 10]);
   deepEqual(wh.alertas, []);
   deepEqual([pos.fisico, pos.kardex_observado, pos.apertura_observada], [2, 2, false]);
+});
+
+test('la proyección legacy es global y no inventa saldo faltante en el almacén por defecto', () => {
+  const rows = report().ubicaciones.filter(x => x.producto_id === tenant + '-pos-only');
+  equal(rows.length, 1);
+  equal(rows[0].tipo_ubicacion, 'punto_venta');
+  equal(rows[0].stock_legado_total, 4);
+  equal(rows[0].stock_fisico_total, 4);
+  deepEqual(rows[0].alertas, []);
 });
 
 test('reporta divergencias sin tratar un Kardex incompleto como saldo certificado', () => {
