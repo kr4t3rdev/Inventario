@@ -206,7 +206,7 @@ export const registrarConteoAction = withAction(
 
 		const esSegundaCaptura = conteo.estado === 'CONTEO_1';
 
-		return prisma.$transaction(async (tx: any) => {
+		return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
 			const estado = esSegundaCaptura ? 'CONTEO_2' : 'CONTEO_1';
 			const { count } = await tx.conteoInventario.updateMany({
 				where: { id: conteo.id, tenantId, estado: conteo.estado },
@@ -216,13 +216,22 @@ export const registrarConteoAction = withAction(
 				throw new ActionError('El conteo cambió de estado antes de registrar la captura.', 'ESTADO_INVALIDO');
 			}
 
+			await validarUbicacionConteo(tx, tenantId, tipoUbicacionSchema.parse(conteo.tipoUbicacion),
+				conteo.ubicacionId, conteo.ubicacionHijaId);
 			const previas = await tx.conteoLinea.findMany({
 				where: { conteoId: conteo.id },
-				select: { productoId: true, usuario1Id: true },
+				select: { tenantId: true, productoId: true, usuario1Id: true, conteo1: true },
 			});
 			const idsEsperados = new Set<string>(
 				previas.map((linea: { productoId: string }) => linea.productoId),
 			);
+			const productos = await tx.producto.findMany({
+				where: { tenantId, id: { in: [...idsEsperados] } }, select: { id: true },
+			});
+			const idsValidos = new Set(productos.map(p => p.id));
+			if (previas.some(l => l.tenantId !== tenantId || !idsValidos.has(l.productoId))) {
+				throw new ActionError('El conteo contiene referencias de producto inválidas.', 'NOT_FOUND');
+			}
 			const idsRecibidos = new Set<string>(parsed.lineas.map((linea) => linea.productoId));
 
 			if (idsRecibidos.size !== parsed.lineas.length) {
@@ -245,8 +254,11 @@ export const registrarConteoAction = withAction(
 			}
 
 			if (esSegundaCaptura) {
+				if (previas.some(l => l.conteo1 === null || !l.usuario1Id)) {
+					throw new ActionError('Falta la primera captura completa.', 'CAPTURA_INCOMPLETA');
+				}
 				const idsPrimerUsuario = new Set(
-					previas.map((l: any) => l.usuario1Id).filter(Boolean),
+					previas.map(l => l.usuario1Id).filter(Boolean),
 				);
 				if (idsPrimerUsuario.has(user.userId)) {
 					throw new ActionError(
@@ -257,12 +269,13 @@ export const registrarConteoAction = withAction(
 			}
 
 			for (const linea of parsed.lineas) {
-				await tx.conteoLinea.updateMany({
-					where: { conteoId: conteo.id, productoId: linea.productoId },
+				const actualizada = await tx.conteoLinea.updateMany({
+					where: { conteoId: conteo.id, tenantId, productoId: linea.productoId },
 					data: esSegundaCaptura
 						? { conteo2: linea.cantidad, usuario2Id: user.userId }
 						: { conteo1: linea.cantidad, usuario1Id: user.userId },
 				});
+				if (actualizada.count !== 1) throw new ActionError('La línea de conteo cambió.', 'CONFLICT');
 			}
 
 			return tx.conteoInventario.findFirstOrThrow({ where: { id: conteo.id, tenantId } });
@@ -319,6 +332,10 @@ export const conciliarConteoAction = withAction(
 			if (lineas.some((linea: { tenantId: string; productoId: string }) =>
 				linea.tenantId !== tenantId || !precios.has(linea.productoId))) {
 				throw new ActionError('El conteo contiene referencias de producto inválidas.', 'NOT_FOUND');
+			}
+
+			if (lineas.some((l: { conteo1: number | null; conteo2: number | null }) => l.conteo1 === null || l.conteo2 === null)) {
+				throw new ActionError('Se necesitan las dos capturas antes de conciliar.', 'CAPTURA_INCOMPLETA');
 			}
 
 			const finalesPorProducto = new Map(
@@ -471,9 +488,9 @@ export const getConteoLineasAction = withAction(
 		if (!conteo) throw new ActionError('Conteo no encontrado', 'NOT_FOUND');
 
 		const lineas = await prisma.conteoLinea.findMany({
-			where: { conteoId: conteo.id, tenantId },
+			where: { conteoId: conteo.id },
 			orderBy: { productoId: 'asc' },
-			select: { productoId: true, conteo1: true, conteo2: true },
+			select: { tenantId: true, productoId: true, conteo1: true, conteo2: true },
 		});
 		const idsProducto = lineas.map((linea: { productoId: string }) => linea.productoId);
 		const productos = await prisma.producto.findMany({
@@ -481,6 +498,10 @@ export const getConteoLineasAction = withAction(
 			select: { id: true, nombre: true, codigoInterno: true, codigoNegocio: true },
 		});
 		const productosPorId = new Map(productos.map((producto: any) => [producto.id, producto]));
+
+		if (lineas.some(l => l.tenantId !== tenantId || !productosPorId.has(l.productoId))) {
+			throw new ActionError('El conteo contiene referencias de producto inválidas.', 'NOT_FOUND');
+		}
 
 		return {
 			estado: conteo.estado,
