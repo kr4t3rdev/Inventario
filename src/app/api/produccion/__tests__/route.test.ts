@@ -584,7 +584,7 @@ describe('Production Module API Routes', () => {
 
   describe('POST /api/produccion/vales', () => {
     it('debe crear un vale y decrementar StockUbicacion del almacén', async () => {
-      const mockProducto = { id: 'prod-1', nombre: 'Harina', almacenId: 'alm-1' }
+      const mockProducto = { id: 'prod-1', nombre: 'Harina', almacenId: 'alm-1', precioCosto: 70 }
       const mockVale = {
         valeSalidaId: 'vale-1',
         concepto: 'Materia Prima',
@@ -611,6 +611,7 @@ describe('Production Module API Routes', () => {
       ;(transactionClientMock.valeSalidaItem.create as Mock).mockResolvedValue({})
       ;(transactionClientMock.valeSalida.findFirst as Mock).mockResolvedValue(mockVale)
 
+      vi.mocked(upsertStockUbicacion).mockImplementationOnce(async (_tx, opts) => { if (opts.modo === 'increment') opts.onDetalleDelta?.('hoja-1', opts.delta) })
       // Mock transaction
       ;(prisma.$transaction as Mock).mockImplementation(async (fn: Function) => fn(transactionClientMock))
 

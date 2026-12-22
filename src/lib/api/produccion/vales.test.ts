@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getConceptos, getValesSalida, getValeSalida, createValeSalida, updateValeSalida, anularValeSalida } from './vales'
 import { ServerActionError } from '../errors'
+import { getCurrentUser } from '@/lib/server-actions/get-current-user'
+import { crearValeWorkflow, anularValeWorkflow } from '@/features/produccion/services/vale-salida-workflow'
+vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }))
+vi.mock('@/features/produccion/services/vale-salida-workflow', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/features/produccion/services/vale-salida-workflow')>()),
+  crearValeWorkflow: vi.fn(), anularValeWorkflow: vi.fn(),
+}))
+
 
 vi.mock('@/lib/api/client', () => ({
   getAuthenticatedContext: vi.fn(),
@@ -19,6 +27,7 @@ import prisma from '@/lib/prisma'
 describe('produccion/vales fetcher', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'u1', name: 'Fixture', email: 'fixture@test.invalid', isActive: true, tenantId: 't1', tenantRole: 'manager', role: 'regularUser', permissions: new Set(['produccion.vales.gestionar']) })
     vi.mocked(getAuthenticatedContext).mockResolvedValue({ userId: 'u1', tenantId: 't1' })
   })
 
@@ -55,20 +64,25 @@ describe('produccion/vales fetcher', () => {
     }
   })
 
-  it('createValeSalida should create vale with items', async () => {
-    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
-      const tx = {
-        valeSalida: {
-          create: vi.fn().mockReturnValue({ valeSalidaId: 'new' }),
-          findUnique: vi.fn().mockResolvedValue({ valeSalidaId: 'new', items: [] }),
-        },
-        valeSalidaItem: { createMany: vi.fn() },
-      }
-      return cb(tx)
-    })
+  it('createValeSalida delegates to the canonical stock workflow with the authenticated tenant', async () => {
+    vi.mocked(crearValeWorkflow).mockResolvedValue({ valeSalidaId: 'new' } as Awaited<ReturnType<typeof crearValeWorkflow>>)
+    const payload = { concepto: 'Test', items: [{ productoId: 'p1', cantidad: 5 }] }
+    await expect(createValeSalida(payload)).resolves.toMatchObject({ valeSalidaId: 'new' })
+    expect(crearValeWorkflow).toHaveBeenCalledWith('t1', 'u1', payload)
+  })
 
-    const result = await createValeSalida({ concepto: 'Test', items: [{ productoId: 'p1', cantidad: 5 }] })
-    expect(result).toBeDefined()
+  it('rejects mutations without management permission before calling the workflow', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'u1', name: 'Fixture', email: 'fixture@test.invalid', isActive: true, tenantId: 't1', tenantRole: 'dependiente', role: 'regularUser', permissions: new Set() })
+    await expect(createValeSalida({ concepto: 'Test', items: [{ productoId: 'p1', cantidad: 5 }] })).rejects.toMatchObject({ status: 403 })
+    await expect(anularValeSalida('v1')).rejects.toMatchObject({ status: 403 })
+    expect(crearValeWorkflow).not.toHaveBeenCalled()
+    expect(anularValeWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('rejects a missing active tenant before mutating stock', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue({ userId: 'u1', name: 'Fixture', email: 'fixture@test.invalid', isActive: true, role: 'regularUser' })
+    await expect(anularValeSalida('v1')).rejects.toMatchObject({ status: 403 })
+    expect(anularValeWorkflow).not.toHaveBeenCalled()
   })
 
   it('updateValeSalida should patch vale', async () => {
@@ -77,9 +91,10 @@ describe('produccion/vales fetcher', () => {
     expect(result.valeSalidaId).toBe('v1')
   })
 
-  it('anularValeSalida should delete vale', async () => {
-    vi.mocked(prisma.valeSalida.delete).mockResolvedValue({} as any)
-    const result = await anularValeSalida('v1')
-    expect(result.success).toBe(true)
+  it('anularValeSalida delegates to compensating workflow without deleting the document', async () => {
+    vi.mocked(anularValeWorkflow).mockResolvedValue({ success: true, message: 'Vale anulado correctamente.' })
+    expect((await anularValeSalida('v1')).success).toBe(true)
+    expect(anularValeWorkflow).toHaveBeenCalledWith('t1', 'u1', 'v1')
+    expect(prisma.valeSalida.delete).not.toHaveBeenCalled()
   })
 })

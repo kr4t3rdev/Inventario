@@ -7,7 +7,8 @@ const { prismaMock, txMock, authUser } = vi.hoisted(() => {
   const producto = { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() };
   const almacen = { findFirst: vi.fn() };
   const stockUbicacion = { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() };
-  const txMock = { valeSalida, valeSalidaItem, producto, almacen, stockUbicacion };
+  const stockMoveLine = { findMany: vi.fn(), upsert: vi.fn() };
+  const txMock = { valeSalida, valeSalidaItem, producto, almacen, stockUbicacion, stockMoveLine };
   const prismaMock = { ...txMock, $transaction: vi.fn(async (fn: (tx: typeof txMock) => unknown) => fn(txMock)) };
   const authUser = { userId: 'user-1', role: 'user', tenantId: 'tenant-1', tenantRole: 'manager', permissions: new Set(['produccion.vales.gestionar']) };
   return { prismaMock, txMock, authUser };
@@ -35,6 +36,7 @@ describe('vales API tenant ownership', () => {
     authUser.permissions.clear();
     authUser.permissions.add('produccion.vales.gestionar');
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof txMock) => unknown) => fn(txMock));
+    vi.mocked(upsertStockUbicacion).mockImplementation(async (_tx, opts) => { if (opts.modo === 'increment') opts.onDetalleDelta?.('hoja-1', opts.delta); });
   });
 
   it('requires the manager permission before any database read or write', async () => {
@@ -116,7 +118,7 @@ describe('vales API tenant ownership', () => {
   });
 
   it('rejects a stock location outside the authenticated tenant before writing', async () => {
-    txMock.producto.findFirst.mockResolvedValue({ id: 'product-1', nombre: 'Own', almacenId: 'warehouse-1' });
+    txMock.producto.findFirst.mockResolvedValue({ id: 'product-1', nombre: 'Own', almacenId: 'warehouse-1', precioCosto: 70 });
     txMock.almacen.findFirst.mockResolvedValue({ almacenId: 'warehouse-1' });
     txMock.stockUbicacion.findFirst.mockResolvedValue(null);
     const response = await createVale(new NextRequest('http://localhost/api/vales', {
@@ -131,7 +133,7 @@ describe('vales API tenant ownership', () => {
   });
 
   it('creates an own-tenant vale and decrements its validated location', async () => {
-    txMock.producto.findFirst.mockResolvedValue({ id: 'product-1', nombre: 'Own', almacenId: 'warehouse-1' });
+    txMock.producto.findFirst.mockResolvedValue({ id: 'product-1', nombre: 'Own', almacenId: 'warehouse-1', precioCosto: 70 });
     txMock.almacen.findFirst.mockResolvedValue({ almacenId: 'warehouse-1' });
     txMock.stockUbicacion.findFirst.mockResolvedValue({ cantidadDisponible: 4 });
     txMock.valeSalida.create.mockResolvedValue({ valeSalidaId: 'vale-new' });
@@ -149,19 +151,21 @@ describe('vales API tenant ownership', () => {
     expect(upsertStockUbicacion).toHaveBeenCalledWith(txMock, expect.objectContaining({
       tenantId: 'tenant-1', productoId: 'product-1', ubicacionId: 'warehouse-1', delta: -2,
     }));
+    expect(txMock.stockMoveLine.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ cantidad: -2, costoUnitario: 70, ubicacionHijaId: 'hoja-1' }) }));
   });
 
   it('restores stock once when repeated annul requests race', async () => {
     prismaMock.valeSalida.findFirst.mockResolvedValue({ valeSalidaId: 'vale-1', estado: 'COMPLETADA' });
     txMock.valeSalida.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
     txMock.valeSalidaItem.findMany.mockResolvedValue([{
-      tenantId: 'tenant-1', productoId: 'product-1', cantidad: 3,
+      tenantId: 'tenant-1', productoId: 'product-1', cantidad: 3, valeSalidaItemId: 'item-1',
       sourceTipoUbicacion: 'almacen', sourceUbicacionId: 'warehouse-1',
       Producto: { id: 'product-1', tenantId: 'tenant-1' },
     }]);
     txMock.producto.findFirst.mockResolvedValue({ id: 'product-1', almacenId: 'warehouse-current' });
     txMock.almacen.findFirst.mockResolvedValue({ almacenId: 'warehouse-1' });
     txMock.stockUbicacion.findFirst.mockResolvedValue({ id: 'stock-1' });
+    txMock.stockMoveLine.findMany.mockResolvedValue([{ costoUnitario: 70, secuencia: 'VALE-item-1-0', cantidad: -3, ubicacionHijaId: 'hoja-1' }]);
     const request = () => deleteVale(new NextRequest('http://localhost/api/vales/vale-1', { method: 'DELETE' }), context);
     const first = await request();
     const second = await request();
@@ -173,7 +177,7 @@ describe('vales API tenant ownership', () => {
     }));
     expect(upsertStockUbicacion).toHaveBeenCalledTimes(1);
     expect(upsertStockUbicacion).toHaveBeenCalledWith(txMock, expect.objectContaining({
-      tenantId: 'tenant-1', productoId: 'product-1', ubicacionId: 'warehouse-1', delta: 3,
+      tenantId: 'tenant-1', productoId: 'product-1', ubicacionId: 'warehouse-1', ubicacionHijaId: 'hoja-1', delta: 3,
     }));
     expect(txMock.almacen.findFirst).toHaveBeenCalledWith({
       where: { almacenId: 'warehouse-1', tenantId: 'tenant-1' }, select: { almacenId: true },
