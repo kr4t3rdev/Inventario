@@ -11,6 +11,7 @@ import { prisma } from '@/lib/prisma';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { convertirOfertaAPedido } from './services/convertir-oferta-pedido';
 import { applyAnticipoAllocations } from '@/lib/services/anticipos-workflow';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { requireOpenShift } from '@/features/turnos-pos/shift-lock';
 import { ofertaSchema, ofertaUpdateSchema, facturarOfertaSchema } from './schemas';
@@ -505,6 +506,12 @@ export const facturarOfertaAction = withAction(async (input: FacturarOfertaInput
     if (fresh.estado === 'VENCIDA' || (fresh.estado === 'PENDIENTE'
       && fresh.fechaVencimiento && fresh.fechaVencimiento < new Date())) {
       throw new ActionError('No se puede facturar una oferta vencida', 'VALIDATION_ERROR');
+    }
+
+    // Mantener el orden turno → oferta → contabilidad → venta/productos
+    // cuando se aplicará un anticipo, incluso si la contabilidad formal está apagada.
+    if (parsed.anticipoCobroId && parsed.idempotencyKey) {
+      await acquireAccountingTenantLock(tx, tenantId);
     }
 
     // C-2: con vencimiento distinto de contra_pago el workflow crea una CxC
