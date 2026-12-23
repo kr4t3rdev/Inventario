@@ -370,6 +370,7 @@ describe('period close service-cost evidence — PostgreSQL', { timeout: 90_000 
     });
     await lockAcquired;
     const reconciliationPromise = reconciliarVentaAction({
+        idempotencyKey: crypto.randomUUID(),
       ventaId: 'missing-sale-race-test',
       cuentaId: 'missing-account-race-test',
       tipoPagoId: 'missing-payment-type-race-test',
