@@ -18,6 +18,8 @@ function mapActionErrorStatus(code: string): number {
     case 'FORBIDDEN':
     case 'TENANT_REQUIRED':
       return 403;
+    case 'IDEMPOTENCIA_CONFLICTO':
+      return 409;
     case 'VALIDATION_ERROR':
     case 'INVALID_INPUT':
       return 400;
@@ -78,7 +80,15 @@ export async function POST(request: Request) {
       input: body,
       user: authResult.user,
     });
-    return successResponse(result);
+    return successResponse({
+      reconciliacionId: result.reconciliacionId, cuentaId: result.cuentaId, tipoPagoId: result.tipoPagoId,
+      monto: Number(result.monto), moneda: result.moneda,
+      montoCuenta: result.montoCuenta == null ? null : Number(result.montoCuenta),
+      monedaCuenta: result.monedaCuenta,
+      tasaCambio: result.tasaCambio == null ? null : Number(result.tasaCambio),
+      montoConvertido: result.montoConvertido == null ? null : Number(result.montoConvertido),
+      fechaReconciliacion: result.fechaReconciliacion, observaciones: result.observaciones,
+    });
   } catch (error) {
     if (error instanceof ActionError) {
       return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);

@@ -30,6 +30,8 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * @param montoConvertido 
  * @param fechaReconciliacion 
  * @param observaciones 
+ * @param montoCuenta 
+ * @param monedaCuenta 
  */
 
 
@@ -60,7 +62,13 @@ data class PostAccountingReconciliationSalesResponse (
     val fechaReconciliacion: java.time.OffsetDateTime? = null,
 
     @get:JsonProperty("observaciones")
-    val observaciones: kotlin.String? = null
+    val observaciones: kotlin.String? = null,
+
+    @get:JsonProperty("montoCuenta")
+    val montoCuenta: java.math.BigDecimal? = null,
+
+    @get:JsonProperty("monedaCuenta")
+    val monedaCuenta: kotlin.String? = null
 
 ) {
 

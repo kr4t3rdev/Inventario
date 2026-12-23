@@ -13,6 +13,9 @@ Name | Type
 `moneda` | string
 `fechaReconciliacion` | Date
 `observaciones` | string
+`idempotencyKey` | string
+`tasaCambio` | number
+`tasaCambioCuenta` | number
 
 ## Example
 
@@ -28,6 +31,9 @@ const example = {
   "moneda": null,
   "fechaReconciliacion": null,
   "observaciones": null,
+  "idempotencyKey": null,
+  "tasaCambio": null,
+  "tasaCambioCuenta": null,
 } satisfies SaleReconciliationRequest
 
 console.log(example)

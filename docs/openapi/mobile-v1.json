@@ -4669,6 +4669,16 @@
               }
             }
           },
+          "409": {
+            "description": "Clave de idempotencia reutilizada con un payload distinto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Error interno",
             "content": {
@@ -18546,13 +18556,30 @@
           },
           "observaciones": {
             "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud."
+          },
+          "tasaCambio": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP."
+          },
+          "tasaCambioCuenta": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren."
           }
         },
         "required": [
           "ventaId",
           "cuentaId",
           "tipoPagoId",
-          "monto"
+          "monto",
+          "idempotencyKey"
         ]
       },
       "ServiceDistributionRequest": {
@@ -20067,6 +20094,18 @@
             "format": "date-time"
           },
           "observaciones": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "montoCuenta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "monedaCuenta": {
             "type": [
               "string",
               "null"

@@ -51,6 +51,24 @@ void main() {
       // TODO
     });
 
+    // Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud.
+    // String idempotencyKey
+    test('to test the property `idempotencyKey`', () async {
+      // TODO
+    });
+
+    // Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP.
+    // num tasaCambio
+    test('to test the property `tasaCambio`', () async {
+      // TODO
+    });
+
+    // Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren.
+    // num tasaCambioCuenta
+    test('to test the property `tasaCambioCuenta`', () async {
+      // TODO
+    });
+
 
   });
 

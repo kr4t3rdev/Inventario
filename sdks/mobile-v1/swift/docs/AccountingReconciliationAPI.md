@@ -659,7 +659,7 @@ Abona una venta en la cuenta y medio de pago indicados, respetando el importe co
 // The following code samples are still beta. For any issue, please report via http://github.com/OpenAPITools/openapi-generator/issues/new
 import TCPMobileV1SDK
 
-let saleReconciliationRequest = SaleReconciliationRequest(ventaId: "ventaId_example", cuentaId: "cuentaId_example", tipoPagoId: "tipoPagoId_example", monto: 123, moneda: "moneda_example", fechaReconciliacion: Date(), observaciones: "observaciones_example") // SaleReconciliationRequest | 
+let saleReconciliationRequest = SaleReconciliationRequest(ventaId: "ventaId_example", cuentaId: "cuentaId_example", tipoPagoId: "tipoPagoId_example", monto: 123, moneda: "moneda_example", fechaReconciliacion: Date(), observaciones: "observaciones_example", idempotencyKey: "idempotencyKey_example", tasaCambio: 123, tasaCambioCuenta: 123) // SaleReconciliationRequest | 
 let fechaInicio = Date() // Date | Inicio inclusivo del período consultado. (optional)
 let fechaFin = Date() // Date | Fin inclusivo del período consultado. (optional)
 let puntoDeVentaId = "puntoDeVentaId_example" // String | Valor de puntoDeVentaId aceptado por el handler. (optional)

@@ -49,6 +49,12 @@ class SaleReconciliationRequestTest : ShouldSpec() {
             //modelInstance.monto shouldBe ("TODO")
         }
 
+        // to test the property `idempotencyKey` - Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud.
+        should("test idempotencyKey") {
+            // uncomment below to test the property
+            //modelInstance.idempotencyKey shouldBe ("TODO")
+        }
+
         // to test the property `moneda`
         should("test moneda") {
             // uncomment below to test the property
@@ -65,6 +71,18 @@ class SaleReconciliationRequestTest : ShouldSpec() {
         should("test observaciones") {
             // uncomment below to test the property
             //modelInstance.observaciones shouldBe ("TODO")
+        }
+
+        // to test the property `tasaCambio` - Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP.
+        should("test tasaCambio") {
+            // uncomment below to test the property
+            //modelInstance.tasaCambio shouldBe ("TODO")
+        }
+
+        // to test the property `tasaCambioCuenta` - Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren.
+        should("test tasaCambioCuenta") {
+            // uncomment below to test the property
+            //modelInstance.tasaCambioCuenta shouldBe ("TODO")
         }
 
     }

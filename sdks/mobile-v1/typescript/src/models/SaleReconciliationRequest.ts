@@ -61,6 +61,24 @@ export interface SaleReconciliationRequest {
      * @memberof SaleReconciliationRequest
      */
     observaciones?: string;
+    /**
+     * Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud.
+     * @type {string}
+     * @memberof SaleReconciliationRequest
+     */
+    idempotencyKey: string;
+    /**
+     * Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP.
+     * @type {number}
+     * @memberof SaleReconciliationRequest
+     */
+    tasaCambio?: number;
+    /**
+     * Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren.
+     * @type {number}
+     * @memberof SaleReconciliationRequest
+     */
+    tasaCambioCuenta?: number;
 }
 
 /**
@@ -71,6 +89,7 @@ export function instanceOfSaleReconciliationRequest(value: object): value is Sal
     if (!('cuentaId' in value) || value['cuentaId'] === undefined) return false;
     if (!('tipoPagoId' in value) || value['tipoPagoId'] === undefined) return false;
     if (!('monto' in value) || value['monto'] === undefined) return false;
+    if (!('idempotencyKey' in value) || value['idempotencyKey'] === undefined) return false;
     return true;
 }
 
@@ -91,6 +110,9 @@ export function SaleReconciliationRequestFromJSONTyped(json: any, ignoreDiscrimi
         'moneda': json['moneda'] == null ? undefined : json['moneda'],
         'fechaReconciliacion': json['fechaReconciliacion'] == null ? undefined : (new Date(json['fechaReconciliacion'])),
         'observaciones': json['observaciones'] == null ? undefined : json['observaciones'],
+        'idempotencyKey': json['idempotencyKey'],
+        'tasaCambio': json['tasaCambio'] == null ? undefined : json['tasaCambio'],
+        'tasaCambioCuenta': json['tasaCambioCuenta'] == null ? undefined : json['tasaCambioCuenta'],
     };
 }
 
@@ -112,6 +134,9 @@ export function SaleReconciliationRequestToJSONTyped(value?: SaleReconciliationR
         'moneda': value['moneda'],
         'fechaReconciliacion': value['fechaReconciliacion'] == null ? value['fechaReconciliacion'] : value['fechaReconciliacion'].toISOString(),
         'observaciones': value['observaciones'],
+        'idempotencyKey': value['idempotencyKey'],
+        'tasaCambio': value['tasaCambio'],
+        'tasaCambioCuenta': value['tasaCambioCuenta'],
     };
 }
 

@@ -25,9 +25,12 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * @param cuentaId 
  * @param tipoPagoId 
  * @param monto 
+ * @param idempotencyKey Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud.
  * @param moneda 
  * @param fechaReconciliacion 
  * @param observaciones 
+ * @param tasaCambio Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP.
+ * @param tasaCambioCuenta Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren.
  */
 
 
@@ -45,6 +48,10 @@ data class SaleReconciliationRequest (
     @get:JsonProperty("monto")
     val monto: java.math.BigDecimal,
 
+    /* Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud. */
+    @get:JsonProperty("idempotencyKey")
+    val idempotencyKey: kotlin.String,
+
     @get:JsonProperty("moneda")
     val moneda: kotlin.String? = null,
 
@@ -52,7 +59,15 @@ data class SaleReconciliationRequest (
     val fechaReconciliacion: java.time.OffsetDateTime? = null,
 
     @get:JsonProperty("observaciones")
-    val observaciones: kotlin.String? = null
+    val observaciones: kotlin.String? = null,
+
+    /* Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP. */
+    @get:JsonProperty("tasaCambio")
+    val tasaCambio: java.math.BigDecimal? = null,
+
+    /* Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren. */
+    @get:JsonProperty("tasaCambioCuenta")
+    val tasaCambioCuenta: java.math.BigDecimal? = null
 
 ) {
 
