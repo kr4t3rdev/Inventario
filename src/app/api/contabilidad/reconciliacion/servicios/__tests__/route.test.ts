@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
-vi.mock('@/lib/prisma', () => ({
-  default: {
+vi.mock('@/lib/prisma', () => {
+  const prisma = {
     ventaServicios: {
       findMany: vi.fn(),
       count: vi.fn(),
@@ -15,8 +15,9 @@ vi.mock('@/lib/prisma', () => ({
       findFirst: vi.fn(),
     },
     $transaction: vi.fn(),
-  },
-}))
+  }
+  return { default: prisma, prisma }
+})
 
 vi.mock('@/lib/auth-middleware', () => ({
   authenticateUser: vi.fn(),
