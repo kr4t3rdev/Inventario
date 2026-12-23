@@ -47,7 +47,8 @@ interface ReconciliationSeed {
 async function createTemporaryAccountingTables(tx: Prisma.TransactionClient): Promise<void> {
 	await tx.$executeRawUnsafe(`CREATE TEMP TABLE "Venta" (
 		"ventaId" text PRIMARY KEY, "tenantId" text, "total" numeric,
-		"deletedAt" timestamptz, "createdAt" timestamptz, "puntoDeVentaId" text
+		"deletedAt" timestamptz, "createdAt" timestamptz, "puntoDeVentaId" text,
+		"estado" "EstadoVenta" NOT NULL DEFAULT 'ENTREGADA'
 	) ON COMMIT DROP`);
 	await tx.$executeRawUnsafe(`CREATE TEMP TABLE "ReconciliacionVenta" (
 		"reconciliacionId" text PRIMARY KEY, "tenantId" text, "ventaId" text,
@@ -127,6 +128,15 @@ describe('totales de ventas pendientes en PostgreSQL', () => {
 				('other-point', 'test-tenant', 300, '2026-01-15', 'pv-2'),
 				('other-date', 'test-tenant', 500, '2026-02-15', 'pv-1'),
 				('foreign-sale', 'other-tenant', 700, '2026-01-15', 'pv-1')`;
+
+			// Pending totals must exclude non-delivered and cancelled sales even with invalid FX evidence.
+			await tx.$executeRaw`INSERT INTO "Venta" ("ventaId", "tenantId", "total", "createdAt", "puntoDeVentaId", "estado") VALUES
+				('pending-order', 'test-tenant', 900, '2026-01-15', 'pv-1', 'PEDIDO'),
+				('cancelled-sale', 'test-tenant', 800, '2026-01-15', 'pv-1', 'ANULADA')`;
+			await tx.$executeRaw`UPDATE "Venta" SET "estado" = 'FACTURADA' WHERE "ventaId" = 'sale-4'`;
+			await tx.$executeRaw`INSERT INTO "ReconciliacionVenta" ("reconciliacionId", "tenantId", "ventaId", "monto") VALUES
+				('pending-order-invalid', 'test-tenant', 'pending-order', 90),
+				('cancelled-sale-invalid', 'test-tenant', 'cancelled-sale', 80)`;
 
 			const cupEvidence = buildAppliedFxEvidence({
 				originalAmount: 0.01, originalCurrency: 'CUP',
