@@ -210,12 +210,12 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
    */
   const logout = async () => {
     sessionVersion.current++;
-    setUser(null);
     try {
-      await withBrowserSessionLock(() => fetch('/api/auth/logout', {
+      const response = await withBrowserSessionLock(() => fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'include',
       }));
+      if (!response.ok) throw new Error('Logout not confirmed');
       sessionVersion.current++;
       setUser(null);
       router.replace('/login');
@@ -223,12 +223,7 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
       toast('Sesión cerrada correctamente');
     } catch (error) {
       console.error('Error al cerrar sesión:', error);
-      // Forzar logout incluso si falla la llamada
-      sessionVersion.current++;
-      setUser(null);
-      router.replace('/login');
-      router.refresh();
-      toast.error('Error al cerrar sesión');
+      toast.error('No se pudo cerrar la sesión. Inténtelo nuevamente.');
     }
   };
 

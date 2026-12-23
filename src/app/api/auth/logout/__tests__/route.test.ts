@@ -8,6 +8,7 @@ vi.mock('@/lib/auth-middleware', () => ({
 vi.mock('@/features/auth/services/auth-service', () => ({
   AuthService: {
     logout: vi.fn(),
+    revokeRefresh: vi.fn(),
   },
 }));
 
@@ -50,6 +51,34 @@ describe('/api/auth/logout', () => {
       user: expect.objectContaining({ userId: 'user-1' }),
       sessionToken: 'token',
     });
+  });
+
+  it('does not report success or clear credentials when revocation fails', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue({ user: { userId: 'user-1' } } as never);
+    vi.mocked(AuthService.logout).mockRejectedValueOnce(new Error('database unavailable'));
+    const response = await POST(new NextRequest('http://localhost/api/auth/logout', {
+      method: 'POST', headers: { cookie: 'auth_token=token; refreshToken=refresh' },
+    }));
+    expect(response.status).toBe(503);
+    expect(response.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('does not report success when authentication has a server failure', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue(NextResponse.json({}, { status: 500 }));
+    const response = await POST(new NextRequest('http://localhost/api/auth/logout', {
+      method: 'POST', headers: { cookie: 'auth_token=token' },
+    }));
+    expect(response.status).toBe(503);
+  });
+
+  it('does not claim revocation when a refresh credential has already rotated', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue(NextResponse.json({}, { status: 401 }));
+    vi.mocked(AuthService.revokeRefresh).mockResolvedValueOnce(false);
+    const response = await POST(new NextRequest('http://localhost/api/auth/logout', {
+      method: 'POST', headers: { cookie: 'refreshToken=stale' },
+    }));
+    expect(response.status).toBe(409);
+    expect(response.headers.get('set-cookie')).toBeNull();
   });
 
   it('still clears cookies and returns success when auth is already invalid', async () => {

@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { LogOut, MoonIcon, SunIcon, UserCircle } from 'lucide-react';
 import { useTheme } from 'next-themes';
+import { toast } from 'sonner';
+import { withBrowserSessionLock } from '@/lib/auth/browser-session-check';
 
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -43,9 +45,15 @@ export function SalesAgentShell({
   }, []);
 
   const logout = async (): Promise<void> => {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
-    router.replace('/login');
-    router.refresh();
+    try {
+      const response = await withBrowserSessionLock(() =>
+        fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }));
+      if (!response.ok) throw new Error('Logout not confirmed');
+      router.replace('/login');
+      router.refresh();
+    } catch {
+      toast.error('No se pudo cerrar la sesión. Inténtelo nuevamente.');
+    }
   };
 
   const displayName = user?.name?.trim() || user?.email || 'Gestor de Ventas';

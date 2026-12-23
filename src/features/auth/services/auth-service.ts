@@ -12,7 +12,8 @@ import { ActionError } from '@/lib/server-actions';
 import { resolveTenantContext } from '@/lib/auth-middleware';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { signOnboardingToken } from '@/lib/auth/onboarding';
-import { activeSessionAccess, ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
+import { getVerifiedSessionId } from '@/lib/auth/verified-session';
+import { activeSessionAccess, isAccountAccessExpired, ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
 import type {
   AuthClientContext,
   AuthServiceLoginResult,
@@ -368,12 +369,18 @@ export const AuthService = {
   /**
    * @description Revoca la sesión del navegador aunque haya caducado el acceso.
    * @param {string} refreshToken - Credencial de renovación de la cookie HttpOnly.
-   * @returns {Promise<void>} Finaliza incluso si la sesión ya no existe.
+   * @returns {Promise<boolean>} Indica si se identificó y revocó la sesión.
    */
-  async revokeRefresh(refreshToken: string): Promise<void> {
-    await prismaPlatform.session.deleteMany({
+  async revokeRefresh(refreshToken: string): Promise<boolean> {
+    const session = await prismaPlatform.session.findUnique({
       where: { mobileRefreshTokenHash: hashMobileRefreshToken(refreshToken) },
+      select: { id: true, userId: true },
     });
+    if (!session) return false;
+    await prismaPlatform.session.deleteMany({
+      where: { id: session.id, userId: session.userId },
+    });
+    return true;
   },
 
   /**
@@ -398,14 +405,14 @@ export const AuthService = {
 
     const user = await prismaPlatform.user.findUnique({
       where: { userId: session.userId },
-      select: { userId: true, isActive: true, expiresAt: true },
+      select: { userId: true, isActive: true, expiresAt: true, role: true },
     });
     if (!user || !user.isActive) {
       await prismaPlatform.session.deleteMany({ where: { id: session.id } });
       throw new ActionError('Usuario inactivo', 'USER_INACTIVE');
     }
 
-    if (user.expiresAt && user.expiresAt <= now) {
+    if (isAccountAccessExpired(user, now)) {
       throw new ActionError('La vigencia de la cuenta ha expirado', 'USER_INACTIVE');
     }
 
@@ -445,9 +452,11 @@ export const AuthService = {
    * @param {LogoutArgs} args - Authenticated user and the presented session token.
    * @returns {Promise<{ success: true }>} Logout result.
    */
-  async logout({ user, sessionToken }: LogoutArgs): Promise<{ success: true }> {
+  async logout({ user }: LogoutArgs): Promise<{ success: true }> {
+    const sessionId = getVerifiedSessionId(user);
+    if (!sessionId) throw new ActionError('Sesión no verificada', 'SESSION_EXPIRED');
     await prismaPlatform.session.deleteMany({
-      where: { token: sessionToken, userId: user.userId },
+      where: { id: sessionId, userId: user.userId },
     });
     // Invalidate legacy JWTs before any rollback can re-enable their verifier.
     await prisma.userSession.updateMany({
