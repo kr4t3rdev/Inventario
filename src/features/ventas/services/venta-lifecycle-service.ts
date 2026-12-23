@@ -368,19 +368,34 @@ export const VentaLifecycleService = {
     if (venta.factura?.idFactura) {
       throw new ActionError('La venta ya tiene una factura asociada.', 'ESTADO_INVALIDO');
     }
-    // Invariante MIXTO idéntico al create: el desglose debe sumar el total.
-    if (parsed.metodoPago === 'MIXTO') {
-      const sumaMontos =
-        (parsed.montoEfectivo ?? 0) +
-        (parsed.montoTarjeta ?? 0) +
-        (parsed.montoTransferencia ?? 0) +
-        (parsed.montoCredito ?? 0);
-      if (sumaMontos !== (venta.total ?? 0)) {
-        throw new ActionError(
-          'La suma de los montos desglosados debe ser igual al total de la venta',
-          'VALIDATION_ERROR',
-        );
-      }
+    const totalVenta = venta.total;
+    if (totalVenta == null || !Number.isSafeInteger(totalVenta) || totalVenta < 0) {
+      throw new ActionError('Importe de la entrega no verificable.', 'VALIDATION_ERROR');
+    }
+    const vencimiento = requestedMaturity ?? 'contra_pago';
+    const pendiente = totalVenta > 0 && vencimiento !== 'contra_pago';
+    const montos = {
+      EFECTIVO: parsed.montoEfectivo ?? 0,
+      TARJETA: parsed.montoTarjeta ?? 0,
+      TRANSFERENCIA: parsed.montoTransferencia ?? 0,
+      CREDITO: parsed.montoCredito ?? 0,
+    };
+    const suma = Object.values(montos).reduce((total, monto) => total + monto, 0);
+    const metodo = parsed.metodoPago ?? (pendiente ? 'CREDITO' : null);
+    const sinDesglose = [parsed.montoEfectivo, parsed.montoTarjeta, parsed.montoTransferencia, parsed.montoCredito]
+      .every(monto => monto == null);
+    const creditoImplicito = pendiente && metodo === 'CREDITO' && sinDesglose;
+    const coincide = creditoImplicito || (suma === totalVenta &&
+      (metodo === 'MIXTO' || (metodo == null ? totalVenta === 0 : montos[metodo] === suma)));
+    const usaCaja = montos.EFECTIVO > 0;
+    const usaBanco = montos.TARJETA > 0 || montos.TRANSFERENCIA > 0;
+    if (!coincide || (pendiente && metodo !== 'CREDITO') ||
+      (totalVenta > 0 && !pendiente && (metodo === 'CREDITO' || montos.CREDITO > 0))) {
+      throw new ActionError('El método o los importes del cobro no coinciden con el total y vencimiento.', 'VALIDATION_ERROR');
+    }
+    // Como POS, una sola conciliación admite caja o banco, no ambos.
+    if (!pendiente && usaCaja && usaBanco) {
+      throw new ActionError('La factura no admite combinar caja y banco en una sola conciliación.', 'COBRO_MIXTO_NO_CONFIGURADO');
     }
     const clienteId = venta.clienteId;
 
@@ -399,10 +414,12 @@ export const VentaLifecycleService = {
     }
 
     return prisma.$transaction(async (tx) => {
+      await lockSaleMutation(tx, tenantId, ventaId);
       if (turnoCobroId) await requireOpenShift(tx, tenantId, turnoCobroId, venta.puntoDeVentaId);
       const current = await tx.venta.findUnique({
         where: { ventaId },
-        select: { estado: true, deletedAt: true },
+        select: { estado: true, deletedAt: true,
+          reconciliaciones: { where: { tenantId }, select: { reconciliacionId: true }, take: 1 } },
       });
       if (!current || current.deletedAt || current.estado !== 'ENTREGADA') {
         throw new ActionError(
@@ -411,21 +428,12 @@ export const VentaLifecycleService = {
         );
       }
 
-      // C-2: el pedido no creó deuda, así que el crédito que nace al facturar se
-      // revalida contra el tope del cliente aquí, antes de emitir la factura;
-      // el override (permiso ventas.venta.credito-override) queda auditado en
-      // esta misma transacción. El monto evaluado es EXACTAMENTE la deuda que
-      // el workflow va a crear: con tipoVencimiento fecha/plazo (o fecha de
-      // vencimiento sin tipo) el workflow crea una CxC por el total completo,
-      // sin importar metodoPago/montoCredito; sin workflow, la deuda es el
-      // montoCredito indicado (o el total si el método de pago es CREDITO).
-      const tipoVencimientoEfectivo = parsed.tipoVencimiento
-        ?? (parsed.fechaVencimiento ? 'fecha' : null);
-      const flujoCreaDeudaTotal = tipoVencimientoEfectivo !== null
-        && tipoVencimientoEfectivo !== 'contra_pago';
-      const montoCreditoSolicitado = flujoCreaDeudaTotal
-        ? Math.max(venta.total ?? 0, 0)
-        : (parsed.montoCredito ?? (parsed.metodoPago === 'CREDITO' ? (venta.total ?? 0) : 0));
+      // Facturar no puede convertir un anticipo/conciliación anterior en otro cobro.
+      // Las entregas ya conciliadas requieren un flujo de imputación explícito.
+      if (current.reconciliaciones?.length) {
+        throw new ActionError('La entrega ya tiene cobros; requiere conciliación antes de facturar.', 'CONFLICT');
+      }
+      const montoCreditoSolicitado = pendiente ? totalVenta : 0;
       if (montoCreditoSolicitado > 0) {
         // Lock de crédito del cliente: la evaluación se serializa contra otras
         // ventas/ediciones de deuda concurrentes del mismo cliente.
@@ -465,11 +473,11 @@ export const VentaLifecycleService = {
           data: {
             estado: 'FACTURADA',
             turnoId: turnoCobroId ?? null,
-            metodoPago: parsed.metodoPago ?? null,
-            montoEfectivo: parsed.montoEfectivo ?? null,
-            montoTarjeta: parsed.montoTarjeta ?? null,
-            montoTransferencia: parsed.montoTransferencia ?? null,
-            montoCredito: parsed.montoCredito ?? null,
+            metodoPago: metodo,
+            montoEfectivo: montos.EFECTIVO,
+            montoTarjeta: montos.TARJETA,
+            montoTransferencia: montos.TRANSFERENCIA,
+            montoCredito: pendiente ? totalVenta : montos.CREDITO,
           },
         });
       if (claimed.count !== 1) {
@@ -482,7 +490,6 @@ export const VentaLifecycleService = {
       // El cargo por transporte no se persiste en Venta (MEDIA-2): si el pedido
       // lo requiriese, se agregará como columna de Venta en un change separado.
       const descuento = venta.descuento ?? 0;
-      const totalVenta = venta.total ?? 0;
       const factura = await tx.factura.create({
         data: {
           tenantId,
@@ -495,14 +502,14 @@ export const VentaLifecycleService = {
           subtotal: totalVenta + descuento,
           descuento,
           total: Math.max(totalVenta, 0),
-          estado: 'PENDIENTE',
+          estado: totalVenta === 0 ? 'PAGADA' : 'PENDIENTE',
           creadoPor: user.userId || 'sistema',
-          fechaVencimiento: parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
-          cuentaBancariaId: parsed.cuentaBancariaId || null,
+          fechaVencimiento: pendiente && parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
+          cuentaBancariaId: null,
         },
       });
 
-      if (parsed.tipoVencimiento || parsed.fechaVencimiento) {
+      if (totalVenta > 0) {
         await applyFacturacionCobroWorkflow(tx, {
           ventaId,
           facturaId: factura.idFactura,
@@ -511,7 +518,8 @@ export const VentaLifecycleService = {
           usuarioId: user.userId || 'sistema',
           tenantId,
           observaciones: venta.observaciones,
-          tipoVencimiento: parsed.tipoVencimiento || undefined,
+          tipoVencimiento: vencimiento,
+          claseTesoreria: pendiente ? undefined : usaCaja ? 'caja' : 'banco',
           fechaVencimiento: parsed.fechaVencimiento || undefined,
           cuentaBancariaId: parsed.cuentaBancariaId || undefined,
           fechaEmision: factura.fechaEmision,
