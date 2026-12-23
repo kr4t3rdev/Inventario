@@ -1,10 +1,10 @@
 import { APPLIED_EXPENSE_RECONCILIATION_STATES } from "../domain/expense-reconciliation-states";
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
-import { exchangeRateProvider } from './exchange-rate-provider';
-import { resolveAppliedReconciliationAmount } from '../domain/applied-reconciliation-amount';
-import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts';
 import { endOfDay } from '@/lib/date-range';
+import { exchangeRateProvider } from './exchange-rate-provider';
+import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts';
+import { resolveAppliedReconciliationAmount } from '../domain/applied-reconciliation-amount';
 
 const expenseEvidenceSelect = {
   monto: true, montoConvertido: true, functionalCurrency: true, rateEffectiveAt: true,
@@ -73,7 +73,15 @@ function calculateOpenExpenseBalanceFromAppliedAmount(
   return Math.max(0, Math.round((grossAmount - appliedAmount) * 100) / 100);
 }
 
-export async function queryPendingExpenseRows(params: { tenantId: string; fechaDesde?: string | null; fechaHasta?: string | null }) {
+export async function listPendingExpenseBalances(params: {
+  tenantId: string;
+  fechaDesde?: string | null;
+  fechaHasta?: string | null;
+  tipoGasto?: string | null;
+  soloNoReconciliados?: boolean;
+  page?: number;
+  limit?: number;
+}) {
   const tenantId = params.tenantId;
   // ── Query GastosDE ──
   const exclusionCxP = {
@@ -133,6 +141,9 @@ export async function queryPendingExpenseRows(params: { tenantId: string; fechaD
     if (params.fechaHasta)
         whereVS.createdAt.lte = endOfDay(params.fechaHasta);
   }
+
+  const page = params.page || 1;
+  const limit = params.limit || 50;
 
   // Traer todos los tipos y unificarlos
   const [
@@ -221,17 +232,12 @@ export async function queryPendingExpenseRows(params: { tenantId: string; fechaD
     }),
   ]);
 
-  return { gastosDERaw, gastosCompraRaw, pagosSalarioRaw, comprasServicioRaw, ventasServicioRaw, reconciliadosServicioIds, reconciliadosVentaServicioIds };
-}
-
-type ExpenseRows = Awaited<ReturnType<typeof queryPendingExpenseRows>>;
-export async function calculatePendingExpenseTotals(params: { tenantId: string; soloNoReconciliados?: boolean }, data: {
-  gastosCompra: ExpenseRows['gastosCompraRaw']; comprasServicio: ExpenseRows['comprasServicioRaw'];
-  ventasServicio: ExpenseRows['ventasServicioRaw']; reconciliadosServicioIds: ExpenseRows['reconciliadosServicioIds'];
-  reconciliadosVentaServicioIds: ExpenseRows['reconciliadosVentaServicioIds'];
-}) {
-  const { gastosCompra, comprasServicio, ventasServicio, reconciliadosServicioIds, reconciliadosVentaServicioIds } = data;
-  const tenantId = params.tenantId;
+  const requestedType = (type: string) => !params.tipoGasto || params.tipoGasto === type;
+  const gastosDE = requestedType('gastoDE') ? gastosDERaw : [];
+  const gastosCompra = requestedType('compra') ? gastosCompraRaw : [];
+  const pagosSalario = requestedType('salario') ? pagosSalarioRaw : [];
+  const comprasServicio = requestedType('servicio') ? comprasServicioRaw : [];
+  const ventasServicio = requestedType('venta_servicio') ? ventasServicioRaw : [];
   const policy = await prisma.tenantAccountingPolicy.findUnique({
     where: { tenantId },
     select: { functionalCurrencyCode: true },
@@ -330,31 +336,6 @@ export async function calculatePendingExpenseTotals(params: { tenantId: string; 
     );
     return !params.soloNoReconciliados || balance > 0.1;
   });
-
-  return { totalFuncionalByService, totalFuncionalByPurchase, costoFuncionalBySaleService, appliedByService, appliedBySaleService, comprasServicioFiltradas, ventasServicioFiltradas };
-}
-
-export async function listPendingExpenseBalances(params: {
-  tenantId: string;
-  fechaDesde?: string | null;
-  fechaHasta?: string | null;
-  tipoGasto?: string | null;
-  soloNoReconciliados?: boolean;
-  page?: number;
-  limit?: number;
-}) {
-  const tenantId = params.tenantId;
-  const page = params.page || 1;
-  const limit = params.limit || 50;
-  const { gastosDERaw, gastosCompraRaw, pagosSalarioRaw, comprasServicioRaw, ventasServicioRaw, reconciliadosServicioIds, reconciliadosVentaServicioIds } = await queryPendingExpenseRows(params);
-
-  const requestedType = (type: string) => !params.tipoGasto || params.tipoGasto === type;
-  const gastosDE = requestedType('gastoDE') ? gastosDERaw : [];
-  const gastosCompra = requestedType('compra') ? gastosCompraRaw : [];
-  const pagosSalario = requestedType('salario') ? pagosSalarioRaw : [];
-  const comprasServicio = requestedType('servicio') ? comprasServicioRaw : [];
-  const ventasServicio = requestedType('venta_servicio') ? ventasServicioRaw : [];
-  const { totalFuncionalByService, totalFuncionalByPurchase, costoFuncionalBySaleService, appliedByService, appliedBySaleService, comprasServicioFiltradas, ventasServicioFiltradas } = await calculatePendingExpenseTotals({ ...params, tenantId }, { gastosCompra, comprasServicio, ventasServicio, reconciliadosServicioIds, reconciliadosVentaServicioIds });
 
   // Mapear a GastoPendiente
   const gastos = [

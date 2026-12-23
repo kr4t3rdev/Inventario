@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ActionError } from '@/lib/server-actions';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import { AccountingReconciliationService } from '@/features/contabilidad/services/accounting-reconciliation-service';
@@ -32,6 +33,7 @@ export async function GET(request: Request) {
 
     return successResponse({ items: result.gastos, pagination: result.pagination });
   } catch (error) {
+    if (error instanceof ActionError) return errorResponse(error.message, 400, error.code);
     console.error('Error en mobile accounting reconciliation expenses route:', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }
