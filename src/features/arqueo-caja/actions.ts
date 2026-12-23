@@ -46,14 +46,14 @@ export const getEsperadosArqueoAction = withAction(
  *
  * @param {RealizarArqueoInput} input - Conteo físico y datos del arqueo
  * @returns {Promise<{ arqueo: ArqueoCaja, diferencias: { cup: number, usd: number } }>}
- * @throws {ActionError} Si el turno no existe, no está abierto, o ya tiene arqueo
+ * @throws {ActionError} Si el turno no existe, no está abierto, o el arqueo está contabilizado
  */
 export const realizarArqueoAction = withAction(
 	async (input: RealizarArqueoInput, user: AuthenticatedUser) => {
 		const parsed = realizarArqueoSchema.parse(input);
 		const tenantId = requireTenant(user);
 
-		const result = await registerShiftCount(tenantId, parsed);
+		const result = await registerShiftCount(tenantId, user.userId, parsed);
 		revalidatePath("/busy/puntosDeVenta");
 		revalidatePath("/busy/sales");
 		return result;
