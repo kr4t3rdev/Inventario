@@ -4,6 +4,7 @@ import { exchangeRateProvider } from './exchange-rate-provider';
 import { resolveAppliedReconciliationAmount } from '@/features/contabilidad/domain/applied-reconciliation-amount';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { prisma } from '@/lib/prisma';
+import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import { ActionError } from '@/lib/server-actions';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
@@ -312,6 +313,86 @@ export async function cerrarDocumentoServicio(
   }
 }
 
+const RECONCILIATION_EVIDENCE_PAGE_SIZE = 500;
+
+interface ReconciliationEvidenceRow {
+	reconciliacionId: string;
+	monto: unknown;
+	montoConvertido: unknown;
+	moneda: string | null;
+	functionalCurrency: string | null;
+	tasaCambio: unknown;
+	rateEffectiveAt: Date | null;
+	fxProvenanceKind: string | null;
+	fxProvenanceSource: string | null;
+	fxCatalogRateId: string | null;
+	fxEvidenceFingerprint: string | null;
+	fxEvidenceVersion: number | null;
+}
+
+export const appliedSaleReconciliationAmountSql = Prisma.sql`
+      CASE
+        WHEN rv."montoConvertido" IS NOT NULL
+          AND rv."fxEvidenceVersion" = 1
+          AND rv."fxEvidenceFingerprint" ~ '^[0-9a-f]{64}$'
+          AND NULLIF(BTRIM(rv."fxProvenanceSource"), '') IS NOT NULL
+          AND (
+            (
+              rv."moneda" IS NOT NULL
+              AND rv."functionalCurrency" IS NOT NULL
+              AND rv."moneda" = rv."functionalCurrency"
+              AND rv."fxProvenanceKind" = 'SAME_CURRENCY'
+              AND ABS(rv."montoConvertido" - rv."monto") <= 0.01
+              AND (rv."tasaCambio" IS NULL OR rv."tasaCambio" = 1)
+            )
+            OR (
+              rv."moneda" IS NOT NULL
+              AND rv."functionalCurrency" IS NOT NULL
+              AND rv."moneda" IS DISTINCT FROM rv."functionalCurrency"
+              AND rv."fxProvenanceKind" = 'MANUAL_GOVERNED'
+              AND rv."rateEffectiveAt" IS NOT NULL
+              AND rv."tasaCambio" > 0
+              AND ABS(rv."montoConvertido" - rv."monto" * rv."tasaCambio")
+                <= GREATEST(0.01, ABS(rv."monto" * rv."tasaCambio") * 0.000001)
+            )
+          )
+        THEN rv."montoConvertido"
+        ELSE NULL
+      END`;
+
+export async function assertPendingSaleFxEvidence(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, whereSql: Prisma.Sql) {
+	let cursor: string | null = null;
+	while (true) {
+		const cursorSql: Prisma.Sql = cursor
+			? Prisma.sql`AND rv."reconciliacionId" > ${cursor}`
+			: Prisma.empty;
+		const reconciliationEvidenceRows: ReconciliationEvidenceRow[] =
+			await tx.$queryRaw<ReconciliationEvidenceRow[]>(Prisma.sql`
+			SELECT rv."reconciliacionId", rv."monto", rv."montoConvertido",
+				rv."moneda", rv."functionalCurrency", rv."tasaCambio",
+				rv."rateEffectiveAt", rv."fxProvenanceKind", rv."fxProvenanceSource",
+				rv."fxCatalogRateId", rv."fxEvidenceFingerprint", rv."fxEvidenceVersion"
+			FROM "Venta" v
+			JOIN "ReconciliacionVenta" rv
+				ON rv."ventaId" = v."ventaId" AND rv."tenantId" = v."tenantId"
+			${whereSql}
+			${cursorSql}
+			ORDER BY rv."reconciliacionId"
+			LIMIT ${RECONCILIATION_EVIDENCE_PAGE_SIZE}
+	`);
+		if (reconciliationEvidenceRows.some(
+			(row) => resolveAppliedReconciliationAmount(row) == null,
+		)) {
+			throw new ActionError(
+				'No se puede calcular la conciliación: existe un pago sin evidencia FX verificable.',
+				'FX_EVIDENCE_MISSING',
+			);
+		}
+		if (reconciliationEvidenceRows.length < RECONCILIATION_EVIDENCE_PAGE_SIZE) break;
+		cursor = reconciliationEvidenceRows.at(-1)!.reconciliacionId;
+	}
+}
+
 /**
  * @description Shared service for accounting reconciliation flows used by web and mobile adapters.
  */
@@ -350,46 +431,38 @@ export const AccountingReconciliationService = {
         ? Prisma.sql`WHERE ${Prisma.join(whereParts, ' AND ')}`
         : Prisma.sql``;
 
-    const pendingRows = await prisma.$queryRaw<Array<{ ventaId: string; totalPagado: number }>>(Prisma.sql`
-      SELECT v."ventaId",
-        COALESCE(SUM(
-          CASE
-            WHEN rv."moneda" = 'CUP' THEN rv."monto"
-            WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0 THEN rv."monto" * rv."tasaCambio"
-            ELSE rv."monto"
-          END
-        ), 0)::double precision AS "totalPagado"
-      FROM "Venta" v
-      LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId"
-      ${whereSql}
-      GROUP BY v."ventaId", v."total", v."createdAt"
-      HAVING (COALESCE(v."total", 0) - COALESCE(SUM(
-        CASE
-          WHEN rv."moneda" = 'CUP' THEN rv."monto"
-          WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0 THEN rv."monto" * rv."tasaCambio"
-          ELSE rv."monto"
-        END
-      ), 0)) > 0.1
-      ORDER BY v."createdAt" DESC
-      OFFSET ${skip} LIMIT ${limit}
-    `);
-
-    const totalRows = await prisma.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
-      SELECT COUNT(*)::bigint AS total FROM (
-        SELECT v."ventaId"
+    const { pendingRows, totalRows } = await prisma.$transaction(async (tx) => {
+      await assertPendingSaleFxEvidence(tx, whereSql);
+      const pendingRows = await tx.$queryRaw<Array<{ ventaId: string; totalPagado: number }>>(Prisma.sql`
+        SELECT v."ventaId",
+          COALESCE(SUM(
+            ${appliedSaleReconciliationAmountSql}
+          ), 0)::double precision AS "totalPagado"
         FROM "Venta" v
-        LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId"
+        LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId" AND rv."tenantId" = v."tenantId"
         ${whereSql}
-        GROUP BY v."ventaId", v."total"
+        GROUP BY v."ventaId", v."total", v."createdAt"
         HAVING (COALESCE(v."total", 0) - COALESCE(SUM(
-          CASE
-            WHEN rv."moneda" = 'CUP' THEN rv."monto"
-            WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0 THEN rv."monto" * rv."tasaCambio"
-            ELSE rv."monto"
-          END
+          ${appliedSaleReconciliationAmountSql}
         ), 0)) > 0.1
-      ) AS pendientes
-    `);
+        ORDER BY v."createdAt" DESC
+        OFFSET ${skip} LIMIT ${limit}
+      `);
+
+      const totalRows = await tx.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
+        SELECT COUNT(*)::bigint AS total FROM (
+          SELECT v."ventaId"
+          FROM "Venta" v
+          LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId" AND rv."tenantId" = v."tenantId"
+          ${whereSql}
+          GROUP BY v."ventaId", v."total"
+          HAVING (COALESCE(v."total", 0) - COALESCE(SUM(
+            ${appliedSaleReconciliationAmountSql}
+          ), 0)) > 0.1
+        ) AS pendientes
+      `);
+      return { pendingRows, totalRows };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
 
     const total = Number(totalRows[0]?.total || 0);
     const ventaIds = pendingRows.map((r) => r.ventaId);
@@ -523,6 +596,7 @@ export const AccountingReconciliationService = {
     const idempotencyPayloadHash = salePaymentPayloadHash(input, currency);
 
     const { row, created } = await prisma.$transaction(async (tx) => {
+      await lockSaleMutation(tx, tenantId, input.ventaId);
       await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaReconciliacion, actorId: user.userId });
       const existing = await tx.reconciliacionVenta.findUnique({
         where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },

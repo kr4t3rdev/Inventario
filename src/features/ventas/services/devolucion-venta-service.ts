@@ -1,8 +1,10 @@
+import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import { lockShiftRow } from '@/features/turnos-pos/shift-lock';
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { repartirCostoMovimiento } from '@/features/inventario/costo-movimiento';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
+import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
 import { ActionError } from '@/lib/server-actions';
 import {
   hasFeature,
@@ -194,6 +196,7 @@ export const DevolucionVentaService = {
       try {
         return await prisma.$transaction(
       async (tx) => {
+        await lockSaleMutation(tx, tenantId, parsed.ventaId);
         // Bloquear antes de inventario para mantener el mismo orden de adquisición que las ventas.
         const candidatoTurno = await tx.turnoPuntoVenta.findFirst({
           where: { tenantId, puntoDeVentaId: venta.puntoDeVentaId, estado: 'ABIERTO' },
@@ -559,7 +562,7 @@ export const DevolucionVentaService = {
           if (replay) return replay;
           throw error;
         }
-        if ((code !== 'P2034' && code !== '40P01') || intento === 3) throw error;
+        if ((code !== '40P01' && !isTransactionWriteConflict(error)) || intento === 3) throw error;
         await new Promise((resolve) => setTimeout(resolve, intento * 10));
       }
     }

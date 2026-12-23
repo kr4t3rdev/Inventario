@@ -4,8 +4,9 @@ import prisma from "@/lib/prisma";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { ActionError } from "@/lib/server-actions";
+import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import { guardAccountingWriteInTransaction } from "@/features/contabilidad/services/period-close-write-guard";
-import { amountInBankCurrency } from "@/features/contabilidad/services/accounting-reconciliation-service";
+import { amountInBankCurrency, assertPendingSaleFxEvidence, appliedSaleReconciliationAmountSql } from "@/features/contabilidad/services/accounting-reconciliation-service";
 import { resolveAppliedReconciliationAmount } from "@/features/contabilidad/domain/applied-reconciliation-amount";
 import { Prisma } from "@/generated/prisma/client";
 import { authenticateUser } from "@/lib/auth-middleware";
@@ -189,23 +190,20 @@ export async function GET(request: NextRequest) {
 				? Prisma.sql`WHERE ${Prisma.join(whereParts, " AND ")}`
 				: Prisma.sql``;
 
-		// Paginación en DB para evitar truncar resultados cuando hay muchos registros.
-		const ventasPendientesRows = await prisma.$queryRaw<
-			Array<{
-				ventaId: string;
-				totalPagado: number;
-			}>
-		>(Prisma.sql`
+		const { ventasPendientesRows, totalRows } = await prisma.$transaction(async (tx) => {
+			await assertPendingSaleFxEvidence(tx, whereSql);
+			// Paginación en DB para evitar truncar resultados cuando hay muchos registros.
+			const ventasPendientesRows = await tx.$queryRaw<
+				Array<{
+					ventaId: string;
+					totalPagado: number;
+				}>
+			>(Prisma.sql`
       SELECT
         v."ventaId",
         COALESCE(
           SUM(
-            CASE
-              WHEN rv."moneda" = 'CUP' THEN rv."monto"
-              WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0
-                THEN rv."monto" * rv."tasaCambio"
-              ELSE rv."monto"
-            END
+            ${appliedSaleReconciliationAmountSql}
           ),
           0
         )::double precision AS "totalPagado"
@@ -218,12 +216,7 @@ export async function GET(request: NextRequest) {
       HAVING (
         COALESCE(v."total", 0) - COALESCE(
           SUM(
-            CASE
-              WHEN rv."moneda" = 'CUP' THEN rv."monto"
-              WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0
-                THEN rv."monto" * rv."tasaCambio"
-              ELSE rv."monto"
-            END
+            ${appliedSaleReconciliationAmountSql}
           ),
           0
         )
@@ -233,9 +226,9 @@ export async function GET(request: NextRequest) {
       LIMIT ${limit}
     `);
 
-		const totalRows = await prisma.$queryRaw<
-			Array<{ total: bigint }>
-		>(Prisma.sql`
+			const totalRows = await tx.$queryRaw<
+				Array<{ total: bigint }>
+			>(Prisma.sql`
       SELECT COUNT(*)::bigint AS total
       FROM (
         SELECT v."ventaId"
@@ -248,18 +241,15 @@ export async function GET(request: NextRequest) {
         HAVING (
           COALESCE(v."total", 0) - COALESCE(
             SUM(
-              CASE
-                WHEN rv."moneda" = 'CUP' THEN rv."monto"
-                WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0
-                  THEN rv."monto" * rv."tasaCambio"
-                ELSE rv."monto"
-              END
+              ${appliedSaleReconciliationAmountSql}
             ),
             0
           )
         ) > 0.1
       ) AS pendientes
     `);
+			return { ventasPendientesRows, totalRows };
+		}, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
 
 		const total = Number(totalRows[0]?.total || 0);
 		const ventaIds = ventasPendientesRows.map((row) => row.ventaId);
@@ -359,6 +349,9 @@ export async function GET(request: NextRequest) {
 			},
 		});
 	} catch (error) {
+		if (error instanceof ActionError && error.code === "FX_EVIDENCE_MISSING") {
+			return NextResponse.json({ error: error.message, code: error.code }, { status: 400 });
+		}
 		console.error("Error fetching pending sales:", error);
 		return NextResponse.json(
 			{ error: "Error interno del servidor", code: "INTERNAL_ERROR" },
@@ -536,6 +529,7 @@ export async function POST(request: NextRequest) {
 		// Realizar la reconciliación en una transacción
 		const result = await prisma.$transaction(
 			async (tx: Prisma.TransactionClient) => {
+        await lockSaleMutation(tx, tenantId, validatedData.ventaId);
         await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaOperacion, actorId: user.userId });
         const existing = await tx.reconciliacionVenta.findFirst({
           where: { tenantId, OR: [
