@@ -1,3 +1,4 @@
+import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
@@ -577,6 +578,7 @@ export const VentaLifecycleService = {
     }
 
     await prisma.$transaction(async (tx) => {
+      await lockSaleMutation(tx, tenantId, parsed.ventaId);
       // Same order as cash count, invoice and refund: shift before sale/inventory.
       if (venta.turnoId) await lockShiftRow(tx, tenantId, venta.turnoId);
       // Offer writers take offer before accounting; reconciliation takes accounting

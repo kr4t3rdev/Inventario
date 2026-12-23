@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { ActionError } from "@/lib/server-actions";
+import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import { guardAccountingWriteInTransaction } from "@/features/contabilidad/services/period-close-write-guard";
 import { amountInBankCurrency } from "@/features/contabilidad/services/accounting-reconciliation-service";
 import { resolveAppliedReconciliationAmount } from "@/features/contabilidad/domain/applied-reconciliation-amount";
@@ -536,6 +537,7 @@ export async function POST(request: NextRequest) {
 		// Realizar la reconciliación en una transacción
 		const result = await prisma.$transaction(
 			async (tx: Prisma.TransactionClient) => {
+        await lockSaleMutation(tx, tenantId, validatedData.ventaId);
         await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaOperacion, actorId: user.userId });
         const existing = await tx.reconciliacionVenta.findFirst({
           where: { tenantId, OR: [
