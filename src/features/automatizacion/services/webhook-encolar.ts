@@ -3,6 +3,7 @@ import { getTenantContext } from '@/lib/db/tenant-context';
 import { proyectarEventoExterno } from './evento-externo';
 import { claveEntrega } from './webhook-v1-seguridad';
 import { urlWebhookValida } from './webhook-destino';
+import { lockEventoOutbox } from './outbox-evento-lock';
 
 export type EncolarEntrega = { tenantId: string; eventoId: string; ahora: Date };
 
@@ -11,6 +12,7 @@ export async function encolarEntregasCrm(tx: Prisma.TransactionClient, input: En
   if (process.env.CRM_LOYALTY_DELIVERY_ENABLED !== 'true' || !autorizado) return 0;
   const { tenantId, eventoId, ahora } = input;
   if (!tenantId || getTenantContext()?.tenantId !== tenantId || !Number.isFinite(ahora.getTime())) throw new Error('Contexto de entrega inválido');
+  await lockEventoOutbox(tx, tenantId, eventoId);
   const evento = await tx.eventoLealtadOutbox.findFirst({ where: { tenantId, id: eventoId, estado: 'RETENIDO' } });
   if (!evento || evento.estado !== 'RETENIDO') return 0;
   if (evento.tenantId !== tenantId || evento.id !== eventoId || evento.ocurridoEn > ahora) throw new Error('Evento de entrega inválido');

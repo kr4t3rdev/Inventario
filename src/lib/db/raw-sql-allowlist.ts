@@ -186,6 +186,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Consulta clock_timestamp sin tablas; transacción y operaciones restantes dentro del tenant.',
   },
   {
+    file: 'src/features/automatizacion/services/outbox-evento-lock.ts',
+    occurrences: 1,
+    reason: 'Serializa encolado y simulación del mismo evento.',
+    tenantGuarantee: 'Comprueba contexto tenant; WHERE parametriza tenantId e ID del evento dentro de la transacción.',
+  },
+  {
     file: 'src/features/automatizacion/services/webhook-lease.ts',
     occurrences: 1,
     reason: 'Lease de entrega con FOR UPDATE SKIP LOCKED y FIFO por destino.',
