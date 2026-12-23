@@ -77,6 +77,8 @@ export interface FacturacionCobroWorkflowParams {
   fechaVencimiento?: string | null
   cuentaBancariaId?: string | null
   claseTesoreria?: 'caja' | 'banco'
+  /** La oferta con turno no trae medio POS: persistirlo desde tesorería verificable. */
+  registrarMedioTurno?: boolean
   /**
    * Fecha de emision de la factura; define la fecha del asiento formal para
    * que el corte de periodo use la fecha del documento y no la del proceso.
@@ -285,6 +287,48 @@ export async function reconciliarVentaDirecta(
   return reconciliacion.reconciliacionId
 }
 
+/** Select an unambiguous, tenant-local payment instrument; a bank account alone
+ * does not establish whether the customer used a card or transfer. */
+async function resolveOfferShiftPayment(tx: Prisma.TransactionClient, params: FacturacionCobroWorkflowParams) {
+  const tipos = await tx.tipoPago.findMany({
+    where: { tenantId: params.tenantId, isActive: true },
+    select: { tipoId: true, nombre: true, cuentaDefecto: true },
+  });
+  const cuentas = await tx.cuentaBancaria.findMany({
+    where: { tenantId: params.tenantId, isActive: true, moneda: { equals: 'CUP', mode: 'insensitive' },
+      cuentaId: params.cuentaBancariaId || { in: tipos.flatMap(t => t.cuentaDefecto ? [t.cuentaDefecto] : []) } },
+    select: { cuentaId: true, moneda: true, tipoCuenta: true },
+  });
+  type OfferShiftPayment = { cuenta: (typeof cuentas)[number]; tipoPago: (typeof tipos)[number]; medio: 'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA' };
+  const opciones = cuentas.flatMap<OfferShiftPayment>(cuenta => {
+    const vinculados = tipos.filter(t => t.cuentaDefecto === cuenta.cuentaId);
+    // Generic types are usable only with an explicitly chosen account and no linked types.
+    const candidatos = vinculados.length ? vinculados : params.cuentaBancariaId
+      ? tipos.filter(t => !t.cuentaDefecto) : [];
+    return candidatos.flatMap<OfferShiftPayment>(tipoPago => {
+      const medio = tipoPago.nombre.trim().toUpperCase();
+      if (medio === 'EFECTIVO' && cuenta.tipoCuenta === 'EFECTIVO') return [{ cuenta, tipoPago, medio }];
+      if ((medio === 'TARJETA' || medio === 'TRANSFERENCIA') && ['CORRIENTE', 'AHORROS'].includes(cuenta.tipoCuenta)) return [{ cuenta, tipoPago, medio }];
+      return [];
+    });
+  });
+  if (opciones.length !== 1) {
+    throw new ActionError('El cobro requiere una cuenta CUP y un medio de pago verificable sin ambigüedad.', 'CONFIGURACION_COBRO_INVALIDA');
+  }
+  return opciones[0];
+}
+
+async function persistShiftPayment(tx: Prisma.TransactionClient, params: FacturacionCobroWorkflowParams,
+  medio: 'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA' | 'CREDITO', monto: number) {
+  if (!Number.isSafeInteger(monto) || monto <= 0) throw new ActionError('El importe del turno no es verificable en centavos CUP.', 'VALIDATION_ERROR');
+  const updated = await tx.venta.updateMany({
+    where: { ventaId: params.ventaId, tenantId: params.tenantId, estado: 'FACTURADA', deletedAt: null },
+    data: { metodoPago: medio, montoEfectivo: medio === 'EFECTIVO' ? monto : 0, montoTarjeta: medio === 'TARJETA' ? monto : 0,
+      montoTransferencia: medio === 'TRANSFERENCIA' ? monto : 0, montoCredito: medio === 'CREDITO' ? monto : 0 },
+  });
+  if (updated.count !== 1) throw new ActionError('Venta sin evidencia de turno verificable.', 'CONFLICT');
+}
+
 export async function applyFacturacionCobroWorkflow(
   tx: Prisma.TransactionClient,
   params: FacturacionCobroWorkflowParams
@@ -304,9 +348,11 @@ export async function applyFacturacionCobroWorkflow(
   )
 
   if (tipoVencimiento === 'contra_pago') {
-    const { cuenta, tipoPago } = params.claseTesoreria
+    const medioTurno = params.registrarMedioTurno ? await resolveOfferShiftPayment(tx, params) : null
+    const { cuenta, tipoPago } = medioTurno ?? (params.claseTesoreria
       ? await resolverTesoreriaPos(tx, params)
-      : await resolveCuentaYTipoPago(tx, params.cuentaBancariaId, params.tenantId)
+      : await resolveCuentaYTipoPago(tx, params.cuentaBancariaId, params.tenantId))
+    if (medioTurno) await persistShiftPayment(tx, params, medioTurno.medio, montoTotal)
     const referenciaCobro = `AUTO-${params.facturaId.slice(-8)}`
 
     const fechaReconciliacion = new Date()
@@ -418,6 +464,8 @@ export async function applyFacturacionCobroWorkflow(
       reconciliacionId: reconciliacion.reconciliacionId
     }
   }
+
+  if (params.registrarMedioTurno) await persistShiftPayment(tx, params, 'CREDITO', montoTotal)
 
   await tx.cuentaPorCobrar.upsert({
     where: { facturaId: params.facturaId },

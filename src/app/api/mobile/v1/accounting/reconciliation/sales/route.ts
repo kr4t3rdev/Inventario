@@ -16,6 +16,7 @@ function mapActionErrorStatus(code: string): number {
     case 'NOT_FOUND':
       return 404;
     case 'FORBIDDEN':
+    case 'FEATURE_NOT_AVAILABLE':
     case 'TENANT_REQUIRED':
       return 403;
     case 'IDEMPOTENCIA_CONFLICTO':
