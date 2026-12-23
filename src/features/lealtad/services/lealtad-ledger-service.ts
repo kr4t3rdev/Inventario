@@ -30,6 +30,12 @@ export async function otorgarPuntosPorVenta(tx: Prisma.TransactionClient, data: 
     }
     return { puntos: previo.puntos, motivo: 'Ya procesado', totalCompra };
   }
+  // El lock de Venta también serializa las devoluciones. No otorgar crédito
+  // nuevo retroactivo después de una devolución sin un ledger original.
+  const devolucion = await tx.devolucionVenta.findFirst({
+    where: { tenantId, ventaId, estado: 'REGISTRADA' }, select: { devolucionId: true },
+  });
+  if (devolucion) return { puntos: 0, motivo: 'Venta con devoluciones registradas', totalCompra };
   const programa = await tx.programaLealtad.findFirst({ where: { tenantId, activo: true }, orderBy: { programaId: 'asc' } });
   if (!programa) return { puntos: 0, motivo: 'Sin programa activo', totalCompra };
   const puntos = new Prisma.Decimal(totalCompra).times(programa.puntosPorPeso).div(100)
