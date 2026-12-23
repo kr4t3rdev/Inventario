@@ -37,6 +37,7 @@ vi.mock("@/lib/services/reconciliar-costos-recepcion", () => ({
 
 const mockTx = {
 	$queryRaw: vi.fn(),
+	$executeRaw: vi.fn(),
 	proveedorProducto: { upsert: vi.fn() },
 	compraDocumento: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
 	compraDocumentoItem: { create: vi.fn() },
@@ -720,6 +721,10 @@ describe("ComprasProductos Server Actions", () => {
 			);
 			expect(vi.mocked(applyAnticipoAllocations).mock.invocationCallOrder[0]).toBeLessThan(
 				vi.mocked(emitirReconocimientoCompra).mock.invocationCallOrder[0],
+			);
+			expect(mockTx.$executeRaw).toHaveBeenCalledWith(expect.anything(), "tenant-test");
+			expect(mockTx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+				mockTx.$queryRaw.mock.invocationCallOrder[0],
 			);
 		});
 
