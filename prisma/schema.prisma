@@ -5061,6 +5061,7 @@ model ProgramaLealtad {
 
   @@unique([tenantId, nombre])
   @@unique([tenantId, programaId])
+  // Índice parcial único tenant/activo definido en migración SQL (sin activar preview global).
   @@index([tenantId, activo])
 }
 
