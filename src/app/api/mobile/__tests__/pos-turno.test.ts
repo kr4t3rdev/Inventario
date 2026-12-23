@@ -7,7 +7,9 @@ const { prismaMock, setFeature } = vi.hoisted(() => {
     turnoPuntoVenta: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     devolucionVenta: { aggregate: vi.fn().mockResolvedValue({ _sum: { montoReembolsado: 0 } }) },
     arqueoCaja: { create: vi.fn() },
-    venta: { aggregate: vi.fn() },
+    venta: { aggregate: vi.fn(), findMany: vi.fn() },
+    $queryRaw: vi.fn(),
+    $transaction: vi.fn((fn: (tx: unknown) => unknown) => fn(prismaMock)),
     ventaItem: { findMany: vi.fn() },
     stockUbicacion: { findMany: vi.fn() },
   };
@@ -72,6 +74,8 @@ describe('Mobile POS: puntos-venta & turnos', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     currentTenantId = 'tenant-1';
+    prismaMock.venta.findMany.mockResolvedValue([]);
+    prismaMock.devolucionVenta.aggregate.mockResolvedValue({ _sum: { montoReembolsado: 0 } });
   });
 
   it('GET /pos/puntos-venta lists tenant points of sale', async () => {
@@ -124,6 +128,7 @@ describe('Mobile POS: puntos-venta & turnos', () => {
         { metodoPago: 'EFECTIVO', montoEfectivo: 500, montoTarjeta: 0, montoTransferencia: 0, montoCredito: 0 },
       ],
     });
+    prismaMock.venta.findMany.mockResolvedValue([{ estado: 'ENTREGADA', metodoPago: 'EFECTIVO', total: 500, montoEfectivo: 500 }]);
     const res = await getEsperados(new NextRequest('http://localhost/api/mobile/pos/turnos/esperados?turnoId=turno-1'));
     const data = await res.json();
     expect(res.status).toBe(200);
@@ -168,7 +173,7 @@ describe('Mobile POS: puntos-venta & turnos', () => {
       puntoDeVenta: { pvId: 'pv-1', nombre: 'Mostrador 1', almacenId: 'alm-1' },
     });
     (prismaMock.ventaItem.findMany as Mock).mockResolvedValue([]);
-    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 50000 } });
+    prismaMock.venta.findMany.mockResolvedValue([{ estado: 'ENTREGADA', metodoPago: 'EFECTIVO', total: 50000, montoEfectivo: 50000 }]);
 
     prismaMock.devolucionVenta.aggregate.mockResolvedValueOnce({ _sum: { montoReembolsado: 200 } });
     const res = await getCuadre(new NextRequest('http://localhost/api/mobile/pos/turnos/cuadre?turnoId=turno-1'));
@@ -195,12 +200,13 @@ describe('Mobile POS: puntos-venta & turnos', () => {
       arqueos: [{
         id: 'arq-1',
         totalEfectivoCup: 50000,
+        totalEfectivoUsd: 0,
         totalTarjeta: 0,
         totalTransferencia: 0,
         totalCredito: 0,
       }],
     });
-    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 50000 } });
+    prismaMock.venta.findMany.mockResolvedValue([{ estado: 'ENTREGADA', metodoPago: 'EFECTIVO', total: 50000, montoEfectivo: 50000 }]);
     (prismaMock.turnoPuntoVenta.update as Mock).mockResolvedValue({
       ...turnoAbierto,
       estado: 'CERRADO',
@@ -223,12 +229,13 @@ describe('Mobile POS: puntos-venta & turnos', () => {
       arqueos: [{
         id: 'arq-1',
         totalEfectivoCup: 10000,
+        totalEfectivoUsd: 0,
         totalTarjeta: 0,
         totalTransferencia: 0,
         totalCredito: 0,
       }],
     });
-    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 50000 } });
+    prismaMock.venta.findMany.mockResolvedValue([{ estado: 'ENTREGADA', metodoPago: 'EFECTIVO', total: 50000, montoEfectivo: 50000 }]);
 
     const res = await cerrarTurno(new NextRequest('http://localhost/api/mobile/pos/turnos/cerrar', {
       method: 'POST',
