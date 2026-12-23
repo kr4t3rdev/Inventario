@@ -168,13 +168,19 @@ async function actualizarBasketAnalysis(tx: Prisma.TransactionClient, tenantId: 
   const ventas = await tx.venta.findMany({
     where: {
       tenantId,
-      createdAt: { gte: fechaCorte, lte: ahora },
+      OR: [
+        { costoVentaFecha: { gte: fechaCorte, lte: ahora } },
+        { costoVentaFecha: null, createdAt: { gte: fechaCorte, lte: ahora } },
+      ],
       estado: { in: ['ENTREGADA', 'FACTURADA'] },
       deletedAt: null,
     },
     select: {
       ventaId: true,
-      items: { where: { producto: { tenantId } }, select: { productoId: true } },
+      total: true,
+      items: { where: { producto: { tenantId } }, select: { id: true, productoId: true, cantidad: true } },
+      devoluciones: { where: { tenantId, estado: 'REGISTRADA', createdAt: { lte: ahora } },
+        select: { total: true, items: { select: { ventaItemId: true, cantidad: true } } } },
       producto: { select: { id: true, tenantId: true } },
       _count: { select: { items: true } },
     },
@@ -182,12 +188,19 @@ async function actualizarBasketAnalysis(tx: Prisma.TransactionClient, tenantId: 
 
   const items: BasketItem[] = [];
   for (const venta of ventas) {
+    const devuelto = venta.devoluciones.reduce((suma, d) => suma + d.total, 0);
+    if (venta.total !== null && devuelto > 0 && devuelto >= venta.total) continue;
+    const cantidades = new Map<string, number>();
+    for (const d of venta.devoluciones) for (const i of d.items) {
+      cantidades.set(i.ventaItemId, (cantidades.get(i.ventaItemId) ?? 0) + i.cantidad);
+    }
     // Las ventas simples antiguas almacenan el producto directamente.
     // Nunca sustituir líneas cruzadas descartadas por un producto de otro tenant.
     if (venta._count.items === 0 && venta.producto?.tenantId === tenantId) {
       items.push({ ventaId: venta.ventaId, productoId: venta.producto.id });
     }
     for (const item of venta.items) {
+      if ((cantidades.get(item.id) ?? 0) >= item.cantidad) continue;
       items.push({
         ventaId: venta.ventaId,
         productoId: item.productoId,

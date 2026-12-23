@@ -101,7 +101,7 @@ Los cálculos internos operan en centavos; el snapshot persiste CLV histórico y
 
 ## Basket Analysis
 
-`analizarCesta` calcula pares a partir de compras confirmadas de últimos 90 días por fecha de creación, descartando productos de otros tenants. Soporte = coocurrencias / ventas consideradas; confianza = coocurrencias / compras de antecedente; lift = confianza / soporte del consecuente. El job reemplaza foto completa en una transacción; no deja pares obsoletos o una foto parcial si falla. La vista no ofrece sugerencias de cross-sell ni ejecución de promociones. No atribuir a basket las reversiones netas de RFM/cohortes.
+`analizarCesta` calcula pares a partir de compras efectivas confirmadas de últimos 90 días por fecha de entrega (costoVentaFecha, con fallback createdAt solo si es NULL), descartando productos de otros tenants, devoluciones registradas que cubran toda la línea y ventas íntegramente reembolsadas. Las parciales que dejan cantidad positiva conservan el producto. Soporte = coocurrencias / ventas consideradas; confianza = coocurrencias / compras de antecedente; lift = confianza / soporte del consecuente. El job reemplaza foto completa en una transacción; no deja pares obsoletos o una foto parcial si falla. La vista no ofrece sugerencias de cross-sell ni ejecución de promociones. La cesta no recalcula dinero ni modifica la evidencia de inventario; mide productos que permanecen en compras efectivas.
 
 ## Riesgo actual de abandono
 
