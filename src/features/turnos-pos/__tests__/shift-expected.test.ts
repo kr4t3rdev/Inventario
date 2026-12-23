@@ -19,6 +19,19 @@ describe('esperados por medio y evidencias', () => {
       where: { turnoId: 't', tenantId: 'empresa', deletedAt: null, estado: { notIn: ['PEDIDO', 'ANULADA'] } },
     }));
   });
+  it('conserva el crédito histórico propio, nunca atribuye una deuda posterior o de otra empresa', async () => {
+    const closed = { ...turno, estado: 'CERRADO', fechaCierre: new Date('2026-12-23') };
+    const row = { estado: 'FACTURADA', metodoPago: null, total: 700, montoEfectivo: null, montoCredito: null };
+    const evidence = (tenantId: string, createdAt: Date) => fixtureDb([{ ...row, factura: { cuentaPorCobrar: { tenantId, createdAt, estado: 'ANULADA' } } }]);
+    expect(await getShiftExpected(evidence('empresa', new Date('2026-12-22')) as never, closed))
+      .toMatchObject({ esperadoCredito: 700, evidenciaCompleta: true });
+    expect(await getShiftExpected(evidence('empresa', new Date('2026-12-24')) as never, closed))
+      .toMatchObject({ esperadoCredito: 0, evidenciaCompleta: false });
+    expect(await getShiftExpected(evidence('otra', new Date('2026-12-22')) as never, closed))
+      .toMatchObject({ esperadoCredito: 0, evidenciaCompleta: false });
+    expect(await getShiftExpected(evidence('empresa', new Date('2026-12-22')) as never, turno))
+      .toMatchObject({ esperadoCredito: 0, evidenciaCompleta: false });
+  });
   it('rechaza una partida no respaldada aunque la suma contada sea cero', async () => {
     const db = fixtureDb([{ estado: 'FACTURADA', metodoPago: null, total: 700, factura: null }]);
     const expected = await getShiftExpected(db as never, turno);

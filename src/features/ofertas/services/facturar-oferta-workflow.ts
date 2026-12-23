@@ -317,6 +317,7 @@ export async function facturarOfertaWorkflow(
     fechaVencimiento: params.fechaVencimiento,
     fechaEmision: factura.fechaEmision,
     cuentaBancariaId: params.cuentaBancariaId,
+    registrarMedioTurno: Boolean(params.turnoId),
   });
 
   return {

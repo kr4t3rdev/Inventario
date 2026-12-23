@@ -11,14 +11,14 @@ export type ShiftExpected = EsperadosArqueo & {
 /** @description One tenant-scoped calculation for preview, persisted count and final closure. */
 export async function getShiftExpected(
   db: Pick<Prisma.TransactionClient, 'venta' | 'devolucionVenta'>,
-  turno: { id: string; tenantId: string; fondoInicialCup: number; fondoInicialUsd: number },
+  turno: { id: string; tenantId: string; fondoInicialCup: number; fondoInicialUsd: number; estado?: string; fechaCierre?: Date | null },
 ): Promise<ShiftExpected> {
   const [ventas, reembolsosCup] = await Promise.all([
     db.venta.findMany({
       where: { turnoId: turno.id, tenantId: turno.tenantId, deletedAt: null, estado: { notIn: ['PEDIDO', 'ANULADA'] } },
       select: { estado: true, total: true, metodoPago: true, montoEfectivo: true, montoTarjeta: true,
         montoTransferencia: true, montoCredito: true,
-        factura: { select: { cuentaPorCobrar: { select: { tenantId: true, estado: true } } } } },
+        factura: { select: { cuentaPorCobrar: { select: { tenantId: true, estado: true, createdAt: true } } } } },
     }),
     getReembolsosTurnoCup(turno.id, turno.tenantId, db),
   ]);
@@ -32,8 +32,12 @@ export async function getShiftExpected(
     const noPayment = amounts.every(v => v == null || v === 0);
     const cxc = venta.factura?.cuentaPorCobrar;
     if (venta.metodoPago == null && venta.estado === 'ENTREGADA' && noPayment) continue; // pedido entregado, aún sin cobro
+    // Una deuda vinculada y anterior al cierre certifica el origen del crédito,
+    // aunque posteriormente se anule. Nunca atribuir una deuda creada después del cierre.
+    const creditoHistorico = turno.estado === 'CERRADO' && turno.fechaCierre != null
+      && cxc?.createdAt != null && cxc.createdAt <= turno.fechaCierre;
     const implicitCredit = (allMissing && venta.metodoPago === 'CREDITO') ||
-      (noPayment && venta.metodoPago == null && venta.estado === 'FACTURADA' && cxc?.tenantId === turno.tenantId && cxc.estado !== 'ANULADA');
+      (noPayment && venta.metodoPago == null && venta.estado === 'FACTURADA' && cxc?.tenantId === turno.tenantId && (turno.estado === 'CERRADO' ? creditoHistorico : cxc.estado !== 'ANULADA'));
     const efectivo = venta.metodoPago === 'EFECTIVO' || venta.metodoPago === 'MIXTO' ? venta.montoEfectivo ?? 0 : 0;
     const tarjeta = venta.metodoPago === 'TARJETA' || venta.metodoPago === 'MIXTO' ? venta.montoTarjeta ?? 0 : 0;
     const transferencia = venta.metodoPago === 'TRANSFERENCIA' || venta.metodoPago === 'MIXTO' ? venta.montoTransferencia ?? 0 : 0;
