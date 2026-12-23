@@ -65,7 +65,7 @@ export type TierLealtadUpdateInput = z.infer<typeof tierLealtadUpdateSchema>;
 export const canjePuntosSchema = z.object({
   clienteId: z.string().min(1),
   puntos: z.number().int().positive('Los puntos a canjear deben ser positivos'),
-  referenciaId: z.string().optional().nullable(),
+  referenciaId: z.string().refine(id => id.trim().length > 0, "La referencia del canje es obligatoria"),
 });
 
 export type CanjePuntosInput = z.infer<typeof canjePuntosSchema>;
