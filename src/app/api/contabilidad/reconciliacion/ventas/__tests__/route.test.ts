@@ -85,7 +85,7 @@ describe('web accounting reconciliation sales route - GET', () => {
 
   it('rejects reads when the user lacks accounting permission', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({
-      user: { userId: 'qa-user', tenantId: 'tenant-user' },
+      user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { contabilidad: true } },
     } as never);
     vi.mocked(hasPermission).mockReturnValue(false);
 
@@ -99,7 +99,7 @@ describe('web accounting reconciliation sales route - GET', () => {
 
   it('filtra ventas pendientes por tenantId del usuario autenticado', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({
-      user: { userId: 'qa-user', tenantId: 'tenant-user' },
+      user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { contabilidad: true } },
     } as never);
     vi.mocked(validarEscrituraPeriodo).mockResolvedValue({ permitido: true } as never);
     vi.mocked(prisma.$queryRaw)
@@ -126,10 +126,10 @@ describe('web accounting reconciliation sales route - GET', () => {
     const totalRowsQuery = vi.mocked(prisma.$queryRaw).mock.calls[1]?.[0];
 
     expect(response.status).toBe(200);
-    expect(requireTenant).toHaveBeenCalledWith({
+    expect(requireTenant).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'qa-user',
       tenantId: 'tenant-user',
-    });
+    }));
     expect(getSqlText(pendingRowsQuery)).toContain('v."tenantId" = ');
     expect(getSqlText(pendingRowsQuery)).toContain('NOT EXISTS');
     expect(getSqlText(pendingRowsQuery)).toContain('"CuentaPorCobrar"');
@@ -169,7 +169,7 @@ describe('web accounting reconciliation sales route - GET', () => {
 
   it('prevents creating a new receivable in a plan without accounts receivable', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({
-      user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { 'cuentas-cobrar': false } },
+      user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { contabilidad: true, 'cuentas-cobrar': false } },
     } as never);
     vi.mocked(validarEscrituraPeriodo).mockResolvedValue({ permitido: true } as never);
     vi.mocked(prisma.venta.findFirst).mockResolvedValue({
@@ -184,6 +184,7 @@ describe('web accounting reconciliation sales route - GET', () => {
       requiereCuenta: false, cuentaDefecto: null,
     } as never);
     const transactionClient = {
+      venta: { findFirst: vi.fn().mockResolvedValue({ factura: null }) },
       $queryRaw: vi.fn().mockResolvedValue([]),
       cuentaBancaria: {
         findFirst: vi.fn().mockResolvedValue({
@@ -217,7 +218,7 @@ describe('web accounting reconciliation sales route - GET', () => {
 describe('validación Zod 4 de reconciliación de ventas', () => {
   it('devuelve detalles de entrada inválida antes de consultar o escribir', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({
-      user: { userId: 'qa-user', tenantId: 'tenant-user' },
+      user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { contabilidad: true } },
     } as never);
 
     const response = await POST(new NextRequest(
@@ -245,7 +246,7 @@ describe('web accounting reconciliation sales route - POST', () => {
 
   it('rejects payment when the user lacks accounting permission', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({
-      user: { userId: 'qa-user', tenantId: 'tenant-user' },
+      user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { contabilidad: true } },
     } as never);
     vi.mocked(hasPermission).mockReturnValue(false);
 
@@ -268,7 +269,7 @@ describe('web accounting reconciliation sales route - POST', () => {
 
   it('scopea todas las lecturas iniciales al tenant autenticado', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({
-      user: { userId: 'qa-user', tenantId: 'tenant-user' },
+      user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { contabilidad: true } },
     } as never);
     vi.mocked(validarEscrituraPeriodo).mockResolvedValue({ permitido: true } as never);
     const venta = {
@@ -294,6 +295,7 @@ describe('web accounting reconciliation sales route - POST', () => {
       cuentaDefecto: null,
     } as never);
     const transactionClient = {
+      venta: { findFirst: vi.fn().mockResolvedValue({ factura: null }) },
       $queryRaw: vi.fn().mockResolvedValue([]),
       cuentaBancaria: {
         findFirst: vi.fn().mockResolvedValue({

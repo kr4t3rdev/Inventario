@@ -84,6 +84,7 @@ export const getVentasPendientesAction = withAction(
 		const whereParts: Prisma.Sql[] = [
 			Prisma.sql`v."tenantId" = ${tenantId}`,
 			Prisma.sql`v."deletedAt" IS NULL`,
+			Prisma.sql`v."estado" IN ('ENTREGADA', 'FACTURADA')`,
 			Prisma.sql`NOT EXISTS (
 				SELECT 1
 				FROM "facturas" f
@@ -242,7 +243,7 @@ export const getVentasPendientesAction = withAction(
 
 		// Step 2: Fetch full venta records with includes
 		const ventasRaw = await prisma.venta.findMany({
-			where: { ventaId: { in: ventaIds }, deletedAt: null },
+			where: { ventaId: { in: ventaIds }, tenantId, deletedAt: null, estado: { in: ["ENTREGADA", "FACTURADA"] } },
 			include: {
 				cliente: { select: { clienteId: true, nombre: true } },
 				puntoDeVenta: { select: { nombre: true } },
