@@ -6,7 +6,7 @@ import { AuditLogService } from '@/lib/services/audit-log-service';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-import { requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { Prisma } from '@/generated/prisma/client';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts';
@@ -331,6 +331,7 @@ export const AccountingReconciliationService = {
     const whereParts: Prisma.Sql[] = [
       Prisma.sql`v."tenantId" = ${params.tenantId}`,
       Prisma.sql`v."deletedAt" IS NULL`,
+      Prisma.sql`v."estado" IN ('ENTREGADA', 'FACTURADA')`,
     ];
     if (params.fechaInicio) {
       whereParts.push(Prisma.sql`v."createdAt" >= ${new Date(params.fechaInicio)}`);
@@ -401,7 +402,7 @@ export const AccountingReconciliationService = {
     }
 
     const ventasRaw = await prisma.venta.findMany({
-      where: { ventaId: { in: ventaIds }, deletedAt: null },
+      where: { ventaId: { in: ventaIds }, tenantId: params.tenantId, deletedAt: null, estado: { in: ["ENTREGADA", "FACTURADA"] } },
       include: {
         cliente: { select: { nombre: true } },
         puntoDeVenta: { select: { nombre: true } },
@@ -493,6 +494,8 @@ export const AccountingReconciliationService = {
   },
 
   async reconcileSale({ input, user }: { input: SaleReconciliationInput; user: AuthenticatedUser }) {
+    requireFeature(user, "contabilidad", "reconciliar ventas");
+    requirePermission(user, "financiero.conciliaciones.gestionar", "reconciliar ventas");
     const tenantId = requireTenant(user);
     validateSaleReconciliationInput(input);
     const currency = (input.moneda ?? 'CUP').trim().toUpperCase();
@@ -537,14 +540,19 @@ export const AccountingReconciliationService = {
       `;
       const venta = await tx.venta.findUnique({
         where: { ventaId: input.ventaId },
-        select: { tenantId: true, deletedAt: true, total: true, factura: { select: { idFactura: true } } },
+        select: { tenantId: true, deletedAt: true, estado: true, total: true, factura: { select: { idFactura: true, tenantId: true, estado: true } } },
       });
       if (!venta || venta.tenantId !== tenantId) throw new ActionError('Venta no encontrada', 'NOT_FOUND');
-      if (venta.deletedAt) throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
+      if (venta.deletedAt || !['ENTREGADA', 'FACTURADA'].includes(venta.estado)) {
+        throw new ActionError('Solo se concilian ventas entregadas o facturadas', 'VALIDATION_ERROR');
+      }
+      if (venta.factura && (venta.factura.tenantId !== tenantId || venta.factura.estado === 'ANULADA')) {
+        throw new ActionError('Factura inválida o anulada', 'VALIDATION_ERROR');
+      }
 
       const cuentaPorCobrar = await tx.cuentaPorCobrar.findFirst({
         where: { OR: [{ facturaId: input.ventaId }, ...(venta.factura?.idFactura ? [{ facturaId: venta.factura.idFactura }] : [])], tenantId },
-        select: { id: true, idCC: true, montoDeuda: true, montoPagado: true, montoPagadoFuncional: true, estado: true },
+        select: { id: true, idCC: true, facturaId: true, montoDeuda: true, montoPagado: true, montoPagadoFuncional: true, estado: true },
       });
       if (cuentaPorCobrar?.estado === 'ANULADA') throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
 
@@ -614,6 +622,15 @@ export const AccountingReconciliationService = {
             ...(cuentaPorCobrar.montoPagadoFuncional != null ? { montoPagadoFuncional: totalPagado } : {}) },
         });
         if (claimed.count !== 1) throw new ActionError('La cuenta por cobrar fue anulada o modificada', 'VALIDATION_ERROR');
+        if (venta.factura && cuentaPorCobrar.facturaId === venta.factura.idFactura && totalPagado.eq(debt) &&
+            venta.factura.estado !== 'PAGADA') {
+          const invoiceClaim = await tx.factura.updateMany({
+            where: { idFactura: venta.factura.idFactura, tenantId, ventaId: input.ventaId,
+              estado: { in: ['PENDIENTE', 'VENCIDA'] } },
+            data: { estado: 'PAGADA' },
+          });
+          if (invoiceClaim.count !== 1) throw new ActionError('La factura cambió durante el cobro', 'VALIDATION_ERROR');
+        }
       }
       return { row: reconciliacion, created: true };
     });

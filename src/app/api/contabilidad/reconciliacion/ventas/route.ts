@@ -130,6 +130,7 @@ export async function GET(request: NextRequest) {
 
 		const whereParts: Prisma.Sql[] = [
 			Prisma.sql`v."tenantId" = ${tenantId}`,
+			Prisma.sql`v."deletedAt" IS NULL AND v."estado" IN ('ENTREGADA', 'FACTURADA')`,
 			Prisma.sql`NOT EXISTS (
 				SELECT 1
 				FROM "facturas" f
@@ -278,6 +279,8 @@ export async function GET(request: NextRequest) {
 		const ventasRaw = await prisma.venta.findMany({
 			where: {
 				tenantId,
+        deletedAt: null,
+        estado: { in: ['ENTREGADA', 'FACTURADA'] },
 				ventaId: {
 					in: ventaIds,
 				},
@@ -371,7 +374,7 @@ export async function POST(request: NextRequest) {
 		if ("status" in authResultUser) return authResultUser as Response;
 		const user = authResultUser.user;
 		const tenantId = requireTenant(user);
-		if (!hasPermission(user, "financiero.contabilidad.acceder")) {
+		if (!hasPermission(user, "financiero.conciliaciones.gestionar") || !hasFeature(user, "contabilidad")) {
 			return NextResponse.json(
 				{ error: "No tienes permiso para acceder a contabilidad", code: "FORBIDDEN" },
 				{ status: 403 },
@@ -568,6 +571,13 @@ export async function POST(request: NextRequest) {
           AND "tenantId" = ${tenantId}
         FOR UPDATE
       `;
+        const currentSale = await tx.venta.findFirst({
+          where: { ventaId: validatedData.ventaId, tenantId, deletedAt: null, estado: { in: ['ENTREGADA', 'FACTURADA'] } },
+          select: { factura: { select: { idFactura: true, tenantId: true, estado: true } } },
+        });
+        if (!currentSale || (currentSale.factura && (currentSale.factura.tenantId !== tenantId || currentSale.factura.estado === 'ANULADA'))) {
+          throw createReconciliacionError(400, "VALIDATION_ERROR", "Venta o factura no conciliable");
+        }
 				await tx.$queryRaw`
         SELECT 1 FROM "CuentaBancaria"
         WHERE "cuentaId" = ${validatedData.cuentaId}
@@ -890,6 +900,15 @@ export async function POST(request: NextRequest) {
 							},
 						});
 						if (claimed.count !== 1) throw createReconciliacionError(409, "CXC_ANULADA", "La cuenta por cobrar cambió durante el cobro");
+            if (currentSale.factura && existingCxC.facturaId === currentSale.factura.idFactura &&
+                new Prisma.Decimal(totalPagado).eq(existingCxC.montoDeuda) && currentSale.factura.estado !== 'PAGADA') {
+              const invoiceClaim = await tx.factura.updateMany({
+                where: { idFactura: currentSale.factura.idFactura, tenantId, ventaId: validatedData.ventaId,
+                  estado: { in: ['PENDIENTE', 'VENCIDA'] } },
+                data: { estado: 'PAGADA' },
+              });
+              if (invoiceClaim.count !== 1) throw createReconciliacionError(409, "VALIDATION_ERROR", "La factura cambió durante el cobro");
+            }
 					} else if (saldoRestante > 0.01) {
 						if (!hasFeature(user, "cuentas-cobrar")) {
 							throw createReconciliacionError(

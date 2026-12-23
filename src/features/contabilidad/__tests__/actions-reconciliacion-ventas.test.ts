@@ -54,7 +54,8 @@ vi.mock('@/features/contabilidad/services/exchange-rate-provider', () => ({
 vi.mock('@/features/contabilidad-formal/services/settlement-posting-service', () => ({
 	emitirEventoLiquidacion: emitterMock.emitirEventoLiquidacion,
 }));
-vi.mock('@/lib/services/tenant-scope', () => ({
+vi.mock('@/lib/services/tenant-scope', async (original) => ({
+  ...(await original<typeof import('@/lib/services/tenant-scope')>()),
 	requireFeature: vi.fn(),
 	requireTenant: (user: { tenantId: string }) => user.tenantId,
 }));
@@ -504,8 +505,9 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 	it('rechaza reconciliar una venta cuya CxC está ANULADA antes de tocar el banco', async () => {
 		txMock.venta.findUnique.mockResolvedValue({
 			tenantId: 'tenant-1',
+            estado: 'ENTREGADA',
 			deletedAt: null,
-			factura: { idFactura: 'factura-1' },
+			factura: { idFactura: 'factura-1', tenantId: 'tenant-1', estado: 'PENDIENTE' },
 		});
 		txMock.cuentaPorCobrar.findFirst.mockResolvedValue({
 			idCC: 1,
@@ -533,6 +535,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 	it('rechaza una cuenta bancaria de otro tenant antes de crear la reconciliación', async () => {
 		txMock.venta.findUnique.mockResolvedValue({
 			tenantId: 'tenant-1',
+            estado: 'ENTREGADA',
 			deletedAt: null,
 			total: 100,
 			factura: null,
@@ -570,6 +573,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		vi.mocked(AuditLogService.log).mockResolvedValue(null);
 		txMock.venta.findUnique.mockResolvedValue({
 			tenantId: 'tenant-1',
+            estado: 'ENTREGADA',
 			deletedAt: null,
 			total: 100,
 			factura: null,
