@@ -19,6 +19,7 @@ import {
   seedPlantillasGlobales,
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
+import { AccountingReconciliationService } from '@/features/contabilidad/services/accounting-reconciliation-service';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
@@ -410,6 +411,98 @@ describe(
       const cancellationResult = await cancellation;
       expect([accountingResult.status, cancellationResult.status]).toEqual(['fulfilled', 'fulfilled']);
       expect((await prisma.venta.findUniqueOrThrow({ where: { ventaId: venta.ventaId } })).estado).toBe('ANULADA');
+    }, 20000);
+
+    it('R19 #77 devolución y conciliación adquieren el bloqueo de la misma venta sin interbloqueo', async () => {
+      const { ventaId } = await crearVenta({
+        puntoDeVentaId: pvId, clienteId, turnoId, metodoPago: 'CREDITO', montoCredito: 500,
+        tipoVencimiento: 'plazo', items: [{ productoId, cantidad: 1, precioUnitario: 500 }],
+      });
+      const item = await prisma.ventaItem.findFirstOrThrow({ where: { ventaId } });
+      const input = { ventaId, items: [{ ventaItemId: item.id, cantidad: 1 }],
+        motivo: 'R19 concurrencia', preferenciaFinanciera: 'SALDO_FAVOR' as const, idempotencyKey: randomUUID() };
+      let refund!: Promise<PromiseSettledResult<unknown>>;
+      const accounting = prisma.$transaction(async tx => {
+        // Emula el orden de la conciliación con el nuevo gate por venta.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['venta-mutation', tenantId, ventaId])}, 0))`;
+        await acquireAccountingTenantLock(tx, tenantId);
+        const [holder] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        refund = Promise.allSettled([withTestTenant(tenantId, () =>
+          DevolucionVentaService.registrar({ input, user: userFor(userId) })
+        )]).then(results => results[0]);
+        let reached = false;
+        for (let i = 0; i < 150; i++) {
+          const [row] = await prisma.$queryRaw<Array<{ n: bigint }>>`
+            SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database()
+              AND ${holder.pid} = ANY(pg_blocking_pids(pid)) AND query LIKE '%pg_advisory_xact_lock%'
+          `;
+          if (Number(row.n) === 1) { reached = true; break; }
+          await new Promise(r => setTimeout(r, 20));
+        }
+        expect(reached, 'devolución alcanzó el advisory lock del reconciliador').toBe(true);
+        await tx.$queryRaw`SELECT "ventaId" FROM "Venta" WHERE "tenantId" = ${tenantId}
+          AND "ventaId" = ${ventaId} FOR UPDATE`;
+      }, { timeout: 15000 });
+      const [accountingResult] = await Promise.allSettled([accounting]);
+      expect(refund).toBeDefined();
+      const refundResult = await refund;
+      expect([accountingResult.status, refundResult.status]).toEqual(['fulfilled', 'fulfilled']);
+      const refunds = await prisma.devolucionVenta.findMany({ where: { tenantId, ventaId } });
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ total: 500, montoAplicadoCxc: 500 });
+    }, 20000);
+
+    it('R19 #77 conciliación real primero y devolución concurrente conservan los importes', async () => {
+      const { ventaId } = await crearVenta({
+        puntoDeVentaId: pvId, clienteId, turnoId, metodoPago: 'CREDITO', montoCredito: 500,
+        tipoVencimiento: 'plazo', items: [{ productoId, cantidad: 1, precioUnitario: 500 }],
+      });
+      const item = await prisma.ventaItem.findFirstOrThrow({ where: { ventaId } });
+      const tipo = await prisma.tipoPago.findFirstOrThrow({ where: { tenantId, cuentaDefecto: bancoId } });
+      const actor = userFor(userId);
+      actor.planFeatures = { ...actor.planFeatures, contabilidad: true };
+      const bankBefore = await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: bancoId } });
+      let payment!: Promise<PromiseSettledResult<unknown>>;
+      let refund!: Promise<PromiseSettledResult<unknown>>;
+      await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT "cuentaId" FROM "CuentaBancaria" WHERE "tenantId" = ${tenantId} AND "cuentaId" = ${bancoId} FOR UPDATE`;
+        const [holder] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        payment = Promise.allSettled([withTestTenant(tenantId, () => AccountingReconciliationService.reconcileSale({
+          input: { ventaId, monto: 200, cuentaId: bancoId, tipoPagoId: tipo.tipoId,
+            moneda: 'CUP', idempotencyKey: randomUUID() }, user: actor,
+        }))]).then(results => results[0]);
+        let paymentPid: number | undefined;
+        for (let i = 0; i < 150; i++) {
+          const [row] = await prisma.$queryRaw<Array<{ pid: number }>>`
+            SELECT pid FROM pg_stat_activity WHERE datname = current_database()
+              AND ${holder.pid} = ANY(pg_blocking_pids(pid)) AND query LIKE '%CuentaBancaria%'
+          `;
+          if (row) { paymentPid = row.pid; break; }
+          await new Promise(r => setTimeout(r, 20));
+        }
+        expect(paymentPid, 'el cobro real obtuvo gate y espera el banco').toBeDefined();
+        refund = Promise.allSettled([withTestTenant(tenantId, () => DevolucionVentaService.registrar({
+          input: { ventaId, items: [{ ventaItemId: item.id, cantidad: 1 }],
+            motivo: 'R19 cobro y devolución', preferenciaFinanciera: 'SALDO_FAVOR', idempotencyKey: randomUUID() },
+          user: actor,
+        }))]).then(results => results[0]);
+        let waiting = false;
+        for (let i = 0; i < 150; i++) {
+          const [row] = await prisma.$queryRaw<Array<{ n: bigint }>>`
+            SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database()
+              AND ${paymentPid!} = ANY(pg_blocking_pids(pid)) AND query LIKE '%pg_advisory_xact_lock%'
+          `;
+          if (Number(row.n) === 1) { waiting = true; break; }
+          await new Promise(r => setTimeout(r, 20));
+        }
+        expect(waiting, 'la devolución espera el gate del cobro real').toBe(true);
+      }, { timeout: 15000 });
+      expect((await payment).status).toBe('fulfilled');
+      expect(await refund).toMatchObject({ status: 'fulfilled', value: { aplicadoCxc: 300, saldoFavor: 200, total: 500 } });
+      expect(await prisma.reconciliacionVenta.count({ where: { tenantId, ventaId } })).toBe(1);
+      expect(await prisma.devolucionVenta.count({ where: { tenantId, ventaId } })).toBe(1);
+      const bankAfter = await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: bancoId } });
+      expect(Number(bankAfter.saldo) - Number(bankBefore.saldo)).toBe(200);
     }, 20000);
 
     it('contabiliza la venta a credito con su factura y su cuenta por cobrar', async () => {

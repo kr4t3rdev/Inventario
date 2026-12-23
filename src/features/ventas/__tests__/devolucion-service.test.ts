@@ -40,6 +40,7 @@ vi.mock('@/lib/services/anticipos-workflow', () => ({
 const { mockTx } = vi.hoisted(() => {
 	const mockTx = {
 		$queryRaw: vi.fn(),
+		$executeRaw: vi.fn(),
 		venta: { findUnique: vi.fn() },
 		devolucionVenta: {
 			findFirst: vi.fn(),
@@ -195,6 +196,15 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		vi.mocked(prisma.$transaction).mockRejectedValueOnce({ code: '40P01' });
 		await DevolucionVentaService.registrar({ input: inputBase, user: admin });
 		expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+	});
+
+	it('reintenta el deadlock de PostgreSQL envuelto por Prisma 7 en P2010', async () => {
+		preparar();
+		vi.mocked(prisma.$transaction).mockRejectedValueOnce({ code: 'P2010', meta: { code: '40P01' } });
+		await expect(DevolucionVentaService.registrar({ input: inputBase, user: admin }))
+			.resolves.toMatchObject({ devolucionId: 'dev-1' });
+		expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+		expect(mockTx.devolucionVenta.create).toHaveBeenCalledTimes(1);
 	});
 
 	it('limita los reintentos y propaga el último conflicto', async () => {

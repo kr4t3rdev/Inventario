@@ -8,6 +8,7 @@
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import { prisma } from '@/lib/prisma';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
+import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 const stamp = Date.now();
@@ -384,7 +385,11 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
     let liberar!: () => void;
     const bloqueado = new Promise<void>(resolve => { listo = resolve; });
     const salida = new Promise<void>(resolve => { liberar = resolve; });
+    let holderPid!: number;
     const bloqueo = prisma.$transaction(async tx => {
+      await lockSaleMutation(tx, tenantId, venta.ventaId);
+      const [holder] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      holderPid = holder.pid;
       await tx.$queryRaw`
         SELECT "ventaId" FROM "Venta"
         WHERE "ventaId" = ${venta.ventaId} AND "tenantId" = ${tenantId} FOR UPDATE
@@ -394,7 +399,8 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
     }, { timeout: 15_000 });
     await Promise.race([bloqueado, bloqueo]);
 
-    // Ambas peticiones deben pasar la lectura rápida antes de dejar que una gane.
+    // Ambas peticiones deben pasar la lectura rápida y esperar el mismo gate
+    // de tenant/venta antes de que una gane; no tienen que alcanzar aún la fila.
     const solicitudes = Promise.allSettled([
       DevolucionVentaService.registrar({ input, user: userCtx }),
       DevolucionVentaService.registrar({ input, user: userCtx }),
@@ -402,10 +408,14 @@ describe('devolución FIFO con NC e idempotencia (integración real)', { timeout
     try {
       await vi.waitFor(async () => {
         const [espera] = await prisma.$queryRaw<Array<{ total: bigint }>>`
-          SELECT count(*) AS total FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'
-            AND query ILIKE '%"Venta"%FOR UPDATE%'
-            AND pid <> pg_backend_pid()
+          SELECT count(DISTINCT waiter.pid) AS total
+          FROM pg_locks AS holder
+          JOIN pg_locks AS waiter
+            ON waiter.locktype = holder.locktype AND waiter.database = holder.database
+            AND waiter.classid = holder.classid AND waiter.objid = holder.objid
+            AND waiter.objsubid = holder.objsubid
+          WHERE holder.pid = ${holderPid} AND holder.locktype = 'advisory'
+            AND holder.granted AND NOT waiter.granted
         `;
         expect(Number(espera.total)).toBe(2);
       }, { timeout: 3_000, interval: 20 });

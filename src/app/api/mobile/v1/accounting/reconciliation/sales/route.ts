@@ -48,6 +48,9 @@ export async function GET(request: Request) {
 
     return successResponse({ items: result.ventas, pagination: result.pagination });
   } catch (error) {
+    if (error instanceof ActionError) {
+      return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);
+    }
     console.error('Error en mobile accounting reconciliation sales route:', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }
