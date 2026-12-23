@@ -30,7 +30,7 @@ export const authOptions: NextAuthOptions = {
           },
         });
 
-        if (!user) {
+        if (!user?.password) {
           return null;
         }
 

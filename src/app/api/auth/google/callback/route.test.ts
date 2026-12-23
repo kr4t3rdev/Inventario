@@ -175,9 +175,21 @@ describe('Google OAuth callback', () => {
     expect(getToken).not.toHaveBeenCalled();
   });
 
-  it('directs an unknown account to registration until passwordless onboarding is enabled', async () => {
+  it('crea un único usuario OAuth verificado sin contraseña y abre onboarding', async () => {
     const response = await GET(makeCallbackRequest());
-    expect(new URL(response.headers.get('location')!).pathname).toBe('/register');
+    const destination = new URL(response.headers.get('location')!);
+    expect(destination.pathname).toBe('/onboarding');
+    expect(destination.search).toBe('');
+    expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      name: 'Nombre Google', firstName: 'Nombre', lastName: 'Google',
+      email: 'nuevo@gmail.com', googleId: 'google-user-123', password: null,
+      emailVerified: true, isActive: false, onboardingStatus: 'selecting_user_type',
+      role: 'regularUser',
+    }) });
+    expect(createAccount).toHaveBeenCalledWith({ data: expect.objectContaining({
+      providerId: 'google', accountId: 'google-user-123', userId: 'new-user',
+    }) });
+    expect(response.headers.get('set-cookie')).toContain('onboarding_token=signed-onboarding-token');
     expect(createSession).not.toHaveBeenCalled();
   });
 

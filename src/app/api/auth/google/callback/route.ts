@@ -138,7 +138,7 @@ export async function GET(request: NextRequest) {
     })
 
     const userInfo = await oauth2.userinfo.get()
-    const { id: googleId, name, verified_email: verifiedEmail } = userInfo.data
+    const { id: googleId, name, given_name: givenName, family_name: familyName, verified_email: verifiedEmail } = userInfo.data
     const email = userInfo.data.email?.trim().toLowerCase()
 
     if (!email) return redirectAfterOAuth(request, '/login', 'no_email')
@@ -172,10 +172,25 @@ export async function GET(request: NextRequest) {
     const initialUser = matches[0]
 
     if (!initialUser) {
-      return redirectAfterOAuth(request, '/register', undefined, {
-        email,
-        ...(name ? { name } : {}),
+      if (!authoritativeEmail) return redirectAfterOAuth(request, '/login', 'google_link_verification_required')
+      const firstName = givenName?.trim() || null
+      const lastName = familyName?.trim() || null
+      const fullName = name?.trim() || [firstName, lastName].filter(Boolean).join(' ')
+      if (!fullName) return redirectAfterOAuth(request, '/login', 'google_profile_incomplete')
+      const created = await prisma.$transaction(async (tx) => {
+        const user = await tx.user.create({
+          data: {
+            email, name: fullName, firstName, lastName, password: null, googleId,
+            role: 'regularUser', isActive: false, emailVerified: true,
+            emailVerifiedAt: new Date(), onboardingStatus: 'selecting_user_type',
+          },
+        })
+        await tx.account.create({
+          data: { id: randomUUID(), providerId: 'google', accountId: googleId, userId: user.id },
+        })
+        return user
       })
+      return onboardingResponse(request, created)
     }
 
     return await withCredentialLock(initialUser.userId, async (tx) => {
