@@ -749,7 +749,7 @@ describe('revalidación del límite de crédito al facturar (C-2)', () => {
 		expect(mockTx.venta.updateMany).not.toHaveBeenCalled();
 	});
 
-	it('rechaza también cuando el crédito llega como montoCredito de un desglose MIXTO', async () => {
+	it('rechaza un desglose MIXTO incompatible con la deuda total antes de evaluar tope', async () => {
 		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
 		clienteConTope(100, 900);
 
@@ -765,8 +765,9 @@ describe('revalidación del límite de crédito al facturar (C-2)', () => {
 				},
 				user: vendedorSinOverride,
 			}),
-		).rejects.toMatchObject({ code: 'CREDITO_EXCEDIDO' });
+		).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
+		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
 	it('facturar a crédito con override pasa y audita CREDITO_OVERRIDE', async () => {
@@ -824,7 +825,7 @@ describe('revalidación del límite de crédito al facturar (C-2)', () => {
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
 	});
 
-	it('CREDITO con montoCredito 0 y vencimiento plazo no evade el tope (B-2)', async () => {
+	it('CREDITO explícito 0 con entrega positiva a plazo es inconsistente (B-2)', async () => {
 		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
 		clienteConTope(1000, 900);
 
@@ -834,8 +835,9 @@ describe('revalidación del límite de crédito al facturar (C-2)', () => {
 				input: { metodoPago: 'CREDITO', montoCredito: 0, tipoVencimiento: 'plazo' },
 				user: vendedorSinOverride,
 			}),
-		).rejects.toMatchObject({ code: 'CREDITO_EXCEDIDO' });
+		).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
+		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
 	it('plazo dentro del tope pasa, toma el lock de crédito y emite la factura (B-4)', async () => {
