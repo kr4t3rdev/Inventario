@@ -16,7 +16,7 @@ const schemaModelNames = [...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map((matc
 
 describe('tenant backup model policy contract', () => {
   it('classifies every current schema model exactly once and rejects unknown additions', () => {
-    expect(schemaModelNames).toHaveLength(204);
+    expect(schemaModelNames).toHaveLength(210);
     for (const model of ['Account', 'Session', 'Verification']) {
       expect(getModelPolicy(model)?.kind).toBe('excluded');
     }
@@ -32,9 +32,9 @@ describe('tenant backup model policy contract', () => {
       return counts;
     }, {});
     expect(classificationCounts).toEqual({
-      'tenant-direct': 136,
+      'tenant-direct': 137,
       'tenant-child': 17,
-      excluded: 40,
+      excluded: 45,
       'reference-only': 11,
     });
     expect(inspectPolicyCoverage(schemaModelNames.slice(1).map((name) => ({ name })))
@@ -55,6 +55,18 @@ describe('tenant backup model policy contract', () => {
     expect(entry?.rationale).toContain('same-tenant');
     expect(entry?.productImpact).toContain('duplicate');
     expect(entry?.productImpact).toContain('not yet approved');
+  });
+
+  it('excludes retained loyalty events until replay and restore policy is approved', () => {
+    const policy = getModelPolicy('EventoLealtadOutbox');
+    expect(policy).toMatchObject({ kind: 'excluded', ownerPath: 'none; excluded' });
+    expect(policy?.rationale).toContain('replay');
+    expect(getModelPolicy('DestinoWebhookCrm')?.kind).toBe('excluded');
+    expect(getModelPolicy('EntregaWebhookCrm')?.kind).toBe('excluded');
+    expect(getModelPolicy('AnalyticsCronCursor')?.kind).toBe('excluded');
+    expect(getModelPolicy('AnalyticsCronEjecucion')?.kind).toBe('excluded');
+    expect(TENANT_BACKUP_BUSINESS_MANIFEST.some(({ model }) => model === 'EventoLealtadOutbox'))
+      .toBe(false);
   });
 
   it('keeps the product sync journal and cursor tenant-scoped backup candidates', () => {

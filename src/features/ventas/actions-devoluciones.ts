@@ -47,10 +47,11 @@ export const getDevolucionContextoAction = withAction(
           },
         },
         devoluciones: {
-          where: { estado: 'REGISTRADA' },
+          where: { tenantId, estado: 'REGISTRADA' },
           select: {
             devolucionId: true,
             total: true,
+            descuento: true,
             facturaNotaCreditoId: true,
             items: { select: { ventaItemId: true, cantidad: true } },
           },
@@ -75,8 +76,9 @@ export const getDevolucionContextoAction = withAction(
       nombre: item.producto.nombre,
       cantidadVendida: item.cantidad,
       yaDevuelto: devueltasPorItem.get(item.id) ?? 0,
-      disponible: item.cantidad - (devueltasPorItem.get(item.id) ?? 0),
+      disponible: Math.max(0, item.cantidad - (devueltasPorItem.get(item.id) ?? 0)),
       precioUnitario: item.precioUnitario,
+      total: item.total,
     }));
 
     const cuentasPorCobrar = await prisma.cuentaPorCobrar.findMany({
@@ -122,6 +124,7 @@ export const getDevolucionContextoAction = withAction(
       },
       items,
       saldoCxc,
+      descuentoYaDevuelto: venta.devoluciones.reduce((suma, d) => suma + d.descuento, 0),
       hayTurnoAbierto: turnoAbierto != null,
       notasCreditoPrevias,
     };

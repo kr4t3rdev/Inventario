@@ -28,6 +28,8 @@ vi.mock('@/lib/services/fifo-allocation', () => ({
 vi.mock('@/features/contabilidad-formal/services/sale-return-posting-service', () => ({
 	emitirDevolucionVenta: vi.fn().mockResolvedValue({ estado: 'OMITIDO' }),
 }));
+vi.mock('@/features/crm/services/cdp-reversion-service', () => ({ revertirCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
+vi.mock('@/features/lealtad/services/reversion-ledger', () => ({ revertirPuntosDeCompra: vi.fn().mockResolvedValue(2) }));
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
 }));
@@ -68,6 +70,8 @@ import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
 import { createAnticipoDevolucion } from '@/lib/services/anticipos-workflow';
 import { emitirDevolucionVenta } from '@/features/contabilidad-formal/services/sale-return-posting-service';
+import { revertirCompraEnPerfil } from '@/features/crm/services/cdp-reversion-service';
+import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -272,6 +276,11 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 				data: expect.objectContaining({ costoFifoFuncional: 600 }),
 			}),
 		);
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, {
+			tenantId: 'tenant-1', ventaId: 'v-1', origen: 'DEVOLUCION', devolucionId: 'dev-1',
+		}, true);
+		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(emitirDevolucionVenta).mock.invocationCallOrder[0]);
+		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(AuditLogService.logStrict).mock.invocationCallOrder[0]);
 		expect(AuditLogService.logStrict).toHaveBeenCalled();
 	});
 
@@ -293,6 +302,26 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		});
 		expect(r.devolucionId).toBe('dev-previa');
 		expect(mockTx.devolucionVenta.create).not.toHaveBeenCalled();
+		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
+		expect(revertirCompraEnPerfil).not.toHaveBeenCalled();
+	});
+
+	it('aborta la transacción si no puede registrar el ajuste histórico', async () => {
+		preparar();
+		vi.mocked(revertirPuntosDeCompra).mockRejectedValueOnce(new Error('ledger indisponible'));
+		await expect(DevolucionVentaService.registrar({ input: inputBase, user: admin })).rejects.toThrow('ledger indisponible');
+		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
+	});
+
+	it('ajusta CDP aunque no se hubieran acreditado puntos y aborta en fallo CDP', async () => {
+		preparar();
+		vi.mocked(revertirPuntosDeCompra).mockResolvedValueOnce(0);
+		vi.mocked(revertirCompraEnPerfil).mockRejectedValueOnce(new Error('CDP indisponible'));
+		await expect(DevolucionVentaService.registrar({ input: inputBase, user: admin })).rejects.toThrow('CDP indisponible');
+		expect(revertirCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, {
+			tenantId: 'tenant-1', ventaId: 'v-1', origen: 'DEVOLUCION', devolucionId: 'dev-1',
+		});
+		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -442,6 +471,7 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		} as unknown as AuthenticatedUser;
 		const r = await DevolucionVentaService.registrar({ input: inputBase, user: userPlanBasico });
 		expect(r.notaCreditoId).toBeNull();
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'v-1', origen: 'DEVOLUCION', devolucionId: 'dev-1' }, false);
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
 		// El resto de efectos sí se aplican
 		expect(upsertStockUbicacion).toHaveBeenCalled();

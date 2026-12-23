@@ -1,10 +1,10 @@
 # CDP y Segmentación
 
-Customer Data Platform (CDP) para perfil unificado de clientes, segmentación inteligente y deduplicación.
+Customer Data Platform (CDP): estado auditado de consulta y edición explícita.
 
 ## Visión General
 
-El módulo CDP enriquece el modelo `Cliente` con datos de comportamiento, preferencias y segmentación. Permite agrupar clientes por reglas de negocio, detectar duplicados y mantener un perfil limpio y actualizado.
+El modelo `Cliente` conserva campos de comportamiento, preferencias y segmentación. La UI verifica consultas de relaciones y duplicidad y permite editar un dato concreto con permiso. La gestión automática y fusión no están habilitadas en la nueva vista.
 
 ## Campos CDP del Modelo Cliente
 
@@ -26,188 +26,28 @@ El módulo CDP enriquece el modelo `Cliente` con datos de comportamiento, prefer
 | `clv` | `Float?` | Customer Lifetime Value calculado |
 | `metadata` | `Json?` | Campos personalizados por tenant |
 
-Los campos `ultimaCompra`, `totalComprado` y `cantidadCompras` se actualizan automáticamente tras cada venta exitosa.
+Los campos `ultimaCompra`, `totalComprado` y `cantidadCompras` se actualizan una vez por compra confirmada, sobre el neto, en la misma transacción.
 
-## Segmentación Inteligente
+## Consulta y edición auditadas
 
-### Modelo de Datos
+Ruta `/busy/fidelizacion/crm`, tenant activo. Con `crm-segmentacion` se consulta pertenencia a segmentos. Con `crm-cdp` se consulta duplicidad potencial. Ambas secciones son independientes.
 
-```prisma
-model SegmentoCliente {
-  segmentoId    String   @id @default(cuid())
-  tenantId      String
-  nombre        String   // "VIP", "Churn Risk", "Nuevos"
-  tipo          String   // "MANUAL", "AUTOMATICO", "RFM"
-  reglas        Json     // { recencia: { max: 30 }, frecuencia: { min: 5 }, monto: { min: 50000 } }
-  descripcion   String?
-  activo        Boolean  @default(true)
-  color         String?  // Para UI: "#FF6B6B"
-  clientesCount Int      @default(0)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-}
+| Action | Gate | Operación |
+|---|---|---|
+| `getSegmentosDeClienteAction` | `crm-segmentacion` | Recibe ID de cliente, muestra nombre de los segmentos del mismo tenant; ID vacío se rechaza. |
+| `buscarDuplicadosAction` | `crm-cdp` | Obtiene pares con IDs, nombres, similitud y criterios; no expone email, teléfono ni dirección de las coincidencias. |
+| `actualizarPerfilCdpAction` | `crm-cdp` y `operaciones.clientes.gestionar` | Edición explícita de un dato en la UI. |
 
-model ClienteSegmento {
-  id            String         @id @default(cuid())
-  tenantId      String
-  clienteId     String
-  segmentoId    String
-  asignadoEn    DateTime       @default(now())
-  asignadoPor   String         // "AUTO", "MANUAL", "RFM_JOB"
-  segmento      SegmentoCliente @relation(fields: [segmentoId], references: [segmentoId])
-  @@unique([clienteId, segmentoId])
-}
-```
+`EditarPerfilCdp` solo envía un dato no vacío elegido expresamente: `email`, `telefonoSecondary` o `fechaNacimiento`, y el ID de cliente. Otros campos no se envían ni se limpian. Sin permiso aparece «Solo consulta». El éxito o el error se muestra tras guardar; no se presenta como fusión ni limpieza masiva.
 
-### Tipos de Segmento
+No se expone creación, edición, asignación, fusión o segmentación automática en esta vista. Las acciones y modelos legacy existen, pero no son parte del contrato operativo de la interfaz auditada.
 
-| Tipo | Descripción |
-|------|-------------|
-| `MANUAL` | Asignación manual por el operador |
-| `AUTOMATICO` | Asignación automática basada en reglas definidas |
-| `RFM` | Asignación automática basada en el algoritmo RFM |
+## Segmentos y deduplicación
 
-### Motor de Segmentación
+Los modelos `SegmentoCliente` y `ClienteSegmento` mantienen reglas y asociaciones. El servicio de detección emplea email, teléfono, nombre e identificador fiscal para identificar coincidencias potenciales; la detección no fusiona ni borra clientes. El backend comprueba las relaciones de cliente y segmento dentro del tenant.
 
-El servicio `segmento-engine.ts` proporciona:
+## Actualización automática de compra confirmada
 
-```typescript
-// Verifica si un cliente cumple las reglas de un segmento
-export function cumpleSegmento(
-  cliente: NormalizedCliente,
-  reglas: Record<string, unknown>,
-): boolean
+`registrarCompraEnPerfil` se ejecuta dentro de la transacción de la venta POS confirmada o la entrega del pedido, para tenants con CRM o lealtad. Usa el total neto persistido (centavos), actualiza la última compra según fecha de confirmación y marca `cdpCompraProcesada` para evitar incrementos duplicados. No computa pedido pendiente ni escritura retroactiva de registros históricos null. D2: la devolución/anulación de una compra contabilizada (marcador true) resta el neto confirmado aunque no tenga puntos. `cdpImporteRevertido` acumula el importe restado y `cdpFrecuenciaRevertida` evita retirar frecuencia más de una vez. La compra se agota por devolución neta total, devolución de todas las líneas o anulación. El transporte no devuelto permanece en el total monetario; frecuencia/recencia reflejan la compra agotada. La recencia se reconstruye de compras efectivas con marcador true; una fecha histórica posterior no se descarta. No se deduce agregado de ventas legacy null ni se reescribe su historial.
 
-// Normaliza los datos del cliente para evaluación de segmentos
-export function normalizarClienteParaSegmento(cliente: any): NormalizedCliente
-```
-
-#### Ejemplo de reglas
-
-```json
-{
-  "recencia": { "max": 30 },
-  "frecuencia": { "min": 5 },
-  "monto": { "min": 50000 }
-}
-```
-
-Esto define un segmento de clientes que compraron en los últimos 30 días, con al menos 5 compras y un gasto mínimo de $500.
-
-### Server Actions
-
-| Action | Descripción |
-|--------|-------------|
-| `getSegmentosAction` | Lista todos los segmentos del tenant |
-| `createSegmentoAction` | Crea un nuevo segmento |
-| `updateSegmentoAction` | Actualiza un segmento existente |
-| `deleteSegmentoAction` | Elimina un segmento |
-| `asignarSegmentoAction` | Asigna un segmento a un cliente manualmente |
-| `quitarSegmentoAction` | Quita un segmento de un cliente |
-| `ejecutarSegmentacionAutoAction` | Ejecuta la segmentación automática para todos los clientes |
-
-#### Ejemplo: Crear segmento
-
-```typescript
-const result = await createSegmentoAction({
-  nombre: 'VIP',
-  tipo: 'AUTOMATICO',
-  reglas: {
-    recencia: { max: 30 },
-    frecuencia: { min: 10 },
-    monto: { min: 100000 },
-  },
-  color: '#FFD700',
-});
-
-if (result.success) {
-  console.log('Segmento creado:', result.data.segmentoId);
-}
-```
-
-#### Ejemplo: Asignar segmento manualmente
-
-```typescript
-const result = await asignarSegmentoAction({
-  clienteId: 'cliente123',
-  segmentoId: 'segmento456',
-});
-```
-
-## Deduplicación de Clientes
-
-### Modelo de Datos
-
-```prisma
-model ClienteDuplicado {
-  id               String   @id @default(cuid())
-  tenantId         String
-  clientePrincipal String   // El cliente "ganador" después de la fusión
-  clientesFusionados String[] // Array de clienteIds fusionados
-  criteriosMatch   Json     // { email: true, telefono: true, nombre: true }
-  resueltoEn       DateTime @default(now())
-  resueltoPor      String?  // userId o "AUTO"
-}
-```
-
-### Servicio de Deduplicación
-
-El servicio `deduplication-service.ts` proporciona:
-
-```typescript
-// Detecta si un cliente es duplicado de otro existente
-export function detectarDuplicado(
-  cliente: any,
-  existentes: any[],
-): DuplicadoInfo | null
-
-// Encuentra todos los duplicados en una lista de clientes
-export function encontrarDuplicados(
-  clientes: any[],
-): DuplicadoGroup[]
-
-// Determina cuál cliente es el "principal" (el que se mantiene)
-export function determinarClientePrincipal(grupo: any[]): any
-```
-
-#### Criterios de detección
-
-- **Email coincidente** (exacto o normalizado)
-- **Teléfono coincidente** (con normalización de formato)
-- **Nombre similar** (comparación fuzzy)
-
-#### Ejemplo: Buscar duplicados
-
-```typescript
-const result = await encontrarDuplicadosAction();
-if (result.success) {
-  result.data.duplicados.forEach((grupo) => {
-    console.log(`Grupo: ${grupo.clientes.map(c => c.nombre).join(', ')}`);
-    console.log(`Principal: ${grupo.clientePrincipal.nombre}`);
-  });
-}
-```
-
-## Actualización Automática
-
-Los campos denormalizados del cliente se actualizan automáticamente en cada venta:
-
-```typescript
-// Dentro de la transacción de la venta:
-await tx.cliente.update({
-  where: { clienteId },
-  data: {
-    ultimaCompra: new Date(),
-    totalComprado: { increment: venta.total },
-    cantidadCompras: { increment: 1 },
-    canalPreferido: venta.canal,
-  },
-});
-```
-
-## Consideraciones
-
-- **Tenant isolation**: Todos los queries filtran por `tenantId`
-- **Performance**: La segmentación automática puede ser costosa; ejecutarla como job nocturno para tenants con muchos clientes
-- **Consentimientos**: Respetar las preferencias de comunicación del cliente antes de enviar marketing
-- **GDPR/LOPD**: Los consentimientos se almacenan en formato JSON y deben ser verificados antes de cualquier comunicación
+La edición de consentimiento por la acción del servidor cuenta con auditoría transaccional, pero la UI actual no ofrece esa edición ni campañas. No asumir uso de datos para comunicaciones externas.

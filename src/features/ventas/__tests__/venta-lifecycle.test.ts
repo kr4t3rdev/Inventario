@@ -20,11 +20,17 @@ vi.mock('@/lib/services/fifo-allocation', () => ({
 vi.mock('@/features/contabilidad-formal/services/reversal-service', () => ({
 	reverseFormalEntries: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('@/features/crm/services/cdp-reversion-service', () => ({ revertirCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
+vi.mock('@/features/lealtad/services/reversion-ledger', () => ({ revertirPuntosDeCompra: vi.fn().mockResolvedValue(10) }));
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
 }));
 vi.mock('@/features/ventas/services/facturacion-workflow', () => ({
 	applyFacturacionCobroWorkflow: vi.fn(),
+}));
+vi.mock('@/features/crm/services/cdp-perfil-service', () => ({ registrarCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
+vi.mock('@/features/ventas/services/lealtad-integration', () => ({
+  acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 10, motivo: 'OK' }),
 }));
 vi.mock('@/features/turnos-pos', () => ({
 	getOrCreateTurnoActivo: vi.fn().mockResolvedValue({
@@ -85,7 +91,11 @@ import { reverseFormalEntries } from '@/features/contabilidad-formal/services/re
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
 import { ActionError } from '@/lib/server-actions';
+import { revertirCompraEnPerfil } from '@/features/crm/services/cdp-reversion-service';
+import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
+import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -201,6 +211,47 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 		expect(allocateFifoForSale).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'venta-1');
 	});
 
+  it('la entrega confirmada otorga una sola vez en la transacción de stock', async () => {
+    mirarVenta(ventaPedido);
+    await svc.entregarVenta({ ventaId: 'venta-1', user: adminUser });
+    expect(acumularPuntosPorCompraTx).toHaveBeenCalledExactlyOnceWith(mockTx, {
+      tenantId: 'tenant-1', clienteId: 'cliente-1', ventaId: 'venta-1',
+    });
+    expect(mockTx.venta.updateMany.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(acumularPuntosPorCompraTx).mock.invocationCallOrder[0]);
+    expect(mockTx.venta.findUnique).toHaveBeenCalledWith({ where: { ventaId: 'venta-1', tenantId: 'tenant-1' }, select: { clienteId: true } });
+  });
+
+  it('entrega CDP sin lealtad y habilita marcador de pedidos históricos', async () => {
+    mirarVenta(ventaPedido);
+    const user = { ...adminUser, role: 'regularUser', planFeatures: { 'ventas-pedidos': true, 'crm-cdp': true },
+      permissions: new Set(['ventas.pedido.gestionar']) } as AuthenticatedUser;
+    await svc.entregarVenta({ ventaId: 'venta-1', user });
+    expect(registrarCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', clienteId: 'cliente-1', ventaId: 'venta-1' });
+    expect(mockTx.venta.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ cdpCompraProcesada: false }) }));
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+  });
+
+  it('si falla el ledger no confirma entrega ni registra el audit de éxito', async () => {
+    mirarVenta(ventaPedido);
+    vi.mocked(acumularPuntosPorCompraTx).mockRejectedValueOnce(new Error('fallo de puntos'));
+    await expect(svc.entregarVenta({ ventaId: 'venta-1', user: adminUser })).rejects.toThrow('fallo de puntos');
+    expect(AuditLogService.logStrict).not.toHaveBeenCalled();
+  });
+
+  it('no otorga puntos en una entrega sin cliente', async () => {
+    mirarVenta({ ...ventaPedido, clienteId: null });
+    await svc.entregarVenta({ ventaId: 'venta-1', user: adminUser });
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+  });
+
+  it('no otorga puntos con la prestación desactivada', async () => {
+    mirarVenta(ventaPedido);
+    const user = { ...adminUser, role: 'regularUser', planFeatures: { 'ventas-pedidos': true },
+      permissions: new Set(['ventas.pedido.gestionar']) } as AuthenticatedUser;
+    await svc.entregarVenta({ ventaId: 'venta-1', user });
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+  });
+
 	it('rechaza una doble entrega (estado ya avanzó) sin efectos', async () => {
 		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
 		mockTx.venta.findUnique.mockResolvedValue({ ...ventaPedido, estado: 'ENTREGADA' } as never);
@@ -210,6 +261,7 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 		).rejects.toThrow(ActionError);
 		expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
 	});
 
 	it('rechaza la entrega si el stock ya no alcanza, sin efectos', async () => {
@@ -221,6 +273,7 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 		).rejects.toMatchObject({ code: 'STOCK_INSUFICIENTE' });
 		expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
 	});
 
 	it('exige venta del tenant', async () => {
@@ -261,6 +314,8 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 				data: expect.objectContaining({ estado: 'FACTURADA', metodoPago: 'EFECTIVO' }),
 			}),
 		);
+    expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled(); // ya se otorgó al entregar
+    expect(registrarCompraEnPerfil).not.toHaveBeenCalled();
 		expect(mockTx.factura.create).toHaveBeenCalledWith(
 			expect.objectContaining({
 				data: expect.objectContaining({
@@ -281,7 +336,6 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 			input: {
 				metodoPago: 'CREDITO',
 				tipoVencimiento: 'plazo',
-				fechaVencimiento: '2026-10-01',
 			},
 			user: adminUser,
 		});
@@ -305,7 +359,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 
 		await expect(svc.facturarVenta({
 			ventaId: 'venta-1',
-			input: { metodoPago: 'CREDITO', tipoVencimiento: 'plazo', fechaVencimiento: '2026-10-01' },
+			input: { metodoPago: 'CREDITO', tipoVencimiento: 'plazo' },
 			user: basicUser,
 		})).rejects.toMatchObject({ code: 'FEATURE_NOT_AVAILABLE' });
 		expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -432,6 +486,8 @@ describe('anularVentaPorEstado', () => {
 		expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		expect(revertirMovimientosDeOrigen).not.toHaveBeenCalled();
 		expect(allocateFifoForSale).not.toHaveBeenCalled();
+		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
+		expect(revertirCompraEnPerfil).not.toHaveBeenCalled();
 	});
 
 	it('anula una ENTREGADA revirtiendo stock, kardex y allocations', async () => {
@@ -444,6 +500,39 @@ describe('anularVentaPorEstado', () => {
 		);
 		expect(revertirMovimientosDeOrigen).toHaveBeenCalled();
 		expect(mockTx.purchaseAllocation.deleteMany).toHaveBeenCalled();
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' }, true);
+		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeGreaterThan(mockTx.venta.updateMany.mock.invocationCallOrder[0]);
+		expect(vi.mocked(revertirPuntosDeCompra).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(AuditLogService.logStrict).mock.invocationCallOrder[0]);
+	});
+
+	it.each([false, true])('permite reversión sin licencia de automatización, retención solo con licencia: %s', async autorizado => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
+		const user = { ...adminUser, role: 'regularUser', planFeatures: { 'ventas-pos': true, 'automatizacion-triggers': autorizado },
+			permissions: new Set(['ventas.venta.anular']) } as AuthenticatedUser;
+		await svc.anularVentaPorEstado({ ventaId: 'venta-1', user });
+		expect(revertirPuntosDeCompra).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' }, autorizado);
+	});
+
+	it('no ajusta puntos en una anulación sin cliente', async () => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA', clienteId: null });
+		await svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser });
+		expect(revertirPuntosDeCompra).not.toHaveBeenCalled();
+		expect(revertirCompraEnPerfil).not.toHaveBeenCalled();
+	});
+	it('propaga el error de reversión dentro de la misma transacción', async () => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
+		vi.mocked(revertirPuntosDeCompra).mockRejectedValueOnce(new Error('ledger indisponible'));
+		await expect(svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser })).rejects.toThrow('ledger indisponible');
+		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
+	});
+
+	it('ajusta CDP aunque no existan puntos y aborta en fallo CDP', async () => {
+		mirarVenta({ ...ventaPedido, estado: 'ENTREGADA' });
+		vi.mocked(revertirPuntosDeCompra).mockResolvedValueOnce(0);
+		vi.mocked(revertirCompraEnPerfil).mockRejectedValueOnce(new Error('CDP indisponible'));
+		await expect(svc.anularVentaPorEstado({ ventaId: 'venta-1', user: adminUser })).rejects.toThrow('CDP indisponible');
+		expect(revertirCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', ventaId: 'venta-1', origen: 'ANULACION' });
+		expect(AuditLogService.logStrict).not.toHaveBeenCalled();
 	});
 
 	it('anula una FACTURADA anulando también factura y CxC', async () => {

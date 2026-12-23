@@ -5,17 +5,22 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
-import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
+import { hasFeature, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento, revertirMovimientosDeOrigen, getMovimientosDeOrigen } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
 import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
+import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
+import { retenerEventosCompra } from '@/features/automatizacion/services/outbox-compra';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { exigirLimiteCredito, lockCreditoCliente } from '@/features/crm/services/credito-enforcement';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
 import { lockOferta } from '@/features/ofertas/lib/oferta-lock';
+import { revertirCompraEnPerfil } from '@/features/crm/services/cdp-reversion-service';
+import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { anularVentaSchema, facturarVentaSchema } from '@/features/ventas/schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -89,6 +94,7 @@ async function reverseReconciliations(
 const ANULAR_SELECT = {
   ventaId: true,
   cantidad: true,
+  clienteId: true,
   tenantId: true,
   estado: true,
   puntoDeVentaId: true,
@@ -204,7 +210,7 @@ export const VentaLifecycleService = {
       const fechaCostoVenta = new Date();
       const claimed = await tx.venta.updateMany({
         where: { ventaId, tenantId, estado: 'PEDIDO', deletedAt: null },
-        data: { estado: 'ENTREGADA', costoVentaFecha: fechaCostoVenta },
+        data: { estado: 'ENTREGADA', costoVentaFecha: fechaCostoVenta, cdpCompraProcesada: false },
       });
       if (claimed.count !== 1) {
         throw new ActionError(
@@ -263,6 +269,22 @@ export const VentaLifecycleService = {
               monedaFuncional: costoFifo.monedaFuncional,
             },
           );
+        }
+      }
+
+      // La entrega es la única transición de compra de un pedido; leer cliente bajo el lock del estado.
+      const lealtad = hasFeature(user, 'lealtad-programa');
+      const cdp = lealtad || hasFeature(user, 'crm-cdp');
+      const automatizacion = process.env.CRM_LOYALTY_OUTBOX_ENABLED === 'true'
+        && (hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
+      if (cdp || automatizacion) {
+        const confirmada = await tx.venta.findUnique({ where: { ventaId, tenantId }, select: { clienteId: true } });
+        if (!confirmada) throw new ActionError('Venta no encontrada', 'NOT_FOUND');
+        if (confirmada.clienteId) {
+          const compra = { tenantId, ventaId, clienteId: confirmada.clienteId };
+          if (cdp) await registrarCompraEnPerfil(tx, compra);
+          if (lealtad) await acumularPuntosPorCompraTx(tx, compra);
+          if (automatizacion) await retenerEventosCompra(tx, compra, true);
         }
       }
 
@@ -503,6 +525,7 @@ export const VentaLifecycleService = {
         tx,
       );
 
+      // Facturar una entrega no vuelve a otorgar puntos ni activa compras históricas.
       return { ventaId, estado: 'FACTURADA' as const, facturaId: factura.idFactura };
     });
   },
@@ -773,6 +796,12 @@ export const VentaLifecycleService = {
           ventaItemId: { in: currentVenta.items.map((item) => item.id) },
         },
       });
+
+      if (currentVenta.clienteId) {
+        await revertirPuntosDeCompra(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' },
+          hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
+        await revertirCompraEnPerfil(tx, { tenantId, ventaId: parsed.ventaId, origen: 'ANULACION' });
+      }
 
       await AuditLogService.logStrict(
         {

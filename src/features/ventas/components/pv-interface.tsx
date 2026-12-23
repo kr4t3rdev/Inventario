@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { LazyMotion, m as motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
@@ -81,6 +81,8 @@ import { ArqueoForm } from "@/features/arqueo-caja/components/arqueo-form";
 import { VentaInvoiceDialog } from "./pv-invoice-dialog"
 import { PosCobroDialog, type CobroPos } from "./pos-cobro-dialog";
 import { useAuth } from "@/contexts/auth-context";
+import { cotizarCuponPosAction } from "@/features/ventas/actions";
+import type { CreateVentaInput } from "@/features/ventas/schemas";
 
 interface CartUnitOption {
 	unidadId: string;
@@ -127,6 +129,7 @@ export function VentaInterface() {
 	const [viewMode, setViewMode] = useState<"grid" | "list" | "table">("grid");
 	const [cart, setCart] = useState<CartProduct[]>([]);
 	const [isProcessing, setIsProcessing] = useState(false);
+	const submitLock = useRef(false);
 	const [isCobroOpen, setIsCobroOpen] = useState(false);
 	const [cobroObjetivo, setCobroObjetivo] = useState<"simple" | "factura">("simple");
 	const [isInvoiceDialogOpen, setIsInvoiceDialogOpen] = useState(false);
@@ -567,8 +570,25 @@ export function VentaInterface() {
 		setCart(cart.filter((item) => item.cartId !== cartId));
 	};
 
+	const ventaPayload = (objetivo: "simple" | "factura"): CreateVentaInput => ({
+		puntoDeVentaId: selectedPuntoVenta,
+		descuento: Math.round(descuento),
+		observaciones,
+		cargoTransporte: objetivo === "factura" ? Math.round(cargoTransporte) : 0,
+		items: cart.map((item) => ({
+			productoId: item.id, unidadId: item.unidadId,
+			cantidad: item.cantidad, precioUnitario: Math.round(item.precioVenta),
+		})),
+		...(objetivo === "factura" ? {
+			clienteId: selectedClienteId,
+			tipoVencimiento,
+			fechaVencimiento: tipoVencimiento === "fecha" ? fechaVencimiento : undefined,
+		} : {}),
+	});
+
 	// Procesar venta
 	const processVenta = async (cobro?: CobroPos) => {
+		if (submitLock.current) return;
 		if (!selectedPuntoVenta) {
 			toast("Debe seleccionar un punto de venta para continuar");
 			return;
@@ -591,24 +611,10 @@ export function VentaInterface() {
 			return;
 		}
 
+		submitLock.current = true;
 		setIsProcessing(true);
-
 		try {
-			const items = cart.map((item) => ({
-				productoId: item.id,
-				unidadId: item.unidadId,
-				cantidad: item.cantidad,
-				precioUnitario: Math.round(item.precioVenta),
-			}));
-
-			const result = await createVentaPos({
-				puntoDeVentaId: selectedPuntoVenta,
-				descuento: Math.round(descuento),
-				observaciones,
-				cargoTransporte: 0,
-				items,
-				...(cobro ?? {}),
-			});
+			const result = await createVentaPos({ ...ventaPayload("simple"), ...cobro });
 
 			if (!result.success) {
 				toast(
@@ -618,7 +624,8 @@ export function VentaInterface() {
 				return;
 			}
 
-			toast(`Se ha registrado la venta por $${totalConDescuento}`);
+			const venta = result.data as { total?: number } | undefined;
+			toast(typeof venta?.total === "number" ? `Se ha registrado la venta por $${venta.total}` : "Se ha registrado la venta");
 			setCart([]);
 			refreshTurno();
 			setProductosRefreshKey((k) => k + 1);
@@ -627,12 +634,14 @@ export function VentaInterface() {
 			console.error("Error al procesar venta:", error);
 			toast("Ha ocurrido un error al procesar la venta. Intente nuevamente.");
 		} finally {
+			submitLock.current = false;
 			setIsProcessing(false);
 		}
 	};
 
 	// Procesar venta y generar factura
 	const processVentaConFactura = async (cobro?: CobroPos) => {
+		if (submitLock.current) return;
 		if (!selectedPuntoVenta) {
 			toast("Debe seleccionar un punto de venta para continuar");
 			return;
@@ -657,27 +666,10 @@ export function VentaInterface() {
 			return;
 		}
 
+		submitLock.current = true;
 		setIsProcessing(true);
 		try {
-			const items = cart.map((item) => ({
-				productoId: item.id,
-				unidadId: item.unidadId,
-				cantidad: item.cantidad,
-				precioUnitario: Math.round(item.precioVenta),
-			}));
-
-			const result = await createVentaPos({
-				puntoDeVentaId: selectedPuntoVenta,
-				clienteId: selectedClienteId,
-				descuento: Math.round(descuento),
-				observaciones,
-				items,
-				tipoVencimiento,
-				fechaVencimiento:
-					tipoVencimiento === "fecha" ? fechaVencimiento : undefined,
-				cargoTransporte: Math.round(cargoTransporte),
-				...(cobro ?? {}),
-			});
+			const result = await createVentaPos({ ...ventaPayload("factura"), ...cobro });
 
 			if (!result.success) {
 				toast(
@@ -687,9 +679,9 @@ export function VentaInterface() {
 				return;
 			}
 
-			const ventaCreada = result.data as { ventaId?: string } | undefined;
+			const ventaCreada = result.data as { ventaId?: string; total?: number } | undefined;
 
-			toast(`Venta registrada y factura generada por $${cartTotal}`);
+			toast(typeof ventaCreada?.total === "number" ? `Venta registrada y factura generada por $${ventaCreada.total}` : "Venta registrada y factura generada");
 			setCart([]);
 			setIsInvoiceDialogOpen(false);
 			setSelectedClienteId("");
@@ -707,6 +699,7 @@ export function VentaInterface() {
 			console.error("Error al procesar venta con factura:", error);
 			toast("Ha ocurrido un error al procesar la venta. Intente nuevamente.");
 		} finally {
+			submitLock.current = false;
 			setIsProcessing(false);
 		}
 	};
@@ -1737,6 +1730,12 @@ export function VentaInterface() {
 		{/* VC-T3: diálogo de cobro con método de pago y vuelto */}
 		{isCobroOpen && (
 			<PosCobroDialog
+				key={JSON.stringify(ventaPayload(cobroObjetivo))}
+				clienteIdentificado={Boolean(ventaPayload(cobroObjetivo).clienteId)}
+				soloCredito={cobroObjetivo === "factura" && tipoVencimiento !== "contra_pago"}
+				cotizarCupon={user?.planFeatures?.["cupones-promociones"] === true || user?.role === "admin"
+					? (cuponCodigo) => cotizarCuponPosAction({ ...ventaPayload(cobroObjetivo), cuponCodigo })
+					: undefined}
 				open={isCobroOpen}
 				onOpenChange={setIsCobroOpen}
 				total={Math.round(
@@ -1744,7 +1743,7 @@ export function VentaInterface() {
 						? totalConDescuento + cargoTransporte
 						: totalConDescuento,
 				)}
-				isProcessing={isProcessing}
+				isProcessing={isProcessing || isFetchingProductos}
 				onConfirm={(cobro) => {
 					setIsCobroOpen(false);
 					if (cobroObjetivo === "factura") {

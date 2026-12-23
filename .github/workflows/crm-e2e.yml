@@ -1,0 +1,80 @@
+name: CRM E2E (disposable)
+on:
+  pull_request:
+    branches: [main, 'feat/crm-train/**']
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+concurrency:
+  group: crm-e2e-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  crm-e2e:
+    if: startsWith(github.head_ref, 'feat/crm-train/') && github.event.pull_request.head.repo.full_name == github.repository
+    name: CRM E2E (PostgreSQL / Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: tcp_test_crm
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U test -d tcp_test_crm"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      ALLOW_DISPOSABLE_TEST_DB: '1'
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/tcp_test_crm
+      DIRECT_URL: postgresql://test:test@127.0.0.1:5432/tcp_test_crm
+      DATABASE_URL_TEST: postgresql://test:test@127.0.0.1:5432/tcp_test_crm
+      E2E_CRM_PORT: '38123'
+      # PostgreSQL de este job es efímero; no ejecutar limpieza por filas.
+      E2E_RETAIN_FIXTURES: '1'
+      E2E_TEST_PASSWORD: synthetic-crm-password-only
+      JWT_SECRET: synthetic-crm-access-secret-0123456789
+      REFRESH_JWT_SECRET: synthetic-crm-refresh-secret-0123456789
+      NEXTAUTH_SECRET: synthetic-crm-auth-secret-0123456789
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # En main valida el resultado de integrar; en el tren conserva el SHA de origen.
+          ref: ${{ github.base_ref == 'main' && github.sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: '10.22.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run prisma:generate
+      - run: pnpm exec prisma migrate deploy
+      - run: NODE_ENV=test pnpm exec tsx prisma/seed/plans-seed.ts
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test --config playwright.crm.config.ts --workers=1
+
+  typecheck-tests:
+    if: startsWith(github.head_ref, 'feat/crm-train/') && github.event.pull_request.head.repo.full_name == github.repository
+    name: CRM TypeScript global de pruebas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.base_ref == 'main' && github.sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: '10.22.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck:tests

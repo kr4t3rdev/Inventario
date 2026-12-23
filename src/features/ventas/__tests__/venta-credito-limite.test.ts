@@ -15,8 +15,13 @@ vi.mock('@/features/inventario/movimientos', () => ({
 vi.mock('@/lib/services/fifo-allocation', () => ({
 	allocateFifoForSale: vi.fn(),
 }));
+vi.mock('@/features/ventas/services/facturacion-workflow', () => ({ applyFacturacionCobroWorkflow: vi.fn() }));
 vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
+}));
+vi.mock('@/features/crm/services/cdp-perfil-service', () => ({ registrarCompraEnPerfil: vi.fn().mockResolvedValue(true) }));
+vi.mock('@/features/ventas/services/lealtad-integration', () => ({
+  acumularPuntosPorCompraTx: vi.fn().mockResolvedValue({ puntos: 0, motivo: 'Sin programa activo' }),
 }));
 vi.mock('@/features/turnos-pos', () => ({
 	getOrCreateTurnoActivo: vi.fn().mockResolvedValue({
@@ -65,6 +70,8 @@ vi.mock('@/lib/prisma', () => ({
 
 import { prisma } from '@/lib/prisma';
 import { AuditLogService } from '@/lib/services/audit-log-service';
+import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -74,7 +81,7 @@ const manager = {
 	isActive: true,
 	tenantId: 'tenant-1',
 	tenantRole: 'manager',
-	planFeatures: { facturacion: true, 'ventas-factura': true, 'ventas-pos': true },
+	planFeatures: { facturacion: true, 'ventas-factura': true, 'cuentas-cobrar': true, 'ventas-pos': true },
 } as unknown as AuthenticatedUser;
 
 function prepararEntorno(opts: { limiteCredito: number | null; saldoCxc: number }) {
@@ -116,6 +123,7 @@ const baseVentaACredito = {
 	clienteId: 'c-1',
 	items: [{ productoId: 'prod-1', cantidad: 1, precioUnitario: 1000 }],
 	metodoPago: 'CREDITO' as const,
+	tipoVencimiento: 'plazo' as const,
 	montoCredito: 1000,
 };
 
@@ -154,6 +162,8 @@ describe('enforcement del límite de crédito (CRM-T2)', () => {
 		} as unknown as AuthenticatedUser;
 		const r = await VentaMutationService.create({ input: baseVentaACredito, user: managerConOverride });
 		expect(r?.ventaId).toBe('v-1');
+    expect(registrarCompraEnPerfil).toHaveBeenCalledOnce();
+    expect(acumularPuntosPorCompraTx).toHaveBeenCalledWith(mockTx, { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' });
 		expect(AuditLogService.logStrict).toHaveBeenCalledWith(
 			expect.objectContaining({ detalles: expect.objectContaining({ tipo: 'CREDITO_OVERRIDE' }) }),
 			expect.anything(),

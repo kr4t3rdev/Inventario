@@ -76,6 +76,7 @@ export interface FacturacionCobroWorkflowParams {
   tipoVencimiento?: string | null
   fechaVencimiento?: string | null
   cuentaBancariaId?: string | null
+  claseTesoreria?: 'caja' | 'banco'
   /**
    * Fecha de emision de la factura; define la fecha del asiento formal para
    * que el corte de periodo use la fecha del documento y no la del proceso.
@@ -93,6 +94,37 @@ interface CuentaTipoPagoResolucion {
     tipoId: string
     nombre: string
   }
+}
+
+async function resolverTesoreriaPos(
+  tx: Prisma.TransactionClient, params: FacturacionCobroWorkflowParams,
+): Promise<CuentaTipoPagoResolucion> {
+  const { tenantId, claseTesoreria, cuentaBancariaId } = params;
+  const tipos = await tx.tipoPago.findMany({
+    where: { tenantId, isActive: true },
+    orderBy: [{ createdAt: 'asc' }, { tipoId: 'asc' }],
+    select: { tipoId: true, nombre: true, cuentaDefecto: true },
+  });
+  const candidatos = tipos.flatMap(tipo => tipo.cuentaDefecto ? [tipo.cuentaDefecto] : []);
+  const cuentas = await tx.cuentaBancaria.findMany({
+    where: { tenantId, isActive: true,
+      cuentaId: cuentaBancariaId || { in: candidatos },
+      // El POS no indica moneda; su total operativo está expresado en CUP.
+      moneda: { equals: 'CUP', mode: 'insensitive' },
+      tipoCuenta: claseTesoreria === 'caja' ? 'EFECTIVO' : { in: ['CORRIENTE', 'AHORROS'] },
+    },
+    select: { cuentaId: true, moneda: true, tipoCuenta: true },
+    take: 2,
+  });
+  const cuenta = cuentas.length === 1 ? cuentas[0] : undefined;
+  const genericos = tipos.filter(tipo => !tipo.cuentaDefecto);
+  const tipoPago = cuenta && (tipos.find(tipo => tipo.cuentaDefecto === cuenta.cuentaId)
+    ?? (genericos.length === 1 ? genericos[0] : undefined));
+  if (!cuenta || !tipoPago) {
+    throw new ActionError('Configura una cuenta activa en CUP y un tipo de cobro para el medio de pago.',
+      'CONFIGURACION_COBRO_INVALIDA');
+  }
+  return { cuenta, tipoPago };
 }
 
 async function resolveCuentaYTipoPago(
@@ -272,7 +304,9 @@ export async function applyFacturacionCobroWorkflow(
   )
 
   if (tipoVencimiento === 'contra_pago') {
-    const { cuenta, tipoPago } = await resolveCuentaYTipoPago(tx, params.cuentaBancariaId, params.tenantId)
+    const { cuenta, tipoPago } = params.claseTesoreria
+      ? await resolverTesoreriaPos(tx, params)
+      : await resolveCuentaYTipoPago(tx, params.cuentaBancariaId, params.tenantId)
     const referenciaCobro = `AUTO-${params.facturaId.slice(-8)}`
 
     const fechaReconciliacion = new Date()
@@ -351,7 +385,8 @@ export async function applyFacturacionCobroWorkflow(
       where: { idFactura: params.facturaId },
       data: {
         estado: 'PAGADA',
-        fechaVencimiento: null
+        fechaVencimiento: null,
+        ...(params.claseTesoreria ? { cuentaBancariaId: cuenta.cuentaId } : {}),
       }
     })
 

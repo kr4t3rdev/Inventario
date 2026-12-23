@@ -4,7 +4,7 @@ RFM, CLV, Basket Analysis, Churn Prediction y Cohort Analysis para entender el c
 
 ## Visión General
 
-El módulo de analytics proporciona métricas avanzadas sobre el comportamiento de compra de los clientes. Los cálculos pesados se ejecutan en un job nocturno para no afectar el rendimiento del checkout. Los resultados se almacenan en modelos denormalizados para consultas rápidas.
+El módulo de analytics proporciona métricas avanzadas sobre el comportamiento de compra de los clientes. Los servicios calculan y almacenan resultados por tenant; la página auditada consulta los snapshots existentes. El endpoint de cron y cursor D4 están implementados, desactivados por defecto y sin scheduling real habilitado.
 
 ## Modelo de Datos
 
@@ -25,8 +25,8 @@ model ClienteAnalytics {
   segmentoRfm          String?  // "Champion", "Loyal", "At Risk", "Lost", "New", "Regular"
   scoreLealtad         Int?     // 1-100
   // CLV
-  clv                  Float?   // Valor de vida calculado
-  clvProyectado        Float?   // Proyección a 12 meses
+  clv                  Float?   // Valor histórico estimado, en unidades monetarias
+  clvProyectado        Float?   // Proyección a 12 meses, en unidades monetarias
   // Categorías preferidas
   categoriasFrecuentes Json?   // [{ categoriaId, count, porcentaje }]
   productosFrecuentes  Json?   // [{ productoId, count, porcentaje }]
@@ -71,9 +71,9 @@ model CohorteAnalytics {
   periodo             String   // "2026-Q1", "2026-01"
   canalAdquisicion    String?
   totalClientes       Int      @default(0)
-  retencionMes1       Float?
-  retencionMes2       Float?
-  retencionMes3       Float?
+  retencionMes1       Float?   // Porcentaje 0–100; null no observable
+  retencionMes2       Float?   // Porcentaje 0–100; null no observable
+  retencionMes3       Float?   // Porcentaje 0–100; null no observable
   ltvPromedio         Float?
   aovPromedio         Float?
   diasHastaSegunda    Float?
@@ -84,214 +84,73 @@ model CohorteAnalytics {
 }
 ```
 
-## RFM (Recency, Frequency, Monetary)
+## RFM y base de compras efectiva
 
-El algoritmo RFM clasifica los clientes según tres dimensiones:
+`cargarHistorialCompras` toma compras ENTREGADA/FACTURADA no eliminadas, fecha de confirmación (fecha de creación para compras legacy sin fecha de costo) y devoluciones REGISTRADA del mismo tenant hasta fecha de referencia. Una devolución parcial reduce neto y una total o que agota todas las líneas remueve la compra efectiva. La métrica de compras no contabiliza transporte retenido de una compra agotada; el agregado monetario CDP conserva lo efectivamente no reembolsado. No concede ni revierte puntos/CDP: D2 se contabiliza en el writer fiscal; analytics deriva netos directamente de ventas y devoluciones, sin volver a restar los marcadores CDP. No sumar pedidos/ventas anuladas.
 
-| Dimensión | Qué mide | Mejor valor |
-|-----------|----------|-------------|
-| **Recencia** | Días desde la última compra | Menor (compró recientemente) |
-| **Frecuencia** | Número total de compras | Mayor (compra seguido) |
-| **Monetario** | Total gastado | Mayor (gasta más) |
+- Recencia: días desde la última compra efectiva; frecuencia: cantidad de compras efectivas; monetario: suma neta en centavos. Ticket promedio también en centavos.
+- `calcularSegmentoRFM` aplica en orden Champion (≤30 días, ≥5 compras, ≥50000 centavos), Loyal (≤60 días/≥3), Lost (>180 días), At Risk (>90 días/≥2), New (1 compra/≤30 días), Regular (resto).
+- Sin historial efectivo se limpian las métricas derivadas y no se fabrica un segmento o CLV.
+- La vista muestra distribución por conteo, no ejecuta promociones.
 
-### Segmentos RFM
+## CLV
 
-| Segmento | Criterio | Estrategia |
-|----------|----------|------------|
-| **Champion** | Recencia ≤ 30, Frecuencia ≥ 5, Monetario ≥ $500 | Premiar y fidelizar |
-| **Loyal** | Recencia ≤ 60, Frecuencia ≥ 3 | Mantener engagement |
-| **At Risk** | Recencia > 90, Frecuencia ≥ 2 | Re-engagement urgente |
-| **Lost** | Recencia > 180 | Intentar recuperar o archivar |
-| **New** | Frecuencia = 1, Recencia ≤ 30 | Onboarding y segunda compra |
-| **Regular** | Resto | Mejorar frecuencia |
+`calcularCLV` calcula histórico = total gastado × margen; proyección a 12 meses = ticket × frecuencia anual × margen; modelo de vida total aplica decaimiento. El job usa margen fijo del 25% y vida esperada de 3 años (supuestos, no margen contable observado).
 
-### Servicio
+Los cálculos internos operan en centavos; el snapshot persiste CLV histórico y proyectado en **unidades monetarias** (divide una sola vez por 100). La vista muestra histórico estimado, top 10, no proyección como resultado real. Sin estimación, no se sustituye por cero.
 
-```typescript
-export function calcularSegmentoRFM(params: {
-  recencia: number;    // días desde última compra
-  frecuencia: number;  // total de compras
-  monetario: number;   // total gastado en centavos
-}): string
+## Basket Analysis
 
-export function calcularScoreLealtad(params: {
-  recencia: number;
-  frecuencia: number;
-  monetario: number;
-}): number  // 1-100
+`analizarCesta` calcula pares a partir de compras confirmadas de últimos 90 días por fecha de creación, descartando productos de otros tenants. Soporte = coocurrencias / ventas consideradas; confianza = coocurrencias / compras de antecedente; lift = confianza / soporte del consecuente. El job reemplaza foto completa en una transacción; no deja pares obsoletos o una foto parcial si falla. La vista no ofrece sugerencias de cross-sell ni ejecución de promociones. No atribuir a basket las reversiones netas de RFM/cohortes.
+
+## Riesgo actual de abandono
+
+`predecirChurn` suma pesos de señales y acota a 1. Es una estimación heurística; no tasa observada ni modelo validado de riesgo futuro. Los niveles son bajo <.25, medio ≥.25, alto ≥.5 y crítico ≥.8. La UI consulta con feature `cliente-churn` solo estimaciones persistidas, hasta 100 registros ≥25%; no ofrece una serie histórica. `getChurnTrendAction` devuelve FEATURE_DISABLED.
+
+## Cohortes
+
+Agrupación por adquisición; el job guarda canal `TODOS` (se lee null como todos los canales), nunca infiere adquisición a partir de preferido. `calcularRetencion` divide clientes con al menos una compra en el mes UTC observado entre miembros cuyo mes objetivo completo ya transcurrió. Resultado 0–100: null si ningún miembro es observable, 0 si observable sin compras. El job rellena LTV/AOV de cohortes en unidades monetarias; UI visible solo total y meses 1–3. Se reemplaza el snapshot dentro de la transacción.
+
+## Ejecución y scheduling
+
+`ejecutarJobAnalyticsNocturno` valida contexto tenant, lock advisory transaccional por empresa y savepoints por etapa. Contadores reportan únicamente efectos confirmados y ocupación/fallos, no estimaciones. El cron `GET /api/cron/fidelizacion-analytics` exige Bearer con `CRON_SECRET`; sin `CRM_ANALYTICS_CRON_ENABLED=true` retorna 503. Selecciona licencias vigentes y efectivas y las revalida al reclamar. Scheduling D4 no habilitado; no ejecutar ni configurar como parte de esta guía.
+
+D4: responsable técnico operador de plataforma. Ventana diaria **08:00–10:00 UTC**, inicio inclusive y fin exclusivo, fuera devuelve 200 FUERA_VENTANA sin consultar licencias ni escribir. Dentro, admisión máxima de 10 candidatos y presupuesto 25s; job por tenant bloqueado transaccionalmente, máximo 32s. `AnalyticsCronCursor` persiste última admisión y prioriza nunca admitidos y más antiguos; éxito por jornada no se repite y las omisiones permanecen elegibles. Lease 45s por empresa, recuperación de expiración, máximo 3 intentos/jornada, retry 1m/5m dentro de ventana. `AnalyticsCronEjecucion` conserva intento/estado/fechas y contadores confirmados sin PII ni errores SQL. CAS impide finalizar lease viejo; `alertaPendiente` tras fallo repetido/agotado se resuelve con éxito. La respuesta y log estructurado sólo informan cantidad de alertas al operador, sin envío real ni secretos.
+
+Smoke PostgreSQL desechable con horario sintético, licencia vigente/denegada/vencida, flag off, repetición sin nueva ejecución, ventana cerrada y pruebas de concurrencia/lease/retry. No modificar schedule de Vercel/Railway ni cron real; validación staging y habilitación necesitan aprobación separada.
+
+## Server Actions de la vista auditada
+
+- `getSegmentoDistribucionAction`: distribución RFM por conteos.
+- `getTopClientesCLVAction`: CLV histórico de hasta 100 clientes, UI usa 10.
+- `getCohortesAction`: snapshots agregados de cohortes.
+- `getClientesChurnRiskAction`: estimaciones registradas con feature de churn.
+
+Las lecturas se ajustan al tenant y feature correspondiente; la página requiere `cliente-analytics`. Los servicios de cálculo y demás acciones no implican controles de ejecución ni métricas visibles.
+
+### Ejecución manual
+
+Requiere la funcionalidad de analítica activa y el permiso `operaciones.analitica.ejecutar`.
+La pausa de cinco minutos se aplica por empresa desde la admisión, incluso si el cálculo falla.
+El registro guarda actor, empresa, estado y etapas, sin detalles internos ni datos de clientes.
+Si el proceso se interrumpe antes de cerrar el registro, queda como iniciado, no como exitoso.
+El cron conserva su propia política. La consulta de cesta devuelve 20 pares por defecto, hasta 100.
+La prueba sintética cubre 500 clientes, 3.000 ventas y 12.000 líneas; no es una garantía para volúmenes mayores.
+
+### Prueba de volumen R10 (local, bajo demanda)
+
+Con las migraciones aplicadas en un PostgreSQL **desechable y local**, exporta
+`ALLOW_DISPOSABLE_TEST_DB=1` y `DATABASE_URL`, `DATABASE_URL_TEST` y `DIRECT_URL`
+con la misma URL de loopback y una base cuyo nombre empiece por `tcp_test_`.
+No uses credenciales ni bases de staging o producción. Ejecuta:
+
+```sh
+CRM_ANALYTICS_VOLUME_TEST=1 pnpm exec vitest run --config vitest.integration.config.mjs \
+  src/features/cliente-analytics/__integration__/analytics-basket-postgres.test.ts -t 'R10:'
 ```
 
-### Ejemplo
-
-```typescript
-import { calcularSegmentoRFM } from '@/features/cliente-analytics/services/rfm-calculator';
-
-const segmento = calcularSegmentoRFM({
-  recencia: 15,     // Compró hace 15 días
-  frecuencia: 8,    // 8 compras totales
-  monetario: 120000, // $1,200 gastado
-});
-// Resultado: "Champion"
-```
-
-## CLV (Customer Lifetime Value)
-
-El CLV estima el valor total que un cliente generará durante su relación con la empresa.
-
-### Fórmula
-
-```
-CLV = Ticket Promedio × Frecuencia × Vida Promedio (años)
-```
-
-### Servicio
-
-```typescript
-export function calcularCLV(params: {
-  ticketPromedio: number;    // Centavos
-  frecuenciaAnual: number;   // Compras por año
-  vidaPromedioAnios: number; // Años de relación esperada
-  margenBruto?: number;      // Margen como decimal (0.3 = 30%)
-}): { clv: number; clvProyectado: number }
-```
-
-### Ejemplo
-
-```typescript
-import { calcularCLV } from '@/features/cliente-analytics/services/clv-calculator';
-
-const resultado = calcularCLV({
-  ticketPromedio: 50000,    // $500 promedio
-  frecuenciaAnual: 12,      // 12 compras al año
-  vidaPromedioAnios: 3,     // 3 años esperados
-  margenBruto: 0.3,         // 30% margen
-});
-// { clv: 1800000, clvProyectado: 1800000 }
-// CLV: $18,000 (con margen: $5,400 de ganancia)
-```
-
-## Basket Analysis (Market Basket)
-
-Identifica productos que se compran juntos usando el algoritmo Apriori para reglas de asociación.
-
-### Métricas
-
-| Métrica | Fórmula | Significado |
-|---------|---------|-------------|
-| **Soporte (Support)** | Frecuencia(A ∩ B) / Total transacciones | Qué tan común es la combinación |
-| **Confianza (Confidence)** | Frecuencia(A ∩ B) / Frecuencia(A) | Si compran A, ¿qué probabilidad de comprar B? |
-| **Levantamiento (Lift)** | Confianza / Soporte(B) | Si > 1, hay correlación positiva |
-
-### Servicio
-
-```typescript
-export function calcularBasketAnalysis(params: {
-  transacciones: { productoIds: string[] }[];
-  minSoporte?: number;   // Default: 0.01
-  minConfianza?: number; // Default: 0.1
-}): BasketRule[]
-
-interface BasketRule {
-  productoA: string;
-  productoB: string;
-  coocurrencias: number;
-  soporte: number;
-  confianza: number;
-  levantamiento: number;
-}
-```
-
-### Ejemplo de uso
-
-```typescript
-// Reglas encontradas:
-// - Quien compra "Cerveza" tiene 65% de probabilidad de comprar "Papas fritas" (Lift: 2.3)
-// - Quien compra "Leche" tiene 40% de probabilidad de comprar "Pan" (Lift: 1.8)
-
-// Uso para cross-sell:
-// "Los clientes que compraron X también compraron Y"
-```
-
-## Churn Prediction
-
-Detecta señales de abandono basándose en patrones de comportamiento.
-
-### Señales de Churn
-
-| Señal | Severidad | Descripción |
-|-------|-----------|-------------|
-| `disminucion_frecuencia` | Alta | Las compras se han espaciado significativamente |
-| `aov_en_caída` | Media | El ticket promedio está disminuyendo |
-| `sin_compra_90_dias` | Alta | No ha comprado en 90 días |
-| `sin_compra_60_dias` | Media | No ha comprado en 60 días |
-| `puntos_no_canjeados` | Baja | Tiene puntos pero no los usa |
-| `tier_degradado` | Media | Bajó de tier en el último periodo |
-
-### Servicio
-
-```typescript
-export function detectarSenalesChurn(params: {
-  cliente: any;
-  ventasRecientes: any[];
-  analytics: ClienteAnalytics;
-  diasActual: number;
-}): {
-  probabilidadChurn: number;  // 0-1
-  senales: { senal: string; severidad: string }[];
-}
-```
-
-## Cohort Analysis
-
-Analiza la retención de clientes por cohorte de adquisición.
-
-### Servicio
-
-```typescript
-export function calcularCohortes(params: {
-  clientes: any[];
-  ventas: any[];
-  periodos: string[]; // ["2026-Q1", "2026-Q2", ...]
-}): CohorteAnalytics[]
-```
-
-## Job Nocturno
-
-El job `analytics-nightly-job.ts` se ejecuta diariamente para:
-
-1. Actualizar RFM de todos los clientes activos
-2. Calcular CLV y proyección
-3. Ejecutar basket analysis incremental
-4. Actualizar cohortes
-5. Detectar señales de churn
-6. Actualizar segmentación automática
-
-### Ejecución
-
-```typescript
-import { analyticsNightlyJob } from '@/features/cliente-analytics/jobs/analytics-nightly-job';
-
-// Ejecutar manualmente
-await analyticsNightlyJob({ tenantId: 'tenant123' });
-
-// O configurar como cron job
-// 0 2 * * *  (2:00 AM diario)
-```
-
-## Server Actions
-
-| Action | Descripción |
-|--------|-------------|
-| `getClienteAnalyticsAction` | Obtiene analytics de un cliente |
-| `getRFMDistributionAction` | Distribución de clientes por segmento RFM |
-| `getTopClientesAction` | Top N clientes por CLV |
-| `getBasketRulesAction` | Reglas de basket analysis |
-| `getChurnRiskAction` | Clientes en riesgo de churn |
-| `getCohortesAction` | Analytics por cohorte |
-
-## Consideraciones
-
-- **Performance**: Los cálculos son pesados; siempre usar el job nocturno, no calcular en tiempo real
-- **Denormalización**: Los resultados se almacenan en `ClienteAnalytics` para consultas rápidas
-- **Tenant isolation**: Todos los queries filtran por `tenantId`
-- **Frecuencia**: El job nocturno es suficiente para la mayoría de casos; no ejecutar más de una vez al día
+Carga sintética: 5.000 clientes, 30.000 ventas, 120.000 líneas y 64 productos.
+La prueba mide el cálculo inicial y el recálculo de la misma empresa, sin
+contar la preparación ni la limpieza de datos. Exige menos de 30 s por
+ejecución, las cinco etapas correctas y volúmenes persistidos exactos.
+No activa el cron, no corre por defecto en CI y no establece un SLA.

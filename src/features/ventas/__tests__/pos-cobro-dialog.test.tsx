@@ -2,7 +2,7 @@
  * @description Tests del diálogo de cobro del POS (VC-T3): método de pago,
  * recibido solo cuando aplica, vuelto en vivo y bloqueo de cobro insuficiente.
  */
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PosCobroDialog } from '@/features/ventas/components/pos-cobro-dialog';
 
@@ -89,4 +89,122 @@ describe('PosCobroDialog (VC-T3)', () => {
 		expect(btn).toBeDisabled();
 		expect(screen.getByText(/la suma de los montos debe ser igual/i)).toBeInTheDocument();
 	});
+});
+
+describe('cupón cotizado antes del cobro POS', () => {
+	it('exige cotización, confirma el neto una sola vez y no reutiliza una cotización editada', async () => {
+		const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 4300, descuentoCupon: 500 } });
+		const onConfirm = vi.fn();
+		render(<PosCobroDialog {...base} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: ' vip ' } });
+		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TARJETA' } });
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		expect(cotizarCupon).toHaveBeenCalledWith('VIP');
+		expect(screen.getByText(/descuento de cupón/i)).toHaveTextContent('500');
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'OTRO' } });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		fireEvent.click(cobrar);
+		fireEvent.click(cobrar);
+		expect(onConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			cuponCodigo: 'OTRO', montoTarjeta: 4300,
+		}));
+	});
+});
+
+describe('política de caja en la cotización', () => {
+	it('rechazo estricto bloquea el cobro y la cotización tolerante informa que no aplica descuento', async () => {
+		const cotizarCupon = vi.fn()
+			.mockResolvedValueOnce({ success: false, error: { code: 'CUPON_INVALIDO', message: 'Cupón no válido' } })
+			.mockResolvedValueOnce({ success: true, data: { total: 4800, descuentoCupon: 0 } });
+		const onConfirm = vi.fn();
+		render(<PosCobroDialog {...base} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TRANSFERENCIA' } });
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo aplicar el cupón. Revisa el código o retíralo para continuar');
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(cobrar);
+		expect(onConfirm).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		expect(screen.getByRole('status')).toHaveTextContent('El cupón no se aplicó. El total se mantiene sin descuento');
+		fireEvent.click(cobrar);
+		expect(onConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			cuponCodigo: 'VIP', montoTransferencia: 4800,
+		}));
+	});
+});
+
+describe('D1: recuperación explícita del cupón', () => {
+	it('sin cliente, explica el rechazo estricto y permite retirar el código sin cobrar de más', async () => {
+		const cotizarCupon = vi.fn().mockResolvedValue({
+			success: false, error: { code: 'CUPON_INVALIDO', message: 'detalle interno' },
+		});
+		const onConfirm = vi.fn();
+		render(<PosCobroDialog {...base} clienteIdentificado={false} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TARJETA' } });
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('Selecciona un cliente para aplicar el cupón');
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		expect(cobrar).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: /retirar cupón/i }));
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		expect(cobrar).not.toBeDisabled();
+		fireEvent.click(cobrar);
+		expect(onConfirm).toHaveBeenCalledTimes(1);
+		expect(onConfirm.mock.calls[0][0]).not.toHaveProperty('cuponCodigo');
+		expect(onConfirm.mock.calls[0][0]).toMatchObject({ montoTarjeta: 4800 });
+	});
+
+	it('retirar un cupón válido restaura el total y exige completar el pago bruto', async () => {
+		const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 4300, descuentoCupon: 500 } });
+		render(<PosCobroDialog {...base} onConfirm={vi.fn()} cotizarCupon={cotizarCupon} />);
+		fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+		fireEvent.change(screen.getByLabelText(/monto recibido/i), { target: { value: '4300' } });
+		fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+		const cobrar = screen.getByRole('button', { name: /^cobrar$/i });
+		await waitFor(() => expect(cobrar).not.toBeDisabled());
+		fireEvent.click(screen.getByRole('button', { name: /retirar cupón/i }));
+		expect(cobrar).toBeDisabled();
+		expect(screen.getByText(/insuficiente/i)).toBeInTheDocument();
+	});
+});
+
+it('cashback muestra puntos estimados sin descontar dinero y confirma esa cotización', async () => {
+  const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 4800, descuentoCupon: 0, cashbackPuntos: 200 } });
+  const onConfirm = vi.fn();
+  render(<PosCobroDialog {...base} onConfirm={onConfirm} cotizarCupon={cotizarCupon} />);
+  fireEvent.change(screen.getByLabelText(/método de pago/i), { target: { value: 'TARJETA' } });
+  fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'CASH' } });
+  fireEvent.click(screen.getByRole('button', { name: /validar cupón/i }));
+  expect(await screen.findByRole('status')).toHaveTextContent('200 puntos estimados de cashback');
+  expect(screen.getByRole('status')).toHaveTextContent('El total se mantiene sin descuento');
+  fireEvent.click(screen.getByRole('button', { name: /^cobrar$/i }));
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    cuponCodigo: 'CASH', cashbackPuntosEsperados: 200, montoTarjeta: 4800,
+  }));
+});
+
+it('factura diferida confirma el neto del cupón a crédito, sin capturar efectivo', async () => {
+  const onConfirm = vi.fn();
+  const cotizarCupon = vi.fn().mockResolvedValue({ success: true, data: { total: 900, descuentoCupon: 100 } });
+  render(<PosCobroDialog open onOpenChange={vi.fn()} total={1000} onConfirm={onConfirm}
+    clienteIdentificado soloCredito cotizarCupon={cotizarCupon} />);
+  expect(screen.queryByLabelText(/monto recibido/i)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/código de cupón/i), { target: { value: 'VIP' } });
+  fireEvent.click(screen.getByRole('button', { name: /^validar cupón$/i }));
+  const confirmar = screen.getByRole('button', { name: /confirmar a crédito/i });
+  await waitFor(() => expect(confirmar).toBeEnabled());
+  fireEvent.click(confirmar);
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
+    cuponCodigo: 'VIP', metodoPago: 'CREDITO', montoCredito: 900,
+    montoEfectivo: null, montoRecibidoEfectivo: null,
+  }));
 });

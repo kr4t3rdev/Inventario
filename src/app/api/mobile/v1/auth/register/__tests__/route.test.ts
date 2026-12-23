@@ -78,7 +78,9 @@ describe('POST /api/mobile/v1/auth/register', () => {
         onboardingStatus: 'pending_email_verification',
       }),
     }));
-    const createdPassword: string = vi.mocked(prisma.user.create).mock.calls[0][0].data.password;
+    const createdPassword = vi.mocked(prisma.user.create).mock.calls[0][0].data.password;
+    expect(typeof createdPassword).toBe('string');
+    if (typeof createdPassword !== 'string') throw new Error('Expected local credential hash');
     expect(createdPassword).not.toContain('secreta123');
     expect(signOnboardingToken).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'user-new',

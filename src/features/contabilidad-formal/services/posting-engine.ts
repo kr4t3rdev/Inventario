@@ -253,7 +253,15 @@ function validarEventoMonetario(evento: EventoContableInput): asserts evento is 
 	} catch {
 		throw new ActionError('El monto original no es verificable', 'MONTO_ORIGINAL_INVALIDO');
 	}
-	if (!montoOriginal.gt(0)) {
+	// Una devolución de mercancía gratuita (o redondeada a cero) puede
+	// reponer costo FIFO. Solo admite cero con desglose completo verificable.
+	const aux = evento.auxiliares;
+	const devolucionCero = evento.tipo === 'DEVOLUCION_VENTA' && montoOriginal.eq(0)
+		&& funcional(evento.montoFuncional).eq(0)
+		&& [aux?.montoAplicadoCxc, aux?.montoSaldoFavor, aux?.montoReembolsado]
+			.every(valor => valor != null && funcional(valor).eq(0))
+		&& aux?.costoFifo != null && funcional(aux.costoFifo).gte(0);
+	if (!montoOriginal.gt(0) && !devolucionCero) {
 		throw new ActionError('El monto original debe ser mayor que cero', 'MONTO_ORIGINAL_INVALIDO');
 	}
 	if (
@@ -277,7 +285,7 @@ function validarEventoMonetario(evento: EventoContableInput): asserts evento is 
 			throw new ActionError('La tasa de cambio no es verificable', 'TASA_CAMBIO_INVALIDA');
 		}
 	}
-	if (!funcional(evento.montoFuncional).gt(0)) {
+	if (!funcional(evento.montoFuncional).gt(0) && !devolucionCero) {
 		throw new ActionError('El monto funcional debe ser mayor que cero', 'MONTO_FUNCIONAL_INVALIDO');
 	}
 	for (const valor of Object.values(evento.auxiliares ?? {})) {
@@ -839,6 +847,13 @@ async function postEventoInterno(
 		roles.map((fila) => [fila.rol as RolCuentaClave, fila.cuenta]),
 	);
 	const lineasResueltas = resolverMontos(plantilla, evento);
+	// El guard, la valoración y el tenant ya se comprobaron. Cero real sin
+	// costo no debe fabricar asientos de importe cero.
+	if (lineasResueltas.length === 0 && evento.tipo === 'DEVOLUCION_VENTA'
+		&& funcional(evento.montoFuncional).eq(0) && evento.auxiliares?.costoFifo != null
+		&& funcional(evento.auxiliares.costoFifo).eq(0)) {
+		return { estado: 'OMITIDO', motivo: 'DEVOLUCION_SIN_MOVIMIENTO' };
+	}
 	if (lineasResueltas.length < 2) {
 		throw new ActionError(
 			`La plantilla de ${evento.tipo} no produjo al menos dos líneas con monto`,

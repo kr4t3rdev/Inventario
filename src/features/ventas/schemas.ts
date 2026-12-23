@@ -12,6 +12,30 @@ export const ventaItemSchema = z.object({
   precioUnitario: z.coerce.number().int().min(0, 'No puede ser negativo'),
 });
 
+const isoDate = z.string().date();
+const isoDateTime = z.string().datetime({ offset: true });
+const vencimientoFields = {
+  tipoVencimiento: z.enum(['contra_pago', 'fecha', 'plazo']).optional().nullable(),
+  fechaVencimiento: z.string().optional().nullable().refine((fecha) =>
+    fecha == null || ((isoDate.safeParse(fecha).success || isoDateTime.safeParse(fecha).success)
+      && Number.isFinite(Date.parse(fecha))),
+  'Indica una fecha de vencimiento válida en formato ISO'),
+};
+
+function vencimientoCoherente({
+  tipoVencimiento: tipo,
+  fechaVencimiento: fecha,
+}: { tipoVencimiento?: string | null; fechaVencimiento?: string | null }) {
+  if (tipo === 'fecha') return fecha != null;
+  if (tipo === 'contra_pago' || tipo === 'plazo') return fecha == null;
+  return true; // Una fecha sin tipo conserva la inferencia existente.
+}
+
+const errorVencimiento = {
+  message: 'La fecha es obligatoria para vencimiento por fecha y no corresponde a contado ni a plazo fijo',
+  path: ['fechaVencimiento'],
+};
+
 /** Schema para crear una venta */
 export const createVentaSchema = z.object({
   puntoDeVentaId: z.string().min(1, 'El punto de venta es requerido'),
@@ -22,6 +46,8 @@ export const createVentaSchema = z.object({
   observaciones: z.string().max(500).optional().nullable(),
   /** Código de cupón opcional para aplicar descuento en el checkout. */
   cuponCodigo: z.string().optional().nullable(),
+  /** Puntos de cashback confirmados por el comprador; el servidor vuelve a calcularlos. */
+  cashbackPuntosEsperados: z.number().int().min(1).max(2147483647).optional(),
   items: z.array(ventaItemSchema).min(1, 'Debe tener al menos un producto'),
   /**
    * Modo pedido (PVE): crea la venta en estado PEDIDO sin efectos de stock,
@@ -40,10 +66,12 @@ export const createVentaSchema = z.object({
   montoRecibidoEfectivo: z.coerce.number().int().min(0).optional().nullable(),
   cambioDevuelto: z.coerce.number().int().min(0).optional().nullable(),
   // Parámetros de facturación y cobro
-  tipoVencimiento: z.enum(['contra_pago', 'fecha', 'plazo']).optional().nullable(),
-  fechaVencimiento: z.string().optional().nullable(),
+  ...vencimientoFields,
   cuentaBancariaId: z.string().optional().nullable(),
-}).refine(
+}).refine(data => data.modoPedido || vencimientoCoherente(data), errorVencimiento).refine(
+  data => data.cashbackPuntosEsperados === undefined || Boolean(data.cuponCodigo?.trim() && !data.modoPedido),
+  { message: 'Confirma un cupón válido antes de cobrar cashback', path: ['cashbackPuntosEsperados'] },
+).refine(
   (data) => {
     // Si hay recibido registrado, no puede ser menor que la porción en efectivo (VC).
     if (data.montoRecibidoEfectivo != null) {
@@ -59,7 +87,8 @@ export const createVentaSchema = z.object({
 ).refine(
   (data) => {
     // Si es MIXTO, la suma de los montos desglosados debe ser igual al total
-    if (data.metodoPago === 'MIXTO') {
+    // Con cupón, el servicio verifica el neto resuelto por el servidor.
+    if (data.metodoPago === 'MIXTO' && !data.cuponCodigo) {
       const totalItems = data.items.reduce((sum, item) => sum + item.cantidad * item.precioUnitario, 0);
       const totalVenta = totalItems - (data.descuento ?? 0) + (data.cargoTransporte ?? 0); // VC: incluir cargo
       const sumaMontos = (data.montoEfectivo ?? 0)
@@ -115,10 +144,9 @@ export const facturarVentaSchema = z.object({
   montoTarjeta: z.coerce.number().int().min(0).optional().nullable(),
   montoTransferencia: z.coerce.number().int().min(0).optional().nullable(),
   montoCredito: z.coerce.number().int().min(0).optional().nullable(),
-  tipoVencimiento: z.enum(['contra_pago', 'fecha', 'plazo']).optional().nullable(),
-  fechaVencimiento: z.string().optional().nullable(),
+  ...vencimientoFields,
   cuentaBancariaId: z.string().optional().nullable(),
-});
+}).refine(vencimientoCoherente, errorVencimiento);
 
 // ─── Tipos inferidos ──────────────────────────────────────
 

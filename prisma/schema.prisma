@@ -369,6 +369,10 @@ model Tenant {
   replayRuns       ReplayRun[]
   checkpointsFormales CheckpointContableFormal[]
   shadowPosteos                  ShadowPosteoOutbox[]
+  eventosLealtad                  EventoLealtadOutbox[]
+  destinosWebhookCrm              DestinoWebhookCrm[]
+  analyticsCronCursor             AnalyticsCronCursor?
+  analyticsCronEjecuciones        AnalyticsCronEjecucion[]
   mobileProductSyncCursor       MobileProductSyncCursor?
   mobileProductSyncChanges      MobileProductSyncChange[]
   stockUbicacionDetalles         StockUbicacionDetalle[]
@@ -526,6 +530,7 @@ model PuntoDeVenta {
   almacenId             String?
   cuentaContableId      String?
   tipoCaja              String?           @default("PRINCIPAL")
+  cuponPolitica         String?           // null conserva la política tolerante anterior
   productos             Producto[]
   almacen               Almacen?          @relation(fields: [almacenId], references: [almacenId], onDelete: Restrict)
   listaPrecio           ListaPrecio?      @relation(fields: [listaPrecioId], references: [id])
@@ -948,6 +953,11 @@ model Venta {
   /// Fecha efectiva del devengo del costo de venta (CT-1). Se persiste en el
   /// writer para que el replay historico reconstruya el mismo periodo.
   costoVentaFecha    DateTime?
+  /// CDP: null = histórica, false = pendiente, true = registrada.
+  cdpCompraProcesada Boolean?              @default(false)
+  /// CDP: neto confirmado ya restado y frecuencia retirada una sola vez.
+  cdpImporteRevertido Int                   @default(0)
+  cdpFrecuenciaRevertida Boolean            @default(false)
   metodoPago         MetodoPagoVenta?
   montoCredito       Int?
   montoEfectivo      Int?
@@ -2845,6 +2855,8 @@ model AuditLog {
   ip        String?
   userAgent String?
   createdAt DateTime @default(now())
+
+  @@index([entidad, entidadId, createdAt])
 }
 
 model ReportHistory {
@@ -5036,6 +5048,8 @@ model ProgramaLealtad {
   puntosPorPeso     Float            @default(1) // 1 punto por $1 gastado
   puntosMinimos     Int              @default(1000) // Para canjear
   valorCanje        Int              @default(100) // $100 por 1000 puntos
+  monedaCanje       String?          // Moneda explícita; null no habilita cashback
+  cashbackUsos      CuponUso[]
   reglas            Json?            // Reglas personalizadas por categoría, canal, periodo
   tenant            Tenant           @relation(fields: [tenantId], references: [tenantId])
   tiers             TierLealtad[]
@@ -5046,6 +5060,7 @@ model ProgramaLealtad {
   updatedAt         DateTime         @updatedAt
 
   @@unique([tenantId, nombre])
+  @@unique([tenantId, programaId])
   @@index([tenantId, activo])
 }
 
@@ -5066,6 +5081,115 @@ model TierLealtad {
 
   @@unique([programaId, nombre])
   @@index([programaId, orden])
+}
+
+/// Outbox interno de CRM; no implica autorización de entrega externa.
+model EventoLealtadOutbox {
+  tenantId     String
+  id           String
+  tipo         String
+  version      Int
+  referenciaId String
+  clienteId    String
+  datos        Json
+  ocurridoEn   DateTime
+  estado       String   @default("RETENIDO")
+  simuladoEn   DateTime?
+  destinoSimulado String?
+  createdAt    DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  entregas     EntregaWebhookCrm[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, tipo, referenciaId, version], map: "crm_evento_lealtad_identidad_key")
+  @@index([tenantId, estado, createdAt], map: "crm_evento_lealtad_estado_idx")
+  @@map("crm_evento_lealtad_outbox")
+}
+
+/// D4: destino versionado explícitamente aprobado. No se reutilizan secretos ni destinos legacy.
+model DestinoWebhookCrm {
+  tenantId      String
+  destinoId     String  @default(cuid())
+  url           String
+  secretRef     String
+  eventos       String[]
+  activo        Boolean @default(false)
+  aprobadoPor   String?
+  aprobadoEn    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  tenant        Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  entregas      EntregaWebhookCrm[]
+
+  @@id([tenantId, destinoId])
+  @@index([tenantId, activo])
+  @@map("crm_webhook_destino")
+}
+
+/// D4: identidad y estado por destino/evento, sin cuerpos, respuestas ni secretos.
+model EntregaWebhookCrm {
+  tenantId       String
+  id             String
+  destinoId      String
+  eventoId       String
+  estado         String @default("PENDIENTE")
+  intentos       Int @default(0)
+  proximoIntento DateTime? @default(now())
+  leaseToken     String?
+  leaseVence     DateTime?
+  ultimoStatus   Int?
+  motivo         String?
+  enviadoEn      DateTime?
+  terminalEn     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  destino        DestinoWebhookCrm @relation(fields: [tenantId, destinoId], references: [tenantId, destinoId], onDelete: Restrict)
+  evento         EventoLealtadOutbox @relation(fields: [tenantId, eventoId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, destinoId, eventoId])
+  @@index([tenantId, estado, proximoIntento])
+  @@index([tenantId, estado, leaseVence])
+  @@map("crm_webhook_entrega")
+}
+
+/// D4: cursor durable de admisión y reintento de analytics por empresa.
+model AnalyticsCronCursor {
+  tenantId          String @id
+  jornada           String?
+  estado            String @default("PENDIENTE")
+  intentos          Int @default(0)
+  ultimoIntentoEn   DateTime?
+  proximoIntentoEn  DateTime?
+  leaseToken        String?
+  leaseVence        DateTime?
+  fallosConsecutivos Int @default(0)
+  alertaPendiente   Boolean @default(false)
+  ultimaFinalizacionEn DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  tenant            Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@map("crm_analytics_cursor")
+}
+
+/// Registro operacional sin PII; una fila por jornada e intento.
+model AnalyticsCronEjecucion {
+  tenantId          String
+  jornada           String
+  intento           Int
+  estado            String @default("EN_PROCESO")
+  iniciadoEn        DateTime
+  finalizadoEn      DateTime?
+  clientesActualizados Int @default(0)
+  basketParesActualizados Int @default(0)
+  cohortesActualizadas Int @default(0)
+  churnClientesActualizados Int @default(0)
+  tenant            Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@id([tenantId, jornada, intento])
+  @@index([tenantId, iniciadoEn])
+  @@map("crm_analytics_ejecucion")
 }
 
 /// Loyalty: Historial de movimientos de puntos
@@ -5208,12 +5332,38 @@ model CuponUso {
   ventaId           String
   descuentoAplicado Int      // Centavos
   canal             String   // "POS", "WEB", "APP"
+  /// Snapshot de cashback acreditado: null en cupones monetarios/históricos.
+  cashbackProgramaId String?
+  cashbackMoneda String?
+  cashbackPorcentajeBps Int?
+  cashbackBaseCentavos Int?
+  cashbackRecompensaCentavos Int?
+  cashbackPuntos Int?
+  cashbackPuntosMinimos Int?
+  cashbackValorCanjeCentavos Int?
+  cashbackPrograma ProgramaLealtad? @relation(fields: [tenantId, cashbackProgramaId], references: [tenantId, programaId], onDelete: Restrict)
+  cashbackLineas CuponCashbackLinea[]
   createdAt         DateTime @default(now())
   cupon             Cupon    @relation(fields: [cuponId], references: [cuponId])
 
+  @@unique([tenantId, usoId])
   @@index([tenantId, cuponId])
   @@index([clienteId])
 }
+
+/// Base elegible histórica por línea vendida; el movimiento original no se recalcula.
+model CuponCashbackLinea {
+  tenantId String
+  usoId String
+  ventaItemId String
+  cantidadOriginal Int
+  baseElegibleCentavos Int
+  uso CuponUso @relation(fields: [tenantId, usoId], references: [tenantId, usoId], onDelete: Restrict)
+
+  @@id([tenantId, usoId, ventaItemId])
+  @@index([tenantId, ventaItemId])
+}
+
 
 /// Cupones: A/B Testing
 model CuponABTest {

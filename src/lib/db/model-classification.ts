@@ -207,6 +207,8 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   VentaServicios: SCOPED(),
 
   // ---- CRM y Fidelización (19 modelos nuevos, todos scoped) ----
+  AnalyticsCronCursor: SCOPED('Cursor operacional de analytics por empresa.'),
+  AnalyticsCronEjecucion: SCOPED('Historial operacional de analytics por tenant, jornada e intento.'),
   BasketAnalysis: SCOPED('Análisis de cesta de compra por tenant.'),
   ClienteAnalytics: SCOPED('Analytics de comportamiento de compra por tenant.'),
   ClienteDuplicado: SCOPED('Registro de fusión de duplicados por tenant.'),
@@ -216,6 +218,10 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   Cupon: SCOPED('Cupón promocional por tenant.'),
   CuponABTest: SCOPED('A/B test de cupones por tenant.'),
   CuponUso: SCOPED('Registro de uso de cupón por tenant.'),
+  CuponCashbackLinea: SCOPED('Snapshot histórico de base elegible con FK compuesta al uso del mismo tenant (tenantId).'),
+  EventoLealtadOutbox: SCOPED('Evento interno con identidad y FK por tenantId.'),
+  DestinoWebhookCrm: SCOPED('Destino D4 con aprobación y referencia de secreto scoped al tenant.'),
+  EntregaWebhookCrm: SCOPED('Entrega D4 con identidad y FK compuestas tenant/destino/evento.'),
   HistorialPuntos: SCOPED('Historial de puntos de lealtad por tenant.'),
   MisionLealtad: SCOPED('Misión de gamificación por tenant.'),
   ProgramaLealtad: SCOPED('Programa de lealtad del tenant.'),

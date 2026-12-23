@@ -53,6 +53,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Selecciona explícitamente tenantId de tenants marcados para prueba.',
   },
   {
+    file: 'scripts/crm-e2e-snapshot.ts',
+    occurrences: 1,
+    reason: 'Comprueba identidad de la base desechable antes de leer fixtures CRM de E2E.',
+    tenantGuarantee: 'Solo lee current_database/current_user/puerto; guard exige base local desechable, fixture CRM opt-in y tenant e2e explícito; todas las lecturas de negocio filtran tenantId.',
+  },
+  {
     file: 'scripts/fix-mi-empresa-sequence.mjs',
     occurrences: 2,
     reason: 'Reparación administrativa de secuencia y detección de duplicados.',
@@ -76,6 +82,24 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     occurrences: 5,
     reason: 'Paginación agregada y locks FOR UPDATE de ventas/cuentas.',
     tenantGuarantee: 'Queries parametrizadas incluyen tenantId resuelto por autenticación.',
+  },
+  {
+    file: 'src/features/crm/actions.ts',
+    occurrences: 2,
+    reason: 'Serializa consentimientos y auditoría; FOR UPDATE bloquea nuevas FK antes de verificar evidencia para una fusión.',
+    tenantGuarantee: 'SELECT parametrizado por clienteId y tenantId de requireTenant.',
+  },
+  {
+    file: 'src/features/crm/services/cdp-perfil-service.ts',
+    occurrences: 1,
+    reason: 'Incremento atómico de contadores CDP nullable desde una compra reclamada.',
+    tenantGuarantee: 'UPDATE parametrizado por clienteId y tenantId de la venta confirmada.',
+  },
+  {
+    file: 'src/features/crm/services/cdp-reversion-service.ts',
+    occurrences: 1,
+    reason: 'Serializa la reversión acumulativa de una venta contabilizada antes del lock de cliente.',
+    tenantGuarantee: 'SELECT FOR UPDATE parametrizado por ventaId y tenantId del flujo fiscal.',
   },
   {
     file: 'src/features/compras-servicios/actions.ts',
@@ -150,6 +174,30 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'buildPendingSalesCountQuery recibe tenantId obligatorio y parametrizado.',
   },
   {
+    file: 'src/features/cliente-analytics/jobs/analytics-cursor-lease.ts',
+    occurrences: 1,
+    reason: 'Serializar admisión y recuperación del cursor por empresa mediante lock transaccional.',
+    tenantGuarantee: 'WHERE parametriza tenantId y servicio comprueba contexto tenant antes del lock.',
+  },
+  {
+    file: 'src/features/automatizacion/services/webhook-worker.ts',
+    occurrences: 1,
+    reason: 'Reloj de PostgreSQL para lease y firma sin depender de desfase entre workers.',
+    tenantGuarantee: 'Consulta clock_timestamp sin tablas; transacción y operaciones restantes dentro del tenant.',
+  },
+  {
+    file: 'src/features/automatizacion/services/webhook-lease.ts',
+    occurrences: 1,
+    reason: 'Lease de entrega con FOR UPDATE SKIP LOCKED y FIFO por destino.',
+    tenantGuarantee: 'WHERE parametriza tenantId; subconsulta anterior compara tenantId y destinoId al candidato, mismo contexto.',
+  },
+  {
+    file: 'src/features/cupones/services/cupon-reserva.ts',
+    occurrences: 3,
+    reason: 'Locks FOR UPDATE de Venta y Cupon y FOR SHARE del programa activo para fijar conversión de cashback.',
+    tenantGuarantee: 'Los tres WHERE parametrizan tenantId; venta y cupón además por ID, programa canónico activo por tenant. Se valida cliente, vigencia y conversión antes del canje.',
+  },
+  {
     file: 'src/features/empleados/api/nomina.ts',
     occurrences: 1,
     reason: 'Lock FOR UPDATE al eliminar/revertir nómina.',
@@ -178,6 +226,24 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     occurrences: 4,
     reason: 'Detección de capacidad mock y locks FOR UPDATE en borrados.',
     tenantGuarantee: 'Locks incluyen tenantId; lecturas posteriores validan tenantId antes de mutar.',
+  },
+  {
+    file: 'src/features/lealtad/services/cashback-ledger-service.ts',
+    occurrences: 1,
+    reason: 'Lock FOR UPDATE de venta antes de acreditar cashback independiente.',
+    tenantGuarantee: 'WHERE parametriza ventaId y tenantId; comprueba cliente y estado confirmado, después lockClienteLedger scoped.',
+  },
+  {
+    file: 'src/features/lealtad/services/lealtad-ledger-service.ts',
+    occurrences: 2,
+    reason: 'Lock FOR UPDATE de Venta confirmada y FOR NO KEY UPDATE de Cliente para serializar el ledger sin bloquear sus FK.',
+    tenantGuarantee: 'Ambos WHERE parametrizan tenantId e ID; se comprueba propietario de la venta antes del movimiento.',
+  },
+  {
+    file: 'src/features/lealtad/services/reversion-ledger.ts',
+    occurrences: 1,
+    reason: 'Lock FOR UPDATE de la venta para serializar reversiones acumuladas antes del lock de cliente.',
+    tenantGuarantee: 'WHERE parametriza tenantId y ventaId; las devoluciones y crédito original se verifican en el mismo tenant.',
   },
   {
     file: 'src/features/mermas/actions.ts',
@@ -301,16 +367,16 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Cada query parametrizada filtra por tenantId; los IDs de devolución y CxP se resuelven dentro del mismo tenant.',
   },
   {
-    file: 'src/features/cliente-analytics/actions.ts',
-    occurrences: 1,
-    reason: 'Agregado de KPIs de fidelización (CLV, AOV, churn rate) con GROUP BY y subconsultas.',
-    tenantGuarantee: 'La query parametrizada filtra por tenantId de requireTenant en el WHERE.',
+    file: 'src/features/cliente-analytics/jobs/analytics-nightly-job.ts',
+    occurrences: 5,
+    reason: 'Lock transaccional de analytics y savepoint literal para aislar etapas y conservar resultados confirmados.',
+    tenantGuarantee: 'Lock parametriza namespace y tenantId explícito; todas las consultas de datos usan el mismo tx y tenant.',
   },
   {
     file: 'src/features/fidelizacion-dashboard/actions.ts',
-    occurrences: 4,
-    reason: 'Agregados de dashboard: distribución RFM, tiers, tendencia de churn y redención con GROUP BY.',
-    tenantGuarantee: 'Cada query parametrizada filtra por tenantId de requireTenant en el WHERE.',
+    occurrences: 1,
+    reason: 'Redención por mes UTC y tipo de movimiento, agregada en PostgreSQL.',
+    tenantGuarantee: 'Filtra el ledger por tenantId autenticado y exige cliente y programa del mismo tenant.',
   },
   {
     file: 'src/features/contabilidad/services/initial-subledger-settlement-writer.ts',

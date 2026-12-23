@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
 	Dialog,
@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2 } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
+import type { ActionResponse } from '@/lib/server-actions';
 import { calcularVuelto } from '@/features/ventas/services/pos-vuelto-calcu';
 
 /** Método de pago del cobro del POS. */
@@ -20,6 +21,8 @@ export type MetodoPagoPos = 'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA' | 'CREDITO'
 
 /** Datos normalizados del cobro que el diálogo devuelve al confirmarse. */
 export interface CobroPos {
+	cuponCodigo?: string;
+	cashbackPuntosEsperados?: number;
 	metodoPago: MetodoPagoPos;
 	montoEfectivo: number | null;
 	montoTarjeta: number | null;
@@ -28,7 +31,12 @@ export interface CobroPos {
 	montoRecibidoEfectivo: number | null;
 }
 
+type Cotizacion = { total: number; descuentoCupon: number; cashbackPuntos?: number };
+
 interface PosCobroDialogProps {
+	soloCredito?: boolean;
+	clienteIdentificado?: boolean;
+	cotizarCupon?: (codigo: string) => Promise<ActionResponse<Cotizacion>>;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	total: number;
@@ -48,12 +56,50 @@ function toNum(v: string): number {
  * @param {PosCobroDialogProps} props - Apertura, total y callback de confirmación.
  * @returns {JSX.Element} Diálogo de cobro.
  */
-export function PosCobroDialog({ open, onOpenChange, total, isProcessing, onConfirm }: PosCobroDialogProps) {
-	const [metodoPago, setMetodoPago] = useState<MetodoPagoPos>('EFECTIVO');
+export function PosCobroDialog({ open, onOpenChange, total: totalBase, isProcessing, onConfirm, cotizarCupon, clienteIdentificado, soloCredito }: PosCobroDialogProps) {
+	const [metodoElegido, setMetodoPago] = useState<MetodoPagoPos>('EFECTIVO');
+	const metodoPago = soloCredito ? 'CREDITO' : metodoElegido;
 	const [montoEfectivoTxt, setMontoEfectivoTxt] = useState('');
 	const [montoTarjetaTxt, setMontoTarjetaTxt] = useState('');
 	const [montoTransferenciaTxt, setMontoTransferenciaTxt] = useState('');
 	const [recibidoTxt, setRecibidoTxt] = useState('');
+
+	const [codigo, setCodigo] = useState('');
+	const [cotizacion, setCotizacion] = useState<Cotizacion | null>(null);
+	const [errorCupon, setErrorCupon] = useState('');
+	const [cotizando, setCotizando] = useState(false);
+	const consultando = useRef(false);
+	const confirmado = useRef(false);
+	const codigoNormalizado = codigo.trim().toUpperCase();
+	const total = cotizacion?.total ?? totalBase;
+
+	const cambiarCodigo = (valor: string) => {
+		setCodigo(valor);
+		setCotizacion(null);
+		setErrorCupon('');
+	};
+
+	const validar = async () => {
+		if (!cotizarCupon || !codigoNormalizado || isProcessing || consultando.current || confirmado.current) return;
+		consultando.current = true;
+		setCotizando(true);
+		setCotizacion(null);
+		setErrorCupon('');
+		try {
+			const resultado = await cotizarCupon(codigoNormalizado);
+			if (resultado.success) setCotizacion(resultado.data);
+			else if (resultado.error.code === 'CUPON_INVALIDO') {
+				setErrorCupon(clienteIdentificado === false
+					? 'Selecciona un cliente para aplicar el cupón'
+					: 'No se pudo aplicar el cupón. Revisa el código o retíralo para continuar');
+			} else setErrorCupon('No se pudo validar el cupón. Inténtalo de nuevo');
+		} catch {
+			setErrorCupon('No se pudo validar el cupón');
+		} finally {
+			consultando.current = false;
+			setCotizando(false);
+		}
+	};
 
 	const requiereEfectivo = metodoPago === 'EFECTIVO' || metodoPago === 'MIXTO';
 	const montoEfectivo = metodoPago === 'EFECTIVO' ? total : metodoPago === 'MIXTO' ? toNum(montoEfectivoTxt) : 0;
@@ -71,11 +117,14 @@ export function PosCobroDialog({ open, onOpenChange, total, isProcessing, onConf
 	const recibidoInsuficiente = requiereEfectivo && recibido == null;
 	const recibidoCorto = requiereEfectivo && recibido != null && recibido < montoEfectivo;
 
-	const puedeCobrar = !isProcessing && !desgloseMixtoIncompleto && !recibidoInsuficiente && !recibidoCorto;
+	const puedeCobrar = !cotizando && (!codigoNormalizado || cotizacion !== null) && !isProcessing && !desgloseMixtoIncompleto && !recibidoInsuficiente && !recibidoCorto;
 
 	const cobrar = () => {
-		if (!puedeCobrar) return;
+		if (!puedeCobrar || consultando.current || confirmado.current) return;
+		confirmado.current = true;
 		onConfirm({
+			...(codigoNormalizado && cotizacion ? { cuponCodigo: codigoNormalizado,
+				...(cotizacion.cashbackPuntos ? { cashbackPuntosEsperados: cotizacion.cashbackPuntos } : {}) } : {}),
 			metodoPago,
 			montoEfectivo: metodoPago === 'EFECTIVO' ? total : metodoPago === 'MIXTO' ? toNum(montoEfectivoTxt) : null,
 			montoTarjeta: metodoPago === 'TARJETA' ? total : metodoPago === 'MIXTO' ? toNum(montoTarjetaTxt) : null,
@@ -89,14 +138,40 @@ export function PosCobroDialog({ open, onOpenChange, total, isProcessing, onConf
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className="sm:max-w-md">
 				<DialogHeader>
-					<DialogTitle>Cobrar venta</DialogTitle>
+					<DialogTitle>{soloCredito ? 'Venta a crédito' : 'Cobrar venta'}</DialogTitle>
 					<DialogDescription>
-						Total a cobrar: {formatCurrency(total)}
+						{soloCredito ? 'Total pendiente' : 'Total a cobrar'}: {formatCurrency(total)}
 					</DialogDescription>
 				</DialogHeader>
 
 				<div className="grid gap-4 py-2">
-					<div className="grid gap-1">
+					{cotizarCupon && (
+						<div className="grid gap-2">
+							<Label htmlFor="pos-cupon">Código de cupón</Label>
+							<Input id="pos-cupon" value={codigo} disabled={cotizando || isProcessing}
+								onChange={(e) => {
+									setCodigo(e.target.value);
+									setCotizacion(null);
+									setErrorCupon('');
+								}} />
+							<Button variant="outline" disabled={!codigoNormalizado || cotizando || isProcessing} onClick={validar}>
+								{cotizando ? 'Validando…' : 'Validar cupón'}
+							</Button>
+							{codigoNormalizado && (
+								<Button variant="outline" disabled={cotizando || isProcessing} onClick={() => cambiarCodigo('')}>
+									Retirar cupón
+								</Button>
+							)}
+							{errorCupon && <p role="alert" className="text-destructive">{errorCupon}</p>}
+							{cotizacion && <p role="status">{cotizacion.cashbackPuntos
+								? `${cotizacion.cashbackPuntos} puntos estimados de cashback. El total se mantiene sin descuento`
+								: cotizacion.descuentoCupon > 0
+								? `Descuento de cupón: ${formatCurrency(cotizacion.descuentoCupon)}`
+								: 'El cupón no se aplicó. El total se mantiene sin descuento'}</p>}
+						</div>
+					)}
+
+					{!soloCredito && <div className="grid gap-1">
 						<Label htmlFor="metodo-pago">Método de pago</Label>
 						<select
 							id="metodo-pago"
@@ -107,10 +182,9 @@ export function PosCobroDialog({ open, onOpenChange, total, isProcessing, onConf
 							<option value="EFECTIVO">Efectivo</option>
 							<option value="TARJETA">Tarjeta</option>
 							<option value="TRANSFERENCIA">Transferencia</option>
-							<option value="CREDITO">Crédito</option>
 							<option value="MIXTO">Mixto</option>
 						</select>
-					</div>
+					</div>}
 
 					{metodoPago === 'MIXTO' && (
 						<div className="grid gap-2 rounded-md border p-3">
@@ -169,7 +243,7 @@ export function PosCobroDialog({ open, onOpenChange, total, isProcessing, onConf
 					</Button>
 					<Button onClick={cobrar} disabled={!puedeCobrar}>
 						{isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-						Cobrar
+						{soloCredito ? 'Confirmar a crédito' : 'Cobrar'}
 					</Button>
 				</div>
 			</DialogContent>

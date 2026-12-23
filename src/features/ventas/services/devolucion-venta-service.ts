@@ -18,6 +18,8 @@ import {
   type FuenteCostoFifo,
 } from '@/lib/services/fifo-allocation';
 import { createAnticipoDevolucion } from '@/lib/services/anticipos-workflow';
+import { revertirCompraEnPerfil } from '@/features/crm/services/cdp-reversion-service';
+import { revertirPuntosDeCompra } from '@/features/lealtad/services/reversion-ledger';
 import { emitirDevolucionVenta } from '@/features/contabilidad-formal/services/sale-return-posting-service';
 import {
   calcularMontosDevolucion,
@@ -497,6 +499,15 @@ export const DevolucionVentaService = {
             referencia: parsed.idempotencyKey,
           },
         );
+
+        if (actual.clienteId) {
+          await revertirPuntosDeCompra(tx, {
+            tenantId, ventaId: actual.ventaId, origen: 'DEVOLUCION', devolucionId: devolucion.devolucionId,
+          }, hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
+          await revertirCompraEnPerfil(tx, {
+            tenantId, ventaId: actual.ventaId, origen: 'DEVOLUCION', devolucionId: devolucion.devolucionId,
+          });
+        }
 
         await AuditLogService.logStrict(
           {
