@@ -58,16 +58,16 @@ export function validateServiceCollectionInput(input: unknown): asserts input is
  * @param {Prisma.TransactionClient} tx - Transacción con locks contable y de documento adquiridos.
  * @param {string} tenantId - Tenant autenticado, nunca recibido desde el payload.
  * @param {ServiceCollectionInput} input - Cobro ya validado estructuralmente.
- * @returns {Promise<number>} Total persistido de la venta autorizada y pendiente.
+ * @returns Venta autorizada y configuración activa bloqueada.
  */
 export async function assertServiceCollectionTargets(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: ServiceCollectionInput,
-): Promise<number> {
+) {
   const sale = await tx.ventaServicios.findFirst({
     where: { ventaServicioId: input.ventaServicioId, tenantId },
-    select: { total: true, reconciliado: true },
+    select: { total: true, moneda: true, reconciliado: true },
   });
   if (!sale) throw new ActionError('Servicio no encontrado', 'NOT_FOUND');
   const existing = await tx.reconciliacionServicio.findFirst({
@@ -77,16 +77,31 @@ export async function assertServiceCollectionTargets(
   if (sale.reconciliado || existing) {
     throw new ActionError('El servicio ya está reconciliado', 'ALREADY_RECONCILED');
   }
-  const accountIds = [...new Set(input.distribuciones.map((item) => item.cuentaId))];
-  const paymentIds = [...new Set(input.distribuciones.map((item) => item.tipoPagoId))];
-  const [accounts, payments] = await Promise.all([
-    tx.cuentaBancaria.count({ where: { tenantId, cuentaId: { in: accountIds } } }),
-    tx.tipoPago.count({ where: { tenantId, tipoId: { in: paymentIds } } }),
-  ]);
-  if (accounts !== accountIds.length || payments !== paymentIds.length) {
-    throw new ActionError('Cuenta bancaria o tipo de pago no encontrado', 'NOT_FOUND');
+  const accountIds = [...new Set(input.distribuciones.map((item) => item.cuentaId))].sort();
+  const paymentIds = [...new Set(input.distribuciones.map((item) => item.tipoPagoId))].sort();
+  for (const accountId of accountIds) {
+    await tx.$queryRaw`SELECT 1 FROM "CuentaBancaria" WHERE "cuentaId" = ${accountId} AND "tenantId" = ${tenantId} FOR UPDATE`;
   }
-  return Number(sale.total);
+  for (const paymentId of paymentIds) {
+    await tx.$queryRaw`SELECT 1 FROM "TipoPago" WHERE "tipoId" = ${paymentId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+  }
+  const [accounts, payments] = await Promise.all([
+    tx.cuentaBancaria.findMany({ where: { tenantId, cuentaId: { in: accountIds }, isActive: true },
+      select: { cuentaId: true, moneda: true, tipoCuenta: true } }),
+    tx.tipoPago.findMany({ where: { tenantId, tipoId: { in: paymentIds }, isActive: true },
+      select: { tipoId: true, cuentaDefecto: true, requiereCuenta: true } }),
+  ]);
+  if (accounts.length !== accountIds.length || payments.length !== paymentIds.length) {
+    throw new ActionError('Cuenta bancaria o tipo de pago no encontrado o inactivo', 'NOT_FOUND');
+  }
+  const paymentsById = new Map(payments.map(p => [p.tipoId, p]));
+  for (const dist of input.distribuciones) {
+    const tipo = paymentsById.get(dist.tipoPagoId)!;
+    if (tipo.requiereCuenta && tipo.cuentaDefecto && tipo.cuentaDefecto !== dist.cuentaId) {
+      throw new ActionError('Cuenta incompatible con el tipo de pago', 'VALIDATION_ERROR');
+    }
+  }
+  return { sale, accounts: new Map(accounts.map(account => [account.cuentaId, account])) };
 }
 
 /**
@@ -818,6 +833,8 @@ export const AccountingReconciliationService = {
     };
     user: AuthenticatedUser;
   }) {
+    requireFeature(user, 'servicios', 'reconciliar servicios');
+    requirePermission(user, 'financiero.conciliaciones.gestionar', 'reconciliar servicios');
     const tenantId = requireTenant(user);
 
     validateServiceCollectionInput(input);
@@ -834,7 +851,8 @@ export const AccountingReconciliationService = {
       });
       // Orden común: tenant contable → documento → filas de venta y cobro.
       await lockDocumentoServicio(tx, input.ventaServicioId);
-      const precioServicio = await assertServiceCollectionTargets(tx, tenantId, input);
+      const { sale } = await assertServiceCollectionTargets(tx, tenantId, input);
+      const precioServicio = Number(sale.total);
 
       const montoTotalDistribuido = input.distribuciones.reduce((sum, d) => sum + d.monto, 0);
 
