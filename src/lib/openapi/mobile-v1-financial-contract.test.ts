@@ -130,6 +130,12 @@ describe('mobile v1 financial contract parity', () => {
     const anticipos = contract.components.schemas
       .AccountingAdvancesIdEjecutarPostRequest;
     expect(Object.keys(anticipos.properties)).toContain('idempotencyKey');
+    const sale = contract.components.schemas.SaleReconciliationRequest;
+    expect(sale.required).toContain('idempotencyKey');
+    expect(Object.keys(sale.properties)).toEqual(expect.arrayContaining(['tasaCambio','tasaCambioCuenta']));
+    const result = contract.components.schemas.PostAccountingReconciliationSalesResponse;
+    expect(Object.keys(result.properties)).toEqual(expect.arrayContaining(['montoCuenta','monedaCuenta']));
+
   });
 
   it('cierra los request schemas de units que el merge dejó abiertos', async () => {

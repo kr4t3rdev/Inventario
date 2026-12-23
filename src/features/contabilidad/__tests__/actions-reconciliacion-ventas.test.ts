@@ -13,7 +13,7 @@ const txMock = vi.hoisted(() => ({
 	cuentaPorCobrar: { findFirst: vi.fn(), updateMany: vi.fn() },
 	cuentaBancaria: { update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn() },
 	tipoPago: { findFirst: vi.fn() },
-	reconciliacionVenta: { create: vi.fn(), findMany: vi.fn() },
+	reconciliacionVenta: { create: vi.fn(), findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null) },
 	compraServicio: { findUnique: vi.fn() },
 }));
 const prismaMock = vi.hoisted(() => ({
@@ -517,6 +517,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		txMock.tipoPago.findFirst.mockResolvedValue({ tipoId: 'tipo-1', isActive: true });
 
 		const result = await reconciliarVentaAction({
+        idempotencyKey: crypto.randomUUID(),
 			ventaId: 'venta-1',
 			cuentaId: 'cuenta-1',
 			tipoPagoId: 'tipo-1',
@@ -533,12 +534,14 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		txMock.venta.findUnique.mockResolvedValue({
 			tenantId: 'tenant-1',
 			deletedAt: null,
+			total: 100,
 			factura: null,
 		});
 		txMock.cuentaPorCobrar.findFirst.mockResolvedValue(null);
 		txMock.cuentaBancaria.findFirst.mockResolvedValue(null);
 
 		const result = await reconciliarVentaAction({
+        idempotencyKey: crypto.randomUUID(),
 			ventaId: 'venta-1',
 			cuentaId: 'cuenta-de-otro-tenant',
 			tipoPagoId: 'tipo-1',
@@ -568,6 +571,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		txMock.venta.findUnique.mockResolvedValue({
 			tenantId: 'tenant-1',
 			deletedAt: null,
+			total: 100,
 			factura: null,
 		});
 		txMock.cuentaPorCobrar.findFirst.mockResolvedValue(null);
@@ -575,6 +579,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 			cuentaId: 'cuenta-1',
 			isActive: true,
 			tipoCuenta: 'EFECTIVO',
+			moneda: 'CUP',
 		});
 		txMock.tipoPago.findFirst.mockResolvedValue({ tipoId: 'tipo-1', isActive: true });
 		txMock.cuentaBancaria.updateMany.mockResolvedValue({ count: 1 });
@@ -590,6 +595,7 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		});
 
 		const result = await reconciliarVentaAction({
+        idempotencyKey: crypto.randomUUID(),
 			ventaId: 'venta-1',
 			cuentaId: 'cuenta-1',
 			tipoPagoId: 'tipo-1',

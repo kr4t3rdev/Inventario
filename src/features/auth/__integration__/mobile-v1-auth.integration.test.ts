@@ -1,6 +1,8 @@
 import bcrypt from 'bcryptjs';
 import { assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { NextRequest } from 'next/server';
+import { AuthService } from '@/features/auth/services/auth-service';
+import { authenticateUser, resolveTenantContext } from '@/lib/auth-middleware';
 import { proxy } from '@/proxy';
 import { POST as webLogout } from '@/app/api/auth/logout/route';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -151,6 +153,60 @@ describe('Mobile v1 Better Auth session lifecycle', () => {
 
   afterAll(async () => {
     if (safeDatabase) await prisma.user.deleteMany({ where: { userId: TEST_USER_ID } });
+  });
+
+  it('rejects future licenses and selects only the currently effective license', async () => {
+    const tenant = await prisma.tenant.create({ data: { nombre: 'R13 license', slug: 'r13-license' } });
+    try {
+      await prisma.tenantMembership.create({ data: {
+        tenantId: tenant.tenantId, userId: TEST_USER_ID, tenantRole: 'manager', isActive: true,
+      } });
+      const now = Date.now();
+      await prisma.tenantLicense.create({ data: {
+        tenantId: tenant.tenantId, inicio: new Date(now + 60_000), expiracion: new Date(now + 120_000),
+        maxProductos: 999,
+      } });
+      expect(await resolveTenantContext(TEST_USER_ID, tenant.tenantId)).toBeNull();
+      expect(await resolveTenantContext(TEST_USER_ID, null)).toBeNull();
+      const current = await prisma.tenantLicense.create({ data: {
+        tenantId: tenant.tenantId, inicio: new Date(), expiracion: new Date(now + 60_000),
+        maxProductos: 123,
+      } });
+      expect((await resolveTenantContext(TEST_USER_ID, tenant.tenantId))?.planLimits?.maxProductos).toBe(123);
+      await prisma.tenantLicense.update({
+        where: { tenantLicenseId: current.tenantLicenseId }, data: { expiracion: new Date() },
+      });
+      expect(await resolveTenantContext(TEST_USER_ID, tenant.tenantId)).toBeNull();
+    } finally {
+      await prisma.tenant.delete({ where: { tenantId: tenant.tenantId } });
+    }
+  });
+
+  it('revokes the authenticated session after concurrent token rotation, not another login', async () => {
+    const first = await loginThroughSdk();
+    const other = await loginThroughSdk();
+    const verified = await authenticateUser(new NextRequest('http://localhost:3000/api/auth/logout', {
+      headers: { authorization: `Bearer ${first.accessToken.token}` },
+    }));
+    if ('status' in verified) throw new Error('Expected verified session');
+    expect(verified.user).not.toHaveProperty('sessionId');
+    const rotated = await AuthService.refresh({ refreshToken: first.refreshToken.token });
+    await AuthService.logout({ user: verified.user, sessionToken: first.accessToken.token });
+    expect(await prisma.session.findUnique({ where: { token: rotated.accessToken } })).toBeNull();
+    expect(await prisma.session.findUnique({ where: { token: other.accessToken.token } })).not.toBeNull();
+  });
+
+  it('renews an active admin even when the account expiry is in the past', async () => {
+    await prisma.user.update({ where: { userId: TEST_USER_ID }, data: { expiresAt: new Date(0) } });
+    try {
+      const session = await loginThroughSdk();
+      const response = await postMobileRefresh(jsonRequest('/api/mobile/v1/auth/refresh', {
+        refreshToken: session.refreshToken.token,
+      }));
+      expect(response.status).toBe(200);
+    } finally {
+      await prisma.user.update({ where: { userId: TEST_USER_ID }, data: { expiresAt: null } });
+    }
   });
 
   it('recovers web cookies after access expires and revokes refresh on a late logout', async () => {

@@ -45,6 +45,7 @@ import { useCuentasBancarias } from "@/features/contabilidad/hooks/use-cuentas-b
 import { getTiposPagoAction } from "@/features/contabilidad/actions-tipos-pago"
 import { getMonedasAction } from "@/features/contabilidad/actions-exchange"
 import type { VentaPendiente } from "@/app/models/model"
+import { functionalDistributionAmount, saleDistributionRequest } from "./sale-reconciliation-form-values"
 
 // Validation schema for individual distribution
 const distribucionSchema = z.object({
@@ -53,6 +54,7 @@ const distribucionSchema = z.object({
   monto: z.number().min(0.01, "El monto debe ser mayor a 0"),
   moneda: z.string().min(1, "Seleccione una moneda"),
   tasaCambio: z.number().positive().optional(),
+  tasaCambioCuenta: z.number().positive().optional(),
   idTransferencia: z.string().optional(),
   observaciones: z.string().optional(),
 })
@@ -165,7 +167,7 @@ export function ReconciliacionVentasForm({
       const total = distribuciones.reduce((sum: number, dist: any) => {
         if (!dist) return sum
         const monto = typeof dist.monto === 'number' ? dist.monto : parseFloat(dist.monto) || 0
-        return sum + monto
+        return sum + functionalDistributionAmount({ ...dist, monto })
       }, 0)
 
       setTotalDistribuido(total)
@@ -189,7 +191,7 @@ export function ReconciliacionVentasForm({
       const totalDistribuidoActual = watchedDistribuciones.reduce((sum: number, dist: any) => {
         if (!dist) return sum
         const monto = typeof dist.monto === 'number' ? dist.monto : parseFloat(dist.monto) || 0
-        return sum + monto
+        return sum + functionalDistributionAmount({ ...dist, monto })
       }, 0)
 
       setTotalDistribuido(totalDistribuidoActual)
@@ -209,7 +211,7 @@ export function ReconciliacionVentasForm({
   // Function to check if exchange rate is required
   const getTasaCambioRequerida = (distribucion: any, index: number) => {
     const cuenta = cuentasActivas.find((c: any) => c.cuentaId === distribucion.cuentaId)
-    const requiereConversionCuenta = cuenta && distribucion.moneda !== cuenta.moneda
+    const requiereConversionCuenta = cuenta && cuenta.moneda !== "CUP" && distribucion.moneda !== cuenta.moneda
     const requiereConversionACup = distribucion.moneda && distribucion.moneda !== 'CUP'
     return Boolean(requiereConversionCuenta || requiereConversionACup)
   }
@@ -287,10 +289,17 @@ export function ReconciliacionVentasForm({
     // Validate required exchange rates
     let hasErrors = false
     data.distribuciones.forEach((dist, index) => {
-      if (getTasaCambioRequerida(dist, index) && !dist.tasaCambio) {
+      const cuenta = cuentasActivas.find((c: any) => c.cuentaId === dist.cuentaId)
+      if (dist.moneda !== "CUP" && !dist.tasaCambio) {
         form.setError(`distribuciones.${index}.tasaCambio`, {
           type: "manual",
           message: "Tasa de cambio requerida para conversión de moneda"
+        })
+        hasErrors = true
+      }
+      if (cuenta && cuenta.moneda !== "CUP" && cuenta.moneda !== dist.moneda && !dist.tasaCambioCuenta) {
+        form.setError(`distribuciones.${index}.tasaCambioCuenta`, {
+          type: "manual", message: "Tasa hacia moneda de cuenta requerida",
         })
         hasErrors = true
       }
@@ -301,15 +310,10 @@ export function ReconciliacionVentasForm({
     setIsSubmitting(true)
     try {
       // Process each distribution individually
-      for (const distribucion of data.distribuciones) {
-        const result = await reconciliarVentaAction({
-          ventaId: data.ventaId,
-          cuentaId: distribucion.cuentaId,
-          tipoPagoId: distribucion.tipoPagoId,
-          monto: distribucion.monto,
-          moneda: distribucion.moneda,
-          observaciones: distribucion.observaciones,
-        });
+      for (const [index, distribucion] of data.distribuciones.entries()) {
+        const result = await reconciliarVentaAction(
+          saleDistributionRequest(data.ventaId, distribucion, fields[index].id)
+        );
         if (!result.success) throw new Error(result.error?.message || 'Error al reconciliar');
       }
 
@@ -443,7 +447,7 @@ export function ReconciliacionVentasForm({
                       distribucion.monto || 0,
                       distribucion.moneda || 'CUP',
                       cuenta.moneda,
-                      distribucion.tasaCambio
+                      cuenta.moneda === 'CUP' ? distribucion.tasaCambio : distribucion.tasaCambioCuenta
                     ) : 0
 
                     // Filtrar cuentas ya seleccionadas en distribuciones anteriores
@@ -602,7 +606,7 @@ export function ReconciliacionVentasForm({
                                             const total = currentDistribuciones.reduce((sum: number, dist: any) => {
                                               if (!dist) return sum
                                               const monto = typeof dist.monto === 'number' ? dist.monto : parseFloat(dist.monto) || 0
-                                              return sum + monto
+                                              return sum + functionalDistributionAmount({ ...dist, monto })
                                             }, 0)
 
                                             setTotalDistribuido(total)
@@ -652,13 +656,13 @@ export function ReconciliacionVentasForm({
                           />
 
                           {/* Tasa de Cambio */}
-                          {requiereTasaCambio && (
+                          {distribucion.moneda !== "CUP" && (
                             <FormField
                               control={form.control}
                               name={`distribuciones.${index}.tasaCambio`}
                               render={({ field }) => (
                                 <FormItem>
-                                  <FormLabel className="text-sm">Tasa de Cambio</FormLabel>
+                                  <FormLabel className="text-sm">Tasa {distribucion.moneda} → CUP</FormLabel>
                                   <FormControl>
                                     <Input
                                       type="number"
@@ -677,6 +681,21 @@ export function ReconciliacionVentasForm({
                                         }
                                       }}
                                     />
+                                  </FormControl>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+                          )}
+
+                          {cuenta && cuenta.moneda !== "CUP" && distribucion.moneda !== cuenta.moneda && (
+                            <FormField control={form.control} name={`distribuciones.${index}.tasaCambioCuenta`}
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel className="text-sm">Tasa {distribucion.moneda} → {cuenta.moneda}</FormLabel>
+                                  <FormControl>
+                                    <Input type="number" min="0" step="0.000001" className="h-9"
+                                      value={field.value ?? ""} onChange={e => field.onChange(e.target.value ? Number(e.target.value) : undefined)} />
                                   </FormControl>
                                   <FormMessage />
                                 </FormItem>
@@ -724,7 +743,7 @@ export function ReconciliacionVentasForm({
                         </div>
 
                         {/* Información de conversión y estado - más compacta */}
-                        {(cuenta && distribucion.moneda !== cuenta.moneda && distribucion.tasaCambio) && (
+                        {(cuenta && distribucion.moneda !== cuenta.moneda && (cuenta.moneda === 'CUP' ? distribucion.tasaCambio : distribucion.tasaCambioCuenta)) && (
                           <div className=" border border-green-200 rounded-lg p-2 mt-2">
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
@@ -734,7 +753,7 @@ export function ReconciliacionVentasForm({
                                 </span>
                               </div>
                               <span className="text-xs text-white-600">
-                                Tasa: 1 {distribucion.moneda} = {distribucion.tasaCambio} {cuenta.moneda}
+                                Tasa: 1 {distribucion.moneda} = {cuenta.moneda === 'CUP' ? distribucion.tasaCambio : distribucion.tasaCambioCuenta} {cuenta.moneda}
                               </span>
                             </div>
                           </div>

@@ -28,7 +28,7 @@ function buildLogoutResponse(): NextResponse {
 
 /**
  * @description Route Handler estable para /api/auth/logout.
- * Cierra sesión sin depender de Server Action IDs y siempre limpia cookies del cliente.
+ * Cierra sesión sin depender de Server Action IDs y limpia cookies tras revocar la sesión.
  */
 export async function POST(request: Request) {
   try {
@@ -36,16 +36,26 @@ export async function POST(request: Request) {
 
     if (!('status' in authResult)) {
       const sessionToken = extractSessionToken(request);
-      if (sessionToken) {
-        await AuthService.logout({ user: authResult.user, sessionToken });
-      }
+      if (!sessionToken) return NextResponse.json({ error: 'Sesión no verificada' }, { status: 401 });
+      await AuthService.logout({ user: authResult.user, sessionToken });
+    } else if (authResult.status >= 500) {
+      return NextResponse.json({ error: 'No se pudo cerrar la sesión. Reintente.' }, { status: 503 });
     } else if (!request.headers.has('authorization')) {
       const refresh = new NextRequest(request.url, { headers: request.headers })
         .cookies.get('refreshToken')?.value;
-      if (refresh) await AuthService.revokeRefresh(refresh);
+      if (refresh) {
+        if (!await AuthService.revokeRefresh(refresh)) {
+          return NextResponse.json({ error: 'No se pudo confirmar la revocación. Reintente.' }, { status: 409 });
+        }
+      } else if (extractSessionToken(request)) {
+        return NextResponse.json({ error: 'Sesión no verificada' }, { status: 401 });
+      }
+    } else {
+      return authResult;
     }
   } catch (error) {
     console.error('Error en logout route:', error);
+    return NextResponse.json({ error: 'No se pudo cerrar la sesión. Reintente.' }, { status: 503 });
   }
 
   return buildLogoutResponse();

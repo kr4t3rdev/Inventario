@@ -22,8 +22,10 @@ public struct PostAccountingReconciliationSalesResponse: Codable, JSONEncodable,
     public var montoConvertido: Double?
     public var fechaReconciliacion: Date?
     public var observaciones: String?
+    public var montoCuenta: Double?
+    public var monedaCuenta: String?
 
-    public init(reconciliacionId: String? = nil, cuentaId: String? = nil, tipoPagoId: String? = nil, monto: Double? = nil, moneda: String? = nil, tasaCambio: Double? = nil, montoConvertido: Double? = nil, fechaReconciliacion: Date? = nil, observaciones: String? = nil) {
+    public init(reconciliacionId: String? = nil, cuentaId: String? = nil, tipoPagoId: String? = nil, monto: Double? = nil, moneda: String? = nil, tasaCambio: Double? = nil, montoConvertido: Double? = nil, fechaReconciliacion: Date? = nil, observaciones: String? = nil, montoCuenta: Double? = nil, monedaCuenta: String? = nil) {
         self.reconciliacionId = reconciliacionId
         self.cuentaId = cuentaId
         self.tipoPagoId = tipoPagoId
@@ -33,6 +35,8 @@ public struct PostAccountingReconciliationSalesResponse: Codable, JSONEncodable,
         self.montoConvertido = montoConvertido
         self.fechaReconciliacion = fechaReconciliacion
         self.observaciones = observaciones
+        self.montoCuenta = montoCuenta
+        self.monedaCuenta = monedaCuenta
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -45,6 +49,8 @@ public struct PostAccountingReconciliationSalesResponse: Codable, JSONEncodable,
         case montoConvertido
         case fechaReconciliacion
         case observaciones
+        case montoCuenta
+        case monedaCuenta
     }
 
     // Encodable protocol methods
@@ -60,6 +66,8 @@ public struct PostAccountingReconciliationSalesResponse: Codable, JSONEncodable,
         try container.encodeIfPresent(montoConvertido, forKey: .montoConvertido)
         try container.encodeIfPresent(fechaReconciliacion, forKey: .fechaReconciliacion)
         try container.encodeIfPresent(observaciones, forKey: .observaciones)
+        try container.encodeIfPresent(montoCuenta, forKey: .montoCuenta)
+        try container.encodeIfPresent(monedaCuenta, forKey: .monedaCuenta)
     }
 }
 

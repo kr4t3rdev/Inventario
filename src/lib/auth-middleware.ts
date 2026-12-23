@@ -8,6 +8,7 @@ import { getDefaultPermissionsForRole } from './auth/permission-registry'
 import { getRoutePermissionKey, getMobilePermissionKey } from './auth/route-permissions'
 import { hasPermission } from './services/tenant-scope'
 import { extractSessionToken } from './auth/session-token'
+import { bindVerifiedSession } from './auth/verified-session'
 import { activeSessionAccess, isAccountAccessExpired, ONBOARDING_SESSION_TENANT } from './auth/session-scope'
 
 export interface PlanLimits {
@@ -64,7 +65,7 @@ export async function resolveTenantContext(
 ): Promise<TenantContext | null> {
   try {
     const now = new Date()
-    const activeLicense = { activa: true, expiracion: { gt: now } }
+    const activeLicense = { activa: true, inicio: { lte: now }, expiracion: { gt: now } }
     const membership = headerTenantId
       ? await prisma.tenantMembership.findUnique({
           where: { tenantId_userId: { tenantId: headerTenantId, userId } },
@@ -219,7 +220,7 @@ export async function authenticateUser(
     // Releer sesión persistida para detectar revocación concurrente y el tenant activo.
     const persistedSession = await prisma.session.findUnique({
       where: activeSessionAccess(token),
-      select: { userId: true, activeTenantId: true, expiresAt: true },
+      select: { id: true, userId: true, activeTenantId: true, expiresAt: true },
     })
     if (!persistedSession || persistedSession.expiresAt <= new Date() ||
       persistedSession.activeTenantId === ONBOARDING_SESSION_TENANT) {
@@ -376,7 +377,7 @@ export async function authenticateUser(
       enterTenantContext(authenticatedUser.tenantId)
     }
 
-    return { user: authenticatedUser }
+    return { user: bindVerifiedSession(authenticatedUser, persistedSession.id) }
   } catch (error) {
     console.error('[Auth] Error de autenticación:', error)
     return NextResponse.json(

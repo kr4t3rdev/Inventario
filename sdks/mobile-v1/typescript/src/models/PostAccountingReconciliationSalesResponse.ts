@@ -73,6 +73,18 @@ export interface PostAccountingReconciliationSalesResponse {
      * @memberof PostAccountingReconciliationSalesResponse
      */
     observaciones?: string | null;
+    /**
+     * 
+     * @type {number}
+     * @memberof PostAccountingReconciliationSalesResponse
+     */
+    montoCuenta?: number | null;
+    /**
+     * 
+     * @type {string}
+     * @memberof PostAccountingReconciliationSalesResponse
+     */
+    monedaCuenta?: string | null;
 }
 
 /**
@@ -101,6 +113,8 @@ export function PostAccountingReconciliationSalesResponseFromJSONTyped(json: any
         'montoConvertido': json['montoConvertido'] == null ? undefined : json['montoConvertido'],
         'fechaReconciliacion': json['fechaReconciliacion'] == null ? undefined : (new Date(json['fechaReconciliacion'])),
         'observaciones': json['observaciones'] == null ? undefined : json['observaciones'],
+        'montoCuenta': json['montoCuenta'] == null ? undefined : json['montoCuenta'],
+        'monedaCuenta': json['monedaCuenta'] == null ? undefined : json['monedaCuenta'],
     };
 }
 
@@ -124,6 +138,8 @@ export function PostAccountingReconciliationSalesResponseToJSONTyped(value?: Pos
         'montoConvertido': value['montoConvertido'],
         'fechaReconciliacion': value['fechaReconciliacion'] == null ? value['fechaReconciliacion'] : value['fechaReconciliacion'].toISOString(),
         'observaciones': value['observaciones'],
+        'montoCuenta': value['montoCuenta'],
+        'monedaCuenta': value['monedaCuenta'],
     };
 }
 

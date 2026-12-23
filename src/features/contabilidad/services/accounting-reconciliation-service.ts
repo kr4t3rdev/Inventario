@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
+import { exchangeRateProvider } from './exchange-rate-provider';
+import { resolveAppliedReconciliationAmount } from '@/features/contabilidad/domain/applied-reconciliation-amount';
+import { AuditLogService } from '@/lib/services/audit-log-service';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -152,18 +156,19 @@ export function buildPersistedAccountingAmount(
   }
 
   try {
+    const convertedAmount = new Prisma.Decimal(amount).mul(exchangeRate).toNumber();
     const evidence = buildAppliedFxEvidence({
       originalAmount: amount,
       originalCurrency: currency,
       functionalCurrency: normalizedFunctionalCurrency,
       exchangeRate,
-      convertedAmount: amount * exchangeRate,
+      convertedAmount,
       rateEffectiveAt: effectiveAt,
       source,
       fxCatalogRateId: fxCatalogRateId ?? null,
     });
     return {
-      montoConvertido: amount * exchangeRate,
+      montoConvertido: convertedAmount,
       tasaCambio: exchangeRate,
       fxEvidence: {
         functionalCurrency: evidence.functionalCurrency,
@@ -180,27 +185,68 @@ export function buildPersistedAccountingAmount(
   }
 }
 
-export function validateSaleReconciliationInput(input: {
-  ventaId?: unknown;
-  cuentaId?: unknown;
-  tipoPagoId?: unknown;
-  monto?: unknown;
-}): asserts input is {
+export interface SaleReconciliationInput {
   ventaId: string;
   cuentaId: string;
   tipoPagoId: string;
   monto: number;
   moneda?: string;
+  /** Currency of payment -> functional CUP. */
   tasaCambio?: number;
-} {
+  /** Currency of payment -> destination bank currency. */
+  tasaCambioCuenta?: number;
+  fechaReconciliacion?: string;
+  observaciones?: string;
+  idempotencyKey: string;
+}
+
+export function validateSaleReconciliationInput(input: {
+  ventaId?: unknown;
+  cuentaId?: unknown;
+  tipoPagoId?: unknown;
+  monto?: unknown;
+  idempotencyKey?: unknown;
+  moneda?: unknown;
+  tasaCambio?: unknown;
+  tasaCambioCuenta?: unknown;
+  fechaReconciliacion?: unknown;
+  observaciones?: unknown;
+}): asserts input is SaleReconciliationInput {
   if (
     typeof input.ventaId !== 'string' || input.ventaId.trim() === '' ||
     typeof input.cuentaId !== 'string' || input.cuentaId.trim() === '' ||
     typeof input.tipoPagoId !== 'string' || input.tipoPagoId.trim() === '' ||
-    typeof input.monto !== 'number' || !Number.isFinite(input.monto) || input.monto <= 0
+    typeof input.monto !== 'number' || !Number.isFinite(input.monto) || input.monto <= 0 ||
+    typeof input.idempotencyKey !== 'string' || !input.idempotencyKey.trim() ||
+    input.idempotencyKey.length > 128 ||
+    (input.moneda !== undefined && (typeof input.moneda !== 'string' || !input.moneda.trim())) ||
+    [input.tasaCambio, input.tasaCambioCuenta].some(rate => rate !== undefined && (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0)) ||
+    (input.fechaReconciliacion !== undefined && typeof input.fechaReconciliacion !== 'string') ||
+    (input.observaciones !== undefined && typeof input.observaciones !== 'string')
   ) {
     throw new ActionError('Datos de reconciliación inválidos', 'VALIDATION_ERROR');
   }
+}
+
+export function salePaymentPayloadHash(input: SaleReconciliationInput, currency: string): string {
+  return createHash('sha256').update(JSON.stringify([
+    'COBRO_VENTA', input.ventaId, input.cuentaId, input.tipoPagoId, input.monto, currency,
+    input.tasaCambio ?? null, input.tasaCambioCuenta ?? null,
+    input.fechaReconciliacion ?? null, input.observaciones ?? null,
+  ])).digest('hex');
+}
+
+export function amountInBankCurrency(input: SaleReconciliationInput, paymentCurrency: string, bankCurrency: string) {
+  const rate = paymentCurrency === bankCurrency ? 1
+    : input.tasaCambioCuenta ?? (bankCurrency === 'CUP' ? input.tasaCambio : undefined);
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+    throw new ActionError('Tasa de cambio hacia la cuenta requerida', 'VALIDATION_ERROR');
+  }
+  const amount = new Prisma.Decimal(input.monto).mul(rate).toDecimalPlaces(4);
+  if (!amount.gt(0) || !Number.isFinite(amount.toNumber())) {
+    throw new ActionError('Monto de cuenta inválido', 'VALIDATION_ERROR');
+  }
+  return amount;
 }
 
 /**
@@ -446,37 +492,44 @@ export const AccountingReconciliationService = {
     };
   },
 
-  async reconcileSale({
-    input,
-    user,
-  }: {
-    input: {
-      ventaId: string;
-      cuentaId: string;
-      tipoPagoId: string;
-      monto: number;
-      moneda?: string;
-      tasaCambio?: number;
-      fechaReconciliacion?: string;
-      observaciones?: string;
-    };
-    user: AuthenticatedUser;
-  }) {
+  async reconcileSale({ input, user }: { input: SaleReconciliationInput; user: AuthenticatedUser }) {
     const tenantId = requireTenant(user);
     validateSaleReconciliationInput(input);
+    const currency = (input.moneda ?? 'CUP').trim().toUpperCase();
+    const fechaReconciliacion = input.fechaReconciliacion ? new Date(input.fechaReconciliacion) : new Date();
+    if (!currency || Number.isNaN(fechaReconciliacion.getTime())) {
+      throw new ActionError('Moneda o fecha inválida', 'VALIDATION_ERROR');
+    }
+    let catalogRateId: string | null = null;
+    if (currency !== 'CUP') {
+      try {
+        catalogRateId = (await exchangeRateProvider.getRateAsOf({
+          sourceCurrency: currency, boundaryAt: fechaReconciliacion,
+        }))?.tasaId ?? null;
+      } catch { /* User-provided evidence remains valid without a catalog reference. */ }
+    }
     const conversion = buildPersistedAccountingAmount(
-      input.monto,
-      input.moneda || 'CUP',
-      input.tasaCambio,
+      input.monto, currency, input.tasaCambio, fechaReconciliacion, catalogRateId,
     );
+    if (conversion.montoConvertido == null || !conversion.fxEvidence ||
+      !Number.isFinite(conversion.montoConvertido) || conversion.montoConvertido <= 0) {
+      throw new ActionError('Tasa funcional válida requerida', 'VALIDATION_ERROR');
+    }
+    const applied = new Prisma.Decimal(input.monto).mul(conversion.tasaCambio ?? 1);
+    const idempotencyKey = input.idempotencyKey.trim();
+    const idempotencyPayloadHash = salePaymentPayloadHash(input, currency);
 
-    return prisma.$transaction(async (tx) => {
-      await guardAccountingWriteInTransaction({
-        client: tx,
-        tenantId,
-        businessDate: input.fechaReconciliacion ? new Date(input.fechaReconciliacion) : new Date(),
-        actorId: user.userId,
+    const { row, created } = await prisma.$transaction(async (tx) => {
+      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaReconciliacion, actorId: user.userId });
+      const existing = await tx.reconciliacionVenta.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
       });
+      if (existing) {
+        if (existing.idempotencyPayloadHash !== idempotencyPayloadHash) {
+          throw new ActionError('Clave de cobro reutilizada con otros datos', 'IDEMPOTENCIA_CONFLICTO');
+        }
+        return { row: existing, created: false };
+      }
       await tx.$queryRaw`
         SELECT "ventaId" FROM "Venta"
         WHERE "ventaId" = ${input.ventaId} AND "tenantId" = ${tenantId}
@@ -484,133 +537,92 @@ export const AccountingReconciliationService = {
       `;
       const venta = await tx.venta.findUnique({
         where: { ventaId: input.ventaId },
-        select: {
-          tenantId: true,
-          deletedAt: true,
-          factura: { select: { idFactura: true } },
-        },
+        select: { tenantId: true, deletedAt: true, total: true, factura: { select: { idFactura: true } } },
       });
-      if (!venta || venta.tenantId !== tenantId) {
-        throw new ActionError('Venta no encontrada', 'NOT_FOUND');
-      }
-      if (venta.deletedAt) {
-        throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
-      }
+      if (!venta || venta.tenantId !== tenantId) throw new ActionError('Venta no encontrada', 'NOT_FOUND');
+      if (venta.deletedAt) throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
 
+      const cuentaPorCobrar = await tx.cuentaPorCobrar.findFirst({
+        where: { OR: [{ facturaId: input.ventaId }, ...(venta.factura?.idFactura ? [{ facturaId: venta.factura.idFactura }] : [])], tenantId },
+        select: { id: true, idCC: true, montoDeuda: true, montoPagado: true, montoPagadoFuncional: true, estado: true },
+      });
+      if (cuentaPorCobrar?.estado === 'ANULADA') throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
+
+      await tx.$queryRaw`
+        SELECT 1 FROM "CuentaBancaria" WHERE "cuentaId" = ${input.cuentaId} AND "tenantId" = ${tenantId} FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT 1 FROM "TipoPago" WHERE "tipoId" = ${input.tipoPagoId} AND "tenantId" = ${tenantId} FOR UPDATE
+      `;
       const cuentaBancaria = await tx.cuentaBancaria.findFirst({
         where: { cuentaId: input.cuentaId, tenantId },
         select: { cuentaId: true, isActive: true, tipoCuenta: true, moneda: true },
       });
-      if (!cuentaBancaria || !cuentaBancaria.isActive) {
-        throw new ActionError('Cuenta bancaria no encontrada o inactiva', 'NOT_FOUND');
-      }
-      const tipoPago = await tx.tipoPago.findFirst({
-        where: { tipoId: input.tipoPagoId, tenantId },
-        select: { tipoId: true, isActive: true },
-      });
-      if (!tipoPago || !tipoPago.isActive) {
-        throw new ActionError('Tipo de pago no encontrado o inactivo', 'NOT_FOUND');
-      }
+      if (!cuentaBancaria?.isActive) throw new ActionError('Cuenta bancaria no encontrada o inactiva', 'NOT_FOUND');
+      const tipoPago = await tx.tipoPago.findFirst({ where: { tipoId: input.tipoPagoId, tenantId }, select: { tipoId: true, isActive: true } });
+      if (!tipoPago?.isActive) throw new ActionError('Tipo de pago no encontrado o inactivo', 'NOT_FOUND');
+      const bankCurrency = cuentaBancaria.moneda.trim().toUpperCase();
+      const montoCuenta = amountInBankCurrency(input, currency, bankCurrency);
 
-      const cuentaPorCobrar = await tx.cuentaPorCobrar.findFirst({
-        where: {
-          OR: [
-            { facturaId: input.ventaId },
-            ...(venta.factura?.idFactura ? [{ facturaId: venta.factura.idFactura }] : []),
-          ],
-          tenantId,
-        },
-        select: { idCC: true, montoDeuda: true, montoPagado: true, estado: true },
+      const previous = await tx.reconciliacionVenta.findMany({
+        where: { tenantId, OR: [{ ventaId: input.ventaId }, ...(cuentaPorCobrar ? [{ cuentaPorCobrarId: cuentaPorCobrar.id }] : [])] },
       });
-      if (cuentaPorCobrar?.estado === 'ANULADA') {
-        throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
+      const previousTotal = previous.reduce((sum, rec) => {
+        const sameCurrency = rec.moneda.trim().toUpperCase() === 'CUP';
+        const amount = sameCurrency ? Number(rec.monto) : resolveAppliedReconciliationAmount(rec);
+        if (amount == null || !Number.isFinite(amount) || amount < 0) {
+          throw new ActionError('Cobros históricos sin evidencia funcional suficiente', 'VALIDATION_ERROR');
+        }
+        return sum.plus(sameCurrency ? rec.monto : rec.montoConvertido!);
+      }, new Prisma.Decimal(0));
+      const debt = new Prisma.Decimal(cuentaPorCobrar?.montoDeuda ?? venta.total ?? 0);
+      if (cuentaPorCobrar && new Prisma.Decimal(cuentaPorCobrar.montoPagado).gt(previousTotal)) {
+        throw new ActionError('Saldo previo requiere conciliación', 'VALIDATION_ERROR');
       }
+      const totalPagado = previousTotal.plus(applied);
+      if (totalPagado.gt(debt)) throw new ActionError('El monto excede el saldo pendiente', 'VALIDATION_ERROR');
 
       const saldoActualizado = await tx.cuentaBancaria.updateMany({
-        where: { cuentaId: input.cuentaId, tenantId },
-        data: { saldo: { increment: input.monto } },
+        where: { cuentaId: input.cuentaId, tenantId }, data: { saldo: { increment: montoCuenta.toNumber() } },
       });
-      if (saldoActualizado.count !== 1) {
-        throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
-      }
-
+      if (saldoActualizado.count !== 1) throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
       const reconciliacion = await tx.reconciliacionVenta.create({
         data: {
-          ventaId: input.ventaId,
-          cuentaId: input.cuentaId,
-          tipoPagoId: input.tipoPagoId,
-           monto: input.monto,
-           efectosBancarios: [{
-             cuentaId: cuentaBancaria.cuentaId, moneda: cuentaBancaria.moneda,
-             delta: String(input.monto),
-           }],
-           moneda: input.moneda || 'CUP',
-           montoConvertido: conversion.montoConvertido,
-           tasaCambio: conversion.tasaCambio,
-          // Evidencia FX persistida: la exige el motor formal cuando la moneda
-          // de la operacion difiere de la moneda funcional del tenant.
-          ...(conversion.fxEvidence ?? {}),
-          fechaReconciliacion: input.fechaReconciliacion
-            ? new Date(input.fechaReconciliacion)
-            : new Date(),
-          observaciones: input.observaciones,
-          tenantId,
-          reconciliadoPor: user.userId,
+          ventaId: input.ventaId, cuentaId: input.cuentaId, tipoPagoId: input.tipoPagoId,
+          monto: new Prisma.Decimal(input.monto), moneda: currency, montoCuenta, monedaCuenta: bankCurrency,
+          montoConvertido: applied, tasaCambio: new Prisma.Decimal(conversion.tasaCambio ?? 1),
+          efectosBancarios: [{ cuentaId: cuentaBancaria.cuentaId, moneda: bankCurrency, delta: montoCuenta.toString() }],
+          ...(conversion.fxEvidence ?? {}), fechaReconciliacion,
+          observaciones: input.observaciones, tenantId, reconciliadoPor: user.userId,
+          idempotencyKey, idempotencyPayloadHash,
         },
       });
-
-      // Emisor formal no Cash (COBRO_CXC): el cobro mueve la tesoreria, por lo
-      // que genera asiento formal. El gate de rollout mantiene el
-      // comportamiento inerte por defecto.
-      await emitirEventoLiquidacion(
-        tx,
-        { tenantId, userId: user.userId },
-        {
-          tipo: 'COBRO_CXC',
-          reconciliacion: {
-            reconciliacionId: reconciliacion.reconciliacionId,
-            monto: reconciliacion.monto,
-            moneda: reconciliacion.moneda,
-            montoConvertido: reconciliacion.montoConvertido,
-            functionalCurrency: reconciliacion.functionalCurrency,
-            tasaCambio: reconciliacion.tasaCambio,
-            fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-            fechaReconciliacion: reconciliacion.fechaReconciliacion,
-          },
-          treasuryAccountType: cuentaBancaria.tipoCuenta,
-          descripcion: input.observaciones ?? 'Cobro de venta',
+      await emitirEventoLiquidacion(tx, { tenantId, userId: user.userId }, {
+        tipo: 'COBRO_CXC',
+        reconciliacion: {
+          reconciliacionId: reconciliacion.reconciliacionId, monto: reconciliacion.monto,
+          moneda: reconciliacion.moneda, montoConvertido: reconciliacion.montoConvertido,
+          functionalCurrency: reconciliacion.functionalCurrency, tasaCambio: reconciliacion.tasaCambio,
+          fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint, fechaReconciliacion: reconciliacion.fechaReconciliacion,
         },
-      );
-
+        treasuryAccountType: cuentaBancaria.tipoCuenta, descripcion: input.observaciones ?? 'Cobro de venta',
+      });
       if (cuentaPorCobrar) {
-        const reconciliaciones = await tx.reconciliacionVenta.findMany({
-          where: { ventaId: input.ventaId, tenantId },
-          select: { monto: true, moneda: true, tasaCambio: true },
+        await tx.cuentaPorCobrar.updateMany({
+          where: { idCC: cuentaPorCobrar.idCC, tenantId },
+          data: { estado: totalPagado.eq(debt) ? 'PAGADA' : 'PARCIAL', montoPagado: totalPagado,
+            ...(cuentaPorCobrar.montoPagadoFuncional != null ? { montoPagadoFuncional: totalPagado } : {}) },
         });
-
-        const totalPagado = reconciliaciones.reduce((sum, rec) => {
-          const tasa = rec.tasaCambio ? Number(rec.tasaCambio) : 1;
-          return sum + Number(rec.monto) * tasa;
-        }, 0);
-
-        const montoDeuda = Number(cuentaPorCobrar.montoDeuda);
-        const nuevoEstado =
-          totalPagado >= montoDeuda - 0.01
-            ? 'PAGADA'
-            : totalPagado > 0
-              ? 'PARCIAL'
-              : 'PENDIENTE';
-
-        if (nuevoEstado !== cuentaPorCobrar.estado) {
-          await tx.cuentaPorCobrar.updateMany({
-            where: { idCC: cuentaPorCobrar.idCC, tenantId },
-            data: { estado: nuevoEstado, montoPagado: totalPagado },
-          });
-        }
       }
-
-      return reconciliacion;
+      return { row: reconciliacion, created: true };
     });
+    if (created) {
+      AuditLogService.log({ accion: 'CREATE', entidad: 'RECONCILIACION', entidadId: row.reconciliacionId,
+        usuarioId: user.userId, detalles: { tipo: 'VENTA', ventaId: input.ventaId, cuentaId: input.cuentaId,
+          tipoPagoId: input.tipoPagoId, monto: input.monto, moneda: currency } })
+        .catch((error) => console.error('[AuditLog] Error logging reconciliacion venta:', error));
+    }
+    return row;
   },
 
   async listPendingServices(params: {
