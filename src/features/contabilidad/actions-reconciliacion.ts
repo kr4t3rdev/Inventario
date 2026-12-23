@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
-import { requireFeature, requireTenant } from "@/lib/services/tenant-scope";
+import { requireFeature, requirePermission, requireTenant } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
 import {
 	applyPagoGastoWorkflow,
@@ -411,6 +411,7 @@ export const reconciliarServicioAction = withAction(
 			user: AuthenticatedUser,
 		) => {
 			requireFeature(user, 'servicios', 'reconciliar servicios');
+			requirePermission(user, 'financiero.conciliaciones.gestionar', 'reconciliar servicios');
 			const tenantId = requireTenant(user);
 
 			validateServiceCollectionInput(input);
@@ -427,7 +428,8 @@ export const reconciliarServicioAction = withAction(
 				});
 				// Orden común: tenant contable → documento → filas de venta y cobro.
 				await lockDocumentoServicio(tx, input.ventaServicioId);
-				const precioServicio = await assertServiceCollectionTargets(tx, tenantId, input);
+				const { sale } = await assertServiceCollectionTargets(tx, tenantId, input);
+				const precioServicio = Number(sale.total);
 
 				const montoTotalDistribuido = input.distribuciones.reduce(
 					(sum, d) => sum + d.monto,
