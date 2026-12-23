@@ -443,30 +443,20 @@ const createVentaServicioHandler = async (
     await validateServiceSalePeriod(undefined, user);
     const ventaTotal = data.cantidad * precioUnitario;
 
-    // C-2: el tope se evalúa sobre el remanente estimado (total − anticipos)
-    // dentro de la transacción, con el lock de crédito del cliente; el
-    // override se audita en esta misma transacción.
+    // Un solo remanente documental para el límite y la deuda. Con anticipos
+    // se evalúa tras su valoración en la misma transacción; si falla, todo revierte.
     let creditoOverrideLegacy: CreditoOverrideInfo | null = null;
+    const evaluarCredito = async (montoRequerido: number): Promise<CreditoOverrideInfo | null> => {
+      const res = await exigirLimiteCredito({
+        client: tx, tenantId, clienteId: data.clienteId!, montoRequerido, user,
+      });
+      return res.overrideUsado ? {
+        limiteCredito: res.limiteCredito, saldoVivo: res.saldoVivo, montoRequerido: res.montoEvaluado,
+      } : null;
+    };
     if (data.condicionPago === 'CREDITO') {
       await lockCreditoCliente(tx, tenantId, data.clienteId!);
-      const estimadoAnticipos = (data.anticipos ?? []).reduce(
-        (suma, a) => suma + Number(a.montoAplicado || 0),
-        0,
-      );
-      const res = await exigirLimiteCredito({
-        client: tx,
-        tenantId,
-        clienteId: data.clienteId!,
-        montoRequerido: Math.max(ventaTotal - estimadoAnticipos, 0),
-        user,
-      });
-      if (res.overrideUsado) {
-        creditoOverrideLegacy = {
-          limiteCredito: res.limiteCredito,
-          saldoVivo: res.saldoVivo,
-          montoRequerido: res.montoEvaluado,
-        };
-      }
+      if (!data.anticipos?.length) creditoOverrideLegacy = await evaluarCredito(ventaTotal);
     }
     const ventaServicio = await tx.ventaServicios.create({
       data: {
@@ -487,24 +477,9 @@ const createVentaServicioHandler = async (
       },
     });
 
-    if (creditoOverrideLegacy) {
-      await AuditLogService.logStrict(
-        {
-          accion: 'EXECUTE',
-          entidad: 'VENTA_SERVICIO',
-          entidadId: ventaServicio.ventaServicioId,
-          usuarioId: user.userId,
-          detalles: {
-            tipo: 'CREDITO_OVERRIDE',
-            clienteId: data.clienteId,
-            ...creditoOverrideLegacy,
-          },
-        },
-        tx,
-      );
-    }
-
-    let allocationsResult: any[] = [];
+    let allocationsResult: Awaited<ReturnType<typeof applyAnticipoAllocations>> = [];
+    let cobradoDocumento = new Prisma.Decimal(0);
+    const fechaValoracion = new Date();
     if (data.anticipos && data.anticipos.length > 0) {
       const tipoPagoDefault = await tx.tipoPago.findFirst({
         where: { isActive: true, tenantId },
@@ -523,6 +498,11 @@ const createVentaServicioHandler = async (
         observaciones: `Anticipo aplicado a venta de servicio ${ventaServicio.ventaServicioId}`,
       });
 
+      const policy = await tx.tenantAccountingPolicy.findUnique({
+        where: { tenantId }, select: { functionalCurrencyCode: true },
+      });
+      const monedaFuncional = policy?.functionalCurrencyCode?.trim().toUpperCase() ?? 'CUP';
+      const monedaDocumento = monedaServicio.trim().toUpperCase();
       for (const alloc of allocationsResult) {
         const anticipo = await tx.anticipo.findUnique({
           where: { anticipoId: alloc.anticipoId },
@@ -545,12 +525,6 @@ const createVentaServicioHandler = async (
         // Para moneda distinta de la funcional del tenant hay que resolver la
         // tasa de cambio; si no hay, la fila queda invisible a los lectores
         // (provenanceLegacy/excluded), así que se rechaza antes de escribir.
-        const policy = await tx.tenantAccountingPolicy.findUnique({
-          where: { tenantId },
-          select: { functionalCurrencyCode: true },
-        });
-        const monedaFuncional = policy?.functionalCurrencyCode?.trim().toUpperCase() ?? 'CUP';
-
         let tasaCambio: number | undefined;
         let tasaEffectiveAt: Date | undefined;
         let tasaFxCatalogId: string | undefined;
@@ -558,7 +532,8 @@ const createVentaServicioHandler = async (
           const tasa = await exchangeRateProvider.getRateAsOf({
             sourceCurrency: monedaAnticipo.trim().toUpperCase(),
             targetCurrency: monedaFuncional,
-            boundaryAt: new Date(),
+            boundaryAt: fechaValoracion,
+            client: tx,
           });
           if (!tasa) {
             throw new ActionError(
@@ -571,6 +546,23 @@ const createVentaServicioHandler = async (
           tasaFxCatalogId = tasa.tasaId;
         }
 
+        const accountingAmount = buildPersistedAccountingAmount(
+          alloc.montoAplicado, monedaAnticipo, tasaCambio, tasaEffectiveAt, tasaFxCatalogId, monedaFuncional,
+        );
+        if (accountingAmount.montoConvertido == null || !accountingAmount.fxEvidence) {
+          throw new ActionError('No hay evidencia FX verificable del anticipo', 'VALIDATION_ERROR');
+        }
+        const monedaOrigen = monedaAnticipo.trim().toUpperCase();
+        if (monedaDocumento !== monedaFuncional && monedaOrigen !== monedaDocumento) {
+          throw new ActionError('Anticipo en moneda distinta al documento extranjero sin conversión documental demostrada', 'VALIDATION_ERROR');
+        }
+        const aporte = monedaOrigen === monedaDocumento
+          ? new Prisma.Decimal(alloc.montoAplicado)
+          : new Prisma.Decimal(accountingAmount.montoConvertido);
+        cobradoDocumento = cobradoDocumento.add(aporte);
+        if (cobradoDocumento.gt(ventaTotal)) {
+          throw new ActionError('Los anticipos superan el importe de la venta de servicio', 'VALIDATION_ERROR');
+        }
         await tx.reconciliacionServicio.create({
           data: {
             tenantId,
@@ -579,13 +571,9 @@ const createVentaServicioHandler = async (
             tipoPagoId,
             monto: alloc.montoAplicado,
             moneda: monedaAnticipo,
-            ...buildPersistedAccountingAmount(
-              alloc.montoAplicado,
-              monedaAnticipo,
-              tasaCambio,
-              tasaEffectiveAt,
-              tasaFxCatalogId,
-            ),
+            montoConvertido: accountingAmount.montoConvertido,
+            tasaCambio: accountingAmount.tasaCambio,
+            ...accountingAmount.fxEvidence,
             observaciones: `Cobro anticipado en servicio ${ventaServicio.ventaServicioId}`,
             reconciliadoPor: user.userId || 'system',
           },
@@ -608,13 +596,10 @@ const createVentaServicioHandler = async (
       }
     }
 
-    // B-06: venta a crédito → cuenta por cobrar por el remanente tras anticipos.
+    // B-06: venta a crédito → deuda en la moneda documental tras anticipos.
     if (data.condicionPago === 'CREDITO') {
-      const cobradoAnticipo = allocationsResult.reduce(
-        (suma: number, a: { montoAplicado: number }) => suma + Number(a.montoAplicado || 0),
-        0,
-      );
-      const remanente = ventaTotal - cobradoAnticipo;
+      const remanente = new Prisma.Decimal(ventaTotal).sub(cobradoDocumento).toNumber();
+      if (data.anticipos?.length) creditoOverrideLegacy = await evaluarCredito(remanente);
       if (remanente > 0) {
         await tx.cuentaPorCobrar.create({
           data: {
@@ -628,6 +613,23 @@ const createVentaServicioHandler = async (
           },
         });
       }
+    }
+
+    if (creditoOverrideLegacy !== null) {
+      await AuditLogService.logStrict(
+        {
+          accion: 'EXECUTE',
+          entidad: 'VENTA_SERVICIO',
+          entidadId: ventaServicio.ventaServicioId,
+          usuarioId: user.userId,
+          detalles: {
+            tipo: 'CREDITO_OVERRIDE',
+            clienteId: data.clienteId,
+            ...creditoOverrideLegacy,
+          },
+        },
+        tx,
+      );
     }
 
     // S4(e): reconocimiento formal del ingreso por servicios. El importe es el

@@ -18,6 +18,8 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { reverseExpenseEffects } from '@/features/gastosDE/reversal';
 import { buildPersistedAccountingAmount } from '@/features/contabilidad/services/accounting-reconciliation-service';
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider';
+import { Prisma } from '@/generated/prisma/client';
+import { APPLIED_EXPENSE_RECONCILIATION_STATES } from '@/features/contabilidad/domain/expense-reconciliation-states';
 import { emitirReconocimientoCompraServicio } from '@/features/contabilidad-formal/services/service-purchase-posting-service';
 
 const COMPRA_SERVICIO_INCLUDE = {
@@ -206,7 +208,7 @@ export const createCompraServicioAction = withAction(withPeriodValidation(
           'VALIDATION_ERROR',
         );
       }
-      const totalFuncional = total * (tasaServicio?.tasa ?? 1);
+      const totalFuncional = new Prisma.Decimal(total).mul(tasaServicio?.tasa ?? 1);
       type AnticipoAllocationSource = Pick<
         NonNullable<Awaited<ReturnType<typeof tx.anticipo.findUnique>>>,
         'tipo' | 'moneda' | 'cuentaOrigenId' | 'tipoPagoOrigenId' | 'proveedorId'
@@ -239,12 +241,14 @@ export const createCompraServicioAction = withAction(withPeriodValidation(
       }
 
       const anticipoTotalFuncional = allocationsPreparadas.reduce(
-        (sum, allocation) => sum +
-          Number(allocation.alloc.montoAplicado) * (allocation.tasa?.tasa ?? 1),
-        0,
+        (sum, allocation) => sum.add(new Prisma.Decimal(allocation.alloc.montoAplicado).mul(allocation.tasa?.tasa ?? 1)),
+        new Prisma.Decimal(0),
       );
+      if (anticipoTotalFuncional.gt(totalFuncional)) {
+        throw new ActionError('Los anticipos superan el importe del servicio recibido', 'VALIDATION_ERROR');
+      }
       const estadoPagoAplicado: 'PAGADA' | 'PARCIAL' =
-        anticipoTotalFuncional >= totalFuncional - 0.01 ? 'PAGADA' : 'PARCIAL';
+        anticipoTotalFuncional.eq(totalFuncional) ? 'PAGADA' : 'PARCIAL';
 
       if (estadoPagoAplicado === 'PARCIAL') {
         requireFeature(user, 'cuentas-pagar', 'crear servicios recibidos con saldo pendiente');
@@ -385,7 +389,7 @@ export const updateCompraServicioAction = withAction(async (input: UpdateCompraS
     await tx.$queryRaw`SELECT 1 FROM "CompraServicio" WHERE "compraServicioId" = ${compraServicioId} AND "tenantId" = ${tenantId} FOR UPDATE`;
     const current = await tx.compraServicio.findFirst({
       where: { compraServicioId, tenantId },
-      select: { total: true, costoUnitario: true, cantidad: true, formaPago: true, estado: true, createdAt: true },
+      select: { total: true, costoUnitario: true, cantidad: true, formaPago: true, estado: true, createdAt: true, fechaServicio: true },
     });
     if (!current) throw new ActionError('Servicio recibido no encontrado', 'NOT_FOUND');
 
@@ -400,6 +404,22 @@ export const updateCompraServicioAction = withAction(async (input: UpdateCompraS
         (resultingPaymentMethod === 'PAGO_PARCIAL' || resultingState === 'PENDIENTE' || resultingState === 'PARCIAL')
       ) {
         requireFeature(user, 'cuentas-pagar', 'aumentar el saldo pendiente de un servicio recibido');
+      }
+    }
+
+    const changesAmount = updateData.total !== undefined && Number(updateData.total) !== Number(current.total);
+    const changesDate = updateData.fechaServicio instanceof Date &&
+      updateData.fechaServicio.getTime() !== current.fechaServicio.getTime();
+    if (changesAmount || changesDate) {
+      const [recognized, settled] = await Promise.all([
+        tx.asiento.findFirst({ where: { tenantId, origenTipo: 'compra_servicio', origenId: compraServicioId }, select: { asientoId: true } }),
+        tx.reconciliacionGasto.findFirst({
+          where: { tenantId, tipoGasto: 'servicio', referenciaId: compraServicioId, estado: { in: [...APPLIED_EXPENSE_RECONCILIATION_STATES] } },
+          select: { reconciliacionId: true },
+        }),
+      ]);
+      if (recognized || settled) {
+        throw new ActionError('El servicio tiene reconocimiento o pagos registrados; requiere corrección contable explícita', 'VALIDATION_ERROR');
       }
     }
 
