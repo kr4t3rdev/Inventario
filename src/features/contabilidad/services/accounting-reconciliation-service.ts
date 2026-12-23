@@ -313,6 +313,86 @@ export async function cerrarDocumentoServicio(
   }
 }
 
+const RECONCILIATION_EVIDENCE_PAGE_SIZE = 500;
+
+interface ReconciliationEvidenceRow {
+	reconciliacionId: string;
+	monto: unknown;
+	montoConvertido: unknown;
+	moneda: string | null;
+	functionalCurrency: string | null;
+	tasaCambio: unknown;
+	rateEffectiveAt: Date | null;
+	fxProvenanceKind: string | null;
+	fxProvenanceSource: string | null;
+	fxCatalogRateId: string | null;
+	fxEvidenceFingerprint: string | null;
+	fxEvidenceVersion: number | null;
+}
+
+export const appliedSaleReconciliationAmountSql = Prisma.sql`
+      CASE
+        WHEN rv."montoConvertido" IS NOT NULL
+          AND rv."fxEvidenceVersion" = 1
+          AND rv."fxEvidenceFingerprint" ~ '^[0-9a-f]{64}$'
+          AND NULLIF(BTRIM(rv."fxProvenanceSource"), '') IS NOT NULL
+          AND (
+            (
+              rv."moneda" IS NOT NULL
+              AND rv."functionalCurrency" IS NOT NULL
+              AND rv."moneda" = rv."functionalCurrency"
+              AND rv."fxProvenanceKind" = 'SAME_CURRENCY'
+              AND ABS(rv."montoConvertido" - rv."monto") <= 0.01
+              AND (rv."tasaCambio" IS NULL OR rv."tasaCambio" = 1)
+            )
+            OR (
+              rv."moneda" IS NOT NULL
+              AND rv."functionalCurrency" IS NOT NULL
+              AND rv."moneda" IS DISTINCT FROM rv."functionalCurrency"
+              AND rv."fxProvenanceKind" = 'MANUAL_GOVERNED'
+              AND rv."rateEffectiveAt" IS NOT NULL
+              AND rv."tasaCambio" > 0
+              AND ABS(rv."montoConvertido" - rv."monto" * rv."tasaCambio")
+                <= GREATEST(0.01, ABS(rv."monto" * rv."tasaCambio") * 0.000001)
+            )
+          )
+        THEN rv."montoConvertido"
+        ELSE NULL
+      END`;
+
+export async function assertPendingSaleFxEvidence(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, whereSql: Prisma.Sql) {
+	let cursor: string | null = null;
+	while (true) {
+		const cursorSql: Prisma.Sql = cursor
+			? Prisma.sql`AND rv."reconciliacionId" > ${cursor}`
+			: Prisma.empty;
+		const reconciliationEvidenceRows: ReconciliationEvidenceRow[] =
+			await tx.$queryRaw<ReconciliationEvidenceRow[]>(Prisma.sql`
+			SELECT rv."reconciliacionId", rv."monto", rv."montoConvertido",
+				rv."moneda", rv."functionalCurrency", rv."tasaCambio",
+				rv."rateEffectiveAt", rv."fxProvenanceKind", rv."fxProvenanceSource",
+				rv."fxCatalogRateId", rv."fxEvidenceFingerprint", rv."fxEvidenceVersion"
+			FROM "Venta" v
+			JOIN "ReconciliacionVenta" rv
+				ON rv."ventaId" = v."ventaId" AND rv."tenantId" = v."tenantId"
+			${whereSql}
+			${cursorSql}
+			ORDER BY rv."reconciliacionId"
+			LIMIT ${RECONCILIATION_EVIDENCE_PAGE_SIZE}
+	`);
+		if (reconciliationEvidenceRows.some(
+			(row) => resolveAppliedReconciliationAmount(row) == null,
+		)) {
+			throw new ActionError(
+				'No se puede calcular la conciliación: existe un pago sin evidencia FX verificable.',
+				'FX_EVIDENCE_MISSING',
+			);
+		}
+		if (reconciliationEvidenceRows.length < RECONCILIATION_EVIDENCE_PAGE_SIZE) break;
+		cursor = reconciliationEvidenceRows.at(-1)!.reconciliacionId;
+	}
+}
+
 /**
  * @description Shared service for accounting reconciliation flows used by web and mobile adapters.
  */

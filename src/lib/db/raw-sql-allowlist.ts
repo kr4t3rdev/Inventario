@@ -127,8 +127,8 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/contabilidad/actions-reconciliacion.ts',
-    occurrences: 5,
-    reason: 'Preflight de evidencia FX paginado, agregados de saldos y locks FOR UPDATE transaccionales.',
+    occurrences: 4,
+    reason: 'Agregados de saldos y locks FOR UPDATE transaccionales.',
     tenantGuarantee: 'CTE/whereParts y locks incluyen tenantId de requireTenant.',
   },
   {
@@ -139,8 +139,8 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/contabilidad/services/accounting-reconciliation-service.ts',
-    occurrences: 6,
-    reason: 'Agregados paginados y locks de venta/documento para reconciliación.',
+    occurrences: 7,
+    reason: 'Preflight de evidencia FX paginado común a web y móvil, agregados paginados y locks de venta/documento para reconciliación.',
     tenantGuarantee: 'SQL parametrizado por tenantId; locks contienen tenantId o ventaServicioId explícitos.',
   },
   {
