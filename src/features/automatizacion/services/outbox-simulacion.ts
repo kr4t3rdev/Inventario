@@ -2,6 +2,8 @@ import type { Prisma } from '@/generated/prisma/client';
 import { getTenantContext } from '@/lib/db/tenant-context';
 import { EVENTO_VERSION, type EventoLealtadInput } from './evento-lealtad';
 import { simularWebhookLealtad } from './webhook-simulador';
+import { lockEventoOutbox } from './outbox-evento-lock';
+import { ActionError } from '@/lib/server-actions/types';
 
 export interface SimulacionEvento {
   tenantId: string;
@@ -24,6 +26,7 @@ export async function simularEventoRetenido(
       || !/^crm-v1-[a-f0-9]{64}$/.test(id) || !Number.isFinite(ahora.getTime())) {
     throw new Error('Contexto o identidad de simulación inválidos');
   }
+  await lockEventoOutbox(tx, tenantId, id);
   const where = { tenantId, id };
   const fila = await tx.eventoLealtadOutbox.findFirst({ where });
   if (!fila || fila.tenantId !== tenantId || fila.id !== id || fila.version !== EVENTO_VERSION) {
@@ -41,12 +44,12 @@ export async function simularEventoRetenido(
     throw new Error('Estado de evento no válido para simulación');
   }
   const cambio = await tx.eventoLealtadOutbox.updateMany({
-    where: { ...where, estado: 'RETENIDO' },
+    where: { ...where, estado: 'RETENIDO', entregas: { none: {} } },
     data: { estado: 'SIMULADO', simuladoEn: ahora, destinoSimulado: DESTINO },
   });
   if (cambio.count === 1) return true;
   const actual = await tx.eventoLealtadOutbox.findFirst({ where });
   if (actual?.tenantId === tenantId && actual.id === id && actual.estado === 'SIMULADO'
       && actual.destinoSimulado === DESTINO && actual.simuladoEn) return false;
-  throw new Error('No se pudo confirmar la simulación');
+  throw new ActionError('El evento tiene una entrega registrada o ya no está disponible para simular', 'SIMULATION_BLOCKED');
 }

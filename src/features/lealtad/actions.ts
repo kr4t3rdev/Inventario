@@ -111,6 +111,19 @@ export const canjePuntosAction = withAction(
 
     const resultado = await prisma.$transaction(async (tx) => {
       await lockClienteLedger(tx, tenantId, parsed.clienteId);
+      const idemKey = crearIdempotenciaKey('CANJE', parsed.referenciaId);
+      const existente = await tx.historialPuntos.findFirst({ where: { tenantId, idempotenciaKey: idemKey } });
+      if (existente) {
+        if (existente.clienteId !== parsed.clienteId || existente.tipo !== 'CANJE' ||
+          existente.referenciaId !== parsed.referenciaId || existente.puntos !== -parsed.puntos) {
+          throw new ActionError('Referencia de canje en conflicto', 'LEDGER_CONFLICTO');
+        }
+        if (existente.canjeValorCentavos == null || existente.canjePuntosRestantes == null) {
+          throw new ActionError('Este canje histórico ya fue procesado', 'DUPLICATE');
+        }
+        return { aprobado: true, valorCanje: existente.canjeValorCentavos,
+          nuevoSaldo: existente.saldoAcumulado, puntosRestantes: existente.canjePuntosRestantes };
+      }
       // Obtener saldo y programa
       const clienteLealtad = await tx.clienteLealtad.findFirst({
         where: { tenantId, clienteId: parsed.clienteId },
@@ -118,15 +131,6 @@ export const canjePuntosAction = withAction(
       });
       if (!clienteLealtad) throw new ActionError('Cliente no tiene lealtad registrada', 'NOT_FOUND');
       if (!clienteLealtad.programa) throw new ActionError('Programa de lealtad no encontrado', 'NOT_FOUND');
-
-      // Verificar idempotencia
-      if (parsed.referenciaId) {
-        const idemKey = crearIdempotenciaKey('CANJE', parsed.referenciaId);
-        const existente = await tx.historialPuntos.findFirst({
-          where: { tenantId, idempotenciaKey: idemKey },
-        });
-        if (existente) throw new ActionError('Este canje ya fue procesado', 'DUPLICATE');
-      }
 
       // Procesar canje con reglas puras
       const canjeResult = procesarCanje({
@@ -141,7 +145,9 @@ export const canjePuntosAction = withAction(
       }
 
       // Registrar el movimiento
-      const idemKey = parsed.referenciaId ? crearIdempotenciaKey('CANJE', parsed.referenciaId) : null;
+      if (!Number.isSafeInteger(canjeResult.valorCanje) || canjeResult.valorCanje < 0 || canjeResult.valorCanje > 2147483647) {
+        throw new ActionError('Valor de canje fuera del rango permitido', 'LEDGER_CONFLICTO');
+      }
       await tx.historialPuntos.create({
         data: {
           tenantId,
@@ -149,8 +155,10 @@ export const canjePuntosAction = withAction(
           programaId: clienteLealtad.programaId,
           puntos: -parsed.puntos,
           tipo: 'CANJE',
-          referenciaId: parsed.referenciaId ?? null,
+          referenciaId: parsed.referenciaId,
           saldoAcumulado: canjeResult.nuevoSaldo,
+          canjeValorCentavos: canjeResult.valorCanje,
+          canjePuntosRestantes: canjeResult.puntosRestantes,
           idempotenciaKey: idemKey,
         },
       });

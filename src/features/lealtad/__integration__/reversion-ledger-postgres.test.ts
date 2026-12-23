@@ -78,3 +78,16 @@ it('rollback de devolución no toca saldo ni historial; anulación revierte exac
   expect(await prisma.clienteLealtad.findUniqueOrThrow({ where: { clienteId } })).toMatchObject({ saldoPuntos: 0, puntosGanados: 7 });
   expect(await prisma.historialPuntos.count({ where: { tenantId, tipo: 'REVERSO_COMPRA', referenciaId: ventaId } })).toBe(1);
 });
+
+it.each([700, 300])('no acredita retroactivamente una venta con devolución previa de %i centavos', async total => {
+  const clienteId = (await prisma.cliente.create({ data: { tenantId, nombre: 'Cliente devolución previa' } })).clienteId;
+  await prisma.programaLealtad.update({ where: { programaId }, data: { activo: false } });
+  const v = await prisma.venta.create({ data: { tenantId, clienteId, puntoDeVentaId: pvId, cantidad: 1, total: 700 } });
+  expect(await prisma.$transaction(tx => otorgarPuntosPorVenta(tx, { tenantId, clienteId, ventaId: v.ventaId }))).toMatchObject({ puntos: 0 });
+  await prisma.programaLealtad.update({ where: { programaId }, data: { activo: true } });
+  expect((await devolucion(v.ventaId, total)).puntos).toBe(0);
+  const tardio = await prisma.$transaction(tx => otorgarPuntosPorVenta(tx, { tenantId, clienteId, ventaId: v.ventaId }));
+  expect(tardio.puntos).toBe(0);
+  expect(await prisma.historialPuntos.count({ where: { tenantId, clienteId } })).toBe(0);
+  expect(await prisma.clienteLealtad.findUnique({ where: { clienteId } })).toBeNull();
+});

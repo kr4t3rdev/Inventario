@@ -31,7 +31,7 @@ async function fixture(tenantId: string, nombres = ['A', 'B', 'C']) {
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-function vender(f: Fixture, productos: string[], estado: EstadoVenta = 'ENTREGADA', extras: { createdAt?: Date; deletedAt?: Date; productoId?: string; clienteId?: string; total?: number } = {}) {
+function vender(f: Fixture, productos: string[], estado: EstadoVenta = 'ENTREGADA', extras: { createdAt?: Date; costoVentaFecha?: Date; deletedAt?: Date; productoId?: string; clienteId?: string; total?: number } = {}) {
   return withTestTenant(f.tenantId, async () => await prisma.venta.create({
     data: { tenantId: f.tenantId, puntoDeVentaId: f.pvId, cantidad: productos.length || 1, estado, total: 200,
       ...extras, items: { create: productos.map(productoId => ({ productoId, cantidad: 1, precioUnitario: 200, total: 200 })) } },
@@ -57,6 +57,7 @@ describe('basket por empresa en PostgreSQL desechable', () => {
         // Eliminar primero todas las ventas: el fixture incluye una referencia cruzada antigua.
         for (const tenantId of tenantsCreados) await withTestTenant(tenantId, async () => {
           await prisma.basketAnalysis.deleteMany({ where: { tenantId } });
+          await prisma.devolucionVenta.deleteMany({ where: { tenantId } });
           if (tenantId === tenants[3]) {
             await prisma.ventaItem.deleteMany({ where: { venta: { tenantId } } });
           }
@@ -124,6 +125,45 @@ describe('basket por empresa en PostgreSQL desechable', () => {
     expect(await leer(b.tenantId)).toEqual(fotoB);
     expect(await ejecutar(b.tenantId)).toMatchObject({ basketParesActualizados: 1, errores: [] });
     expect(await leer(b.tenantId)).toHaveLength(1);
+  });
+
+  it('TLA #38: descarta líneas completamente devueltas, conserva SKU remanente y omite anuladas', async () => {
+    const f = await fixture(crypto.randomUUID());
+    const [a, b] = f.productos;
+    const v = await vender(f, [a, b, b], 'ENTREGADA', { total: 600 });
+    await withTestTenant(f.tenantId, async () => {
+      const lineas = await prisma.ventaItem.findMany({ where: { ventaId: v.ventaId, productoId: b }, orderBy: { id: 'asc' } });
+      const devolver = (id: string, estado: 'REGISTRADA' | 'ANULADA') => prisma.devolucionVenta.create({ data: {
+        tenantId: f.tenantId, ventaId: v.ventaId, subtotal: 200, descuento: 0, total: 200, estado, createdById: 'qa',
+        items: { create: { ventaItemId: id, productoId: b, cantidad: 1, precioUnitario: 200, total: 200,
+          costoUnitarioDevolucion: 100, tipoUbicacion: 'punto_venta', ubicacionId: f.pvId } },
+      } });
+      await devolver(lineas[0].id, 'REGISTRADA');
+      const d = await devolver(lineas[1].id, 'ANULADA');
+      expect(await ejecutar(f.tenantId)).toMatchObject({ basketParesActualizados: 1, errores: [] });
+      expect(await leer(f.tenantId)).toEqual([expect.objectContaining({ productoA: a, productoB: b, coocurrencias: 1 })]);
+      await prisma.devolucionVenta.update({ where: { devolucionId: d.devolucionId, tenantId: f.tenantId }, data: { estado: 'REGISTRADA' } });
+      expect(await ejecutar(f.tenantId)).toMatchObject({ basketParesActualizados: 0, errores: [] });
+      expect(await leer(f.tenantId)).toEqual([]);
+      // Repetir el cálculo nunca vuelve a introducir la línea devuelta.
+      expect(await ejecutar(f.tenantId)).toMatchObject({ basketParesActualizados: 0, errores: [] });
+      const completa = await vender(f, [a, b], 'ENTREGADA', { total: 400 });
+      await prisma.devolucionVenta.create({ data: { tenantId: f.tenantId, ventaId: completa.ventaId,
+        subtotal: 400, descuento: 0, total: 400, createdById: 'qa' } });
+      expect(await ejecutar(f.tenantId)).toMatchObject({ basketParesActualizados: 0, errores: [] });
+    });
+  });
+
+  it('TLA #39: 90 días por entrega efectiva, fallback histórico y exclusión de pedidos', async () => {
+    const f = await fixture(crypto.randomUUID());
+    const [a, b, c] = f.productos;
+    const ahora = Date.now(), antiguo = new Date(ahora - 100 * 86400000), reciente = new Date(ahora - 86400000);
+    await vender(f, [a, b], 'ENTREGADA', { createdAt: antiguo, costoVentaFecha: reciente, total: 400 });
+    await vender(f, [a, b], 'FACTURADA', { createdAt: reciente, total: 400 });
+    await vender(f, [a, c], 'ENTREGADA', { createdAt: reciente, costoVentaFecha: antiguo, total: 400 });
+    await vender(f, [b, c], 'PEDIDO', { createdAt: reciente, total: 400 });
+    expect(await ejecutar(f.tenantId)).toMatchObject({ basketParesActualizados: 1, errores: [] });
+    expect(await leer(f.tenantId)).toEqual([expect.objectContaining({ productoA: a, productoB: b, coocurrencias: 2, soporte: 1 })]);
   });
 
   it('recalcula un volumen sintético real dentro del presupuesto de 30 segundos', async () => {

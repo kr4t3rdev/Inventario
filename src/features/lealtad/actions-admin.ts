@@ -85,8 +85,13 @@ export const updateProgramaLealtadAction = withAction(
     if (!existente) throw new ActionError('Programa no encontrado', 'NOT_FOUND');
 
     const { programaId, ...data } = parsed;
+    if (data.activo === true && await prisma.programaLealtad.findFirst({
+      where: { tenantId, activo: true, programaId: { not: programaId } }, select: { programaId: true },
+    })) throw new ActionError('Ya existe un programa activo', 'DUPLICATE');
+    // El índice único parcial también protege la carrera entre escrituras.
+
     const programa = await prisma.programaLealtad.update({
-      where: { programaId },
+      where: { programaId, tenantId },
       data: {
         ...(data.nombre !== undefined && { nombre: data.nombre }),
         ...(data.activo !== undefined && { activo: data.activo }),

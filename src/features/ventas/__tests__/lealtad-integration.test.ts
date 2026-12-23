@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { db } = vi.hoisted(() => ({ db: {
-  $queryRaw: vi.fn(), programaLealtad: { findFirst: vi.fn() },
+  $queryRaw: vi.fn(), devolucionVenta: { findFirst: vi.fn() }, programaLealtad: { findFirst: vi.fn() },
   historialPuntos: { findFirst: vi.fn(), create: vi.fn() },
   clienteLealtad: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() }, cliente: { update: vi.fn() },
 } }));
@@ -15,6 +15,7 @@ beforeEach(() => {
   db.$queryRaw.mockResolvedValueOnce([{ clienteId: 'c1', total: 199 }]).mockResolvedValueOnce([{ clienteId: 'c1' }]);
   db.programaLealtad.findFirst.mockResolvedValue({ programaId: 'p1', puntosPorPeso: 2 });
   db.historialPuntos.findFirst.mockResolvedValue(null);
+  db.devolucionVenta.findFirst.mockResolvedValue(null);
   db.clienteLealtad.findFirst.mockResolvedValue({ programaId: 'p1', saldoPuntos: 5 });
 });
 

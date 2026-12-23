@@ -5061,6 +5061,7 @@ model ProgramaLealtad {
 
   @@unique([tenantId, nombre])
   @@unique([tenantId, programaId])
+  // Índice parcial único tenant/activo definido en migración SQL (sin activar preview global).
   @@index([tenantId, activo])
 }
 
@@ -5202,6 +5203,8 @@ model HistorialPuntos {
   tipo              String           // "COMPRA", "CANJE", "BONUS", "CUMPLEANOS", "REFERIDO", "MISION", "MANUAL"
   referenciaId      String?          // ventaId, cuponId, misionId
   saldoAcumulado    Int              // Snapshot del saldo después de esta operación
+  canjeValorCentavos Int?            // Snapshot del valor monetario del canje confirmado
+  canjePuntosRestantes Int?          // Snapshot del residuo del canje confirmado
   idempotenciaKey   String?          // Para prevenir duplicados
   createdAt         DateTime         @default(now())
   programa          ProgramaLealtad  @relation(fields: [programaId], references: [programaId])

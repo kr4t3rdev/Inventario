@@ -17,7 +17,9 @@ const db = vi.hoisted(() => ({
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
 
 const venta = (ventaId: string, productos: string[]) => ({
-  ventaId, items: productos.map(productoId => ({ productoId })), _count: { items: productos.length }, producto: null,
+  ventaId, total: productos.length * 200, devoluciones: [],
+  items: productos.map((productoId, i) => ({ id: ventaId + '-' + i, productoId, cantidad: 1 })),
+  _count: { items: productos.length }, producto: null,
 });
 
 describe('basket nocturno aislado por tenant', () => {
@@ -47,7 +49,10 @@ describe('basket nocturno aislado por tenant', () => {
       expect(db.venta.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
         where: expect.objectContaining({
           tenantId, estado: { in: ['ENTREGADA', 'FACTURADA'] }, deletedAt: null,
-          createdAt: { gte: expect.any(Date), lte: expect.any(Date) },
+          OR: [
+            { costoVentaFecha: { gte: expect.any(Date), lte: expect.any(Date) } },
+            { costoVentaFecha: null, createdAt: { gte: expect.any(Date), lte: expect.any(Date) } },
+          ],
         }),
       }));
     }

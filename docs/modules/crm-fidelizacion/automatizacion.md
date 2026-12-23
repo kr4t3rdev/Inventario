@@ -87,7 +87,7 @@ El motor valida condiciones conservadoramente. Las acciones de CRUD de configura
 
 `dispatchWebhook` devuelve exitoso=false, intentos=0, error «Entrega externa deshabilitada». No llama fetch ni hace retry real. `createWebhookAction` retorna FEATURE_DISABLED incluso con permiso/feature. El dispatcher y CRUD legacy no realizan entrega ni configuran receptor. D4 no reutiliza esas URLs ni secretos.
 
-`simularWebhookLealtad` construye cuerpo canónico y HMAC-SHA256 en pruebas, sin URL o transporte. `simularEventoRetenido` valida tenant, identidad v1 y estado RETENIDO, usa una clave pública de fixture y persiste solo estado SIMULADO, simuladoEn y destinoSimulado=SIMULADOR_LOCAL; no cuerpo ni firma. Repetir el mismo evento devuelve sin cambio y conserva la fecha. `simularEventoRetenidoAction` requiere feature webhooks y permiso, y está apagada salvo `CRM_LOYALTY_SIMULATION_ENABLED` explícito; no existe botón en la UI.
+`simularWebhookLealtad` construye cuerpo canónico y HMAC-SHA256 en pruebas, sin URL o transporte. `simularEventoRetenido` valida tenant, identidad v1 y estado RETENIDO, usa una clave pública de fixture y persiste solo estado SIMULADO, simuladoEn y destinoSimulado=SIMULADOR_LOCAL; no cuerpo ni firma. Repetir el mismo evento devuelve sin cambio y conserva la fecha. Simular y encolar toman el mismo lock transaccional del evento; no se permite simular un evento que ya tenga cualquier entrega registrada, y un evento simulado nunca se convierte en entrega real. `simularEventoRetenidoAction` requiere feature webhooks y permiso, y está apagada salvo `CRM_LOYALTY_SIMULATION_ENABLED` explícito; no existe botón en la UI.
 
 ### D4: contrato y cola de entregas, desactivados por defecto
 
