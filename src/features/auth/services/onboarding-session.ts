@@ -4,6 +4,13 @@ export const ONBOARDING_TOKEN_COOKIE = 'onboarding_token'
 export const ONBOARDING_TOKEN_COOKIE_PATH = '/api/auth/onboarding'
 export const ONBOARDING_TOKEN_MAX_AGE_SECONDS = 48 * 60 * 60
 
+export function onboardingCookieOptions(token?: string) {
+  return {
+    httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const,
+    path: ONBOARDING_TOKEN_COOKIE_PATH, maxAge: token ? ONBOARDING_TOKEN_MAX_AGE_SECONDS : 0,
+  }
+}
+
 const ONBOARDING_FLOW_STATUSES = new Set([
   'pending_email_verification',
   'selecting_user_type',
@@ -28,12 +35,14 @@ export function isOnboardingFlowOpen(status: string | null): boolean {
  * @returns {string | null} Token encontrado o null si no existe.
  */
 export function getOnboardingToken(request: NextRequest): string | null {
+  const cookieToken = request.cookies.get(ONBOARDING_TOKEN_COOKIE)?.value.trim()
+  if (cookieToken) return cookieToken
+
   const authorization = request.headers.get('authorization') ?? ''
   if (authorization.startsWith('Bearer ')) {
     const bearerToken = authorization.slice('Bearer '.length).trim()
     if (bearerToken) return bearerToken
   }
 
-  const cookieToken = request.cookies.get(ONBOARDING_TOKEN_COOKIE)?.value.trim()
-  return cookieToken || null
+  return null
 }

@@ -14,6 +14,17 @@ import { AuthLayout } from '@/components/auth/auth-layout'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useHydrationSafeReducedMotion } from '@/hooks/use-hydration-safe-reduced-motion'
 
+const GOOGLE_ERRORS: Record<string, string> = {
+  google_link_verification_required: 'Verifica tu correo o recupera tu contraseña antes de vincular Google con tu cuenta.',
+  google_email_not_verified: 'Verifica tu correo en Google antes de continuar.',
+  google_account_mismatch: 'No se pudo vincular tu identidad Google. Usa tu método de acceso original.',
+  google_profile_incomplete: 'Completa tu nombre en el perfil de Google e inténtalo de nuevo.',
+  user_inactive: 'Tu cuenta está inactiva. Contacta al administrador.',
+  license_expired: 'Tu acceso está vencido.',
+  no_tenant: 'No tienes una empresa activa asignada.',
+  callback_error: 'No se pudo completar el acceso con Google. Inténtalo de nuevo.',
+}
+
 const SPRING_DEFAULT = { type: 'spring' as const, stiffness: 120, damping: 20 }
 const SPRING_HOVER = { type: 'spring' as const, stiffness: 300, damping: 15 }
 
@@ -34,6 +45,8 @@ export default function LoginPage(): React.ReactElement {
 
 	useEffect(() => {
 		setMounted(true)
+		const code = new URLSearchParams(window.location.search).get('error')
+		if (code) setError(Object.hasOwn(GOOGLE_ERRORS, code) ? GOOGLE_ERRORS[code] : 'No se pudo completar el inicio de sesión. Inténtalo de nuevo.')
 	}, [])
 
 	const handleSubmit = async (e: React.FormEvent) => {

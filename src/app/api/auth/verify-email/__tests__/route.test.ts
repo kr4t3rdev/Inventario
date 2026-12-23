@@ -60,6 +60,7 @@ describe('/api/auth/verify-email', () => {
     expect(response.status).toBe(200)
     expect(data.success).toBe(true)
     expect(data.onboardingToken).toBe('onboarding-token')
+    expect(response.cookies.get('onboarding_token')?.value).toBe('onboarding-token')
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { userId: 'user-1' },
       data: expect.objectContaining({

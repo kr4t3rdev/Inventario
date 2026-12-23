@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 import { validateCSRF } from '@/lib/auth/onboarding';
@@ -44,6 +44,24 @@ describe('validateCSRF', () => {
     });
 
     expect(validateCSRF(REQUEST_ID, request)).toEqual({ valid: true });
+  });
+
+  it('acepta el origen público configurado detrás del proxy sin confiar en el puerto interno', () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://app.example.test');
+    try {
+      const request = new NextRequest('https://internal.example.test:8080/api/auth/onboarding/type', {
+        method: 'POST',
+        headers: { cookie: 'onboarding_token=opaque', origin: 'https://app.example.test' },
+      });
+      expect(validateCSRF(REQUEST_ID, request).valid).toBe(true);
+      const forged = new NextRequest('https://internal.example.test:8080/api/auth/onboarding/type', {
+        method: 'POST',
+        headers: { cookie: 'onboarding_token=opaque', origin: 'https://internal.example.test:8080' },
+      });
+      expect(validateCSRF(REQUEST_ID, forged).valid).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('no requiere Origin para Bearer y no bloquea lecturas por cookie', () => {

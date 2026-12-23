@@ -8,8 +8,7 @@ import { withCredentialLock } from '@/features/auth/services/credential-lock'
 import { REFRESH_TTL_SECONDS } from '@/lib/auth/session-scope';
 import {
   ONBOARDING_TOKEN_COOKIE,
-  ONBOARDING_TOKEN_COOKIE_PATH,
-  ONBOARDING_TOKEN_MAX_AGE_SECONDS,
+  onboardingCookieOptions,
   isOnboardingFlowOpen as isMidOAuthOnboarding,
 } from '@/features/auth/services/onboarding-session'
 import { signOnboardingToken } from '@/lib/auth/onboarding'
@@ -81,6 +80,16 @@ function clearOAuthStateCookie(response: NextResponse): void {
   response.cookies.set(GOOGLE_OAUTH_CODE_VERIFIER_COOKIE, '', cookieOptions)
 }
 
+function onboardingResponse(request: NextRequest, user: { userId: string; email: string }) {
+  const response = redirectAfterOAuth(request, '/onboarding')
+  if (response.status !== 307) return response
+  const token = signOnboardingToken({ userId: user.userId, email: user.email, purpose: 'onboarding' }, '48h')
+  response.cookies.set(ONBOARDING_TOKEN_COOKIE, token, onboardingCookieOptions(token))
+  response.cookies.set('auth_token', '', { path: '/', maxAge: 0 })
+  response.cookies.set('refreshToken', '', { path: '/', maxAge: 0 })
+  return response
+}
+
 /**
  * @description Callback de Google OAuth: inicia sesión o dirige al registro si no existe el usuario.
  * @param {NextRequest} request - Request de Next.js
@@ -124,66 +133,106 @@ export async function GET(request: NextRequest) {
     })
 
     const userInfo = await oauth2.userinfo.get()
-    const { email, name, verified_email: verifiedEmail } = userInfo.data
+    const { id: googleId, name, given_name: givenName, family_name: familyName, verified_email: verifiedEmail } = userInfo.data
+    const email = userInfo.data.email?.trim().toLowerCase()
 
     if (!email) return redirectAfterOAuth(request, '/login', 'no_email')
+    if (!googleId) return redirectAfterOAuth(request, '/login', 'google_account_mismatch')
     if (verifiedEmail !== true) {
       return redirectAfterOAuth(request, '/login', 'google_email_not_verified')
     }
 
-    // Buscamos el usuario en BD
-    const initialUser = await prisma.user.findUnique({
-       where: { email },
-       select: {
-         userId: true,
-         email: true,
-         name: true,
-         googleId: true,
-         isActive: true,
-         expiresAt: true,
-         onboardingStatus: true,
-         emailVerifiedAt: true,
-         role: true,
-       },
-     })
+    // Google solo es autoridad del correo actual para Gmail y su propio Workspace.
+    const hostedDomain = userInfo.data.hd?.trim().toLowerCase()
+    const authoritativeEmail = email.endsWith('@gmail.com') ||
+      Boolean(hostedDomain && email.endsWith('@' + hostedDomain))
+    const select = {
+      userId: true, email: true, name: true, googleId: true, isActive: true,
+      expiresAt: true, onboardingStatus: true, emailVerifiedAt: true, role: true,
+    } as const
+    const providerAccount = await prisma.account.findUnique({
+      where: { providerId_accountId: { providerId: 'google', accountId: googleId } },
+      select: { userId: true },
+    })
+    const linkedUser = await prisma.user.findUnique({
+      where: providerAccount ? { id: providerAccount.userId } : { googleId },
+      select,
+    })
+    const matches = linkedUser ? [linkedUser] : await prisma.user.findMany({
+      where: { email: { equals: email, mode: 'insensitive' } }, select, take: 2,
+    })
+    if (matches.length > 1 || (providerAccount && !linkedUser)) {
+      return redirectAfterOAuth(request, '/login', 'google_account_mismatch')
+    }
+    const initialUser = matches[0]
 
     if (!initialUser) {
-      return redirectAfterOAuth(request, '/register', undefined, {
-        email,
-        ...(name ? { name } : {}),
+      if (!authoritativeEmail) return redirectAfterOAuth(request, '/login', 'google_link_verification_required')
+      const firstName = givenName?.trim() || null
+      const lastName = familyName?.trim() || null
+      const fullName = name?.trim() || [firstName, lastName].filter(Boolean).join(' ')
+      if (!fullName) return redirectAfterOAuth(request, '/login', 'google_profile_incomplete')
+      const created = await prisma.$transaction(async (tx) => {
+        const user = await tx.user.create({
+          data: {
+            email, name: fullName, firstName, lastName, password: null, googleId,
+            role: 'regularUser', isActive: false, emailVerified: true,
+            emailVerifiedAt: new Date(), onboardingStatus: 'selecting_user_type',
+          },
+        })
+        await tx.account.create({
+          data: { id: randomUUID(), providerId: 'google', accountId: googleId, userId: user.id },
+        })
+        return user
       })
+      return onboardingResponse(request, created)
     }
 
     return await withCredentialLock(initialUser.userId, async (tx) => {
-    const user = await prisma.user.findUnique({
-      where: { userId: initialUser.userId },
-      select: { userId: true, email: true, name: true, googleId: true, isActive: true,
-        expiresAt: true, onboardingStatus: true, emailVerifiedAt: true, role: true },
-    })
+    const user = await tx.user.findUnique({ where: { userId: initialUser.userId }, select })
     if (!user) return redirectAfterOAuth(request, '/login', 'user_inactive')
 
-    const isMidOnboarding = isMidOAuthOnboarding(user.onboardingStatus)
+    let isMidOnboarding = user.role !== 'admin' && isMidOAuthOnboarding(user.onboardingStatus)
+    if (isMidOnboarding && await tx.tenantMembership.findFirst({
+      where: { userId: user.userId, isActive: true }, select: { membershipId: true },
+    })) {
+      isMidOnboarding = false
+    }
     if (!isMidOnboarding && user.isActive === false) {
       return redirectAfterOAuth(request, '/login', 'user_inactive')
     }
     if (
       !isMidOnboarding &&
       user.expiresAt &&
-      new Date(user.expiresAt) < new Date() &&
+      new Date(user.expiresAt) <= new Date() &&
       user.role !== 'admin'
     ) {
       return redirectAfterOAuth(request, '/login', 'license_expired')
     }
 
-    // Usuario existente: vinculamos Google si todavía no tiene un googleId.
-    if (user.googleId && user.googleId !== userInfo.data.id) {
+    const alreadyLinked = user.googleId === googleId || providerAccount?.userId === user.userId
+    if ((user.googleId && user.googleId !== googleId) ||
+        (providerAccount && providerAccount.userId !== user.userId)) {
       return redirectAfterOAuth(request, '/login', 'google_account_mismatch')
     }
+    if (!alreadyLinked && (!authoritativeEmail || !user.emailVerifiedAt ||
+        user.email.trim().toLowerCase() !== email)) {
+      return redirectAfterOAuth(request, '/login', 'google_link_verification_required')
+    }
+    // Registrar el proveedor en Better Auth sin actualizar ni crear credenciales.
+    const account = await tx.account.upsert({
+      where: { providerId_accountId: { providerId: 'google', accountId: googleId } },
+      create: { id: randomUUID(), providerId: 'google', accountId: googleId, userId: user.userId },
+      update: {},
+      select: { userId: true },
+    })
+    if (account.userId !== user.userId) throw new Error('Google account ownership mismatch')
     if (!user.googleId) {
-      await tx.user.update({
-        where: { userId: user.userId },
-        data: { googleId: userInfo.data.id },
-      })
+      await tx.user.update({ where: { userId: user.userId }, data: { googleId } })
+    }
+
+    if (!isMidOnboarding && isMidOAuthOnboarding(user.onboardingStatus)) {
+      await tx.user.update({ where: { userId: user.userId }, data: { onboardingStatus: null } })
     }
 
     // Google ya verificó el correo: habilitar continuación de onboarding sin una sesión app.
@@ -198,21 +247,7 @@ export async function GET(request: NextRequest) {
         })
       }
 
-      const onboardingToken = signOnboardingToken(
-        { userId: user.userId, email: user.email, purpose: 'onboarding' },
-        '48h',
-      )
-      const response = redirectAfterOAuth(request, '/onboarding')
-      response.cookies.set(ONBOARDING_TOKEN_COOKIE, onboardingToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        path: ONBOARDING_TOKEN_COOKIE_PATH,
-        maxAge: ONBOARDING_TOKEN_MAX_AGE_SECONDS,
-      })
-      response.cookies.set('auth_token', '', { path: '/', maxAge: 0 })
-      response.cookies.set('refreshToken', '', { path: '/', maxAge: 0 })
-      return response
+      return onboardingResponse(request, user)
     }
 
     // Resolvemos el contexto del tenant (igual que en login normal).
@@ -269,6 +304,7 @@ export async function GET(request: NextRequest) {
       undefined,
       isMidOnboarding ? { isNewUser: 'true' } : {},
     )
+    response.cookies.set(ONBOARDING_TOKEN_COOKIE, '', onboardingCookieOptions())
     response.cookies.set('auth_token', accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 
 import { ONBOARDING_TOKEN_COOKIE } from '@/features/auth/services/onboarding-session';
 import { getJwtSecret } from '@/lib/secrets';
+import { getConfiguredPublicAppUrl } from '@/features/sales-agent/public-url';
 
 export type OnboardingTokenPurpose =
   | 'email-verification'
@@ -39,7 +40,9 @@ export function validateCSRF(
   const hasOnboardingCookie = request?.cookies.has(ONBOARDING_TOKEN_COOKIE);
   if (isUnsafeMethod && hasOnboardingCookie) {
     const origin = request.headers.get('origin');
-    const requestOrigin = /^https?:\/\/[^/]+/i.exec(request.url)?.[0];
+    const requestOrigin = getConfiguredPublicAppUrl() ??
+      (process.env.NODE_ENV !== 'production' && !process.env.NEXT_PUBLIC_APP_URL
+        ? request.nextUrl.origin : null);
     if (!origin || !requestOrigin || origin !== requestOrigin) {
       return { valid: false, error: 'Origen inválido para la solicitud de onboarding' };
     }

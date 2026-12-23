@@ -1,3 +1,4 @@
+import { ONBOARDING_TOKEN_COOKIE, onboardingCookieOptions } from '@/features/auth/services/onboarding-session';
 import { NextRequest, NextResponse } from 'next/server';
 import { AuthService } from '@/features/auth/services/auth-service';
 import { authenticateUser } from '@/lib/auth-middleware';
@@ -21,6 +22,7 @@ function buildLogoutResponse(): NextResponse {
     path: '/',
     maxAge: 0,
   });
+  response.cookies.set(ONBOARDING_TOKEN_COOKIE, '', onboardingCookieOptions());
   return response;
 }
 

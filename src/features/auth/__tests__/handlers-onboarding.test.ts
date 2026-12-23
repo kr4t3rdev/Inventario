@@ -12,6 +12,7 @@ const { scopedMock, platformMock } = vi.hoisted(() => {
 	const buildClientMock = () => ({
 		user: {
 			findUnique: vi.fn(),
+			findFirst: vi.fn(),
 			create: vi.fn(),
 			update: vi.fn(),
 			updateMany: vi.fn(),
@@ -309,4 +310,18 @@ describe('onboarding — cliente platform (PE-02)', () => {
 		expect(platformMock.tenantMembership.count).toHaveBeenCalled();
 		expect(scopedMock.tenantMembership.count).not.toHaveBeenCalled();
 	});
+});
+
+
+it('rechaza registrar contraseña sobre un correo Google ya existente con otra capitalización', async () => {
+	scopedMock.user.findUnique.mockResolvedValue(null);
+	scopedMock.user.findFirst.mockResolvedValueOnce({ userId: 'google-existing' });
+	const result = await register(buildRequest('/api/auth/register', {
+		name: 'Test', email: 'GOOGLE@example.com', password: 'secret123',
+	}));
+	expect(result.status).toBe(409);
+	expect(scopedMock.user.findFirst).toHaveBeenCalledWith({
+		where: { email: { equals: 'google@example.com', mode: 'insensitive' } },
+	});
+	expect(scopedMock.user.create).not.toHaveBeenCalled();
 });

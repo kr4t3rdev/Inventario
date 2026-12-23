@@ -19,7 +19,7 @@ export function createTransactionalAuth(client: Prisma.TransactionClient) {
   user: {
     fields: { image: 'avatar' },
     additionalFields: {
-      // La columna legacy sigue siendo requerida; Better Auth usa Account.password.
+      // La columna legacy admite cuentas sin contraseña; Better Auth usa Account.password.
       password: {
         type: 'string',
         required: false,

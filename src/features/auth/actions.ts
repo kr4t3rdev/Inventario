@@ -9,6 +9,7 @@
 'use server';
 
 import { cookies } from 'next/headers';
+import { ONBOARDING_TOKEN_COOKIE, onboardingCookieOptions } from '@/features/auth/services/onboarding-session';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { withAction, ActionError } from '@/lib/server-actions';
@@ -60,6 +61,7 @@ async function deleteAuthCookies(): Promise<void> {
   const cookieStore = await cookies();
   cookieStore.delete('auth_token');
   cookieStore.delete('refreshToken');
+  cookieStore.set(ONBOARDING_TOKEN_COOKIE, '', onboardingCookieOptions());
 }
 
 /**
@@ -82,6 +84,7 @@ export async function loginAction(
       result.tokens.refreshTokenMaxAge,
     );
 
+    (await cookies()).set(ONBOARDING_TOKEN_COOKIE, result.onboardingToken ?? '', onboardingCookieOptions(result.onboardingToken));
     return {
       success: true,
       data: { user: result.user, redirectTo: result.redirectTo },

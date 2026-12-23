@@ -14,7 +14,7 @@ vi.mock('@/lib/prisma', () => ({
       findUnique: vi.fn(),
     },
     user: {
-      findUnique: vi.fn(),
+      findFirst: vi.fn(),
       create: vi.fn(),
     },
   },
@@ -48,7 +48,7 @@ describe('/api/auth/register', () => {
   });
 
   it('devuelve 500 cuando falla el envío del correo de verificación', async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null as never);
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null as never);
     vi.mocked(prisma.user.create).mockResolvedValueOnce({ userId: 'user-1' } as never);
     vi.mocked(sendEmailVerificationLink).mockRejectedValueOnce(new Error('Invalid login'));
 
@@ -71,10 +71,11 @@ describe('/api/auth/register', () => {
 
     expect(response.status).toBe(500);
     expect(data.error).toBe('Error interno del servidor');
+    expect(sendEmailVerificationLink).toHaveBeenCalledOnce();
   });
 
   it('guarda pendingReferralCode cuando llega un referral code válido', async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null as never);
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null as never);
     vi.mocked(prisma.affiliateProfile.findUnique).mockResolvedValueOnce({
       affiliateProfileId: 'profile-1',
       isEligible: true,
@@ -111,7 +112,7 @@ describe('/api/auth/register', () => {
   });
 
   it('rechaza referral code inválido', async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null as never);
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null as never);
     vi.mocked(prisma.affiliateProfile.findUnique).mockResolvedValueOnce(null as never);
 
     const request = new NextRequest('http://localhost/api/auth/register', {
@@ -137,7 +138,7 @@ describe('/api/auth/register', () => {
   });
 
   it('acepta un código activo de Gestor de Ventas sin revelar su propietario', async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null as never);
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null as never);
     vi.mocked(prisma.affiliateProfile.findUnique).mockResolvedValueOnce(null as never);
     vi.mocked(prisma.salesAgentProfile.findUnique).mockResolvedValueOnce({
       salesAgentProfileId: 'sales-profile-1',
@@ -170,7 +171,7 @@ describe('/api/auth/register', () => {
   });
 
   it('rechaza de forma genérica un código que colisiona entre ambos programas', async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null as never);
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null as never);
     vi.mocked(prisma.affiliateProfile.findUnique).mockResolvedValueOnce({
       affiliateProfileId: 'affiliate-profile-1',
       isEligible: true,

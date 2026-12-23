@@ -45,6 +45,7 @@ describe('/api/auth/logout', () => {
     expect(data.message).toBe('Logout exitoso');
     expect(setCookie).toContain('auth_token=;');
     expect(setCookie).toContain('refreshToken=;');
+    expect(setCookie).toContain('onboarding_token=; Path=/api/auth/onboarding; Max-Age=0');
     expect(AuthService.logout).toHaveBeenCalledWith({
       user: expect.objectContaining({ userId: 'user-1' }),
       sessionToken: 'token',
@@ -68,6 +69,7 @@ describe('/api/auth/logout', () => {
     expect(data.message).toBe('Logout exitoso');
     expect(setCookie).toContain('auth_token=;');
     expect(setCookie).toContain('refreshToken=;');
+    expect(setCookie).toContain('onboarding_token=; Path=/api/auth/onboarding; Max-Age=0');
     expect(AuthService.logout).not.toHaveBeenCalled();
   });
 });

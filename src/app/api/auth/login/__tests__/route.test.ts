@@ -53,6 +53,7 @@ describe('auth login route', () => {
     expect(cookies).toEqual(expect.arrayContaining([
       expect.stringContaining('auth_token=opaque-access-token'),
       expect.stringContaining('refreshToken=opaque-refresh-token'),
+      expect.stringContaining('onboarding_token=; Path=/api/auth/onboarding; Max-Age=0'),
     ]));
     expect(cookies.every((cookie) => cookie.includes('HttpOnly'))).toBe(true);
   });
@@ -71,6 +72,7 @@ describe('auth login route', () => {
     expect(response.status).toBe(200);
     expect(data.redirectTo).toBe('/onboarding');
     expect(data.onboardingToken).toBe('opaque-onboarding-token');
+    expect(response.headers.getSetCookie()).toContainEqual(expect.stringContaining('onboarding_token=opaque-onboarding-token; Path=/api/auth/onboarding'));
   });
 
   it('maps an ActionError to the established status code', async () => {

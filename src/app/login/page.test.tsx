@@ -1,5 +1,5 @@
 import React from 'react'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -110,4 +110,15 @@ describe('LoginPage hydration-safe motion', () => {
 
     expect(clientInitialSnapshot).toEqual(serverSnapshot)
   })
+})
+
+
+it('explains how to recover an account after unsafe Google linking is refused', () => {
+  window.history.replaceState({}, '', '/login?error=google_link_verification_required')
+  try {
+    render(<LoginPage />)
+    expect(screen.getByText(/verifica tu correo/i)).toBeTruthy()
+  } finally {
+    window.history.replaceState({}, '', '/')
+  }
 })
