@@ -75,6 +75,7 @@ const mockPvRow = {
   almacenId: null,
   cuentaContableId: null,
   tipoCaja: null,
+  cuponPolitica: null,
   createdAt: new Date('2025-01-01'),
   updatedAt: new Date('2025-01-01'),
 };
@@ -93,6 +94,7 @@ const mockPvRowFull = {
   almacenId: null,
   cuentaContableId: null,
   tipoCaja: null,
+  cuponPolitica: null,
   createdAt: new Date('2025-01-01'),
   updatedAt: new Date('2025-01-01'),
   listaPrecio: null,
