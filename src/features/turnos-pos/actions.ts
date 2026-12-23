@@ -6,8 +6,7 @@
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
-import { getReembolsosTurnoCup } from '@/lib/services/reembolsos-turno';
-import { shiftBalance } from "./shift-balance";
+import { closeShift } from "./shift-close-service";
 import { requireFeature, requireTenant } from "@/lib/services/tenant-scope";
 import {
 	abrirTurnoSchema,
@@ -165,49 +164,7 @@ export const cerrarTurnoAction = withAction(
 		const parsed = cerrarTurnoSchema.parse(input);
 		const tenantId = requireTenant(user);
 
-		const turno = await prisma.turnoPuntoVenta.findFirst({
-			where: { id: parsed.turnoId, tenantId },
-			include: {
-				arqueos: { orderBy: { createdAt: "desc" }, take: 1 },
-				puntoDeVenta: { select: { pvId: true } },
-			},
-		});
-		if (!turno) throw new ActionError("Turno no encontrado", "NOT_FOUND");
-		if (turno.estado !== "ABIERTO") {
-			throw new ActionError("El turno ya está cerrado", "CONFLICT");
-		}
-
-		// ── Validación server-side: debe existir arqueo ──
-		const ultimoArqueo = turno.arqueos[0];
-		if (!ultimoArqueo) {
-			throw new ActionError(
-				"Debe realizar el arqueo de caja antes de cerrar el turno",
-				"NO_ARQUEO",
-			);
-		}
-
-		// ── Validación server-side: arqueo debe coincidir con ventas ──
-		const ventaAgg = await prisma.venta.aggregate({
-			where: { turnoId: parsed.turnoId, tenantId, deletedAt: null },
-			_sum: { total: true },
-		});
-		const ventasCentavos = (ventaAgg._sum.total ?? 0) - await getReembolsosTurnoCup(parsed.turnoId, tenantId);
-		const saldo = shiftBalance(ventasCentavos, turno.fondoInicialCup, ultimoArqueo);
-		if (!saldo.coincide) {
-			throw new ActionError(
-				`El arqueo ($${(saldo.contado / 100).toFixed(2)}) no coincide con las ventas ($${(ventasCentavos / 100).toFixed(2)}). Diferencia: $${(Math.abs(saldo.diferencia) / 100).toFixed(2)}. Revise el conteo e intente nuevamente.`,
-				"ARQUEO_MISMATCH",
-			);
-		}
-
-		const turnoActualizado = await prisma.turnoPuntoVenta.update({
-			where: { id: parsed.turnoId },
-			data: {
-				estado: "CERRADO",
-				fechaCierre: new Date(),
-			},
-			include: TURNOS_INCLUDE,
-		});
+		const turnoActualizado = await closeShift(tenantId, parsed.turnoId);
 
 		revalidatePath("/busy/puntosDeVenta");
 		revalidatePath("/busy/sales");

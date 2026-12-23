@@ -17,6 +17,7 @@ vi.mock("@/lib/services/audit-log-service", () => ({
 
 const { mockTx } = vi.hoisted(() => {
 	const mockTx = {
+		turnoPuntoVenta: { findFirst: vi.fn().mockResolvedValue({ id: "turno-1", puntoDeVentaId: "pv-1", estado: "ABIERTO" }) },
 		$queryRaw: vi.fn(),
 		serieFacturacion: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 		venta: {

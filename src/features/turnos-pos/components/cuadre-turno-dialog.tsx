@@ -46,7 +46,7 @@ import {
 import { cn } from "@/lib/utils";
 import { cerrarTurnoAction } from "@/features/turnos-pos/actions";
 import { getCuadreTurnoAction } from "@/features/turnos-pos/actions-cuadre";
-import { shiftBalance } from "@/features/turnos-pos/shift-balance";
+import { compareShiftBalance, describeShiftMismatch } from "@/features/turnos-pos/shift-balance";
 import type { CuadreTurnoData } from "@/features/turnos-pos/actions-cuadre";
 
 interface CuadreTurnoDialogProps {
@@ -118,11 +118,11 @@ export function CuadreTurnoDialog({
 	// Calcular total del arqueo (centavos) y convertir a pesos para comparar
 	// Restamos fondoInicialCup porque totalEfectivoCup incluye el fondo
 	const ventasCentavos = (data?.totalVentaTurno ?? 0) - (data?.reembolsosCup ?? 0);
-	const saldo = data?.arqueo ? shiftBalance(ventasCentavos, data.turno.fondoInicialCup, data.arqueo) : null;
+	const saldo = data?.arqueo && data.esperados ? compareShiftBalance(data.esperados, data.arqueo) : null;
 	const arqueoTotalCup = (saldo?.contado ?? 0) / 100;
 	const totalVenta = ventasCentavos / 100;
 	const diferencia = (saldo?.diferencia ?? 0) / 100;
-	const tieneDiferencia = saldo != null && !saldo.coincide;
+	const tieneDiferencia = !!data?.arqueo && (!saldo || !saldo.coincide);
 
 	// ─── Loading ──────────────────────────────────────
 
@@ -245,7 +245,7 @@ export function CuadreTurnoDialog({
 											>
 												{diferencia >= 0 ? "+" : ""}${diferencia.toFixed(2)}
 											</strong>
-											. Revise el conteo e intente nuevamente.
+											. {saldo ? describeShiftMismatch(saldo) : "No se pudo verificar el desglose."} Revise el conteo e intente nuevamente.
 										</p>
 									</div>
 								</>

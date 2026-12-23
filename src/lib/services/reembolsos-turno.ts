@@ -1,3 +1,4 @@
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 
 /**
@@ -12,8 +13,9 @@ import { prisma } from '@/lib/prisma';
 export async function getReembolsosTurnoCup(
   turnoId: string,
   tenantId: string,
+  db: Pick<Prisma.TransactionClient, 'devolucionVenta'> = prisma,
 ): Promise<number> {
-  const agg = await prisma.devolucionVenta.aggregate({
+  const agg = await db.devolucionVenta.aggregate({
     where: { tenantId, turnoReembolsoId: turnoId, estado: 'REGISTRADA' },
     _sum: { montoReembolsado: true },
   });

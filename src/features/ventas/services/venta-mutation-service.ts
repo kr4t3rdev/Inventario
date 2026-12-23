@@ -24,6 +24,7 @@ import { calculateUnitQuantityCost } from '@/lib/unit-quantity-cost';
 import { calculateSaleUnitQuantity } from '@/lib/sale-unit-quantity';
 import { isCompatibleUnitConversion } from '@/lib/inventory-unit-conversion-compatibility';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
+import { requireOpenShift } from '@/features/turnos-pos/shift-lock';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { VENTA_SELECT } from '@/features/ventas/services/venta-read-service';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
@@ -622,18 +623,20 @@ export const VentaMutationService = {
 
 
     let turnoId: string | null = parsed.turnoId ?? null;
-    if (!turnoId) {
+    if (!turnoId && !esPedido && hasFeature(user, 'turnos-pos')) {
       const turnoResult = await getOrCreateTurnoActivo({
         puntoDeVentaId: parsed.puntoDeVentaId,
         empleadoId: parsed.empleadoId,
       });
-      if (turnoResult.success) {
-        turnoId = turnoResult.data.turnoId;
+      if (!turnoResult.success) {
+        throw new ActionError(turnoResult.error?.message ?? 'Debe abrir un turno antes de vender', 'NO_TURNO_ACTIVO');
       }
+      turnoId = turnoResult.data.turnoId;
     }
 
     let ventaId: string | null = null;
     await prisma.$transaction(async (tx) => {
+      if (turnoId) await requireOpenShift(tx, tenantId, turnoId, parsed.puntoDeVentaId);
       // CRM-T2/B4: re-validación del tope DENTRO de la transacción con el lock
       // de crédito del cliente — el saldo leído antes de abrir la transacción
       // pudo quedar obsoleto frente a otro crédito concurrente del mismo

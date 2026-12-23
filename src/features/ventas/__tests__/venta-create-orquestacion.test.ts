@@ -41,6 +41,7 @@ vi.mock('@/features/turnos-pos', () => ({
 
 const { mockTx, mockPrismaExtras } = vi.hoisted(() => {
 	const mockTx = {
+		turnoPuntoVenta: { findFirst: vi.fn().mockResolvedValue({ id: "turno-1", puntoDeVentaId: "pv-1", estado: "ABIERTO" }) },
 		$queryRaw: vi.fn(),
 		serieFacturacion: {
 			findFirst: vi.fn(),
@@ -444,7 +445,7 @@ describe('resolución server-side del cupón POS', () => {
     vi.mocked(prisma.cupon.findFirst).mockResolvedValue(cupon as never);
     vi.mocked(prisma.cuponUso.count).mockResolvedValue(0);
     mockTx.cupon.findFirst.mockResolvedValue(cupon);
-    mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([{ cuponId: 'cup-1' }]);
+    mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ id: 'turno-1' }]).mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([{ cuponId: 'cup-1' }]);
     mockTx.cuponUso.findFirst.mockResolvedValue(null);
     mockTx.cuponUso.count.mockResolvedValue(0);
   });
@@ -596,7 +597,7 @@ describe('resolución server-side del cupón POS', () => {
   });
 
   it('si desaparece el cupón original, no aplica el mismo código a otro ID', async () => {
-    mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([]);
+    mockTx.$queryRaw.mockReset().mockResolvedValueOnce([{ id: 'turno-1' }]).mockResolvedValueOnce([{ clienteId: 'c-1' }]).mockResolvedValueOnce([]);
     mockTx.cupon.findFirst.mockResolvedValue({ ...cupon, cuponId: 'cup-reemplazo' });
     await expect(VentaMutationService.create({ input: { ...input, metodoPago: 'EFECTIVO', montoEfectivo: 900 }, user: adminUser })).rejects.toMatchObject({ code: 'CUPON_INVALIDO' });
     expect(mockTx.cuponUso.create).not.toHaveBeenCalled();

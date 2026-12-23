@@ -11,6 +11,8 @@ import { expectActionSuccess } from "@/test/action-response";
 // ── Mocks de dependencias externas ────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
+	$queryRaw: vi.fn(),
+	$transaction: vi.fn((fn: (tx: unknown) => unknown) => fn(mockPrisma)),
 	devolucionVenta: { aggregate: vi.fn().mockResolvedValue({ _sum: { montoReembolsado: 0 } }) },
 	puntoDeVenta: {
 		findFirst: vi.fn(),
@@ -22,6 +24,7 @@ const mockPrisma = vi.hoisted(() => ({
 		update: vi.fn(),
 	},
 	venta: {
+		findMany: vi.fn(),
 		aggregate: vi.fn(),
 	},
 }));
@@ -316,9 +319,7 @@ describe("cerrarTurnoAction", () => {
 			puntoDeVenta: { pvId: "pv-1" },
 		});
 		// Venta.total está en centavos → 10000 coincide con el arqueo
-		mockPrisma.venta.aggregate.mockResolvedValue({
-			_sum: { total: 10000 },
-		});
+		mockPrisma.venta.findMany.mockResolvedValue([{ estado: "ENTREGADA", metodoPago: "EFECTIVO", total: 10000, montoEfectivo: 10000 }]);
 		mockPrisma.turnoPuntoVenta.update.mockResolvedValue(
 			buildTurno({ estado: "CERRADO" }),
 		);
@@ -328,7 +329,7 @@ describe("cerrarTurnoAction", () => {
 		expect(result.success).toBe(true);
 		expect(mockPrisma.turnoPuntoVenta.update).toHaveBeenCalledWith(
 			expect.objectContaining({
-				where: { id: "turno-1" },
+				where: { id: "turno-1", tenantId: "tenant-mock-1", estado: "ABIERTO" },
 				data: expect.objectContaining({ estado: "CERRADO" }),
 			}),
 		);
