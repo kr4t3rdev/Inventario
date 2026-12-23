@@ -56,3 +56,23 @@ jobs:
       - run: NODE_ENV=test pnpm exec tsx prisma/seed/plans-seed.ts
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec playwright test --config playwright.crm.config.ts --workers=1
+
+  typecheck-tests:
+    if: startsWith(github.head_ref, 'feat/crm-train/') && github.event.pull_request.head.repo.full_name == github.repository
+    name: CRM TypeScript global de pruebas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.base_ref == 'main' && github.sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: '10.22.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck:tests

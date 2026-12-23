@@ -13,3 +13,8 @@
 - Zod 4: PATCH de trigger/webhook aplicaba defaults omitidos (riesgo de reactivar automatización y sobrescribir payload). RED 2/2 y GREEN 2/2, acción de trigger vuelve a actualizar solo nombre. Create mantiene defaults; PATCH no.
 - 135 archivos, 1.130 unitarias focalizadas verdes (CRM, ventas, CI, permisos, backups, aislamiento). 154/154 regresiones de ventas incluidas. Guardas D1–D4 preservadas, no activar flags.
 - PostgreSQL 17 aislado (sin acceso a producción): 260 migraciones desde cero, 0 incompletas. Primera corrida CRM/ventas 86 pasadas, 1 omitida, 2 fallos por fixture combinado con 20 unidades físicas pero 10 con fuente FIFO; se amplió exclusivamente la evidencia sintética de compra a 20, costo 100 por unidad, total 2000. La regla de valoración monetaria no se relajó. Reejecución del archivo de rollback formal: 14/14 aprobadas, incluyendo pedido y cashback con failpoints. Falta repetir suite completa.
+
+## 03:25 ET: candidato local
+- Merge commit 81a07c04d64af7a5860a1a99a959fde584e7b9ea con ambos padres exactos. TypeScript aplicación 0 errores tras adaptar fixture E2E al adaptador Prisma 7.
+- Typecheck global pruebas en Mac (heap 4 GB) agotó memoria; no se alteró tsconfig. Se añade job independiente en workflow CRM para ejecutar el script canónico en runner CI. OpenAPI existente se activa por cambios de package.json y rutas móviles.
+- Primer push falló por TLS/red (RPC curl 56, expected flush after ref listing), rama no creada a 03:25. No se duplicó worktree ni merge. Reintento con el mismo candidato y corte CI.
