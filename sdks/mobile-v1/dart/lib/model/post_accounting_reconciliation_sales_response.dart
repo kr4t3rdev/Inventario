@@ -22,6 +22,8 @@ class PostAccountingReconciliationSalesResponse {
     this.montoConvertido,
     this.fechaReconciliacion,
     this.observaciones,
+    this.montoCuenta,
+    this.monedaCuenta,
   });
 
   ///
@@ -78,6 +80,10 @@ class PostAccountingReconciliationSalesResponse {
 
   String? observaciones;
 
+  num? montoCuenta;
+
+  String? monedaCuenta;
+
   @override
   bool operator ==(Object other) => identical(this, other) || other is PostAccountingReconciliationSalesResponse &&
     other.reconciliacionId == reconciliacionId &&
@@ -88,7 +94,9 @@ class PostAccountingReconciliationSalesResponse {
     other.tasaCambio == tasaCambio &&
     other.montoConvertido == montoConvertido &&
     other.fechaReconciliacion == fechaReconciliacion &&
-    other.observaciones == observaciones;
+    other.observaciones == observaciones &&
+    other.montoCuenta == montoCuenta &&
+    other.monedaCuenta == monedaCuenta;
 
   @override
   int get hashCode =>
@@ -101,10 +109,12 @@ class PostAccountingReconciliationSalesResponse {
     (tasaCambio == null ? 0 : tasaCambio!.hashCode) +
     (montoConvertido == null ? 0 : montoConvertido!.hashCode) +
     (fechaReconciliacion == null ? 0 : fechaReconciliacion!.hashCode) +
-    (observaciones == null ? 0 : observaciones!.hashCode);
+    (observaciones == null ? 0 : observaciones!.hashCode) +
+    (montoCuenta == null ? 0 : montoCuenta!.hashCode) +
+    (monedaCuenta == null ? 0 : monedaCuenta!.hashCode);
 
   @override
-  String toString() => 'PostAccountingReconciliationSalesResponse[reconciliacionId=$reconciliacionId, cuentaId=$cuentaId, tipoPagoId=$tipoPagoId, monto=$monto, moneda=$moneda, tasaCambio=$tasaCambio, montoConvertido=$montoConvertido, fechaReconciliacion=$fechaReconciliacion, observaciones=$observaciones]';
+  String toString() => 'PostAccountingReconciliationSalesResponse[reconciliacionId=$reconciliacionId, cuentaId=$cuentaId, tipoPagoId=$tipoPagoId, monto=$monto, moneda=$moneda, tasaCambio=$tasaCambio, montoConvertido=$montoConvertido, fechaReconciliacion=$fechaReconciliacion, observaciones=$observaciones, montoCuenta=$montoCuenta, monedaCuenta=$monedaCuenta]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
@@ -153,6 +163,16 @@ class PostAccountingReconciliationSalesResponse {
     } else {
       json[r'observaciones'] = null;
     }
+    if (this.montoCuenta != null) {
+      json[r'montoCuenta'] = this.montoCuenta;
+    } else {
+      json[r'montoCuenta'] = null;
+    }
+    if (this.monedaCuenta != null) {
+      json[r'monedaCuenta'] = this.monedaCuenta;
+    } else {
+      json[r'monedaCuenta'] = null;
+    }
     return json;
   }
 
@@ -188,6 +208,10 @@ class PostAccountingReconciliationSalesResponse {
             : num.parse('${json[r'montoConvertido']}'),
         fechaReconciliacion: mapDateTime(json, r'fechaReconciliacion', r''),
         observaciones: mapValueOfType<String>(json, r'observaciones'),
+        montoCuenta: json[r'montoCuenta'] == null
+            ? null
+            : num.parse('${json[r'montoCuenta']}'),
+        monedaCuenta: mapValueOfType<String>(json, r'monedaCuenta'),
       );
     }
     return null;

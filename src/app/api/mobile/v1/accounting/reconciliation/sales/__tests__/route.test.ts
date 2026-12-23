@@ -67,7 +67,7 @@ describe('mobile accounting reconciliation sales route', () => {
   it('reconciles one sale payment for the authenticated tenant', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
     vi.mocked(AccountingReconciliationService.reconcileSale).mockResolvedValue({
-      reconciliacionId: 'rv-1',
+      reconciliacionId: 'rv-1', monto: 100, moneda: 'CUP', montoCuenta: 10, monedaCuenta: 'USD', idempotencyPayloadHash:'private-hash',
     } as never);
 
     const request = new NextRequest(
@@ -79,6 +79,7 @@ describe('mobile accounting reconciliation sales route', () => {
           ventaId: 'v-1',
           cuentaId: 'cb-1',
           tipoPagoId: 'tp-1',
+          idempotencyKey: 'r14-test-payment',
           monto: 100,
           moneda: 'CUP',
         }),
@@ -90,11 +91,15 @@ describe('mobile accounting reconciliation sales route', () => {
 
     expect(response.status).toBe(200);
     expect(data.reconciliacionId).toBe('rv-1');
+    expect(data.montoCuenta).toBe(10);
+    expect(data.monedaCuenta).toBe('USD');
+    expect(data).not.toHaveProperty('idempotencyPayloadHash');
     expect(AccountingReconciliationService.reconcileSale).toHaveBeenCalledWith({
       input: {
         ventaId: 'v-1',
         cuentaId: 'cb-1',
         tipoPagoId: 'tp-1',
+        idempotencyKey: 'r14-test-payment',
         monto: 100,
         moneda: 'CUP',
       },
@@ -117,6 +122,7 @@ describe('mobile accounting reconciliation sales route', () => {
           ventaId: 'v-1',
           cuentaId: 'cb-1',
           tipoPagoId: 'tp-1',
+          idempotencyKey: 'r14-test-payment',
           monto: 100,
         }),
       },

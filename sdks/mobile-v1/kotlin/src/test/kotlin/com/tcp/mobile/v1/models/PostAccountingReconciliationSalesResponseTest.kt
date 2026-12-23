@@ -79,5 +79,17 @@ class PostAccountingReconciliationSalesResponseTest : ShouldSpec() {
             //modelInstance.observaciones shouldBe ("TODO")
         }
 
+        // to test the property `montoCuenta`
+        should("test montoCuenta") {
+            // uncomment below to test the property
+            //modelInstance.montoCuenta shouldBe ("TODO")
+        }
+
+        // to test the property `monedaCuenta`
+        should("test monedaCuenta") {
+            // uncomment below to test the property
+            //modelInstance.monedaCuenta shouldBe ("TODO")
+        }
+
     }
 }

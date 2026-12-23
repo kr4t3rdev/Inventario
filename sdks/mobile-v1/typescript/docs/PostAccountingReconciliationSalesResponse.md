@@ -16,6 +16,8 @@ Name | Type
 `montoConvertido` | number
 `fechaReconciliacion` | Date
 `observaciones` | string
+`montoCuenta` | number
+`monedaCuenta` | string
 
 ## Example
 
@@ -33,6 +35,8 @@ const example = {
   "montoConvertido": null,
   "fechaReconciliacion": null,
   "observaciones": null,
+  "montoCuenta": null,
+  "monedaCuenta": null,
 } satisfies PostAccountingReconciliationSalesResponse
 
 console.log(example)

@@ -1020,6 +1020,7 @@ example().catch(console.error);
 | **200** | Operación completada |  -  |
 | **400** | Solicitud inválida |  -  |
 | **401** | No autenticado |  -  |
+| **409** | Clave de idempotencia reutilizada con un payload distinto |  -  |
 | **500** | Error interno |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)

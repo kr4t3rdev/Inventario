@@ -15,6 +15,7 @@ public struct SaleReconciliationRequest: Codable, JSONEncodable, Hashable {
     public static let ventaIdRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
     public static let cuentaIdRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
     public static let tipoPagoIdRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
+    public static let idempotencyKeyRule = StringRule(minLength: 1, maxLength: 128, pattern: nil)
     public var ventaId: String
     public var cuentaId: String
     public var tipoPagoId: String
@@ -22,8 +23,14 @@ public struct SaleReconciliationRequest: Codable, JSONEncodable, Hashable {
     public var moneda: String?
     public var fechaReconciliacion: Date?
     public var observaciones: String?
+    /** Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud. */
+    public var idempotencyKey: String
+    /** Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP. */
+    public var tasaCambio: Double?
+    /** Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren. */
+    public var tasaCambioCuenta: Double?
 
-    public init(ventaId: String, cuentaId: String, tipoPagoId: String, monto: Double, moneda: String? = nil, fechaReconciliacion: Date? = nil, observaciones: String? = nil) {
+    public init(ventaId: String, cuentaId: String, tipoPagoId: String, monto: Double, moneda: String? = nil, fechaReconciliacion: Date? = nil, observaciones: String? = nil, idempotencyKey: String, tasaCambio: Double? = nil, tasaCambioCuenta: Double? = nil) {
         self.ventaId = ventaId
         self.cuentaId = cuentaId
         self.tipoPagoId = tipoPagoId
@@ -31,6 +38,9 @@ public struct SaleReconciliationRequest: Codable, JSONEncodable, Hashable {
         self.moneda = moneda
         self.fechaReconciliacion = fechaReconciliacion
         self.observaciones = observaciones
+        self.idempotencyKey = idempotencyKey
+        self.tasaCambio = tasaCambio
+        self.tasaCambioCuenta = tasaCambioCuenta
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -41,6 +51,9 @@ public struct SaleReconciliationRequest: Codable, JSONEncodable, Hashable {
         case moneda
         case fechaReconciliacion
         case observaciones
+        case idempotencyKey
+        case tasaCambio
+        case tasaCambioCuenta
     }
 
     // Encodable protocol methods
@@ -54,6 +67,9 @@ public struct SaleReconciliationRequest: Codable, JSONEncodable, Hashable {
         try container.encodeIfPresent(moneda, forKey: .moneda)
         try container.encodeIfPresent(fechaReconciliacion, forKey: .fechaReconciliacion)
         try container.encodeIfPresent(observaciones, forKey: .observaciones)
+        try container.encode(idempotencyKey, forKey: .idempotencyKey)
+        try container.encodeIfPresent(tasaCambio, forKey: .tasaCambio)
+        try container.encodeIfPresent(tasaCambioCuenta, forKey: .tasaCambioCuenta)
     }
 }
 
