@@ -10,6 +10,7 @@ import type { Prisma } from '@/generated/prisma/client'
 import { AuditLogService } from '@/lib/services/audit-log-service'
 import { requireTenant } from '@/lib/services/tenant-scope'
 import { ActionError } from '@/lib/server-actions'
+import { APPLIED_EXPENSE_RECONCILIATION_STATES } from '../domain/expense-reconciliation-states'
 import type { AuthenticatedUser } from '@/lib/auth-middleware'
 import {
   applyPagoGastoWorkflow,
@@ -202,6 +203,7 @@ export async function reconciliarGastoAdapter(
     const whereRec: any = {
       tenantId,
       tipoGasto: validatedData.tipoGasto,
+      estado: { in: [...APPLIED_EXPENSE_RECONCILIATION_STATES] },
       ...(validatedData.periodo && { periodo: validatedData.periodo }),
     }
     whereRec.referenciaId = referenciaId

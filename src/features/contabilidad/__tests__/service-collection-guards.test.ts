@@ -13,17 +13,18 @@ const input = { ventaServicioId: 'sale-1', distribuciones: [
 const client = {
   ventaServicios: { findFirst: vi.fn() },
   reconciliacionServicio: { findFirst: vi.fn() },
-  cuentaBancaria: { count: vi.fn() },
-  tipoPago: { count: vi.fn() },
+  cuentaBancaria: { findMany: vi.fn() },
+  tipoPago: { findMany: vi.fn() },
+  $queryRaw: vi.fn(),
 };
 
 describe('service collection security guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    client.ventaServicios.findFirst.mockResolvedValue({ total: 100, reconciliado: false });
+    client.ventaServicios.findFirst.mockResolvedValue({ total: 100, moneda: 'CUP', reconciliado: false });
     client.reconciliacionServicio.findFirst.mockResolvedValue(null);
-    client.cuentaBancaria.count.mockResolvedValue(1);
-    client.tipoPago.count.mockResolvedValue(1);
+    client.cuentaBancaria.findMany.mockResolvedValue([{ cuentaId: 'bank-1', moneda: 'CUP', tipoCuenta: 'CORRIENTE' }]);
+    client.tipoPago.findMany.mockResolvedValue([{ tipoId: 'payment-1', requiereCuenta: false, cuentaDefecto: null }]);
   });
 
   it.each([NaN, Infinity, -1, 0])('rejects nonpositive or nonfinite amount %s', (monto) => {
@@ -45,26 +46,26 @@ describe('service collection security guards', () => {
   it('checks each persisted target explicitly within the authenticated tenant', async () => {
     expect(await assertServiceCollectionTargets(
       client as unknown as Prisma.TransactionClient, 'tenant-1', input,
-    )).toBe(100);
+    )).toMatchObject({ sale: { total: 100, moneda: 'CUP', reconciliado: false } });
     expect(client.ventaServicios.findFirst).toHaveBeenCalledWith({
       where: { ventaServicioId: 'sale-1', tenantId: 'tenant-1' },
-      select: { total: true, reconciliado: true },
+      select: { total: true, moneda: true, reconciliado: true },
     });
-    expect(client.cuentaBancaria.count).toHaveBeenCalledWith({
-      where: { tenantId: 'tenant-1', cuentaId: { in: ['bank-1'] } },
-    });
-    expect(client.tipoPago.count).toHaveBeenCalledWith({
-      where: { tenantId: 'tenant-1', tipoId: { in: ['payment-1'] } },
-    });
+    expect(client.cuentaBancaria.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'tenant-1', cuentaId: { in: ['bank-1'] }, isActive: true },
+    }));
+    expect(client.tipoPago.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: 'tenant-1', tipoId: { in: ['payment-1'] }, isActive: true },
+    }));
   });
 
   it.each(['sale', 'bank', 'payment', 'already-paid', 'existing-receipt'])(
     'fails closed for %s', async (target) => {
       if (target === 'sale') client.ventaServicios.findFirst.mockResolvedValue(null);
-      if (target === 'bank') client.cuentaBancaria.count.mockResolvedValue(0);
-      if (target === 'payment') client.tipoPago.count.mockResolvedValue(0);
+      if (target === 'bank') client.cuentaBancaria.findMany.mockResolvedValue([]);
+      if (target === 'payment') client.tipoPago.findMany.mockResolvedValue([]);
       if (target === 'already-paid') {
-        client.ventaServicios.findFirst.mockResolvedValue({ total: 100, reconciliado: true });
+        client.ventaServicios.findFirst.mockResolvedValue({ total: 100, moneda: 'CUP', reconciliado: true });
       }
       if (target === 'existing-receipt') {
         client.reconciliacionServicio.findFirst.mockResolvedValue({ reconciliacionId: 'receipt-1' });

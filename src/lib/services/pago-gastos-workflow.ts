@@ -1,3 +1,4 @@
+import { APPLIED_EXPENSE_RECONCILIATION_STATES } from '@/features/contabilidad/domain/expense-reconciliation-states'
 import type { Prisma } from '@/generated/prisma/client'
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { normalizeAccountingAmount } from '@/features/contabilidad/domain/accounting-amount'
@@ -130,6 +131,14 @@ async function lockAndValidateReference(
   }
   if (!source || source.tenantId !== params.tenantId || source.deletedAt || source.isPagado === 'ELIMINANDO' || source.estado === 'ELIMINANDO') {
     throw createGastoWorkflowError(404, 'REFERENCIA_NO_ENCONTRADA', 'Referencia de gasto no encontrada o eliminada')
+  }
+  if (!params.cuentaPorPagarId && (params.tipoGasto === 'gastoDE' || params.tipoGasto === 'compra')) {
+    const payable = await tx.cuentaPorPagar.findFirst({
+      where: { tenantId: params.tenantId, deletedAt: null, estado: { in: ['PENDIENTE', 'PARCIAL'] },
+        ...(params.tipoGasto === 'gastoDE' ? { gastosDEId: params.referenciaId } : { gastoCompraId: params.referenciaId }) },
+      select: { cuentaPorPagarId: true },
+    })
+    if (payable) throw createGastoWorkflowError(409, 'CXP_ACTIVA', 'Utilice el pago de la cuenta por pagar vigente')
   }
   if (params.cuentaPorPagarId) {
     if (params.tipoGasto === 'salario') {
@@ -388,7 +397,7 @@ export async function applyPagoGastoWorkflow(
         tipoGasto: params.tipoGasto,
         referenciaId: params.referenciaId,
         estado: {
-          in: ['PAGADA', 'PARCIAL']
+          in: [...APPLIED_EXPENSE_RECONCILIATION_STATES]
         }
       },
       select: { reconciliacionId: true }
