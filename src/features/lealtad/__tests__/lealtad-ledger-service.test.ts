@@ -5,7 +5,7 @@ import { otorgarPuntosPorVenta } from '../services/lealtad-ledger-service';
 const data = { tenantId: 't1', clienteId: 'c1', ventaId: 'v1' };
 const db = {
   $queryRaw: vi.fn(), historialPuntos: { findFirst: vi.fn(), create: vi.fn() },
-  programaLealtad: { findFirst: vi.fn() }, clienteLealtad: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+  devolucionVenta: { findFirst: vi.fn() }, programaLealtad: { findFirst: vi.fn() }, clienteLealtad: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 };
 const tx = db as unknown as Prisma.TransactionClient;
 const programa = { programaId: 'p1', puntosPorPeso: 2 };
@@ -14,6 +14,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   db.$queryRaw.mockResolvedValueOnce([{ clienteId: 'c1', total: 199 }]).mockResolvedValueOnce([{ clienteId: 'c1' }]);
   db.historialPuntos.findFirst.mockResolvedValue(null);
+  db.devolucionVenta.findFirst.mockResolvedValue(null);
   db.programaLealtad.findFirst.mockResolvedValue(programa);
   db.clienteLealtad.findFirst.mockResolvedValue(perfil);
   db.clienteLealtad.create.mockResolvedValue({ ...perfil, saldoPuntos: 0 });
