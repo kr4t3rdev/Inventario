@@ -194,7 +194,7 @@ export const realizarArqueoAction = withAction(
 			.reduce((sum, v) => sum + (v.montoTarjeta ?? 0), 0);
 
 		const esperadoTransferencia = turno.ventas
-			.filter((v) => v.metodoPago === "TRANSFERENCIA")
+			.filter((v) => v.metodoPago === "TRANSFERENCIA" || v.metodoPago === "MIXTO")
 			.reduce((sum, v) => sum + (v.montoTransferencia ?? 0), 0);
 
 		const esperadoCredito = turno.ventas
