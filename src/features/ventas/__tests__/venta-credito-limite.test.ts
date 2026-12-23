@@ -36,6 +36,8 @@ const { mockTx, mockClienteFindFirst, mockCxcFindMany, mockPrismaExtras } = vi.h
 	const mockClienteFindFirst = vi.fn();
 	const mockCxcFindMany = vi.fn();
 	const mockTx = {
+		turnoPuntoVenta: { findFirst: vi.fn().mockResolvedValue({ id: "turno-1", puntoDeVentaId: "pv-1", estado: "ABIERTO" }) },
+		$queryRaw: vi.fn(),
 		serieFacturacion: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 		venta: { create: vi.fn().mockResolvedValue({ ventaId: 'v-1' }) },
 		producto: { findUnique: vi.fn() },

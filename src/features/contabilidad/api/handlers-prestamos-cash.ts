@@ -174,7 +174,7 @@ export async function handlePostPrestamoCashPago(request: NextRequest, context: 
   const body = prestamoCashPagoSchema.parse(await request.json())
   const prestamo = await prisma.prestamoCash.findFirst({ where: { id, deletedAt: null }, include: { cuentaPorCobrar: true } })
   if (!prestamo) return NextResponse.json({ error: 'Préstamo no encontrado' }, { status: 404 })
-  if (prestamo.estado === 'PAGADO' || prestamo.estado === 'CANCELADO') return NextResponse.json({ error: 'El préstamo no admite más pagos' }, { status: 400 })
+  if (prestamo.estado === 'PAGADO' || prestamo.estado === 'CANCELADO' || prestamo.cuentaPorCobrar.estado === 'ANULADA') return NextResponse.json({ error: 'El préstamo no admite más pagos' }, { status: 400 })
   const sp = calcularSaldoPendientePrestamo(Number(prestamo.cuentaPorCobrar.montoDeuda), Number(prestamo.cuentaPorCobrar.montoPagado))
   if (body.monto > sp) return NextResponse.json({ error: `El monto excede el saldo pendiente de ${sp}` }, { status: 400 })
 
@@ -184,7 +184,8 @@ export async function handlePostPrestamoCashPago(request: NextRequest, context: 
     await tx.cuentaBancaria.update({ where: { cuentaId: body.cuentaId }, data: { saldo: { increment: body.monto } } })
     const nmp = Number((Number(prestamo.cuentaPorCobrar.montoPagado) + body.monto).toFixed(2))
     const td = Number(prestamo.cuentaPorCobrar.montoDeuda); const ns = calcularSaldoPendientePrestamo(td, nmp); const nec = ns <= 0.01 ? 'PAGADA' : 'PARCIAL'
-    await tx.cuentaPorCobrar.update({ where: { id: prestamo.cuentaPorCobrarId }, data: { montoPagado: nmp, estado: nec } })
+    const claimed = await tx.cuentaPorCobrar.updateMany({ where: { id: prestamo.cuentaPorCobrarId, tenantId: prestamo.tenantId, estado: { not: 'ANULADA' } }, data: { montoPagado: nmp, estado: nec } })
+    if (claimed.count !== 1) throw new Error('La cuenta por cobrar está anulada')
     if (nec === 'PAGADA') await tx.prestamoCash.update({ where: { id: prestamo.id }, data: { estado: 'PAGADO' } })
     return r
   })

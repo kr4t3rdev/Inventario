@@ -1,3 +1,4 @@
+import { lockShiftRow } from '@/features/turnos-pos/shift-lock';
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { repartirCostoMovimiento } from '@/features/inventario/costo-movimiento';
 import { Prisma } from '@/generated/prisma/client';
@@ -193,6 +194,17 @@ export const DevolucionVentaService = {
       try {
         return await prisma.$transaction(
       async (tx) => {
+        // Bloquear antes de inventario para mantener el mismo orden de adquisición que las ventas.
+        const candidatoTurno = await tx.turnoPuntoVenta.findFirst({
+          where: { tenantId, puntoDeVentaId: venta.puntoDeVentaId, estado: 'ABIERTO' },
+          select: { id: true },
+        });
+        if (candidatoTurno) await lockShiftRow(tx, tenantId, candidatoTurno.id);
+        const turnoAbierto = candidatoTurno ? await tx.turnoPuntoVenta.findFirst({
+          where: { id: candidatoTurno.id, tenantId, puntoDeVentaId: venta.puntoDeVentaId, estado: 'ABIERTO' },
+          select: { id: true },
+        }) : null;
+
         await tx.$queryRaw`
           SELECT "ventaId" FROM "Venta"
           WHERE "ventaId" = ${parsed.ventaId} AND "tenantId" = ${tenantId}
@@ -207,6 +219,9 @@ export const DevolucionVentaService = {
           select: VENTA_DEVOLUCION_SELECT,
         });
         assertVentaDevolvible(actual, tenantId);
+        if (actual.puntoDeVentaId !== venta.puntoDeVentaId) {
+          throw new ActionError('El punto de venta cambió durante la devolución', 'CONFLICT');
+        }
 
         // Devoluciones previas activas (para disponibilidad por ítem).
         const previas = await tx.devolucionVentaItem.findMany({
@@ -410,14 +425,7 @@ export const DevolucionVentaService = {
           0,
         );
 
-        const turnoAbierto = await tx.turnoPuntoVenta.findFirst({
-          where: {
-            tenantId,
-            puntoDeVentaId: actual.puntoDeVentaId,
-            estado: 'ABIERTO',
-          },
-          select: { id: true },
-        });
+
 
         const finanzas = resolverTratamientoFinanciero({
           total: montos.total,
