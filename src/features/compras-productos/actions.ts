@@ -13,6 +13,7 @@ import { prisma } from '@/lib/prisma';
 import { hasFeature, requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { calcularPrecioCostoCompra } from '@/lib/inventory-cost-utils';
 import { applyAnticipoAllocations } from '@/lib/services/anticipos-workflow';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { applyPagoGastoWorkflow } from '@/lib/services/pago-gastos-workflow';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
@@ -157,6 +158,11 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
 
   try {
     const resultado = await prisma.$transaction(async (tx: any) => {
+      // La aplicación del anticipo comparte el lock de contabilidad con su
+      // financiación y el reverso de reposiciones: contabilidad precede a OC/productos.
+      if (parsed.formaPago === FORMA_PAGO_ANTICIPO_PAGO && parsed.anticipoPagoId) {
+        await acquireAccountingTenantLock(tx, tenantId);
+      }
       if (parsed.formaPago === 'PAGO_COMPLETO') {
         const accountingPolicy = await tx.tenantAccountingPolicy.findUnique({
           where: { tenantId },

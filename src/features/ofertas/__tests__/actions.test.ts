@@ -626,8 +626,11 @@ describe('Ofertas Server Actions', () => {
         subtotal: 1000, impuestos: 0, total: 1000, items: [],
         cliente: { clienteId: 'cli-1', nombre: 'Test' },
       } as any);
-      vi.mocked(applyFacturacionCobroWorkflow).mockResolvedValue({ ventaId: 'ven-1' } as any);
+      vi.mocked(applyFacturacionCobroWorkflow).mockResolvedValue({ tipoVencimiento: 'contra_pago', reconciliacionId: 'rec-1' });
       vi.mocked(applyAnticipoAllocations).mockResolvedValue([]);
+      mockTx.serieFacturacion.findFirst.mockResolvedValue({ serieId: 'serie-1', prefijo: 'FV', consecutivo: 5, esPorDefecto: true });
+      mockTx.serieFacturacion.update.mockResolvedValue({ serieId: 'serie-1', consecutivo: 6 });
+      mockTx.venta.create.mockResolvedValue({ ventaId: 'ven-1' });
       mockTx.factura.create.mockResolvedValue({ idFactura: 'fac-1' });
 
       const result = await facturarOfertaAction({
@@ -638,6 +641,11 @@ describe('Ofertas Server Actions', () => {
       });
 
       expect(result.success).toBe(true);
+      // Orden turno → oferta → contabilidad → documento.
+      expect(mockTx.$executeRaw).toHaveBeenNthCalledWith(1, expect.anything(), JSON.stringify(['oferta', 'tenant-test', 'of-1']));
+      expect(mockTx.$executeRaw).toHaveBeenNthCalledWith(2, expect.anything(), 'tenant-test');
+      expect(mockTx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mockTx.$executeRaw.mock.invocationCallOrder[0]);
+      expect(mockTx.$executeRaw.mock.invocationCallOrder[1]).toBeLessThan(mockTx.venta.create.mock.invocationCallOrder[0]);
       expect(applyAnticipoAllocations).toHaveBeenCalledWith(
         mockTx,
         [{ anticipoId: 'ant-1', montoAplicado: 1000 }],
