@@ -40,6 +40,7 @@ vi.mock('googleapis', () => ({
 vi.mock('@/lib/db/platform-prisma', () => ({
   prismaPlatform: {
     user: { findUnique, findMany: findUsers, create, update: vi.fn() },
+    tenantMembership: { findFirst: vi.fn() },
     account: { create: createAccount, findUnique: findAccount, upsert: upsertAccount },
     $transaction: vi.fn(async (operation) => operation((await import('@/lib/db/platform-prisma')).prismaPlatform)),
     userSession: { create: vi.fn() },
@@ -316,6 +317,20 @@ describe('Google OAuth callback', () => {
     expect(response.headers.get('location')).toContain('google_link_verification_required');
     expect(upsertAccount).not.toHaveBeenCalled();
     expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it('routes an approved worker with a stale onboarding status into the app', async () => {
+    const { prismaPlatform } = await import('@/lib/db/platform-prisma');
+    const { resolveTenantContext } = await import('@/lib/auth-middleware');
+    findUnique.mockResolvedValue({
+      userId: 'user-1', email: 'nuevo@gmail.com', googleId: 'google-user-123',
+      isActive: true, expiresAt: null, onboardingStatus: 'awaiting_manager_approval', role: 'regularUser',
+    });
+    vi.mocked(prismaPlatform.tenantMembership.findFirst).mockResolvedValueOnce({ membershipId: 'membership-1' } as never);
+    vi.mocked(resolveTenantContext).mockResolvedValueOnce({ tenantId: 'tenant-1' } as never);
+    const response = await GET(makeCallbackRequest());
+    expect(new URL(response.headers.get('location')!).pathname).toBe('/auth-callback');
+    expect(createSession).toHaveBeenCalled();
   });
 
   it('creates a Better Auth session for an existing Google user', async () => {

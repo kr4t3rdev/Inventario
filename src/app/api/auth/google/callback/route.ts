@@ -197,7 +197,12 @@ export async function GET(request: NextRequest) {
     const user = await tx.user.findUnique({ where: { userId: initialUser.userId }, select })
     if (!user) return redirectAfterOAuth(request, '/login', 'user_inactive')
 
-    const isMidOnboarding = isMidOAuthOnboarding(user.onboardingStatus)
+    let isMidOnboarding = user.role !== 'admin' && isMidOAuthOnboarding(user.onboardingStatus)
+    if (isMidOnboarding && await tx.tenantMembership.findFirst({
+      where: { userId: user.userId, isActive: true }, select: { membershipId: true },
+    })) {
+      isMidOnboarding = false
+    }
     if (!isMidOnboarding && user.isActive === false) {
       return redirectAfterOAuth(request, '/login', 'user_inactive')
     }
@@ -229,6 +234,10 @@ export async function GET(request: NextRequest) {
     if (account.userId !== user.userId) throw new Error('Google account ownership mismatch')
     if (!user.googleId) {
       await tx.user.update({ where: { userId: user.userId }, data: { googleId } })
+    }
+
+    if (!isMidOnboarding && isMidOAuthOnboarding(user.onboardingStatus)) {
+      await tx.user.update({ where: { userId: user.userId }, data: { onboardingStatus: null } })
     }
 
     // Google ya verificó el correo: habilitar continuación de onboarding sin una sesión app.

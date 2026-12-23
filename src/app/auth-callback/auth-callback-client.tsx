@@ -14,7 +14,6 @@ export function AuthCallbackClient() {
 
 	useEffect(() => {
 		let isMounted = true;
-		const isNewUser = searchParams.get("isNewUser") === "true";
 		const error = searchParams.get("error");
 
 		if (error) {
@@ -25,7 +24,8 @@ export function AuthCallbackClient() {
 		void meAction().then((result) => {
 			if (!isMounted) return;
 			if (result.success) {
-				router.replace(isNewUser ? "/onboarding" : "/busy/dashboard");
+				const role = result.data?.user?.role;
+				router.replace(role === "admin" ? "/admin" : role === "salesAgent" ? "/sales-agent/referidos" : "/busy/dashboard");
 			} else {
 				router.replace("/login?error=callback_failed");
 			}
