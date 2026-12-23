@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import { z } from "zod";
+import { createHash } from "node:crypto";
+import { ActionError } from "@/lib/server-actions";
+import { guardAccountingWriteInTransaction } from "@/features/contabilidad/services/period-close-write-guard";
+import { amountInBankCurrency } from "@/features/contabilidad/services/accounting-reconciliation-service";
+import { resolveAppliedReconciliationAmount } from "@/features/contabilidad/domain/applied-reconciliation-amount";
 import { Prisma } from "@/generated/prisma/client";
 import { authenticateUser } from "@/lib/auth-middleware";
 import { AuditLogService } from "@/lib/services/audit-log-service";
@@ -19,8 +24,12 @@ const reconciliacionVentaSchema = z.object({
 	cuentaId: z.string().min(1, "ID de cuenta bancaria es requerido"),
 	tipoPagoId: z.string().min(1, "Tipo de pago es requerido"),
 	monto: z.number().positive("El monto debe ser positivo"),
-	moneda: z.string().default("CUP"),
+	moneda: z.string().trim().min(1).transform(value => value.toUpperCase()).default("CUP"),
 	tasaCambio: z.number().positive().optional(),
+  tasaCambioCuenta: z.number().positive().optional(),
+  tasaCambioOrigen: z.number().positive().optional(),
+  idempotencyKey: z.string().trim().min(1).max(128),
+  fechaReconciliacion: z.string().optional(),
 	verificacionTransferenciaId: z.string().optional(),
 	idTransferencia: z.string().optional(),
 	observaciones: z.string().optional(),
@@ -47,39 +56,10 @@ function normalizeMontoToCup(
 		Number.isFinite(tasaCambio) &&
 		tasaCambio > 0
 	) {
-		return monto * tasaCambio;
+		return new Prisma.Decimal(monto).mul(tasaCambio).toNumber();
 	}
 
 	// Fallback para históricos sin tasa registrada
-	return monto;
-}
-
-/**
- * @description Convierte un monto hacia la moneda de una cuenta bancaria.
- * @param {number} monto - Monto original del pago.
- * @param {string} monedaPago - Moneda en la que viene el pago.
- * @param {string} monedaCuenta - Moneda de la cuenta destino/origen.
- * @param {number | undefined} tasaCambio - Tasa para conversión cuando aplica.
- * @returns {number} Monto expresado en moneda de la cuenta.
- */
-function convertMontoToCuentaMoneda(
-	monto: number,
-	monedaPago: string,
-	monedaCuenta: string,
-	tasaCambio?: number,
-): number {
-	if (monedaPago === monedaCuenta) {
-		return monto;
-	}
-
-	if (
-		typeof tasaCambio === "number" &&
-		Number.isFinite(tasaCambio) &&
-		tasaCambio > 0
-	) {
-		return monto * tasaCambio;
-	}
-
 	return monto;
 }
 
@@ -481,22 +461,16 @@ export async function POST(request: NextRequest) {
 			);
 		}
 
-		const monedasDifierenEnCuenta =
-			validatedData.moneda !== cuentaBancaria.moneda;
-		const requiereTasaCambioCuenta = monedasDifierenEnCuenta;
-		const requiereTasaCambioVenta = validatedData.moneda !== "CUP";
-		if (
-			(requiereTasaCambioCuenta || requiereTasaCambioVenta) &&
-			!validatedData.tasaCambio
-		) {
-			return NextResponse.json(
-				{
-					error: "Se requiere tasa de cambio para convertir el pago.",
-					code: "TASA_CAMBIO_REQUERIDA",
-				},
-				{ status: 400 },
-			);
-		}
+    if (validatedData.moneda !== "CUP" && !validatedData.tasaCambio) {
+      return NextResponse.json({ error: "Se requiere tasa hacia CUP.", code: "TASA_CAMBIO_REQUERIDA" }, { status: 400 });
+    }
+    const hash = createHash('sha256').update(JSON.stringify([
+      'COBRO_VENTA_LEGACY', validatedData.ventaId, validatedData.cuentaId, validatedData.tipoPagoId,
+      validatedData.monto, validatedData.moneda, validatedData.tasaCambio ?? null,
+      validatedData.tasaCambioCuenta ?? null, validatedData.tasaCambioOrigen ?? null,
+      referenciaTransferencia ?? null, validatedData.fechaReconciliacion ?? null, validatedData.observaciones ?? null,
+    ])).digest('hex');
+    let replayed = false;
 
 		const tasaCambio = validatedData.tasaCambio
 			? Number(validatedData.tasaCambio)
@@ -513,13 +487,13 @@ export async function POST(request: NextRequest) {
 		// Evidencia FX del cobro: la exige el motor formal cuando la moneda de
 		// la operacion difiere de la moneda funcional del tenant.
 		let evidenciaFx: ReturnType<typeof buildAppliedFxEvidence> | null = null;
-		if (validatedData.moneda.trim().toUpperCase() !== "CUP") {
+		{
 			try {
 				evidenciaFx = buildAppliedFxEvidence({
 					originalAmount: montoBase,
 					originalCurrency: validatedData.moneda,
 					functionalCurrency: "CUP",
-					exchangeRate: tasaCambio ?? null,
+					exchangeRate: validatedData.moneda === "CUP" ? 1 : tasaCambio ?? null,
 					convertedAmount: montoAplicadoVentaCUP,
 					rateEffectiveAt: fechaOperacion,
 					source: "api-reconciliacion-ventas",
@@ -559,14 +533,12 @@ export async function POST(request: NextRequest) {
 		// Realizar la reconciliación en una transacción
 		const result = await prisma.$transaction(
 			async (tx: Prisma.TransactionClient) => {
-				// Idempotencia por referencia de transferencia si fue enviada
-				if (referenciaTransferencia) {
-					const existingByReference = await tx.reconciliacionVenta.findFirst({
-						where: {
-							tenantId,
-							ventaId: validatedData.ventaId,
-							idTransferencia: referenciaTransferencia,
-						},
+        await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaOperacion, actorId: user.userId });
+        const existing = await tx.reconciliacionVenta.findFirst({
+          where: { tenantId, OR: [
+            { idempotencyKey: validatedData.idempotencyKey },
+            ...(referenciaTransferencia ? [{ ventaId: validatedData.ventaId, idTransferencia: referenciaTransferencia }] : []),
+          ] },
 						include: {
 							venta: {
 								include: {
@@ -580,12 +552,14 @@ export async function POST(request: NextRequest) {
 							cuentaBancaria: true,
 							tipoPago: true,
 						},
-					});
-
-					if (existingByReference) {
-						return existingByReference;
-					}
-				}
+        });
+        if (existing) {
+          if (existing.idempotencyPayloadHash !== hash) {
+            throw createReconciliacionError(409, "IDEMPOTENCIA_CONFLICTO", "Clave o referencia ya registrada con otros datos.");
+          }
+          replayed = true;
+          return existing;
+        }
 
 				// Lock de filas críticas para evitar condiciones de carrera en sobrepago/saldos.
 				await tx.$queryRaw`
@@ -621,12 +595,7 @@ export async function POST(request: NextRequest) {
 					);
 				}
 
-				const montoDestino = convertMontoToCuentaMoneda(
-					montoBase,
-					validatedData.moneda,
-					cuentaDestinoLocked.moneda,
-					tasaCambio,
-				);
+				const montoDestino = amountInBankCurrency(validatedData, validatedData.moneda, cuentaDestinoLocked.moneda.trim().toUpperCase()).toNumber();
 
 				let cuentaOrigenLocked: {
 					cuentaId: string;
@@ -651,12 +620,7 @@ export async function POST(request: NextRequest) {
 						);
 					}
 
-					const montoOrigen = convertMontoToCuentaMoneda(
-						montoBase,
-						validatedData.moneda,
-						cuentaOrigenLocked.moneda,
-						tasaCambio,
-					);
+					const montoOrigen = amountInBankCurrency({ ...validatedData, tasaCambioCuenta: validatedData.tasaCambioOrigen }, validatedData.moneda, cuentaOrigenLocked.moneda.trim().toUpperCase()).toNumber();
 
 					if (cuentaOrigenLocked.saldo < montoOrigen) {
 						throw createReconciliacionError(
@@ -669,27 +633,19 @@ export async function POST(request: NextRequest) {
 
 				const reconciliacionesPrevias = await tx.reconciliacionVenta.findMany({
 					where: { ventaId: validatedData.ventaId, tenantId },
-					select: {
-						monto: true,
-						moneda: true,
-						tasaCambio: true,
-					},
-				});
-
-				const totalPagadoPrevio = reconciliacionesPrevias.reduce((sum, rec) => {
-					return (
-						sum +
-						normalizeMontoToCup(
-							Number(rec.monto || 0),
-							rec.moneda || "CUP",
-							rec.tasaCambio ? Number(rec.tasaCambio) : undefined,
-						)
-					);
-				}, 0);
+        });
+        const totalPagadoPrevio = reconciliacionesPrevias.reduce((sum, rec) => {
+          const sameCurrency = rec.moneda.trim().toUpperCase() === 'CUP';
+          const amount = sameCurrency ? Number(rec.monto) : resolveAppliedReconciliationAmount(rec);
+          if (amount == null || !Number.isFinite(amount) || amount < 0) {
+            throw createReconciliacionError(400, 'EVIDENCIA_FX_INVALIDA', 'Cobro histórico sin evidencia funcional.');
+          }
+          return sum.plus(sameCurrency ? rec.monto : rec.montoConvertido!);
+        }, new Prisma.Decimal(0)).toNumber();
 
 				const totalVenta = Number(venta.total || 0);
-				const nuevoTotalPagado = totalPagadoPrevio + montoAplicadoVentaCUP;
-				if (nuevoTotalPagado > totalVenta + 0.1) {
+				const nuevoTotalPagado = new Prisma.Decimal(totalPagadoPrevio).plus(montoAplicadoVentaCUP).toNumber();
+				if (new Prisma.Decimal(totalPagadoPrevio).plus(montoAplicadoVentaCUP).gt(totalVenta)) {
 					throw createReconciliacionError(
 						400,
 						"MONTO_EXCEDIDO",
@@ -703,9 +659,7 @@ export async function POST(request: NextRequest) {
 					? cuentaOrigenLocked
 					: null;
 				const saldoDecrementoOrigen = origenBancario
-					? convertMontoToCuentaMoneda(
-						montoBase, validatedData.moneda, origenBancario.moneda, tasaCambio,
-					)
+					? amountInBankCurrency({ ...validatedData, tasaCambioCuenta: validatedData.tasaCambioOrigen }, validatedData.moneda, origenBancario.moneda.trim().toUpperCase()).toNumber()
 					: 0;
 				const efectosBancarios = [
 					{
@@ -727,16 +681,20 @@ export async function POST(request: NextRequest) {
 						ventaId: validatedData.ventaId,
 						cuentaId: validatedData.cuentaId,
 						tipoPagoId: validatedData.tipoPagoId,
-						monto: validatedData.monto,
+						monto: new Prisma.Decimal(validatedData.monto),
 						moneda: validatedData.moneda,
-						...(validatedData.tasaCambio != null && {
-							tasaCambio: validatedData.tasaCambio,
-						}),
-						montoConvertido: montoDestino,
-						efectosBancarios,
+						tasaCambio: validatedData.moneda === "CUP" ? 1 : validatedData.tasaCambio,
+						montoConvertido: new Prisma.Decimal(montoAplicadoVentaCUP),
+            montoCuenta: montoDestino,
+            monedaCuenta: cuentaDestinoLocked.moneda.trim().toUpperCase(),
+            idempotencyKey: validatedData.idempotencyKey,
+            idempotencyPayloadHash: hash,
+            fechaReconciliacion: fechaOperacion,
+            efectosBancarios,
 						...(evidenciaFx
 							? {
 									functionalCurrency: evidenciaFx.functionalCurrency,
+									...(evidenciaFx.rateEffectiveAt ? { rateEffectiveAt: new Date(evidenciaFx.rateEffectiveAt) } : {}),
 									fxProvenanceKind: evidenciaFx.fxProvenanceKind,
 									fxProvenanceSource: evidenciaFx.fxProvenanceSource,
 									fxCatalogRateId: evidenciaFx.fxCatalogRateId,
@@ -767,9 +725,7 @@ export async function POST(request: NextRequest) {
 				});
 
 				// Emisor formal no Cash (COBRO_CXC). El valor funcional explicito
-				// usa el importe en CUP de la operacion: en esta ruta legacy
-				// `montoConvertido` guarda el importe en la moneda de la cuenta
-				// bancaria, que no es necesariamente la moneda funcional.
+				// utiliza el importe funcional CUP, separado de montoCuenta.
 				await emitirEventoLiquidacion(
 					tx,
 					{ tenantId, userId: user.userId },
@@ -849,7 +805,7 @@ export async function POST(request: NextRequest) {
 				}
 
 				// Registrar la transacción de moneda si hubo tasa de cambio
-				if (validatedData.tasaCambio) {
+				if (validatedData.moneda !== "CUP" && validatedData.tasaCambio) {
 					await tx.transaccionMoneda.create({
 						data: {
 							tenantId,
@@ -858,7 +814,7 @@ export async function POST(request: NextRequest) {
 							monedaId: validatedData.moneda,
 							montoOriginal: validatedData.monto,
 							tasaCambio: validatedData.tasaCambio,
-							montoConvertido: montoDestino,
+							montoConvertido: montoAplicadoVentaCUP,
 						},
 					});
 				}
@@ -961,7 +917,7 @@ export async function POST(request: NextRequest) {
 
 		// Auditoría no bloqueante para no devolver error si el log falla.
 		try {
-			await AuditLogService.log({
+			if (!replayed) await AuditLogService.log({
 				accion: "CREATE",
 				entidad: "RECONCILIACION",
 				entidadId: result.reconciliacionId,
@@ -1001,6 +957,10 @@ export async function POST(request: NextRequest) {
 				{ status: 400 },
 			);
 		}
+
+		if (error instanceof ActionError) {
+      return NextResponse.json({ error:error.message, code:error.code }, { status:error.code === "IDEMPOTENCIA_CONFLICTO" ? 409 : 400 });
+    }
 
 		const maybeValidationError = error as Error & {
 			status?: number;

@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
+vi.mock('@/features/contabilidad/services/period-close-write-guard', () => ({ guardAccountingWriteInTransaction: vi.fn() }));
+
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
 }));
 
-vi.mock('@/lib/prisma', () => ({
-  default: {
+vi.mock('@/lib/prisma', () => {
+  const prisma = {
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
     venta: {
@@ -21,8 +23,9 @@ vi.mock('@/lib/prisma', () => ({
     tipoPago: {
       findFirst: vi.fn(),
     },
-  },
-}));
+  };
+  return { default: prisma, prisma };
+});
 
 vi.mock('@/lib/auth-middleware', () => ({
   authenticateUser: vi.fn(),
@@ -202,7 +205,7 @@ describe('web accounting reconciliation sales route - GET', () => {
     const response = await POST(
       new NextRequest('http://localhost/api/contabilidad/reconciliacion/ventas', {
         method: 'POST',
-        body: JSON.stringify({ ventaId: 'venta-own', cuentaId: 'cuenta-own', tipoPagoId: 'tipo-own', monto: 20 }),
+        body: JSON.stringify({ idempotencyKey: 'legacy-plan-test', ventaId: 'venta-own', cuentaId: 'cuenta-own', tipoPagoId: 'tipo-own', monto: 20 }),
       }),
     );
 
@@ -250,6 +253,7 @@ describe('web accounting reconciliation sales route - POST', () => {
       new NextRequest('http://localhost/api/contabilidad/reconciliacion/ventas', {
         method: 'POST',
         body: JSON.stringify({
+          idempotencyKey: 'legacy-test-key',
           ventaId: 'venta-own',
           cuentaId: 'cuenta-own',
           tipoPagoId: 'tipo-own',
@@ -323,6 +327,7 @@ describe('web accounting reconciliation sales route - POST', () => {
       new NextRequest('http://localhost/api/contabilidad/reconciliacion/ventas', {
         method: 'POST',
         body: JSON.stringify({
+          idempotencyKey: 'legacy-test-key',
           ventaId: 'venta-own',
           cuentaId: 'cuenta-own',
           tipoPagoId: 'tipo-own',
