@@ -4,6 +4,10 @@ import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../.
 import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
+import { authenticateUser } from '@/lib/auth-middleware';
+import { GET } from '@/app/api/mobile/v1/accounting/reconciliation/expenses/route';
+import { NextRequest } from 'next/server';
+import { AccountingReconciliationService } from '../services/accounting-reconciliation-service';
 import { getGastosPendientesAction } from '../actions-reconciliacion';
 import { buildAppliedFxEvidence } from '../domain/fx-evidence';
 import { reconciliarGastoAdapter } from '../api/reconciliacion-gastos-adapter';
@@ -94,6 +98,28 @@ describe('R20 gastos pendientes #84–86', () => {
       vi.mocked(getCurrentUser).mockResolvedValue(f.actor);
       const web = await getGastosPendientesAction({ soloNoReconciliados: true, limit: 3 });
       expect(web).toMatchObject({ success: true, data: { pagination: { total: 5, totalPages: 2 } } });
+      const mobile = await AccountingReconciliationService.listPendingExpenses({ tenantId: f.tenantId, soloNoReconciliados: true, limit: 3 });
+      expect(mobile).toMatchObject({ pagination: { total: 5, totalPages: 2 } });
+      expect(mobile.gastos.map(g => g.monto)).toEqual([60,60,60]);
+      for (const ref of refs) {
+        const result = await AccountingReconciliationService.listPendingExpenses({ tenantId: f.tenantId, tipoGasto: ref.tipo, soloNoReconciliados: true });
+        expect(result).toMatchObject({ gastos: [{ referenciaId: ref.id, monto: 60 }], pagination: { total: 1 } });
+      }
+    });
+  });
+  it('85 gasto con fila PENDIENTE o REVERSADA conserva 100; aplicada sin FX falla cerrado', async () => {
+    const f = await fixture();
+    await withTestTenant(f.tenantId, async () => {
+      const { gastosDEId } = await f.de();
+      await f.pay('gastoDE', gastosDEId, 'PENDIENTE', 100, false);
+      await f.pay('gastoDE', gastosDEId, 'REVERSADA', 100, false);
+      const list = await AccountingReconciliationService.listPendingExpenses({ tenantId: f.tenantId, soloNoReconciliados: true });
+      expect(list.gastos).toMatchObject([{ referenciaId: gastosDEId, monto: 100 }]);
+      await f.pay('gastoDE', gastosDEId, 'PAGADA', 100, false);
+      vi.mocked(authenticateUser).mockResolvedValue({ user: f.actor });
+      const response = await GET(new NextRequest('http://localhost/api/mobile/v1/accounting/reconciliation/expenses'));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: 'FX_EVIDENCE_MISSING' });
     });
   });
   it('85 adapter permite primer pago real tras una fila no aplicada, no duplica pago posterior', async () => {
@@ -104,6 +130,31 @@ describe('R20 gastos pendientes #84–86', () => {
       await expect(reconciliarGastoAdapter(f.input(gastosDEId), f.actor)).resolves.toBeDefined();
       await expect(reconciliarGastoAdapter(f.input(gastosDEId), f.actor)).rejects.toMatchObject({ code: 'GASTO_YA_RECONCILIADO' });
       expect(await prisma.reconciliacionGasto.count({ where: { tenantId: f.tenantId, referenciaId: gastosDEId, estado: 'PAGADA' } })).toBe(1);
+    });
+  });
+  it('85 pago de tenant ajeno no oculta gasto propio; parcial histórico no autoriza repetición directa', async () => {
+    const f = await fixture();
+    const foreign = await fixture();
+    const { gastosDEId } = await withTestTenant(f.tenantId, f.de);
+    await withTestTenant(foreign.tenantId, () => foreign.pay('gastoDE', gastosDEId, 'PAGADA', 100));
+    await withTestTenant(f.tenantId, async () => {
+      const result = await AccountingReconciliationService.listPendingExpenses({ tenantId: f.tenantId, soloNoReconciliados: true });
+      expect(result.gastos).toMatchObject([{ referenciaId: gastosDEId, monto: 100 }]);
+      await f.pay('gastoDE', gastosDEId, 'PARCIAL', 40);
+      await expect(prisma.$transaction(tx => applyPagoGastoWorkflow(tx, { ...f.input(gastosDEId), monto: 60 }))).rejects.toMatchObject({ code: 'GASTO_YA_RECONCILIADO' });
+    });
+  });
+  it('86 CxP viva excluida y cobro directo forzado rechazado sin saldo bancario modificado', async () => {
+    const f = await fixture();
+    await withTestTenant(f.tenantId, async () => {
+      const { gastosDEId } = await f.de();
+      const cxp = await prisma.cuentaPorPagar.create({ data: { tenantId: f.tenantId, gastosDEId, montoDeuda: 100, saldoPendiente: 100, tipo: 'compra', numeroFactura: randomUUID() } });
+      const list = await AccountingReconciliationService.listPendingExpenses({ tenantId: f.tenantId, soloNoReconciliados: true });
+      expect(list.gastos).toEqual([]);
+      const before = (await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: f.cuentaId } })).saldo;
+      await expect(prisma.$transaction(tx => applyPagoGastoWorkflow(tx, f.input(gastosDEId)))).rejects.toMatchObject({ code: 'CXP_ACTIVA' });
+      expect((await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: f.cuentaId } })).saldo).toEqual(before);
+      expect((await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { cuentaPorPagarId: cxp.cuentaPorPagarId } })).estado).toBe('PENDIENTE');
     });
   });
   it('86 writer directo no permite CxP viva aun sin consultar listado', async () => {
