@@ -121,7 +121,7 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/contabilidad/actions-reconciliacion.ts',
-    occurrences: 10,
+    occurrences: 5,
     reason: 'Preflight de evidencia FX paginado, agregados de saldos y locks FOR UPDATE transaccionales.',
     tenantGuarantee: 'CTE/whereParts y locks incluyen tenantId de requireTenant.',
   },

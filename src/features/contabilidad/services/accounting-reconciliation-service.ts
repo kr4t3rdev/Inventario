@@ -205,29 +205,6 @@ export function validateSaleReconciliationInput(input: {
   cuentaId?: unknown;
   tipoPagoId?: unknown;
   monto?: unknown;
-}): asserts input is {
-  ventaId: string;
-  cuentaId: string;
-  tipoPagoId: string;
-  monto: number;
-  moneda?: string;
-  tasaCambio?: number;
-} {
-  if (
-    typeof input.ventaId !== 'string' || input.ventaId.trim() === '' ||
-    typeof input.cuentaId !== 'string' || input.cuentaId.trim() === '' ||
-    typeof input.tipoPagoId !== 'string' || input.tipoPagoId.trim() === '' ||
-    typeof input.monto !== 'number' || !Number.isFinite(input.monto) || input.monto <= 0
-  ) {
-    throw new ActionError('Datos de reconciliación inválidos', 'VALIDATION_ERROR');
-  }
-}
-
-function validateSaleReconciliationInputStrict(input: {
-  ventaId?: unknown;
-  cuentaId?: unknown;
-  tipoPagoId?: unknown;
-  monto?: unknown;
   idempotencyKey?: unknown;
   moneda?: unknown;
   tasaCambio?: unknown;
@@ -517,7 +494,7 @@ export const AccountingReconciliationService = {
 
   async reconcileSale({ input, user }: { input: SaleReconciliationInput; user: AuthenticatedUser }) {
     const tenantId = requireTenant(user);
-    validateSaleReconciliationInputStrict(input);
+    validateSaleReconciliationInput(input);
     const currency = (input.moneda ?? 'CUP').trim().toUpperCase();
     const fechaReconciliacion = input.fechaReconciliacion ? new Date(input.fechaReconciliacion) : new Date();
     if (!currency || Number.isNaN(fechaReconciliacion.getTime())) {
