@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 import { ActionError } from '@/lib/server-actions';
 import {
   getCuentasPorCobrarSchema,
@@ -323,61 +324,64 @@ export const AccountingAccountsService = {
    * @returns {Promise<{ cuenta: Record<string, unknown>; changed: boolean } | null>} Cuenta y si hubo transición.
    */
   async annulReceivable(input: { id: string; tenantId: string }) {
-    const where = { id: input.id, tenantId: input.tenantId };
-    const existing = await prisma.cuentaPorCobrar.findFirst({
-      where,
-      include: CXC_INCLUDE,
-    });
-    if (!existing) return null;
-    if (existing.inicializacionId != null) {
-      throw new ActionError(
-        'Esta cuenta inicial requiere una reversión contable coordinada',
-        'INITIAL_RECEIVABLE_UPDATE_UNAVAILABLE',
-      );
-    }
-    if (existing.estado === 'ANULADA') {
-      return {
-        cuenta: existing as unknown as Record<string, unknown>,
-        changed: false,
-        previousState: 'ANULADA' as const,
-      };
-    }
-
-    const claimed = await prisma.cuentaPorCobrar.updateMany({
-      where: { ...where, inicializacionId: null, estado: { not: 'ANULADA' } },
-      data: { estado: 'ANULADA' },
-    });
-    if (claimed.count === 0) {
-      const current = await prisma.cuentaPorCobrar.findFirst({
+    return prisma.$transaction(async tx => {
+      await acquireAccountingTenantLock(tx, input.tenantId);
+      const where = { id: input.id, tenantId: input.tenantId };
+      const existing = await tx.cuentaPorCobrar.findFirst({
         where,
         include: CXC_INCLUDE,
       });
-      if (current?.inicializacionId != null) {
+      if (!existing) return null;
+      if (existing.inicializacionId != null) {
         throw new ActionError(
           'Esta cuenta inicial requiere una reversión contable coordinada',
           'INITIAL_RECEIVABLE_UPDATE_UNAVAILABLE',
         );
       }
-      return current
+      if (existing.estado === 'ANULADA') {
+        return {
+          cuenta: existing as unknown as Record<string, unknown>,
+          changed: false,
+          previousState: 'ANULADA' as const,
+        };
+      }
+
+      const claimed = await tx.cuentaPorCobrar.updateMany({
+        where: { ...where, inicializacionId: null, estado: { not: 'ANULADA' } },
+        data: { estado: 'ANULADA' },
+      });
+      if (claimed.count === 0) {
+        const current = await tx.cuentaPorCobrar.findFirst({
+          where,
+          include: CXC_INCLUDE,
+        });
+        if (current?.inicializacionId != null) {
+          throw new ActionError(
+            'Esta cuenta inicial requiere una reversión contable coordinada',
+            'INITIAL_RECEIVABLE_UPDATE_UNAVAILABLE',
+          );
+        }
+        return current
+          ? {
+              cuenta: current as unknown as Record<string, unknown>,
+              changed: false,
+              previousState: 'ANULADA' as const,
+            }
+          : null;
+      }
+
+      const updated = await tx.cuentaPorCobrar.findFirst({
+        where,
+        include: CXC_INCLUDE,
+      });
+      return updated
         ? {
-            cuenta: current as unknown as Record<string, unknown>,
-            changed: false,
-            previousState: 'ANULADA' as const,
+            cuenta: updated as unknown as Record<string, unknown>,
+            changed: true,
+            previousState: existing.estado,
           }
         : null;
-    }
-
-    const updated = await prisma.cuentaPorCobrar.findFirst({
-      where,
-      include: CXC_INCLUDE,
     });
-    return updated
-      ? {
-          cuenta: updated as unknown as Record<string, unknown>,
-          changed: true,
-          previousState: existing.estado,
-        }
-      : null;
   },
 
   /**

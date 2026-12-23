@@ -18,13 +18,15 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({
   getCurrentUser: getCurrentUserMock,
 }))
 
+vi.mock('@/lib/services/audit-log-service', () => ({ AuditLogService: { log: vi.fn(async () => null) } }))
+
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
 }))
 
 describe('Cuentas por Cobrar — updateCuentaPorCobrarAction', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
   })
 
   it('retorna AUTH_REQUIRED cuando el usuario no está autenticado', async () => {
@@ -56,7 +58,7 @@ describe('Cuentas por Cobrar — updateCuentaPorCobrarAction', () => {
     expect(prismaMock.cuentaPorCobrar.updateMany).not.toHaveBeenCalled()
   })
 
-  it('actualiza estado y monto correctamente con tenant isolation', async () => {
+  it('actualiza metadatos sin reescribir estado ni importes con tenant isolation', async () => {
     getCurrentUserMock.mockResolvedValue({
       userId: 'user-123',
       tenantId: 'tenant-1',
@@ -70,16 +72,16 @@ describe('Cuentas por Cobrar — updateCuentaPorCobrarAction', () => {
     prismaMock.cuentaPorCobrar.findFirst.mockResolvedValue({
       id: 'cxc-1',
       tenantId: 'tenant-1',
-      montoPagado: 0,
-      estado: 'PENDIENTE',
+      montoDeuda: 1000, montoPagado: 450,
+      estado: 'PARCIAL',
     } as any)
 
     prismaMock.cuentaPorCobrar.updateMany.mockResolvedValue({ count: 1 })
     prismaMock.cuentaPorCobrar.findFirst.mockResolvedValueOnce({
       id: 'cxc-1',
       tenantId: 'tenant-1',
-      montoPagado: 0,
-      estado: 'PENDIENTE',
+      montoDeuda: 1000, montoPagado: 450,
+      estado: 'PARCIAL',
     } as any).mockResolvedValueOnce({
       id: 'cxc-1',
       idCC: 1,
@@ -118,13 +120,14 @@ describe('Cuentas por Cobrar — updateCuentaPorCobrarAction', () => {
       expect.objectContaining({
         where: { id: 'cxc-1', tenantId: 'tenant-1', inicializacionId: null, estado: { not: 'ANULADA' } },
         data: expect.objectContaining({
-          montoPagado: 450,
-          estado: 'PARCIAL',
           idTransferencia: 'TRF-001',
           fechaVencimiento: expect.any(Date),
         }),
       })
     )
+    const data = prismaMock.cuentaPorCobrar.updateMany.mock.calls[0][0].data
+    expect(data).not.toHaveProperty('montoPagado')
+    expect(data).not.toHaveProperty('estado')
     expect(expectActionSuccess(result).data?.montoPagado).toBe(450)
     expect(expectActionSuccess(result).data?.estado).toBe('PARCIAL')
   })
@@ -204,7 +207,7 @@ describe('Cuentas por Cobrar — updateCuentaPorCobrarAction', () => {
     } as any)
     prismaMock.cuentaPorCobrar.updateMany.mockResolvedValue({ count: 0 })
 
-    const result = await updateCuentaPorCobrarAction({ id: 'cxc-1', estado: 'PAGADA' })
+    const result = await updateCuentaPorCobrarAction({ id: 'cxc-1', fechaVencimiento: null })
 
     expect(result.success).toBe(false)
     expect(expectActionFailure(result).error?.code).toBe('VALIDATION_ERROR')

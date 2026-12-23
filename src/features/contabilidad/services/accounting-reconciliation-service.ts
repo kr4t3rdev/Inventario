@@ -608,11 +608,12 @@ export const AccountingReconciliationService = {
         treasuryAccountType: cuentaBancaria.tipoCuenta, descripcion: input.observaciones ?? 'Cobro de venta',
       });
       if (cuentaPorCobrar) {
-        await tx.cuentaPorCobrar.updateMany({
-          where: { idCC: cuentaPorCobrar.idCC, tenantId },
+        const claimed = await tx.cuentaPorCobrar.updateMany({
+          where: { id: cuentaPorCobrar.id, tenantId, estado: { not: 'ANULADA' } },
           data: { estado: totalPagado.eq(debt) ? 'PAGADA' : 'PARCIAL', montoPagado: totalPagado,
             ...(cuentaPorCobrar.montoPagadoFuncional != null ? { montoPagadoFuncional: totalPagado } : {}) },
         });
+        if (claimed.count !== 1) throw new ActionError('La cuenta por cobrar fue anulada o modificada', 'VALIDATION_ERROR');
       }
       return { row: reconciliacion, created: true };
     });
