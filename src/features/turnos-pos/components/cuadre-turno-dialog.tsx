@@ -46,6 +46,7 @@ import {
 import { cn } from "@/lib/utils";
 import { cerrarTurnoAction } from "@/features/turnos-pos/actions";
 import { getCuadreTurnoAction } from "@/features/turnos-pos/actions-cuadre";
+import { shiftBalance } from "@/features/turnos-pos/shift-balance";
 import type { CuadreTurnoData } from "@/features/turnos-pos/actions-cuadre";
 
 interface CuadreTurnoDialogProps {
@@ -116,19 +117,12 @@ export function CuadreTurnoDialog({
 
 	// Calcular total del arqueo (centavos) y convertir a pesos para comparar
 	// Restamos fondoInicialCup porque totalEfectivoCup incluye el fondo
-	const arqueoTotalCup = data?.arqueo
-		? (data.arqueo.totalEfectivoCup -
-				data.turno.fondoInicialCup +
-				data.arqueo.totalTarjeta +
-				data.arqueo.totalTransferencia +
-				data.arqueo.totalCredito) /
-			100
-		: 0;
-
-	// totalVentaTurno ya está en pesos
-	const totalVenta = data?.totalVentaTurno ?? 0;
-	const diferencia = arqueoTotalCup - totalVenta;
-	const tieneDiferencia = Math.abs(diferencia) > 0.01;
+	const ventasCentavos = (data?.totalVentaTurno ?? 0) - (data?.reembolsosCup ?? 0);
+	const saldo = data?.arqueo ? shiftBalance(ventasCentavos, data.turno.fondoInicialCup, data.arqueo) : null;
+	const arqueoTotalCup = (saldo?.contado ?? 0) / 100;
+	const totalVenta = ventasCentavos / 100;
+	const diferencia = (saldo?.diferencia ?? 0) / 100;
+	const tieneDiferencia = saldo != null && !saldo.coincide;
 
 	// ─── Loading ──────────────────────────────────────
 

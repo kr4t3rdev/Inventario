@@ -168,13 +168,16 @@ describe('Mobile POS: puntos-venta & turnos', () => {
       puntoDeVenta: { pvId: 'pv-1', nombre: 'Mostrador 1', almacenId: 'alm-1' },
     });
     (prismaMock.ventaItem.findMany as Mock).mockResolvedValue([]);
-    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 500 } });
+    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 50000 } });
 
+    prismaMock.devolucionVenta.aggregate.mockResolvedValueOnce({ _sum: { montoReembolsado: 200 } });
     const res = await getCuadre(new NextRequest('http://localhost/api/mobile/pos/turnos/cuadre?turnoId=turno-1'));
     const data = await res.json();
     expect(res.status).toBe(200);
     expect(data.turno.id).toBe('turno-1');
     expect(data.resumen).toBeDefined();
+    expect(data.totalVentaTurno).toBe(50000);
+    expect(data.reembolsosCup).toBe(200);
   });
 
   it('GET /pos/turnos/cuadre returns 409 without an arqueo', async () => {
@@ -197,7 +200,7 @@ describe('Mobile POS: puntos-venta & turnos', () => {
         totalCredito: 0,
       }],
     });
-    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 500 } });
+    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 50000 } });
     (prismaMock.turnoPuntoVenta.update as Mock).mockResolvedValue({
       ...turnoAbierto,
       estado: 'CERRADO',
@@ -225,7 +228,7 @@ describe('Mobile POS: puntos-venta & turnos', () => {
         totalCredito: 0,
       }],
     });
-    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 500 } });
+    (prismaMock.venta.aggregate as Mock).mockResolvedValue({ _sum: { total: 50000 } });
 
     const res = await cerrarTurno(new NextRequest('http://localhost/api/mobile/pos/turnos/cerrar', {
       method: 'POST',

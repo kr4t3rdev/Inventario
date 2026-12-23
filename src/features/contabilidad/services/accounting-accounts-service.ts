@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/prisma';
+import { Prisma } from '@/generated/prisma/client';
+import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 import { ActionError } from '@/lib/server-actions';
 import {
   getCuentasPorCobrarSchema,
@@ -323,61 +325,64 @@ export const AccountingAccountsService = {
    * @returns {Promise<{ cuenta: Record<string, unknown>; changed: boolean } | null>} Cuenta y si hubo transición.
    */
   async annulReceivable(input: { id: string; tenantId: string }) {
-    const where = { id: input.id, tenantId: input.tenantId };
-    const existing = await prisma.cuentaPorCobrar.findFirst({
-      where,
-      include: CXC_INCLUDE,
-    });
-    if (!existing) return null;
-    if (existing.inicializacionId != null) {
-      throw new ActionError(
-        'Esta cuenta inicial requiere una reversión contable coordinada',
-        'INITIAL_RECEIVABLE_UPDATE_UNAVAILABLE',
-      );
-    }
-    if (existing.estado === 'ANULADA') {
-      return {
-        cuenta: existing as unknown as Record<string, unknown>,
-        changed: false,
-        previousState: 'ANULADA' as const,
-      };
-    }
-
-    const claimed = await prisma.cuentaPorCobrar.updateMany({
-      where: { ...where, inicializacionId: null, estado: { not: 'ANULADA' } },
-      data: { estado: 'ANULADA' },
-    });
-    if (claimed.count === 0) {
-      const current = await prisma.cuentaPorCobrar.findFirst({
+    return prisma.$transaction(async tx => {
+      await acquireAccountingTenantLock(tx, input.tenantId);
+      const where = { id: input.id, tenantId: input.tenantId };
+      const existing = await tx.cuentaPorCobrar.findFirst({
         where,
         include: CXC_INCLUDE,
       });
-      if (current?.inicializacionId != null) {
+      if (!existing) return null;
+      if (existing.inicializacionId != null) {
         throw new ActionError(
           'Esta cuenta inicial requiere una reversión contable coordinada',
           'INITIAL_RECEIVABLE_UPDATE_UNAVAILABLE',
         );
       }
-      return current
+      if (existing.estado === 'ANULADA') {
+        return {
+          cuenta: existing as unknown as Record<string, unknown>,
+          changed: false,
+          previousState: 'ANULADA' as const,
+        };
+      }
+
+      const claimed = await tx.cuentaPorCobrar.updateMany({
+        where: { ...where, inicializacionId: null, estado: { not: 'ANULADA' } },
+        data: { estado: 'ANULADA' },
+      });
+      if (claimed.count === 0) {
+        const current = await tx.cuentaPorCobrar.findFirst({
+          where,
+          include: CXC_INCLUDE,
+        });
+        if (current?.inicializacionId != null) {
+          throw new ActionError(
+            'Esta cuenta inicial requiere una reversión contable coordinada',
+            'INITIAL_RECEIVABLE_UPDATE_UNAVAILABLE',
+          );
+        }
+        return current
+          ? {
+              cuenta: current as unknown as Record<string, unknown>,
+              changed: false,
+              previousState: 'ANULADA' as const,
+            }
+          : null;
+      }
+
+      const updated = await tx.cuentaPorCobrar.findFirst({
+        where,
+        include: CXC_INCLUDE,
+      });
+      return updated
         ? {
-            cuenta: current as unknown as Record<string, unknown>,
-            changed: false,
-            previousState: 'ANULADA' as const,
+            cuenta: updated as unknown as Record<string, unknown>,
+            changed: true,
+            previousState: existing.estado,
           }
         : null;
-    }
-
-    const updated = await prisma.cuentaPorCobrar.findFirst({
-      where,
-      include: CXC_INCLUDE,
     });
-    return updated
-      ? {
-          cuenta: updated as unknown as Record<string, unknown>,
-          changed: true,
-          previousState: existing.estado,
-        }
-      : null;
   },
 
   /**
@@ -388,30 +393,33 @@ export const AccountingAccountsService = {
   async getReceivablesMetrics(input: { tenantId: string }) {
     const ahora = new Date();
 
-    const pendientesAgg = await prisma.cuentaPorCobrar.aggregate({
-      where: { tenantId: input.tenantId, estado: { in: [...ACTIVE_RECEIVABLE_STATES] } },
-      _sum: { montoDeuda: true },
-    });
-
-    const [vencidas, cuentasActivas, totalCuentas] = await Promise.all([
-      prisma.cuentaPorCobrar.count({
-        where: {
-          tenantId: input.tenantId,
-          estado: { in: [...ACTIVE_RECEIVABLE_STATES] },
-          fechaVencimiento: { lt: ahora, not: null },
-        },
+    const [pendientes, policy, totalCuentas] = await Promise.all([
+      prisma.cuentaPorCobrar.findMany({
+        where: { tenantId: input.tenantId, estado: { in: [...ACTIVE_RECEIVABLE_STATES] } },
+        select: { montoDeuda: true, montoPagado: true, monedaOriginal: true, monedaFuncional: true,
+          montoDeudaFuncional: true, montoPagadoFuncional: true, fechaVencimiento: true,
+          prestamoCash: { select: { moneda: true } } },
       }),
-      prisma.cuentaPorCobrar.count({
-        where: {
-          tenantId: input.tenantId,
-          estado: { in: [...ACTIVE_RECEIVABLE_STATES] },
-        },
-      }),
+      prisma.tenantAccountingPolicy.findUnique({ where: { tenantId: input.tenantId }, select: { functionalCurrencyCode: true } }),
       prisma.cuentaPorCobrar.count({ where: { tenantId: input.tenantId } }),
     ]);
+    const currency = policy?.functionalCurrencyCode.trim().toUpperCase() ?? 'CUP';
+    const saldo = pendientes.reduce((sum, cuenta) => {
+      const original = (cuenta.monedaOriginal ?? cuenta.prestamoCash?.moneda ?? 'CUP').trim().toUpperCase();
+      const functional = cuenta.monedaFuncional?.trim().toUpperCase();
+      const hasFunctional = cuenta.montoDeudaFuncional != null && cuenta.montoPagadoFuncional != null;
+      if ((hasFunctional && functional !== currency) || (!hasFunctional && original !== currency)) {
+        throw new ActionError('Hay cuentas por cobrar sin saldo funcional verificable', 'FX_EVIDENCE_REQUIRED');
+      }
+      const deuda = hasFunctional ? cuenta.montoDeudaFuncional! : cuenta.montoDeuda;
+      const pagado = hasFunctional ? cuenta.montoPagadoFuncional! : cuenta.montoPagado;
+      return sum.plus(Prisma.Decimal.max(0, new Prisma.Decimal(deuda).minus(pagado)));
+    }, new Prisma.Decimal(0));
+    const cuentasActivas = pendientes.length;
+    const vencidas = pendientes.filter(cuenta => cuenta.fechaVencimiento && cuenta.fechaVencimiento < ahora).length;
 
     return {
-      totalPendiente: Number(pendientesAgg._sum.montoDeuda ?? 0),
+      totalPendiente: saldo.toNumber(),
       porVencer: Math.max(0, cuentasActivas - vencidas),
       vencidas,
       cuentasActivas,

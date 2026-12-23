@@ -1,3 +1,4 @@
+import { getReembolsosTurnoCup } from '@/lib/services/reembolsos-turno';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import prisma from '@/lib/prisma';
@@ -105,7 +106,7 @@ export async function GET(request: Request) {
     productos.sort((a, b) => a.nombre.localeCompare(b.nombre));
 
     const ventasTurno = await prisma.venta.aggregate({
-      where: { turnoId, deletedAt: null },
+      where: { turnoId, tenantId, deletedAt: null },
       _sum: { total: true },
     });
     const totalVentaTurno = ventasTurno._sum.total ?? 0;
@@ -124,6 +125,7 @@ export async function GET(request: Request) {
       },
       arqueo: ultimoArqueo,
       totalVentaTurno,
+      reembolsosCup: await getReembolsosTurnoCup(turnoId, tenantId),
       productos,
       resumen: { totalStock, totalVendido, totalVentaMonto },
     });
