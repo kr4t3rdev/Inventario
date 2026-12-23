@@ -49,7 +49,6 @@ import { toast } from "sonner";
 import { reconciliarServicioAction } from "@/features/contabilidad/actions-reconciliacion";
 import { getCuentasBancariasAction } from "@/features/contabilidad/actions-cuentas-bancarias";
 import { getTiposPagoAction } from "@/features/contabilidad/actions-tipos-pago";
-import { TasaCambioDialog } from "../tasa-cambio-dialog";
 import { VentaServicio } from "@/app/models/model";
 import { getMonedasAction } from "@/features/contabilidad/actions-exchange";
 
@@ -93,7 +92,6 @@ export function ReconciliacionServiciosForm({
 	onSuccess,
 }: ReconciliacionServiciosFormProps) {
 	const [monedas, setMonedas] = useState<any[]>([]);
-	const [showTasaCambioDialog, setShowTasaCambioDialog] = useState(false);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
 	const [isLoading, setIsLoading] = useState(false);
@@ -122,7 +120,7 @@ export function ReconciliacionServiciosForm({
 					cuentaId: "",
 					tipoPagoId: "",
 					monto: servicio?.total || 0,
-					moneda: servicio?.servicio.moneda || "CUP",
+					moneda: servicio?.moneda || servicio?.servicio.moneda || "CUP",
 					tasaCambio: undefined,
 					observaciones: "",
 				},
@@ -145,7 +143,7 @@ export function ReconciliacionServiciosForm({
 						cuentaId: "",
 						tipoPagoId: "",
 						monto: servicio.total,
-						moneda: servicio.servicio.moneda || "CUP",
+						moneda: servicio.moneda || servicio.servicio.moneda || "CUP",
 						tasaCambio: undefined,
 						observaciones: "",
 					},
@@ -161,16 +159,12 @@ export function ReconciliacionServiciosForm({
 		defaultValue: [],
 	});
 
-	// Calculate totals
-	const totalDistribuido = watchedDistribuciones.reduce((sum: number, dist) => {
-		if (!dist) return sum;
-		const monto =
-			typeof dist.monto === "number"
-				? dist.monto
-				: parseFloat(dist.monto as string) || 0;
-		return sum + monto;
-	}, 0);
-
+	// La suma nominal solo tiene sentido en una misma moneda documental.
+	const monedaDocumento = servicio?.moneda || servicio?.servicio.moneda || "CUP";
+	const sumaNominalVerificable = watchedDistribuciones.every(d => d?.moneda === monedaDocumento);
+	const totalDistribuido = sumaNominalVerificable
+		? watchedDistribuciones.reduce((sum, dist) => sum + (dist?.monto || 0), 0)
+		: 0;
 	const montoRestante = (servicio?.total ?? 0) - totalDistribuido;
 
 	// Don't render if servicio is not provided
@@ -205,77 +199,9 @@ export function ReconciliacionServiciosForm({
 		});
 	};
 
-	const handleTasaCambioConfirm = async (tasa: number) => {
-		setShowTasaCambioDialog(false);
-		// Aplicar la tasa a todas las distribuciones que necesiten conversión
-		const distribuciones = [...(form.getValues("distribuciones") || [])];
-		for (let i = 0; i < distribuciones.length; i++) {
-			const cuenta = cuentas.find(
-				(c: any) => c.cuentaId === distribuciones[i]?.cuentaId,
-			);
-			if (
-				cuenta &&
-				distribuciones[i]?.moneda !== cuenta.moneda &&
-				!distribuciones[i]?.tasaCambio
-			) {
-				distribuciones[i] = { ...distribuciones[i], tasaCambio: tasa };
-			}
-		}
-		form.setValue("distribuciones", distribuciones);
-		// Proceed to submit
-		await onSubmit(form.getValues());
-	};
-
 	const onSubmit = async (data: ReconciliacionServicioFormData) => {
-		// Validar que el total distribuido no exceda el precio del servicio
-		const totalDistribuido = data.distribuciones.reduce(
-			(sum, dist) => sum + (dist.monto || 0),
-			0,
-		);
-		const precioServicio = servicio.total || 0;
-
-		if (Math.abs(totalDistribuido - precioServicio) > 0.01) {
-			toast.error(
-				`El monto total distribuido (${totalDistribuido.toFixed(2)}) debe ser igual al precio del servicio (${precioServicio.toFixed(2)})`,
-			);
-			return;
-		}
-
-		// Validar que no haya montos negativos
-		const montoNegativo = data.distribuciones.find(
-			(dist) => (dist.monto || 0) <= 0,
-		);
-		if (montoNegativo) {
-			toast.error("Todos los montos deben ser positivos");
-			return;
-		}
-
-		// Validar compatibilidad de monedas con cuentas
-		for (const dist of data.distribuciones) {
-			const cuenta = cuentas.find((c: any) => c.cuentaId === dist.cuentaId);
-			if (cuenta && dist.moneda !== cuenta.moneda && !dist.tasaCambio) {
-				toast.error(
-					`La distribución en ${dist.moneda} requiere tasa de cambio para la cuenta en ${cuenta.moneda}`,
-				);
-				return;
-			}
-		}
-
-		// Check if any distribution needs conversion (moneda vs cuenta)
-		const anyNeedsConversion = data.distribuciones.some((dist) => {
-			const cuenta = cuentas.find((c: any) => c.cuentaId === dist.cuentaId);
-			return (
-				cuenta &&
-				dist.moneda !== cuenta.moneda &&
-				!dist.tasaCambio &&
-				dist.moneda !== "CUP"
-			);
-		});
-		if (anyNeedsConversion) {
-			setShowTasaCambioDialog(true);
-			return;
-		}
-
+		// El servidor valida los importes y tasas en las monedas documental,
+		// funcional y de cuenta; no sumar nominalmente monedas distintas.
 		setIsSubmitting(true);
 		try {
 			const result = await reconciliarServicioAction({
@@ -285,6 +211,7 @@ export function ReconciliacionServiciosForm({
 					tipoPagoId: d.tipoPagoId,
 					monto: d.monto,
 					moneda: d.moneda,
+					tasaCambio: d.tasaCambio,
 					observaciones: d.observaciones,
 				})),
 			});
@@ -306,27 +233,15 @@ export function ReconciliacionServiciosForm({
 	};
 
 	const agregarDistribucion = () => {
-		const restante = servicio ? (servicio.total ?? 0) - totalDistribuido : 0;
+		const restante = sumaNominalVerificable ? montoRestante : 0;
 		append({
 			cuentaId: "",
 			tipoPagoId: "",
 			monto: Math.max(0, restante),
-			moneda: "CUP",
+			moneda: monedaDocumento,
 			tasaCambio: undefined,
 			observaciones: "",
 		});
-	};
-
-	//Calcular monto convertido
-	const calcularMontoConvertido = (
-		monto: number,
-		monedaOrigen: string,
-		monedaDestino: string,
-		tasaCambio?: number,
-	) => {
-		if (monedaOrigen === monedaDestino) return monto;
-		if (!tasaCambio) return monto;
-		return monto * tasaCambio;
 	};
 
 	return (
@@ -378,7 +293,7 @@ export function ReconciliacionServiciosForm({
 										<span className="text-muted-foreground">Precio:</span>
 										<p className="flex items-center gap-1 font-semibold">
 											<DollarSign className="h-3 w-3" />
-											{formatCurrency(servicio.total, servicio.servicio.moneda)}
+											{formatCurrency(servicio.total, monedaDocumento)}
 										</p>
 									</div>
 									<div className="col-span-2">
@@ -411,25 +326,19 @@ export function ReconciliacionServiciosForm({
 													Total Distribuido
 												</div>
 												<div className="text-lg font-semibold">
-													{formatCurrency(
-														totalDistribuido,
-														servicio.servicio.moneda || "CUP",
-													)}
+													{sumaNominalVerificable ? formatCurrency(totalDistribuido, monedaDocumento) : "Validación al guardar"}
 												</div>
 											</div>
 											<div className="bg-muted/50 rounded-lg p-3">
 												<div
-													className={`text-xs ${montoRestante !== 0 ? "text-red-600" : "text-muted-foreground"}`}
+													className={`text-xs ${sumaNominalVerificable && montoRestante !== 0 ? "text-red-600" : "text-muted-foreground"}`}
 												>
 													Monto Restante
 												</div>
 												<div
-													className={`text-lg font-bold ${montoRestante !== 0 ? "text-red-600" : "text-green-600"}`}
+													className={`text-lg font-bold ${!sumaNominalVerificable ? "text-muted-foreground" : montoRestante !== 0 ? "text-red-600" : "text-green-600"}`}
 												>
-													{formatCurrency(
-														montoRestante,
-														servicio.servicio.moneda || "CUP",
-													)}
+													{sumaNominalVerificable ? formatCurrency(montoRestante, monedaDocumento) : "Según tasa aplicada"}
 												</div>
 											</div>
 										</div>
@@ -465,14 +374,6 @@ export function ReconciliacionServiciosForm({
 															c.cuentaId,
 														),
 												);
-												const montoConvertido = cuenta
-													? calcularMontoConvertido(
-															watchedDistribuciones[index].monto || 0,
-															watchedDistribuciones[index].moneda || "CUP",
-															cuenta.moneda,
-															watchedDistribuciones[index].tasaCambio,
-														)
-													: 0;
 
 												return (
 													<div
@@ -654,16 +555,14 @@ export function ReconciliacionServiciosForm({
 															/>
 
 															{/* Tasa de Cambio si aplica */}
-															{cuenta &&
-																watchedDistribuciones[index]?.moneda !==
-																	cuenta.moneda && (
+
 																	<FormField
 																		control={form.control}
 																		name={`distribuciones.${index}.tasaCambio`}
 																		render={({ field }) => (
 																			<FormItem>
 																				<FormLabel className="text-sm">
-																					Tasa de Cambio
+																					Tasa hacia moneda funcional (si aplica)
 																				</FormLabel>
 																				<FormControl>
 																					<Input
@@ -695,22 +594,12 @@ export function ReconciliacionServiciosForm({
 																			</FormItem>
 																		)}
 																	/>
-																)}
-
-															{/* Observaciones */}
+																{/* Observaciones */}
 															<FormField
 																control={form.control}
 																name={`distribuciones.${index}.observaciones`}
 																render={({ field }) => (
-																	<FormItem
-																		className={
-																			cuenta &&
-																			watchedDistribuciones[index]?.moneda !==
-																				cuenta.moneda
-																				? ""
-																				: "lg:col-span-2"
-																		}
-																	>
+																	<FormItem>
 																		<FormLabel className="text-sm">
 																			Observaciones
 																		</FormLabel>
@@ -726,39 +615,13 @@ export function ReconciliacionServiciosForm({
 																)}
 															/>
 														</div>
-														{/* Información de conversión y estado - más compacta */}
-														{cuenta &&
-															watchedDistribuciones[index].moneda !==
-																cuenta.moneda &&
-															watchedDistribuciones[index].tasaCambio && (
-																<div className=" border border-green-200 rounded-lg p-2 mt-2">
-																	<div className=" flex items-center justify-center">
-																		<div className="flex items-center gap-2">
-																			<span className="text-xs font-medium text-white-800">
-																				💱 Conversión:
-																			</span>
-																			<span className="text-xs text-white-700">
-																				{formatCurrency(
-																					watchedDistribuciones[index].monto ||
-																						0,
-																					watchedDistribuciones[index].moneda,
-																				)}{" "}
-																				→{" "}
-																				{formatCurrency(
-																					montoConvertido,
-																					cuenta.moneda,
-																				)}
-																			</span>
-																		</div>
-																		<span className="text-xs text-white-600">
-																			Tasa: 1{" "}
-																			{watchedDistribuciones[index].moneda} ={" "}
-																			{watchedDistribuciones[index].tasaCambio}{" "}
-																			{cuenta.moneda}
-																		</span>
-																	</div>
-																</div>
-															)}
+														{/* La tasa declarada es hacia moneda funcional, no necesariamente a la cuenta. */}
+														{dist.tasaCambio && (
+															<p className="text-xs text-muted-foreground mt-2">
+																Valor funcional estimado: {(Number(dist.monto || 0) * dist.tasaCambio).toLocaleString("es-ES", { maximumFractionDigits: 4 })}.
+																La moneda y el importe de tesorería se validan al guardar.
+															</p>
+														)}
 
 														{/* Remove */}
 														{fields.length > 1 && (
@@ -794,7 +657,7 @@ export function ReconciliacionServiciosForm({
 											<Button
 												type="submit"
 												disabled={
-													isSubmitting || Math.abs(montoRestante) > 0.01
+													isSubmitting || (sumaNominalVerificable && Math.abs(montoRestante) > 0.01)
 												}
 												size="sm"
 											>
@@ -814,29 +677,7 @@ export function ReconciliacionServiciosForm({
 				</DialogContent>
 			</Dialog>
 
-			{/* Exchange Rate Dialog */}
-			{showTasaCambioDialog &&
-				(() => {
-					const dist0 = (form.getValues("distribuciones") || [])[0] || {};
-					const cuenta0 = cuentas.find(
-						(c: any) => c.cuentaId === dist0.cuentaId,
-					);
-					const monedaOrigen = dist0.moneda || "CUP";
-					const monedaDestino = cuenta0?.moneda || "CUP";
-					const montoOriginal = dist0.monto || 0;
-					return (
-						<TasaCambioDialog
-							isOpen={showTasaCambioDialog}
-							onClose={() => setShowTasaCambioDialog(false)}
-							monedaOrigen={monedaOrigen}
-							monedaDestino={monedaDestino}
-							monto={montoOriginal}
-							onConfirm={handleTasaCambioConfirm}
-							titulo="Confirmar Tasa de Cambio para Servicio"
-							descripcion={`Servicio ${servicio.ventaServicioId?.slice(-8) || "N/A"} - ${formatCurrency(montoOriginal, monedaOrigen)}`}
-						/>
-					);
-				})()}
+
 		</>
 	);
 }

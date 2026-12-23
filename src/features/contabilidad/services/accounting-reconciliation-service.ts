@@ -10,7 +10,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { Prisma } from '@/generated/prisma/client';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
-import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts';
+import { listPendingExpenseBalances } from './pending-expense-balances';
 import { emitirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service';
 import { guardAccountingWriteInTransaction } from './period-close-write-guard';
 
@@ -58,16 +58,16 @@ export function validateServiceCollectionInput(input: unknown): asserts input is
  * @param {Prisma.TransactionClient} tx - Transacción con locks contable y de documento adquiridos.
  * @param {string} tenantId - Tenant autenticado, nunca recibido desde el payload.
  * @param {ServiceCollectionInput} input - Cobro ya validado estructuralmente.
- * @returns {Promise<number>} Total persistido de la venta autorizada y pendiente.
+ * @returns Venta autorizada y configuración activa bloqueada.
  */
 export async function assertServiceCollectionTargets(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: ServiceCollectionInput,
-): Promise<number> {
+) {
   const sale = await tx.ventaServicios.findFirst({
     where: { ventaServicioId: input.ventaServicioId, tenantId },
-    select: { total: true, reconciliado: true },
+    select: { total: true, moneda: true, reconciliado: true },
   });
   if (!sale) throw new ActionError('Servicio no encontrado', 'NOT_FOUND');
   const existing = await tx.reconciliacionServicio.findFirst({
@@ -77,16 +77,31 @@ export async function assertServiceCollectionTargets(
   if (sale.reconciliado || existing) {
     throw new ActionError('El servicio ya está reconciliado', 'ALREADY_RECONCILED');
   }
-  const accountIds = [...new Set(input.distribuciones.map((item) => item.cuentaId))];
-  const paymentIds = [...new Set(input.distribuciones.map((item) => item.tipoPagoId))];
-  const [accounts, payments] = await Promise.all([
-    tx.cuentaBancaria.count({ where: { tenantId, cuentaId: { in: accountIds } } }),
-    tx.tipoPago.count({ where: { tenantId, tipoId: { in: paymentIds } } }),
-  ]);
-  if (accounts !== accountIds.length || payments !== paymentIds.length) {
-    throw new ActionError('Cuenta bancaria o tipo de pago no encontrado', 'NOT_FOUND');
+  const accountIds = [...new Set(input.distribuciones.map((item) => item.cuentaId))].sort();
+  const paymentIds = [...new Set(input.distribuciones.map((item) => item.tipoPagoId))].sort();
+  for (const accountId of accountIds) {
+    await tx.$queryRaw`SELECT 1 FROM "CuentaBancaria" WHERE "cuentaId" = ${accountId} AND "tenantId" = ${tenantId} FOR UPDATE`;
   }
-  return Number(sale.total);
+  for (const paymentId of paymentIds) {
+    await tx.$queryRaw`SELECT 1 FROM "TipoPago" WHERE "tipoId" = ${paymentId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+  }
+  const [accounts, payments] = await Promise.all([
+    tx.cuentaBancaria.findMany({ where: { tenantId, cuentaId: { in: accountIds }, isActive: true },
+      select: { cuentaId: true, moneda: true, tipoCuenta: true } }),
+    tx.tipoPago.findMany({ where: { tenantId, tipoId: { in: paymentIds }, isActive: true },
+      select: { tipoId: true, cuentaDefecto: true, requiereCuenta: true } }),
+  ]);
+  if (accounts.length !== accountIds.length || payments.length !== paymentIds.length) {
+    throw new ActionError('Cuenta bancaria o tipo de pago no encontrado o inactivo', 'NOT_FOUND');
+  }
+  const paymentsById = new Map(payments.map(p => [p.tipoId, p]));
+  for (const dist of input.distribuciones) {
+    const tipo = paymentsById.get(dist.tipoPagoId)!;
+    if (tipo.requiereCuenta && tipo.cuentaDefecto && tipo.cuentaDefecto !== dist.cuentaId) {
+      throw new ActionError('Cuenta incompatible con el tipo de pago', 'VALIDATION_ERROR');
+    }
+  }
+  return { sale, accounts: new Map(accounts.map(account => [account.cuentaId, account])) };
 }
 
 /**
@@ -818,6 +833,8 @@ export const AccountingReconciliationService = {
     };
     user: AuthenticatedUser;
   }) {
+    requireFeature(user, 'servicios', 'reconciliar servicios');
+    requirePermission(user, 'financiero.conciliaciones.gestionar', 'reconciliar servicios');
     const tenantId = requireTenant(user);
 
     validateServiceCollectionInput(input);
@@ -834,30 +851,52 @@ export const AccountingReconciliationService = {
       });
       // Orden común: tenant contable → documento → filas de venta y cobro.
       await lockDocumentoServicio(tx, input.ventaServicioId);
-      const precioServicio = await assertServiceCollectionTargets(tx, tenantId, input);
-
-      const montoTotalDistribuido = input.distribuciones.reduce((sum, d) => sum + d.monto, 0);
-
-      if (Math.abs(montoTotalDistribuido - precioServicio) > 0.01) {
-        throw new ActionError(
-          `El monto total distribuido (${montoTotalDistribuido.toFixed(2)}) debe ser igual al precio del servicio (${precioServicio.toFixed(2)})`,
-          'VALIDATION_ERROR',
-        );
+      const { sale, accounts } = await assertServiceCollectionTargets(tx, tenantId, input);
+      const policy = await tx.tenantAccountingPolicy.findUnique({
+        where: { tenantId }, select: { functionalCurrencyCode: true },
+      });
+      const funcional = policy?.functionalCurrencyCode.trim().toUpperCase() || 'CUP';
+      const documental = sale.moneda.trim().toUpperCase();
+      let totalAplicado = new Prisma.Decimal(0);
+      const valorizadas = input.distribuciones.map(dist => {
+        const moneda = (dist.moneda ?? 'CUP').trim().toUpperCase();
+        const cuenta = accounts.get(dist.cuentaId)!;
+        const monedaCuenta = cuenta.moneda.trim().toUpperCase();
+        if (!documental || !monedaCuenta || (documental !== funcional && moneda !== documental)) {
+          throw new ActionError('Moneda documental no convertible con la evidencia del cobro', 'VALIDATION_ERROR');
+        }
+        if (moneda === funcional && dist.tasaCambio != null && dist.tasaCambio !== 1) {
+          throw new ActionError('Tasa contradictoria para moneda funcional', 'VALIDATION_ERROR');
+        }
+        // Se aplica la tasa declarada a la fecha de la operación; no se atribuye
+        // un catálogo que no necesariamente coincide con la tasa aportada.
+        const conversion = buildPersistedAccountingAmount(dist.monto, moneda, dist.tasaCambio, collectionDate, null, funcional);
+        if (!conversion.fxEvidence || conversion.montoConvertido == null || conversion.montoConvertido <= 0
+          || !Number.isFinite(conversion.montoConvertido)) {
+          throw new ActionError('Tasa y evidencia funcional válidas requeridas', 'VALIDATION_ERROR');
+        }
+        const importe = new Prisma.Decimal(dist.monto);
+        const funcionalAplicado = importe.mul(conversion.tasaCambio ?? 1);
+        totalAplicado = totalAplicado.plus(documental === funcional ? funcionalAplicado : importe);
+        if (monedaCuenta !== moneda && monedaCuenta !== funcional) {
+          throw new ActionError('Falta evidencia de conversión a la moneda de la cuenta', 'VALIDATION_ERROR');
+        }
+        const importeCuenta = monedaCuenta === moneda ? importe : funcionalAplicado;
+        if (!importeCuenta.gt(0) || !Number.isFinite(importeCuenta.toNumber())) {
+          throw new ActionError('Importe de tesorería inválido', 'VALIDATION_ERROR');
+        }
+        return { dist, moneda, cuenta, monedaCuenta, importeCuenta, conversion };
+      });
+      if (!totalAplicado.eq(sale.total)) {
+        throw new ActionError('El total distribuido debe coincidir exactamente con el precio en ' + documental, 'VALIDATION_ERROR');
       }
 
-      for (const dist of input.distribuciones) {
+      for (const { dist, moneda, cuenta, monedaCuenta, importeCuenta, conversion } of valorizadas) {
         const cuentaTesoreria = await tx.cuentaBancaria.update({
-          where: { cuentaId: dist.cuentaId, tenantId },
-          data: { saldo: { increment: dist.monto } },
+          where: { cuentaId: cuenta.cuentaId, tenantId, isActive: true },
+          data: { saldo: { increment: importeCuenta.toNumber() } },
           select: { cuentaId: true, moneda: true, tipoCuenta: true },
         });
-
-        const fechaDistribucion = input.fechaReconciliacion
-          ? new Date(input.fechaReconciliacion)
-          : new Date();
-        const conversion = buildPersistedAccountingAmount(
-          dist.monto, dist.moneda || 'CUP', dist.tasaCambio,
-        );
         const reconciliacion = await tx.reconciliacionServicio.create({
           data: {
             ventaServicioId: input.ventaServicioId,
@@ -866,14 +905,14 @@ export const AccountingReconciliationService = {
             monto: dist.monto,
             efectosBancarios: [{
               cuentaId: cuentaTesoreria.cuentaId,
-              moneda: cuentaTesoreria.moneda,
-              delta: String(dist.monto),
+              moneda: monedaCuenta,
+              delta: importeCuenta.toString(),
             }],
-            moneda: dist.moneda || 'CUP',
+            moneda,
             montoConvertido: conversion.montoConvertido,
             tasaCambio: conversion.tasaCambio,
             ...(conversion.fxEvidence ?? {}),
-            fechaReconciliacion: fechaDistribucion,
+            fechaReconciliacion: collectionDate,
             observaciones: dist.observaciones,
             tenantId,
             reconciliadoPor: user.userId,
@@ -913,234 +952,8 @@ export const AccountingReconciliationService = {
     });
   },
 
-  async listPendingExpenses(params: {
-    tenantId: string;
-    fechaDesde?: string | null;
-    fechaHasta?: string | null;
-    tipoGasto?: string | null;
-    soloNoReconciliados?: boolean;
-    page?: number;
-    limit?: number;
-  }) {
-    const whereDE: Prisma.GastosDEWhereInput = { tenantId: params.tenantId };
-    if (params.soloNoReconciliados) whereDE.reconciliaciones = { none: {} };
-    if (params.fechaDesde || params.fechaHasta) {
-      whereDE.createdAt = {};
-      if (params.fechaDesde) whereDE.createdAt.gte = new Date(params.fechaDesde);
-      if (params.fechaHasta) whereDE.createdAt.lte = new Date(params.fechaHasta);
-    }
-
-    const whereGC: Prisma.GastoCompraWhereInput = { tenantId: params.tenantId, deletedAt: null };
-    if (params.soloNoReconciliados) whereGC.reconciliaciones = { none: {} };
-    if (params.fechaDesde || params.fechaHasta) {
-      whereGC.fechaCompra = {};
-      if (params.fechaDesde) whereGC.fechaCompra.gte = new Date(params.fechaDesde);
-      if (params.fechaHasta) whereGC.fechaCompra.lte = new Date(params.fechaHasta);
-    }
-
-    const wherePS: Prisma.PagosalarioWhereInput = { tenantId: params.tenantId };
-    if (params.soloNoReconciliados) wherePS.ReconciliacionGasto = { none: {} };
-    if (params.fechaDesde || params.fechaHasta) {
-      wherePS.createdAt = {};
-      if (params.fechaDesde) wherePS.createdAt.gte = new Date(params.fechaDesde);
-      if (params.fechaHasta) wherePS.createdAt.lte = new Date(params.fechaHasta);
-    }
-
-    const whereCS: Prisma.CompraServicioWhereInput = { tenantId: params.tenantId };
-    if (params.fechaDesde || params.fechaHasta) {
-      whereCS.fechaServicio = {};
-      if (params.fechaDesde) whereCS.fechaServicio.gte = new Date(params.fechaDesde);
-      if (params.fechaHasta) whereCS.fechaServicio.lte = new Date(params.fechaHasta);
-    }
-
-    const whereVS: Prisma.VentaServiciosWhereInput = { tenantId: params.tenantId, costo: { gt: 0 } };
-    if (params.fechaDesde || params.fechaHasta) {
-      whereVS.createdAt = {};
-      if (params.fechaDesde) whereVS.createdAt.gte = new Date(params.fechaDesde);
-      if (params.fechaHasta) whereVS.createdAt.lte = new Date(params.fechaHasta);
-    }
-
-    const page = params.page || 1;
-    const limit = params.limit || 50;
-
-    const [
-      gastosDE,
-      gastosCompra,
-      pagosSalario,
-      comprasServicio,
-      ventasServicio,
-      reconciliadosServicioIds,
-      reconciliadosVentaServicioIds,
-    ] = await Promise.all([
-      prisma.gastosDE.findMany({
-        where: whereDE,
-        orderBy: { createdAt: 'desc' },
-        include: { reconciliaciones: { select: { reconciliacionId: true } } },
-      }),
-      prisma.gastoCompra.findMany({
-        where: whereGC,
-        orderBy: { fechaCompra: 'desc' },
-        include: {
-          reconciliaciones: { select: { reconciliacionId: true } },
-          vendor: { select: { nombre: true } },
-          producto: { select: { nombre: true } },
-        },
-      }),
-      prisma.pagosalario.findMany({
-        where: wherePS,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          ReconciliacionGasto: { select: { reconciliacionId: true } },
-          empleado: { select: { nombre: true, apellido: true, cargo: true } },
-        },
-      }),
-      prisma.compraServicio.findMany({
-        where: whereCS,
-        orderBy: { fechaServicio: 'desc' },
-        include: {
-          servicio: { select: { nombre: true } },
-          proveedor: { select: { nombre: true } },
-        },
-      }),
-      prisma.ventaServicios.findMany({
-        where: whereVS,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          servicio: { select: { nombre: true } },
-          cliente: { select: { nombre: true } },
-        },
-      }),
-      params.soloNoReconciliados
-        ? prisma.reconciliacionGasto
-            .findMany({
-              where: { tenantId: params.tenantId, tipoGasto: 'servicio' },
-              select: { referenciaId: true },
-              distinct: ['referenciaId'],
-            })
-            .then((r) => r.map((x) => x.referenciaId))
-        : Promise.resolve([] as string[]),
-      params.soloNoReconciliados
-        ? prisma.reconciliacionGasto
-            .findMany({
-              where: { tenantId: params.tenantId, tipoGasto: 'venta_servicio' },
-              select: { referenciaId: true },
-              distinct: ['referenciaId'],
-            })
-            .then((r) => r.map((x) => x.referenciaId))
-        : Promise.resolve([] as string[]),
-    ]);
-
-    const comprasServicioFiltradas = params.soloNoReconciliados
-      ? comprasServicio.filter((g: any) => !reconciliadosServicioIds.includes(g.compraServicioId))
-      : comprasServicio;
-
-    const ventasServicioFiltradas = params.soloNoReconciliados
-      ? ventasServicio.filter((g: any) => !reconciliadosVentaServicioIds.includes(g.ventaServicioId))
-      : ventasServicio;
-
-    const gastos = [
-      ...gastosDE.map((g: any) => ({
-        tipo: 'gastoDE' as const,
-        referenciaId: g.gastosDEId,
-        descripcion: g.descripcion || `Gasto DE #${g.gastosDEId.slice(0, 8)}`,
-        monto: Number(g.monto || g.total || 0),
-        periodo: g.periodo || undefined,
-        detalles: {
-          proveedor: g.proveedor || undefined,
-          descripcionOriginal: g.descripcion || undefined,
-          isPagado: g.isPagado || undefined,
-        },
-        createdAt: g.createdAt.toISOString(),
-        updatedAt: g.updatedAt.toISOString(),
-      })),
-      ...gastosCompra.map((g: any) => ({
-        tipo: 'compra' as const,
-        referenciaId: g.gastoCompraId,
-        descripcion: g.descripcion || `Compra #${g.gastoCompraId.slice(0, 8)}`,
-        monto: Number(g.total || 0),
-        periodo: g.periodo || undefined,
-        detalles: {
-          vendor: g.vendor?.nombre || undefined,
-          producto: g.producto?.nombre || undefined,
-          cantidad: g.cantidad || undefined,
-          precioUnitario: g.precioUnitario || undefined,
-          fechaCompra: g.fechaCompra?.toISOString() || undefined,
-        },
-        createdAt: g.createdAt.toISOString(),
-        updatedAt: g.updatedAt.toISOString(),
-      })),
-      ...pagosSalario.map((g: any) => ({
-        tipo: 'salario' as const,
-        referenciaId: g.pgId,
-        descripcion:
-          `Salario de ${g.empleado?.nombre || ''} ${g.empleado?.apellido || ''}`.trim() ||
-          `Pago #${g.pgId.slice(0, 8)}`,
-        monto: getPayrollPaymentAmount({
-          salario: Number(g.salario || 0),
-          bonificaciones: Number(g.bonificaciones || 0),
-          deducciones: Number(g.deducciones || 0),
-          montoHorasExtras: Number(g.montoHorasExtras || 0),
-        }),
-        periodo: g.periodo || undefined,
-        detalles: {
-          empleado: g.empleado
-            ? {
-                nombre: g.empleado.nombre,
-                apellido: g.empleado.apellido,
-                cargo: g.empleado.cargo,
-              }
-            : undefined,
-          salarioBases: g.salario || undefined,
-          bonificaciones: g.bonificaciones || undefined,
-          deducciones: g.deducciones || undefined,
-          horasExtras: (g.horasExtrasHoras ?? g.horasExtras) || undefined,
-          montoHorasExtras: g.montoHorasExtras || undefined,
-        },
-        createdAt: g.createdAt.toISOString(),
-        updatedAt: g.updatedAt.toISOString(),
-      })),
-      ...comprasServicioFiltradas.map((g: any) => ({
-        tipo: 'servicio' as const,
-        referenciaId: g.compraServicioId,
-        descripcion: `${g.servicio?.nombre || 'Servicio'} - ${g.proveedor?.nombre || 'Sin proveedor'}`,
-        monto: Number(g.total || 0),
-        periodo: undefined,
-        detalles: {
-          servicio: g.servicio?.nombre || undefined,
-          proveedorNombre: g.proveedor?.nombre || undefined,
-          cantidad: g.cantidad || undefined,
-          costoUnitario: g.costoUnitario || undefined,
-          numeroFactura: g.numeroFactura || undefined,
-        },
-        createdAt: g.fechaServicio?.toISOString?.() || g.createdAt?.toISOString?.() || new Date().toISOString(),
-        updatedAt: g.updatedAt?.toISOString?.() || new Date().toISOString(),
-      })),
-      ...ventasServicioFiltradas.map((g: any) => ({
-        tipo: 'venta_servicio' as const,
-        referenciaId: g.ventaServicioId,
-        descripcion: `Costo: ${g.servicio?.nombre || 'Servicio'} - ${g.cliente?.nombre || 'Sin cliente'}`,
-        monto: Number(g.costo * g.cantidad || 0),
-        periodo: g.createdAt?.toISOString?.()?.slice(0, 7) || undefined,
-        detalles: {
-          servicio: g.servicio?.nombre || undefined,
-          clienteNombre: g.cliente?.nombre || undefined,
-          cantidad: g.cantidad || undefined,
-          costoUnitario: g.costo || undefined,
-        },
-        createdAt: g.createdAt?.toISOString?.() || new Date().toISOString(),
-        updatedAt: g.updatedAt?.toISOString?.() || new Date().toISOString(),
-      })),
-    ]
-      .filter((gasto) => !params.tipoGasto || gasto.tipo === params.tipoGasto)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-    const total = gastos.length;
-    const paginated = gastos.slice((page - 1) * limit, page * limit);
-
-    return {
-      gastos: paginated,
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
-    };
+  async listPendingExpenses(params: Parameters<typeof listPendingExpenseBalances>[0]) {
+    return listPendingExpenseBalances(params);
   },
 
   async getExpensesHistory(params: {

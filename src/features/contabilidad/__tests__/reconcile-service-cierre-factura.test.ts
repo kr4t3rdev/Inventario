@@ -27,15 +27,17 @@ vi.mock('@/features/contabilidad-formal/services/settlement-posting-service', ()
 
 const mockTx = {
   ventaServicios: {
-    findFirst: vi.fn().mockResolvedValue({ total: 10000, reconciliado: false }),
+    findFirst: vi.fn().mockResolvedValue({ total: 10000, moneda: 'CUP', reconciliado: false }),
     update: vi.fn().mockResolvedValue({}),
   },
   cuentaBancaria: {
     count: vi.fn().mockResolvedValue(1),
-    findMany: vi.fn().mockResolvedValue([{ cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE' }]),
+    findMany: vi.fn().mockResolvedValue([{ cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE', moneda: 'CUP' }]),
     update: vi.fn().mockResolvedValue({ cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE', moneda: 'CUP' }),
   },
-  tipoPago: { count: vi.fn().mockResolvedValue(1) },
+  tipoPago: { findMany: vi.fn() },
+  tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+  $queryRaw: vi.fn(),
   reconciliacionServicio: {
     findFirst: vi.fn().mockResolvedValue(null),
     create: vi.fn().mockImplementation(({ data }) => Promise.resolve({
@@ -64,6 +66,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 const user = {
   userId: 'user-1', name: 'T', email: 't@t.com',
   role: 'regularUser', isActive: true, tenantId: 'tenant-1', tenantRole: 'manager',
+  planFeatures: { servicios: true }, permissions: new Set(['financiero.conciliaciones.gestionar']),
 } as unknown as AuthenticatedUser;
 
 const input = {
@@ -75,12 +78,11 @@ describe('cierre de factura y CxC al cobrar servicios (C-6)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     emitirEventoLiquidacion.mockResolvedValue({ estado: 'CONTABILIZADO' });
-    mockTx.cuentaBancaria.count.mockResolvedValue(1);
     mockTx.cuentaBancaria.update.mockResolvedValue({ cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE', moneda: 'CUP' });
     mockTx.cuentaBancaria.findMany.mockResolvedValue([
-      { cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE' },
+      { cuentaId: 'cta-1', tipoCuenta: 'CORRIENTE', moneda: 'CUP' },
     ]);
-    mockTx.tipoPago.count.mockResolvedValue(1);
+    mockTx.tipoPago.findMany.mockResolvedValue([{ tipoId: 'tp-1', requiereCuenta: false, cuentaDefecto: null }]);
     vi.stubEnv('PERIODO_GUARD_ENABLED', 'false');
     vi.mocked(getCurrentUser).mockResolvedValue({ ...user, role: 'admin' });
   });
@@ -194,14 +196,15 @@ describe('cierre de factura y CxC al cobrar servicios (C-6)', () => {
         { cuentaId: 'cta-2', tipoPagoId: 'tp-2', monto: 6000, moneda: 'CUP' },
       ],
     };
-    mockTx.cuentaBancaria.count.mockResolvedValue(2);
-    mockTx.tipoPago.count.mockResolvedValue(2);
+    mockTx.tipoPago.findMany.mockResolvedValue([
+      { tipoId: 'tp-1', requiereCuenta: false, cuentaDefecto: null }, { tipoId: 'tp-2', requiereCuenta: false, cuentaDefecto: null },
+    ]);
     mockTx.cuentaBancaria.update
       .mockResolvedValueOnce({ cuentaId: 'cta-1', tipoCuenta: 'EFECTIVO', moneda: 'CUP' })
       .mockResolvedValueOnce({ cuentaId: 'cta-2', tipoCuenta: 'CORRIENTE', moneda: 'CUP' });
     mockTx.cuentaBancaria.findMany.mockResolvedValue([
-      { cuentaId: 'cta-1', tipoCuenta: 'EFECTIVO' },
-      { cuentaId: 'cta-2', tipoCuenta: 'CORRIENTE' },
+      { cuentaId: 'cta-1', tipoCuenta: 'EFECTIVO', moneda: 'CUP' },
+      { cuentaId: 'cta-2', tipoCuenta: 'CORRIENTE', moneda: 'CUP' },
     ]);
     mockTx.reconciliacionServicio.create
       .mockImplementationOnce(({ data }) => Promise.resolve({
