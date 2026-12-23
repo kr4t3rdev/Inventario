@@ -349,6 +349,16 @@ describe('AuthService.login', () => {
     expect(prisma.userSession.create).not.toHaveBeenCalled();
   });
 
+  it('does not lock a passwordless Google user on email/password login attempts', async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(createMockUser({ role: 'admin', password: null }) as never);
+    vi.mocked(auth.api.signInEmail).mockRejectedValue(Object.assign(new Error('invalid credentials'), {
+      name: 'APIError', body: { code: 'INVALID_EMAIL_OR_PASSWORD' },
+    }));
+    await expect(AuthService.login({ input: { email: 'test@example.com', password: 'wrong' } }))
+      .rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+  });
+
   it('throws NO_TENANT for regular users without active tenant context', async () => {
     const user = createMockUser({ role: 'regularUser' });
 

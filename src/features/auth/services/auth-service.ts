@@ -177,7 +177,7 @@ export const AuthService = {
     const user = await prisma.user.findUnique({
       where: { userId: initialUser.userId },
       select: { userId: true, name: true, email: true, role: true, isActive: true,
-        expiresAt: true, lockedUntil: true, loginAttempts: true, onboardingStatus: true },
+        expiresAt: true, lockedUntil: true, loginAttempts: true, onboardingStatus: true, password: true },
     });
     if (!user) throw new ActionError('Credenciales inválidas', 'INVALID_CREDENTIALS');
 
@@ -247,6 +247,9 @@ export const AuthService = {
         throw error;
       }
 
+      if (user.password === null) {
+        throw new ActionError('Credenciales inválidas', 'INVALID_CREDENTIALS');
+      }
       const newAttempts = (user.loginAttempts || 0) + 1;
       const shouldLock = newAttempts >= MAX_LOGIN_ATTEMPTS;
       await updateUserAuthFields(user.userId, {
