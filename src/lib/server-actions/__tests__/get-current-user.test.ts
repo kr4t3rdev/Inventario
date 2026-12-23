@@ -50,6 +50,7 @@ vi.mock("@/lib/secrets", () => ({
 
 import { auth } from "@/lib/better-auth";
 import { getCurrentUser } from "../get-current-user";
+import { getVerifiedSessionId } from "@/lib/auth/verified-session";
 import { ONBOARDING_SESSION_TENANT } from "@/lib/auth/session-scope";
 
 function setValidBetterAuthSession(userId = "u1", activeTenantId: string | null = null) {
@@ -58,7 +59,7 @@ function setValidBetterAuthSession(userId = "u1", activeTenantId: string | null 
     user: { id: userId },
     session: { id: "session-1", userId },
   } as never);
-  mocks.prisma.session.findUnique.mockResolvedValue({ userId, activeTenantId, expiresAt });
+  mocks.prisma.session.findUnique.mockResolvedValue({ id: "session-1", userId, activeTenantId, expiresAt });
 }
 
 function setValidJwtCookie(payload: Record<string, unknown>) {
@@ -92,6 +93,7 @@ describe("getCurrentUser", () => {
       session: { id: "session-1", userId: "u1" },
     } as never);
     mocks.prisma.session.findUnique.mockResolvedValue({
+      id: "session-1",
       userId: "u1",
       activeTenantId: null,
       expiresAt: new Date(Date.now() + 60_000),
@@ -110,6 +112,8 @@ describe("getCurrentUser", () => {
       expect.objectContaining({ headers: expect.any(Headers) }),
     );
     expect(user?.userId).toBe("u1");
+    expect(user && getVerifiedSessionId(user)).toBe("session-1");
+    expect(user).not.toHaveProperty("sessionId");
     expect(mocks.prisma.userSession.findUnique).not.toHaveBeenCalled();
   });
 

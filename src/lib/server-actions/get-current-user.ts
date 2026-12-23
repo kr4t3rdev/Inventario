@@ -18,6 +18,7 @@ import { normalizeUserRole } from '@/lib/auth/roles';
 import { prismaPlatform } from '@/lib/db/platform-prisma';
 import { resolveTenantContext } from '@/lib/auth-middleware';
 import { activeSessionAccess, isAccountAccessExpired, ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
+import { bindVerifiedSession } from '@/lib/auth/verified-session';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 /**
@@ -75,7 +76,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
     // Confirmar revocación y tenant actual contra la autoridad persistida.
     const session = await prismaPlatform.session.findUnique({
       where: activeSessionAccess(token),
-      select: { userId: true, activeTenantId: true, expiresAt: true },
+      select: { id: true, userId: true, activeTenantId: true, expiresAt: true },
     });
     if (!session || session.expiresAt <= new Date() || session.activeTenantId === ONBOARDING_SESSION_TENANT) return null;
 
@@ -106,7 +107,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
       session.activeTenantId ?? null,
     );
 
-    return {
+    return bindVerifiedSession<AuthenticatedUser>({
       userId: user.userId,
       name: user.name,
       email: user.email,
@@ -120,7 +121,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
         planName: tenantContext.planName,
         permissions: tenantContext.permissions,
       }),
-    };
+    }, session.id);
   } catch (error) {
     console.error('[getCurrentUser] Error verificando autenticación:', error);
     return null;

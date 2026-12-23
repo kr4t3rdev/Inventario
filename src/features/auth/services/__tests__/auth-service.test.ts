@@ -87,6 +87,7 @@ import { auth } from '@/lib/better-auth';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
+import { bindVerifiedSession } from '@/lib/auth/verified-session';
 import { AuthService } from '../auth-service';
 import { ONBOARDING_SESSION_TENANT } from '@/lib/auth/session-scope';
 
@@ -113,18 +114,18 @@ describe('AuthService.logout', () => {
     vi.mocked(prisma.userActivityLog.create).mockResolvedValue({} as never);
 
     await AuthService.logout({
-      user: {
+      user: bindVerifiedSession({
         userId: 'user-1',
         name: 'Test User',
         email: 'test@example.com',
         role: 'admin',
         isActive: true,
-      },
+      }, 'verified-session-id'),
       sessionToken: fixtureCurrentSession,
     });
 
     expect(prisma.session.deleteMany).toHaveBeenCalledWith({
-      where: { token: fixtureCurrentSession, userId: 'user-1' },
+      where: { id: 'verified-session-id', userId: 'user-1' },
     });
     expect(prisma.session.deleteMany).not.toHaveBeenCalledWith({ where: { userId: 'user-1' } });
     expect(prisma.userSession.updateMany).toHaveBeenCalledWith({
@@ -132,6 +133,25 @@ describe('AuthService.logout', () => {
       data: { isActive: false },
     });
   });
+  it('rejects a public user object without a verified session binding', async () => {
+    vi.clearAllMocks();
+    await expect(AuthService.logout({
+      user: { userId: 'user-1', name: 'Test', email: 'test@example.com', role: 'admin', isActive: true },
+      sessionToken: fixtureCurrentSession,
+    })).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    expect(prisma.session.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('revokes the stable session identified by the refresh token', async () => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.session.findUnique).mockResolvedValueOnce({ id: 'stable-session', userId: 'user-1' } as never);
+    await expect(AuthService.revokeRefresh('refresh-before-rotation')).resolves.toBe(true);
+    expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { id: 'stable-session', userId: 'user-1' } });
+    vi.mocked(prisma.session.findUnique).mockResolvedValueOnce(null);
+    await expect(AuthService.revokeRefresh('unrecognized-refresh')).resolves.toBe(false);
+    expect(prisma.session.deleteMany).toHaveBeenCalledTimes(1);
+  });
+
 });
 
 describe('AuthService.refresh', () => {

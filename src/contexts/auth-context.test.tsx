@@ -194,6 +194,19 @@ describe('AuthProvider', () => {
     expect(screen.getByTestId('user-email')).toHaveTextContent('anonymous');
   });
 
+  it('retains the authenticated state and reports failure on HTTP 503 logout', async () => {
+    const user = userEvent.setup();
+    render(<AuthProvider initialUser={null}><Probe /></AuthProvider>);
+    await user.click(screen.getByRole('button', { name: 'login' }));
+    await waitFor(() => expect(screen.getByTestId('user-email')).toHaveTextContent('test@example.com'));
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await user.click(screen.getByRole('button', { name: 'logout' }));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastMock).not.toHaveBeenCalledWith('Sesión cerrada correctamente');
+    expect(replace).not.toHaveBeenCalledWith('/login');
+    expect(screen.getByTestId('user-email')).toHaveTextContent('test@example.com');
+  });
+
   it('hydrates the authenticated user immediately from the server snapshot', async () => {
     render(
       <AuthProvider
