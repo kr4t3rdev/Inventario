@@ -102,7 +102,9 @@ describe('web accounting reconciliation sales route - GET', () => {
       user: { userId: 'qa-user', tenantId: 'tenant-user', planFeatures: { contabilidad: true } },
     } as never);
     vi.mocked(validarEscrituraPeriodo).mockResolvedValue({ permitido: true } as never);
+    vi.mocked(prisma.$transaction).mockImplementationOnce((callback: unknown) => (callback as (tx: typeof prisma) => Promise<unknown>)(prisma));
     vi.mocked(prisma.$queryRaw)
+      .mockResolvedValueOnce([] as never)
       .mockResolvedValueOnce([{ ventaId: 'venta-own', totalPagado: 25 }] as never)
       .mockResolvedValueOnce([{ total: 1 }] as never);
     vi.mocked(prisma.venta.findMany).mockResolvedValue([
@@ -122,8 +124,8 @@ describe('web accounting reconciliation sales route - GET', () => {
       new NextRequest('http://localhost/api/contabilidad/reconciliacion/ventas'),
     );
 
-    const pendingRowsQuery = vi.mocked(prisma.$queryRaw).mock.calls[0]?.[0];
-    const totalRowsQuery = vi.mocked(prisma.$queryRaw).mock.calls[1]?.[0];
+    const pendingRowsQuery = vi.mocked(prisma.$queryRaw).mock.calls[1]?.[0];
+    const totalRowsQuery = vi.mocked(prisma.$queryRaw).mock.calls[2]?.[0];
 
     expect(response.status).toBe(200);
     expect(requireTenant).toHaveBeenCalledWith(expect.objectContaining({

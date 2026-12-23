@@ -431,46 +431,38 @@ export const AccountingReconciliationService = {
         ? Prisma.sql`WHERE ${Prisma.join(whereParts, ' AND ')}`
         : Prisma.sql``;
 
-    const pendingRows = await prisma.$queryRaw<Array<{ ventaId: string; totalPagado: number }>>(Prisma.sql`
-      SELECT v."ventaId",
-        COALESCE(SUM(
-          CASE
-            WHEN rv."moneda" = 'CUP' THEN rv."monto"
-            WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0 THEN rv."monto" * rv."tasaCambio"
-            ELSE rv."monto"
-          END
-        ), 0)::double precision AS "totalPagado"
-      FROM "Venta" v
-      LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId"
-      ${whereSql}
-      GROUP BY v."ventaId", v."total", v."createdAt"
-      HAVING (COALESCE(v."total", 0) - COALESCE(SUM(
-        CASE
-          WHEN rv."moneda" = 'CUP' THEN rv."monto"
-          WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0 THEN rv."monto" * rv."tasaCambio"
-          ELSE rv."monto"
-        END
-      ), 0)) > 0.1
-      ORDER BY v."createdAt" DESC
-      OFFSET ${skip} LIMIT ${limit}
-    `);
-
-    const totalRows = await prisma.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
-      SELECT COUNT(*)::bigint AS total FROM (
-        SELECT v."ventaId"
+    const { pendingRows, totalRows } = await prisma.$transaction(async (tx) => {
+      await assertPendingSaleFxEvidence(tx, whereSql);
+      const pendingRows = await tx.$queryRaw<Array<{ ventaId: string; totalPagado: number }>>(Prisma.sql`
+        SELECT v."ventaId",
+          COALESCE(SUM(
+            ${appliedSaleReconciliationAmountSql}
+          ), 0)::double precision AS "totalPagado"
         FROM "Venta" v
-        LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId"
+        LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId" AND rv."tenantId" = v."tenantId"
         ${whereSql}
-        GROUP BY v."ventaId", v."total"
+        GROUP BY v."ventaId", v."total", v."createdAt"
         HAVING (COALESCE(v."total", 0) - COALESCE(SUM(
-          CASE
-            WHEN rv."moneda" = 'CUP' THEN rv."monto"
-            WHEN rv."tasaCambio" IS NOT NULL AND rv."tasaCambio" > 0 THEN rv."monto" * rv."tasaCambio"
-            ELSE rv."monto"
-          END
+          ${appliedSaleReconciliationAmountSql}
         ), 0)) > 0.1
-      ) AS pendientes
-    `);
+        ORDER BY v."createdAt" DESC
+        OFFSET ${skip} LIMIT ${limit}
+      `);
+
+      const totalRows = await tx.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
+        SELECT COUNT(*)::bigint AS total FROM (
+          SELECT v."ventaId"
+          FROM "Venta" v
+          LEFT JOIN "ReconciliacionVenta" rv ON rv."ventaId" = v."ventaId" AND rv."tenantId" = v."tenantId"
+          ${whereSql}
+          GROUP BY v."ventaId", v."total"
+          HAVING (COALESCE(v."total", 0) - COALESCE(SUM(
+            ${appliedSaleReconciliationAmountSql}
+          ), 0)) > 0.1
+        ) AS pendientes
+      `);
+      return { pendingRows, totalRows };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
 
     const total = Number(totalRows[0]?.total || 0);
     const ventaIds = pendingRows.map((r) => r.ventaId);
