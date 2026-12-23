@@ -5,7 +5,7 @@
  */
 "use server";
 
-import { getReembolsosTurnoCup } from '@/lib/services/reembolsos-turno';
+import { getShiftExpected, type ShiftExpected } from '@/features/turnos-pos/shift-expected';
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
@@ -59,6 +59,7 @@ export interface CuadreTurnoData {
 	} | null;
 	totalVentaTurno: number;
 	reembolsosCup: number;
+	esperados: ShiftExpected;
 	productos: ProductoCuadre[];
 	resumen: {
 		totalStock: number;
@@ -103,7 +104,7 @@ export const getCuadreTurnoAction = withAction(
 
 		// 2. Obtener VentaItems del turno (productos vendidos)
 		const ventaItems = await prisma.ventaItem.findMany({
-			where: { venta: { turnoId: parsed.turnoId, deletedAt: null } },
+			where: { venta: { turnoId: parsed.turnoId, tenantId, deletedAt: null, estado: { notIn: ["PEDIDO", "ANULADA"] } } },
 			select: {
 				productoId: true,
 				cantidad: true,
@@ -202,11 +203,8 @@ export const getCuadreTurnoAction = withAction(
 		productos.sort((a, b) => a.nombre.localeCompare(b.nombre));
 
 		// 7. Calcular total de venta del turno (desde Venta.total)
-		const ventasTurno = await prisma.venta.aggregate({
-			where: { turnoId: parsed.turnoId, tenantId, deletedAt: null },
-			_sum: { total: true },
-		});
-		const totalVentaTurno = ventasTurno._sum.total ?? 0; // Venta.total está en centavos CUP
+		const esperados = await getShiftExpected(prisma, { ...turno, tenantId });
+		const totalVentaTurno = esperados.totalVentaTurno;
 
 		return {
 			turno: {
@@ -223,7 +221,8 @@ export const getCuadreTurnoAction = withAction(
 			},
 			arqueo: ultimoArqueo,
 			totalVentaTurno,
-			reembolsosCup: await getReembolsosTurnoCup(parsed.turnoId, tenantId),
+			reembolsosCup: esperados.reembolsosCup,
+			esperados,
 			productos,
 			resumen: {
 				totalStock,

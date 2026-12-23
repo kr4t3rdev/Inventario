@@ -44,7 +44,7 @@ import {
 } from "lucide-react";
 import { cerrarTurnoAction } from "@/features/turnos-pos/actions";
 import { getCuadreTurnoAction } from "@/features/turnos-pos/actions-cuadre";
-import { shiftBalance } from "@/features/turnos-pos/shift-balance";
+import { compareShiftBalance, describeShiftMismatch } from "@/features/turnos-pos/shift-balance";
 import type { CuadreTurnoData } from "@/features/turnos-pos/actions-cuadre";
 import {
 	CuadreDetailActions,
@@ -154,11 +154,11 @@ export default function CuadrePage() {
 
 	// totalEfectivoCup incluye fondoInicialCup, restamos para obtener ingresos por ventas
 	const ventasCentavos = (data?.totalVentaTurno ?? 0) - (data?.reembolsosCup ?? 0);
-	const saldo = data?.arqueo ? shiftBalance(ventasCentavos, data.turno.fondoInicialCup, data.arqueo) : null;
+	const saldo = data?.arqueo && data.esperados ? compareShiftBalance(data.esperados, data.arqueo) : null;
 	const arqueoTotalCup = (saldo?.contado ?? 0) / 100;
 	const totalVenta = ventasCentavos / 100;
 	const diferencia = (saldo?.diferencia ?? 0) / 100;
-	const tieneDiferencia = saldo != null && !saldo.coincide;
+	const tieneDiferencia = !!data?.arqueo && (!saldo || !saldo.coincide);
 	const isReadOnly = data?.turno.estado === "CERRADO";
 	const backHref = fromHistory || isReadOnly ? "/busy/sales/cuadres" : "/busy/sales/new";
 	const backLabel = fromHistory || isReadOnly ? "Volver al historial" : "Volver al POS";
@@ -323,7 +323,7 @@ export default function CuadrePage() {
 										}
 									>
 										{diferencia >= 0 ? "+" : ""}${diferencia.toFixed(2)}
-									</strong>
+									</strong> {saldo ? describeShiftMismatch(saldo) : "No se pudo verificar el desglose."}
 								</p>
 							</div>
 						</>
