@@ -53,6 +53,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Selecciona explícitamente tenantId de tenants marcados para prueba.',
   },
   {
+    file: 'scripts/crm-e2e-snapshot.ts',
+    occurrences: 1,
+    reason: 'Comprueba identidad de la base desechable antes de leer fixtures CRM de E2E.',
+    tenantGuarantee: 'Solo lee current_database/current_user/puerto; guard exige base local desechable, fixture CRM opt-in y tenant e2e explícito; todas las lecturas de negocio filtran tenantId.',
+  },
+  {
     file: 'scripts/fix-mi-empresa-sequence.mjs',
     occurrences: 2,
     reason: 'Reparación administrativa de secuencia y detección de duplicados.',
