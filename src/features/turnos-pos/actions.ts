@@ -6,6 +6,8 @@
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
+import { getReembolsosTurnoCup } from '@/lib/services/reembolsos-turno';
+import { shiftBalance } from "./shift-balance";
 import { requireFeature, requireTenant } from "@/lib/services/tenant-scope";
 import {
 	abrirTurnoSchema,
@@ -186,25 +188,14 @@ export const cerrarTurnoAction = withAction(
 
 		// ── Validación server-side: arqueo debe coincidir con ventas ──
 		const ventaAgg = await prisma.venta.aggregate({
-			where: { turnoId: parsed.turnoId, deletedAt: null },
+			where: { turnoId: parsed.turnoId, tenantId, deletedAt: null },
 			_sum: { total: true },
 		});
-		const totalVentaTurno = ventaAgg._sum.total ?? 0; // Venta.total ya está en pesos
-
-		const fondo = turno.fondoInicialCup;
-		const arqueoTotalPesos =
-			(ultimoArqueo.totalEfectivoCup -
-				fondo +
-				ultimoArqueo.totalTarjeta +
-				ultimoArqueo.totalTransferencia +
-				ultimoArqueo.totalCredito) /
-			100;
-
-		const diferencia = Math.abs(arqueoTotalPesos - totalVentaTurno);
-		// Tolerancia de $0.01 por redondeo
-		if (diferencia > 0.01) {
+		const ventasCentavos = (ventaAgg._sum.total ?? 0) - await getReembolsosTurnoCup(parsed.turnoId, tenantId);
+		const saldo = shiftBalance(ventasCentavos, turno.fondoInicialCup, ultimoArqueo);
+		if (!saldo.coincide) {
 			throw new ActionError(
-				`El arqueo ($${arqueoTotalPesos.toFixed(2)}) no coincide con las ventas ($${totalVentaTurno.toFixed(2)}). Diferencia: $${diferencia.toFixed(2)}. Revise el conteo e intente nuevamente.`,
+				`El arqueo ($${(saldo.contado / 100).toFixed(2)}) no coincide con las ventas ($${(ventasCentavos / 100).toFixed(2)}). Diferencia: $${(Math.abs(saldo.diferencia) / 100).toFixed(2)}. Revise el conteo e intente nuevamente.`,
 				"ARQUEO_MISMATCH",
 			);
 		}

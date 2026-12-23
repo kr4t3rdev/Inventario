@@ -2,12 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { anularCuentaPorCobrarAction } from '@/features/contabilidad/actions-cuentas'
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 
-const prismaMock = vi.hoisted(() => ({
-  cuentaPorCobrar: {
-    findFirst: vi.fn(),
-    updateMany: vi.fn(),
-  },
-}))
+const prismaMock = vi.hoisted(() => {
+  const tx = { cuentaPorCobrar: { findFirst: vi.fn(), updateMany: vi.fn() }, $executeRaw: vi.fn() }
+  return { ...tx, $transaction: vi.fn((callback: (client: typeof tx) => unknown) => callback(tx)) }
+})
 
 const auditLogMock = vi.hoisted(() => ({ log: vi.fn() }))
 
@@ -107,6 +105,8 @@ describe('Cuentas por Cobrar — anularCuentaPorCobrarAction', () => {
     expect(expectActionSuccess(result).data?.estado).toBe('ANULADA')
     expect(expectActionSuccess(result).data?.montoDeuda).toBe(1000)
     expect(expectActionSuccess(result).data?.montoPagado).toBe(250)
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1)
+    expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prismaMock.cuentaPorCobrar.findFirst.mock.invocationCallOrder[0])
     expect(prismaMock.cuentaPorCobrar.updateMany).toHaveBeenCalledWith({
       where: { id: 'cxc-1', tenantId: 'tenant-1', inicializacionId: null, estado: { not: 'ANULADA' } },
       data: { estado: 'ANULADA' },

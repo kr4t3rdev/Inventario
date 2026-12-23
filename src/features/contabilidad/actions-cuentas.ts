@@ -10,6 +10,7 @@
 
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { requireFeature, requirePermission, requireTenant } from "@/lib/services/tenant-scope";
 import { revalidatePath } from "next/cache";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
@@ -580,10 +581,13 @@ export const updateCuentaPorCobrarAction = withAction(
 			);
 		}
 
+		// La deuda, el pago y el estado financiero solo cambian en un flujo coordinado.
+		if ((p.estado !== undefined && p.estado !== existente.estado) ||
+			(p.montoDeuda !== undefined && !new Prisma.Decimal(p.montoDeuda).eq(existente.montoDeuda)) ||
+			(p.montoPagado !== undefined && !new Prisma.Decimal(p.montoPagado).eq(existente.montoPagado))) {
+			throw new ActionError("Los importes y el estado requieren un cobro o ajuste contable", "VALIDATION_ERROR");
+		}
 		const data: Record<string, unknown> = {};
-		if (p.estado !== undefined) data.estado = p.estado;
-		if (p.montoDeuda !== undefined) data.montoDeuda = p.montoDeuda;
-		if (p.montoPagado !== undefined) data.montoPagado = p.montoPagado;
 		if (p.idTransferencia !== undefined)
 			data.idTransferencia = p.idTransferencia;
 		if (p.fechaVencimiento !== undefined)
