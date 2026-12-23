@@ -8,13 +8,40 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { hasFeature, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
+import { Prisma } from '@/generated/prisma/client';
+import { AuditLogService } from '@/lib/services/audit-log-service';
+import { clienteCdpSchema, type ClienteCdpInput } from './schemas';
+import { diffConsentimientos } from './services/cdp-perfil-service';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { cumpleSegmento, normalizarClienteParaSegmento } from './services/segmento-engine';
 import { encontrarDuplicados } from './services/deduplication-service';
 
 // ─── Segmentos ─────────────────────────────────────────────────────────
+
+/**
+ * @description Busca clientes por nombre para los selectores de CRM.
+ * @param {string} input - Texto de búsqueda entre 2 y 100 caracteres.
+ * @param {AuthenticatedUser} user - Usuario autenticado.
+ * @returns {Promise<object[]>} Hasta 20 identificadores y nombres del tenant.
+ */
+export const buscarClientesSelectorAction = withAction(async (input: string, user: AuthenticatedUser) => {
+  const tenantId = requireTenant(user);
+  if (!hasFeature(user, 'crm-segmentacion') && !hasFeature(user, 'crm-cdp')) {
+    throw new ActionError('La función CRM no está disponible', 'FEATURE_NOT_AVAILABLE');
+  }
+  const texto = typeof input === 'string' ? input.trim() : '';
+  if (texto.length < 2 || texto.length > 100) {
+    throw new ActionError('Ingresa entre 2 y 100 caracteres', 'VALIDATION_ERROR');
+  }
+  return prisma.cliente.findMany({
+    where: { tenantId, nombre: { contains: texto, mode: 'insensitive' } },
+    select: { clienteId: true, nombre: true },
+    orderBy: [{ nombre: 'asc' }, { clienteId: 'asc' }],
+    take: 20,
+  });
+});
 
 /**
  * @description Obtiene todos los segmentos de un tenant.
@@ -56,6 +83,7 @@ export const createSegmentoAction = withAction(
     user: AuthenticatedUser,
   ) => {
     requireFeature(user, 'crm-segmentacion', 'crear segmentos');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'crear segmentos');
     const tenantId = requireTenant(user);
 
     const segmento = await prisma.segmentoCliente.create({
@@ -85,6 +113,7 @@ export const createSegmentoAction = withAction(
 export const asignarSegmentoAction = withAction(
   async (input: { clienteId: string; segmentoId: string }, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'asignar segmentos');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'asignar segmentos');
     const tenantId = requireTenant(user);
 
     // Verificar que el segmento pertenece al tenant
@@ -123,6 +152,7 @@ export const asignarSegmentoAction = withAction(
 export const ejecutarSegmentacionAutoAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'ejecutar segmentación automática');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'ejecutar segmentación automática');
     const tenantId = requireTenant(user);
 
     // Obtener segmentos automáticos
@@ -209,10 +239,14 @@ export const getSegmentosDeClienteAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'crm-segmentacion', 'consultar segmentos de cliente');
     const tenantId = requireTenant(user);
+    if (typeof clienteId !== 'string' || !clienteId.trim()) {
+      throw new ActionError('Indica un cliente válido', 'VALIDATION_ERROR');
+    }
+    clienteId = clienteId.trim();
 
     return prisma.clienteSegmento.findMany({
-      where: { tenantId, clienteId },
-      include: { segmento: true },
+      where: { tenantId, clienteId, cliente: { tenantId }, segmento: { tenantId } },
+      select: { id: true, segmento: { select: { nombre: true } } },
     });
   },
 );
@@ -250,8 +284,8 @@ export const buscarDuplicadosAction = withAction(
     });
 
     return duplicados.map((d) => ({
-      clienteA: d.clienteA,
-      clienteB: d.clienteB,
+      clienteA: { clienteId: d.clienteA.clienteId, nombre: d.clienteA.nombre },
+      clienteB: { clienteId: d.clienteB.clienteId, nombre: d.clienteB.nombre },
       criteriosMatch: d.criteriosMatch,
       similitud: d.similitud,
     }));
@@ -260,8 +294,8 @@ export const buscarDuplicadosAction = withAction(
 
 /**
  * @description Fusiona dos clientes duplicados. El cliente principal
- * mantiene su ID; el secundario se elimina y sus relaciones se
- * reasignan al principal.
+ * mantiene su ID; el secundario se elimina solo sin historial protegido.
+ * Las relaciones comerciales admitidas se reasignan al principal.
  * @param {object} input - IDs de los clientes a fusionar.
  * @param {string} input.clientePrincipal - ID del cliente que se mantiene.
  * @param {string} input.clienteSecundario - ID del cliente que se elimina.
@@ -274,7 +308,15 @@ export const fusionarClientesAction = withAction(
     user: AuthenticatedUser,
   ) => {
     requireFeature(user, 'crm-cdp', 'fusionar clientes duplicados');
+    requirePermission(user, 'operaciones.clientes.gestionar', 'fusionar clientes duplicados');
     const tenantId = requireTenant(user);
+    if (
+      typeof input?.clientePrincipal !== 'string' || !input.clientePrincipal.trim() ||
+      typeof input?.clienteSecundario !== 'string' || !input.clienteSecundario.trim() ||
+      input.clientePrincipal.trim() === input.clienteSecundario.trim()
+    ) {
+      throw new ActionError('Indica dos clientes válidos y distintos para fusionar', 'VALIDATION_ERROR');
+    }
 
     await prisma.$transaction(async (tx) => {
       await acquireAccountingTenantLock(tx, tenantId);
@@ -303,12 +345,65 @@ export const fusionarClientesAction = withAction(
         );
       }
 
-      // Reasignar ventas del secundario al principal
-      await tx.venta.updateMany({
-        where: { clienteId: input.clienteSecundario, tenantId },
-        data: { clienteId: input.clientePrincipal },
+      // Hasta definir una reconciliación de historiales, no reasignar evidencia CRM.
+      // FOR UPDATE serializa las referencias FK que podrían borrarse en cascada.
+      for (const clienteId of [input.clientePrincipal, input.clienteSecundario].sort()) {
+        const locked = await tx.$queryRaw<Array<{ clienteId: string }>>`
+          SELECT "clienteId" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+        if (locked.length !== 1) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
+      }
+      const clienteId = input.clienteSecundario;
+      const evidenciaCrm = await tx.cliente.findFirst({
+        where: {
+          tenantId, clienteId,
+          OR: [
+            { Venta: { some: { tenantId } } }, { lealtad: { isNot: null } },
+            // La FK apunta al cliente por ID: también proteger referencias históricas sin scope coherente.
+            { ventasServicios: { some: {} } }, { notasContacto: { some: {} } },
+            { asignacionesSegmento: { some: { tenantId } } },
+            { analytics: { isNot: null } },
+            { progresosMision: { some: { tenantId } } },
+            { referidosComoRefiriente: { some: { tenantId } } },
+            { referidosComoReferido: { isNot: null } },
+            { ejecucionesTrigger: { some: { tenantId } } },
+            { ultimaCompra: { not: null } }, { totalComprado: { not: null } },
+            { cantidadCompras: { not: null } }, { clv: { not: null } },
+            { consentimientos: { not: Prisma.DbNull } }, { preferenciasComunicacion: { not: Prisma.DbNull } },
+            { tags: { not: Prisma.DbNull } }, { metadata: { not: Prisma.DbNull } },
+            { segmento: { not: null } }, { canalPreferido: { not: null } },
+            { fechaNacimiento: { not: null } }, { genero: { not: null } },
+            { emailSecondary: { not: null } }, { telefonoSecondary: { not: null } },
+            { limiteCredito: { not: null } },
+          ],
+        },
+        select: { clienteId: true },
       });
+      const historial = await tx.historialPuntos.findFirst({
+        where: { tenantId, clienteId }, select: { historialId: true },
+      });
+      const cupon = await tx.cuponUso.findFirst({
+        where: { tenantId, clienteId }, select: { usoId: true },
+      });
+      // Una revocación puede haber dejado el consentimiento actual en NULL.
+      const auditoriaConsentimiento = !(evidenciaCrm || historial || cupon) && await tx.auditLog.findFirst({
+        where: {
+          entidad: 'CLIENTE', entidadId: clienteId,
+          AND: [
+            { detalles: { path: ['tenantId'], equals: tenantId } },
+            { detalles: { path: ['tipo'], equals: 'CDP_CONSENTIMIENTO' } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (evidenciaCrm || historial || cupon || auditoriaConsentimiento) {
+        throw new ActionError(
+          'No se puede fusionar un cliente con datos o historial protegido hasta reconciliarlo',
+          'CRM_HISTORY_MERGE_BLOCKED',
+        );
+      }
 
+      // El guard bajo lock excluye ventas, lealtad y segmentos del secundario.
+      // Solo se reasignan las relaciones comerciales no bloqueadas.
       // Reasignar facturas
       await tx.factura.updateMany({
         where: { clienteId: input.clienteSecundario, tenantId },
@@ -339,18 +434,6 @@ export const fusionarClientesAction = withAction(
         data: { clienteId: input.clientePrincipal },
       });
 
-      // Reasignar lealtad si existe
-      await tx.clienteLealtad.updateMany({
-        where: { clienteId: input.clienteSecundario, tenantId },
-        data: { clienteId: input.clientePrincipal },
-      });
-
-      // Reasignar segmentos
-      await tx.clienteSegmento.updateMany({
-        where: { clienteId: input.clienteSecundario, tenantId },
-        data: { clienteId: input.clientePrincipal },
-      });
-
       // Registrar la fusión
       await tx.clienteDuplicado.create({
         data: {
@@ -364,7 +447,7 @@ export const fusionarClientesAction = withAction(
 
       // Eliminar el cliente secundario
       await tx.cliente.delete({
-        where: { clienteId: input.clienteSecundario },
+        where: { clienteId, tenantId },
       });
     }, { isolationLevel: 'ReadCommitted' });
 
@@ -372,3 +455,30 @@ export const fusionarClientesAction = withAction(
     return { fusionado: true, clientePrincipal: input.clientePrincipal, clienteEliminado: input.clienteSecundario };
   },
 );
+
+/** Guarda solo campos CDP editables y audita el delta bajo el mismo lock y transacción. */
+export const actualizarPerfilCdpAction = withAction(async (input: ClienteCdpInput, user: AuthenticatedUser) => {
+  requireFeature(user, 'crm-cdp', 'editar el perfil CDP del cliente');
+  requirePermission(user, 'operaciones.clientes.gestionar', 'editar el perfil CDP del cliente');
+  const tenantId = requireTenant(user);
+  const { clienteId, fechaNacimiento, preferenciasComunicacion, consentimientos, tags, ...contacto } = clienteCdpSchema.parse(input);
+  await prisma.$transaction(async tx => {
+    const [cliente] = await tx.$queryRaw<Array<{ consentimientos: Prisma.JsonValue }>>`
+      SELECT "consentimientos" FROM "Cliente" WHERE "clienteId" = ${clienteId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
+    if (!cliente) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
+    await tx.cliente.update({ where: { clienteId, tenantId }, data: {
+      ...contacto,
+      ...(fechaNacimiento !== undefined ? { fechaNacimiento: fechaNacimiento === null ? null : new Date(fechaNacimiento) } : {}),
+      ...(preferenciasComunicacion !== undefined ? { preferenciasComunicacion: preferenciasComunicacion ?? Prisma.DbNull } : {}),
+      ...(consentimientos !== undefined ? { consentimientos: consentimientos ?? Prisma.DbNull } : {}),
+      ...(tags !== undefined ? { tags: tags ?? Prisma.DbNull } : {}),
+    } });
+    if (consentimientos !== undefined) {
+      const cambios = diffConsentimientos(cliente.consentimientos, consentimientos);
+      if (cambios.length) await AuditLogService.logStrict({ accion: 'UPDATE', entidad: 'CLIENTE', entidadId: clienteId,
+        usuarioId: user.userId, detalles: { tipo: 'CDP_CONSENTIMIENTO', tenantId, cambios } }, tx);
+    }
+  });
+  revalidatePath('/busy/crm');
+  return { actualizado: true as const };
+});

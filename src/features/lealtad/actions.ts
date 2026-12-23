@@ -11,12 +11,14 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { AuditLogService } from '@/lib/services/audit-log-service';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { canjePuntosSchema, puntosManualesSchema } from './schemas';
 import type { CanjePuntosInput, PuntosManualesInput } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { procesarCanje } from './services/canje-service';
 import { crearIdempotenciaKey } from './services/idempotency-service';
+import { lockClienteLedger } from './services/lealtad-ledger-service';
 import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
 
 /**
@@ -31,7 +33,10 @@ export const getProgramaLealtadAction = withAction(
     const tenantId = requireTenant(user);
     return prisma.programaLealtad.findFirst({
       where: { tenantId, activo: true },
-      include: { tiers: { where: { activo: true }, orderBy: { orden: 'asc' } } },
+      orderBy: { programaId: 'asc' },
+      select: { programaId: true, nombre: true, puntosPorPeso: true, puntosMinimos: true, valorCanje: true,
+        tiers: { where: { activo: true }, orderBy: { orden: 'asc' },
+          select: { tierId: true, nombre: true, orden: true, umbralGasto: true, umbralFrecuencia: true } } },
     });
   },
 );
@@ -46,9 +51,14 @@ export const getClienteLealtadAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'consultar lealtad de cliente');
     const tenantId = requireTenant(user);
+    if (typeof clienteId !== 'string' || !clienteId.trim()) {
+      throw new ActionError('Indica un cliente válido', 'VALIDATION_ERROR');
+    }
+    clienteId = clienteId.trim();
     const clienteLealtad = await prisma.clienteLealtad.findFirst({
-      where: { tenantId, clienteId },
-      include: { programa: { include: { tiers: { where: { activo: true }, orderBy: { orden: 'asc' } } } } },
+      where: { tenantId, clienteId, cliente: { tenantId }, programa: { tenantId } },
+      select: { clienteId: true, saldoPuntos: true, puntosGanados: true, puntosCanjeados: true,
+        tierActual: true, programa: { select: { nombre: true, activo: true } } },
     });
     if (!clienteLealtad) throw new ActionError('Cliente no tiene lealtad registrada', 'NOT_FOUND');
     return clienteLealtad;
@@ -65,11 +75,23 @@ export const getHistorialPuntosAction = withAction(
   async (clienteId: string, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'consultar historial de puntos');
     const tenantId = requireTenant(user);
-    return prisma.historialPuntos.findMany({
-      where: { tenantId, clienteId },
-      orderBy: { createdAt: 'desc' },
+    if (typeof clienteId !== 'string' || !clienteId.trim()) {
+      throw new ActionError('Indica un cliente válido', 'VALIDATION_ERROR');
+    }
+    clienteId = clienteId.trim();
+    const cliente = await prisma.cliente.findFirst({ where: { tenantId, clienteId }, select: { clienteId: true } });
+    if (!cliente) throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
+    const movimientos = await prisma.historialPuntos.findMany({
+      where: { tenantId, clienteId, programa: { tenantId } },
+      orderBy: [{ createdAt: 'desc' }, { historialId: 'desc' }],
       take: 50,
+      select: { historialId: true, tipo: true, puntos: true, saldoAcumulado: true, createdAt: true, referenciaId: true },
     });
+    // Los ajustes manuales y canjes legacy permiten texto libre: no exponerlo.
+    return movimientos.map(({ historialId, tipo, puntos, saldoAcumulado, createdAt, referenciaId }) => ({
+      historialId, tipo, puntos, saldoAcumulado, createdAt,
+      referenciaId: tipo === 'REVERSO_COMPRA' ? referenciaId : null,
+    }));
   },
 );
 
@@ -83,10 +105,12 @@ export const getHistorialPuntosAction = withAction(
 export const canjePuntosAction = withAction(
   async (input: CanjePuntosInput, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'canjear puntos de lealtad');
+    requirePermission(user, 'operaciones.lealtad.canjear', 'canjear puntos de lealtad');
     const parsed = canjePuntosSchema.parse(input);
     const tenantId = requireTenant(user);
 
     const resultado = await prisma.$transaction(async (tx) => {
+      await lockClienteLedger(tx, tenantId, parsed.clienteId);
       // Obtener saldo y programa
       const clienteLealtad = await tx.clienteLealtad.findFirst({
         where: { tenantId, clienteId: parsed.clienteId },
@@ -133,7 +157,7 @@ export const canjePuntosAction = withAction(
 
       // Actualizar saldo
       await tx.clienteLealtad.update({
-        where: { clienteId: parsed.clienteId },
+        where: { clienteId: parsed.clienteId, tenantId },
         data: {
           saldoPuntos: canjeResult.nuevoSaldo,
           puntosCanjeados: { increment: parsed.puntos },
@@ -157,28 +181,33 @@ export const canjePuntosAction = withAction(
 export const addPuntosManualesAction = withAction(
   async (input: PuntosManualesInput, user: AuthenticatedUser) => {
     requireFeature(user, 'lealtad-programa', 'gestionar puntos manualmente');
+    requirePermission(user, 'operaciones.lealtad.ajustar', 'gestionar puntos manualmente');
     const parsed = puntosManualesSchema.parse(input);
     const tenantId = requireTenant(user);
 
     const resultado = await prisma.$transaction(async (tx) => {
+      await lockClienteLedger(tx, tenantId, parsed.clienteId);
       const clienteLealtad = await tx.clienteLealtad.findFirst({
         where: { tenantId, clienteId: parsed.clienteId },
       });
       if (!clienteLealtad) throw new ActionError('Cliente no tiene lealtad registrada', 'NOT_FOUND');
 
-      // Verificar idempotencia
+      // La operación identifica el ajuste aunque cambien tipo, referencia o cliente.
+      const idemKey = crearIdempotenciaKey('AJUSTE_MANUAL', parsed.operacionId);
+      const existente = await tx.historialPuntos.findFirst({ where: { tenantId, idempotenciaKey: idemKey } });
+      if (existente) throw new ActionError('Esta operación ya fue procesada', 'DUPLICATE');
       if (parsed.referenciaId) {
-        const idemKey = crearIdempotenciaKey(parsed.tipo, parsed.referenciaId);
-        const existente = await tx.historialPuntos.findFirst({
-          where: { tenantId, idempotenciaKey: idemKey },
-        });
-        if (existente) throw new ActionError('Esta operación ya fue procesada', 'DUPLICATE');
+        const legacy = await tx.historialPuntos.findFirst({ where: {
+          tenantId, idempotenciaKey: crearIdempotenciaKey(parsed.tipo, parsed.referenciaId),
+        } });
+        if (legacy) throw new ActionError('Esta operación ya fue procesada', 'DUPLICATE');
       }
 
       const nuevoSaldo = clienteLealtad.saldoPuntos + parsed.puntos;
-      if (nuevoSaldo < 0) throw new ActionError('El saldo no puede ser negativo', 'INVALID_SALDO');
+      if (nuevoSaldo < 0 || nuevoSaldo > 2147483647) {
+        throw new ActionError('El saldo resultante está fuera del rango permitido', 'INVALID_SALDO');
+      }
 
-      const idemKey = parsed.referenciaId ? crearIdempotenciaKey(parsed.tipo, parsed.referenciaId) : null;
       await tx.historialPuntos.create({
         data: {
           tenantId,
@@ -193,12 +222,19 @@ export const addPuntosManualesAction = withAction(
       });
 
       await tx.clienteLealtad.update({
-        where: { clienteId: parsed.clienteId },
+        where: { clienteId: parsed.clienteId, tenantId },
         data: {
           saldoPuntos: nuevoSaldo,
           puntosGanados: parsed.puntos > 0 ? { increment: parsed.puntos } : undefined,
         },
       });
+
+      await AuditLogService.logStrict({
+        accion: 'UPDATE', entidad: 'LEALTAD_AJUSTE', entidadId: parsed.clienteId, usuarioId: user.userId,
+        detalles: { tipo: 'AJUSTE_PUNTOS_LEALTAD', categoria: parsed.tipo, tenantId,
+          operacionId: parsed.operacionId, motivo: parsed.motivo, puntos: parsed.puntos,
+          saldoAnterior: clienteLealtad.saldoPuntos, saldoNuevo: nuevoSaldo },
+      }, tx);
 
       return { nuevoSaldo, puntos: parsed.puntos, tipo: parsed.tipo };
     });
@@ -220,7 +256,11 @@ export const addPuntosManualesAction = withAction(
  */
 export const acumularPuntosPorCompraAction = withAction(
   async (input: { clienteId: string; ventaId: string; totalCompra: number }, user: AuthenticatedUser) => {
+    requireFeature(user, 'lealtad-programa', 'acumular puntos por compra');
+    requirePermission(user, 'ventas.venta.registrar', 'registrar ventas');
     const tenantId = requireTenant(user);
-    return acumularPuntosPorCompraVenta({ ...input, tenantId });
+    const { clienteId, ventaId } = input;
+    // El total se obtiene de la venta persistida; no se acepta desde el cliente.
+    return acumularPuntosPorCompraVenta({ clienteId, ventaId, totalCompra: 0, tenantId });
   },
 );

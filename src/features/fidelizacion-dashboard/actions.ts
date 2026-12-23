@@ -8,8 +8,10 @@
  */
 'use server';
 
-import { withAction } from '@/lib/server-actions';
+import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
+import { leerKPIsFidelizacion } from '@/features/fidelizacion-dashboard/services/kpis-fidelizacion';
+import { leerDistribucionRFM } from '@/features/cliente-analytics/services/rfm-read';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
@@ -22,64 +24,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 export const getFidelizacionKPIsAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar KPIs de fidelización');
-    const tenantId = requireTenant(user);
-
-    // Repeat Purchase Rate
-    const clientesConMultiplesCompras = await prisma.cliente.count({
-      where: { tenantId, cantidadCompras: { gte: 2 } },
-    });
-    const totalClientes = await prisma.cliente.count({
-      where: { tenantId, cantidadCompras: { gte: 1 } },
-    });
-    const repeatPurchaseRate = totalClientes > 0 ? clientesConMultiplesCompras / totalClientes : 0;
-
-    // Churn Rate
-    const clientesInactivos = await prisma.clienteAnalytics.count({
-      where: { tenantId, diasDesdeUltima: { gte: 90 } },
-    });
-    const clientesConAnalytics = await prisma.clienteAnalytics.count({
-      where: { tenantId, totalCompras: { gte: 1 } },
-    });
-    const churnRate = clientesConAnalytics > 0 ? clientesInactivos / clientesConAnalytics : 0;
-
-    // Redemption Rate
-    const puntosGanados = await prisma.clienteLealtad.aggregate({
-      where: { tenantId },
-      _sum: { puntosGanados: true },
-    });
-    const puntosCanjeados = await prisma.clienteLealtad.aggregate({
-      where: { tenantId },
-      _sum: { puntosCanjeados: true },
-    });
-    const redemptionRate = (puntosGanados._sum.puntosGanados || 0) > 0
-      ? (puntosCanjeados._sum.puntosCanjeados || 0) / (puntosGanados._sum.puntosGanados || 0)
-      : 0;
-
-    // Breakage
-    const breakage = (puntosGanados._sum.puntosGanados || 0) - (puntosCanjeados._sum.puntosCanjeados || 0);
-
-    // CLV promedio
-    const clvAvg = await prisma.clienteAnalytics.aggregate({
-      where: { tenantId, clv: { not: null } },
-      _avg: { clv: true },
-    });
-
-    // AOV promedio
-    const aovAvg = await prisma.clienteAnalytics.aggregate({
-      where: { tenantId, ticketPromedio: { not: null } },
-      _avg: { ticketPromedio: true },
-    });
-
-    return {
-      repeatPurchaseRate: Math.round(repeatPurchaseRate * 10000) / 10000,
-      churnRate: Math.round(churnRate * 10000) / 10000,
-      redemptionRate: Math.round(redemptionRate * 10000) / 10000,
-      breakage,
-      clvPromedio: clvAvg._avg.clv ?? null,
-      aovPromedio: aovAvg._avg.ticketPromedio ?? null,
-      totalClientes,
-      clientesConLealtad: await prisma.clienteLealtad.count({ where: { tenantId } }),
-    };
+    return leerKPIsFidelizacion(requireTenant(user));
   },
 );
 
@@ -93,14 +38,7 @@ export const getRFMDistribucionAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar distribución RFM');
     const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ segmento: string; count: number }>>`
-      SELECT segmento_rfm as segmento, COUNT(*)::int as count
-      FROM cliente_analytics
-      WHERE tenant_id = ${tenantId} AND segmento_rfm IS NOT NULL
-      GROUP BY segmento_rfm
-      ORDER BY count DESC
-    `;
-    return resultados;
+    return leerDistribucionRFM(tenantId);
   },
 );
 
@@ -114,14 +52,14 @@ export const getTierDistribucionAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar distribución de tiers');
     const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ tier: string; count: number }>>`
-      SELECT tier_actual as tier, COUNT(*)::int as count
-      FROM cliente_lealtad
-      WHERE tenant_id = ${tenantId} AND tier_actual IS NOT NULL
-      GROUP BY tier_actual
-      ORDER BY count DESC
-    `;
-    return resultados;
+    const niveles = await prisma.clienteLealtad.groupBy({
+      by: ['tierActual'],
+      where: { tenantId, cliente: { tenantId }, programa: { tenantId }, tierActual: { not: null } },
+      _count: { tierActual: true },
+      orderBy: [{ _count: { tierActual: 'desc' } }, { tierActual: 'asc' }],
+    });
+    return niveles.flatMap(({ tierActual, _count }) =>
+      tierActual === null ? [] : [{ tier: tierActual, count: _count.tierActual }]);
   },
 );
 
@@ -134,19 +72,9 @@ export const getTierDistribucionAction = withAction(
 export const getChurnTrendAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar tendencia de churn');
-    const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ mes: string; churnRate: number }>>`
-      SELECT
-        TO_CHAR(updated_at, 'YYYY-MM') as mes,
-        AVG(probabilidad_churn)::float as "churnRate"
-      FROM cliente_analytics
-      WHERE tenant_id = ${tenantId}
-        AND probabilidad_churn IS NOT NULL
-        AND updated_at >= NOW() - INTERVAL '6 months'
-      GROUP BY TO_CHAR(updated_at, 'YYYY-MM')
-      ORDER BY mes DESC
-    `;
-    return resultados;
+    requireTenant(user);
+    // updatedAt no es un snapshot histórico: nunca presentarlo como tendencia.
+    throw new ActionError('No existe una serie histórica de churn verificable', 'FEATURE_DISABLED');
   },
 );
 
@@ -186,17 +114,21 @@ export const getRedemptionTrendAction = withAction(
   async (_input: void, user: AuthenticatedUser) => {
     requireFeature(user, 'fidelizacion-dashboard', 'consultar tasa de redención');
     const tenantId = requireTenant(user);
-    const resultados = await prisma.$queryRaw<Array<{ mes: string; canjeados: number; ganados: number }>>`
+    const ahora = new Date();
+    const desde = new Date(Date.UTC(ahora.getUTCFullYear(), ahora.getUTCMonth() - 5, 1));
+    return prisma.$queryRaw<Array<{ mes: string; canjeados: number; ganados: number }>>`
       SELECT
-        TO_CHAR(created_at, 'YYYY-MM') as mes,
-        COALESCE(SUM(CASE WHEN puntos < 0 THEN ABS(puntos) ELSE 0 END))::int as canjeados,
-        COALESCE(SUM(CASE WHEN puntos > 0 THEN puntos ELSE 0 END))::int as ganados
-      FROM historial_puntos
-      WHERE tenant_id = ${tenantId}
-        AND created_at >= NOW() - INTERVAL '6 months'
-      GROUP BY TO_CHAR(created_at, 'YYYY-MM')
+        TO_CHAR(h."createdAt", 'YYYY-MM') AS mes,
+        COALESCE(SUM(-h.puntos::bigint) FILTER (WHERE h.tipo = 'CANJE' AND h.puntos < 0), 0)::float8 AS canjeados,
+        COALESCE(SUM(h.puntos) FILTER (WHERE h.puntos > 0
+          AND h.tipo IN ('COMPRA', 'CASHBACK', 'BONUS', 'CUMPLEANOS', 'REFERIDO', 'MISION', 'MANUAL')), 0)::float8 AS ganados
+      FROM "HistorialPuntos" h
+      JOIN "ProgramaLealtad" p ON p."programaId" = h."programaId" AND p."tenantId" = h."tenantId"
+      JOIN "Cliente" c ON c."clienteId" = h."clienteId" AND c."tenantId" = h."tenantId"
+      WHERE h."tenantId" = ${tenantId}
+        AND h."createdAt" >= ${desde} AND h."createdAt" <= ${ahora}
+      GROUP BY 1
       ORDER BY mes DESC
     `;
-    return resultados;
   },
 );

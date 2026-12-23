@@ -1,3 +1,4 @@
+import { ZodError } from 'zod';
 import { ActionError } from '@/lib/server-actions';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
@@ -33,13 +34,21 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await request.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) {
+        throw new ActionError('El cuerpo de la solicitud no contiene JSON válido', 'VALIDATION_ERROR');
+      }
+      throw error;
+    });
     const result = await VentaMutationService.create({
       input: body,
       user: authResult.user,
     });
     return successResponse(result);
   } catch (error) {
+    if (error instanceof ZodError) {
+      return errorResponse('Datos de venta inválidos', 400, 'VALIDATION_ERROR', error.flatten().fieldErrors);
+    }
     if (error instanceof ActionError) {
       return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);
     }

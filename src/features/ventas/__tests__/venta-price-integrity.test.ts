@@ -165,6 +165,7 @@ describe("integridad de precios en createVentaAction", () => {
 		const result = await createVentaAction({
 			puntoDeVentaId: "pv-1",
 			turnoId: "turno-1",
+			metodoPago: "EFECTIVO", montoEfectivo: 1700,
 			items: [{ productoId: "variant-m-azul", cantidad: 2, precioUnitario: 850 }],
 		});
 
@@ -224,6 +225,7 @@ describe("integridad de precios en createVentaAction", () => {
 		const result = await createVentaAction({
 			puntoDeVentaId: "pv-1",
 			turnoId: "turno-1",
+			metodoPago: "EFECTIVO", montoEfectivo: 1000,
 			items: [{ productoId: "prod-1", cantidad: 2, precioUnitario: 500 }],
 		});
 
@@ -286,6 +288,7 @@ describe("integridad de precios en createVentaAction", () => {
 		const result = await createVentaAction({
 			puntoDeVentaId: "pv-1",
 			turnoId: "turno-1",
+			metodoPago: "EFECTIVO", montoEfectivo: total,
 			items: [{ productoId: "prod-1", unidadId: "unit-box", cantidad: origen, precioUnitario: precioOrigen }],
 		});
 
@@ -313,6 +316,7 @@ describe("integridad de precios en createVentaAction", () => {
 		const result = await createVentaAction({
 			puntoDeVentaId: "pv-1",
 			turnoId: "turno-1",
+			metodoPago: "EFECTIVO", montoEfectivo: 450,
 			items: [{ productoId: "prod-1", cantidad: 1, precioUnitario: 450 }],
 		});
 
@@ -406,6 +410,7 @@ describe("integridad de precios en createVentaAction", () => {
 		const conDefault = await createVentaAction({
 			puntoDeVentaId: "pv-1",
 			turnoId: "turno-1",
+			metodoPago: "EFECTIVO", montoEfectivo: 850,
 			items: [{ productoId: "prod-1", cantidad: 1, precioUnitario: 850 }],
 		});
 		expect(conDefault.success).toBe(true);

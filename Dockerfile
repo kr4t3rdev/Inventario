@@ -17,17 +17,19 @@ RUN corepack enable && corepack prepare pnpm@10.22.0 --activate
 # Copiar solo archivos de dependencias primero (mejor caching)
 COPY package.json pnpm-lock.yaml ./
 COPY prisma ./prisma/
+COPY prisma.config.ts ./prisma.config.ts
+COPY scripts/ci/prisma-preflight.mjs ./scripts/ci/
 
 # Instalar dependencias
-RUN pnpm install --frozen-lockfile --prefer-offline || \
+RUN export DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci && (pnpm install --frozen-lockfile --prefer-offline || \
     (sleep 5 && pnpm install --frozen-lockfile --prefer-offline) || \
-    (sleep 10 && pnpm install --frozen-lockfile)
+    (sleep 10 && pnpm install --frozen-lockfile))
 
 # Copiar código fuente
 COPY . .
 
 # El builder no recibe credenciales de servicio. La URL local solo permite generar el cliente.
-RUN DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci pnpm prisma generate
+RUN DATABASE_URL=postgresql://test:test@127.0.0.1:5114/tcp_test_ci pnpm run prisma:generate
 
 # Build con variables de entorno para estabilidad
 ENV NEXT_TELEMETRY_DISABLED=1

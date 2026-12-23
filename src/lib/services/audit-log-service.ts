@@ -34,6 +34,7 @@ export type AuditEntity =
   | "EMPLEADO"
   | "TENANT_ROLE"
   | "CLIENTE"
+  | "LEALTAD_AJUSTE"
   | "VENTA_SERVICIO"
   | "CONTRATO"
   | "OFERTA";
@@ -136,8 +137,9 @@ export class AuditLogService {
   }) {
     const { entidad, usuarioId, accion, desde, hasta, limit = 50, offset = 0 } = filters;
 
-    const where: any = {};
-    if (entidad) where.entidad = entidad;
+    // La auditoría operativa del tenant no se expone en la vista contable global.
+    const where: Prisma.AuditLogWhereInput = { entidad: { notIn: ["LEALTAD_AJUSTE", "CRM_ANALYTICS_MANUAL"] } };
+    if (entidad) where.AND = { entidad };
     if (usuarioId) where.usuarioId = usuarioId;
     if (accion) where.accion = accion;
     if (desde || hasta) {

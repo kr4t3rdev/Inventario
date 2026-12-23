@@ -7,7 +7,7 @@ const db = 'postgresql://test:test@127.0.0.1:5114/tcp_test_ci';
 
 it('uses only a dummy loopback DB in the builder and leaves runtime credentials unset', () => {
   expect(dockerfile).not.toMatch(/^ARG\s+(DATABASE_URL|DIRECT_URL|JWT_SECRET|REFRESH_JWT_SECRET)\b/m);
-  expect(dockerfile).toContain(`RUN DATABASE_URL=${db} pnpm prisma generate`);
+  expect(dockerfile).toContain(`RUN DATABASE_URL=${db} pnpm run prisma:generate`);
   expect(dockerfile).toContain(`RUN DATABASE_URL=${db} \\`);
   expect(runtime).not.toMatch(/\b(DATABASE_URL|DIRECT_URL|JWT_SECRET|REFRESH_JWT_SECRET)=/);
 });

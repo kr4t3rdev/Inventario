@@ -63,7 +63,7 @@ const DIRECT_TENANT_MODELS = [
   'ConfiguracionContratos',
   // CRM y Fidelización
   'BasketAnalysis', 'ClienteAnalytics', 'ClienteDuplicado', 'ClienteLealtad',
-  'ClienteSegmento', 'CohorteAnalytics', 'Cupon', 'CuponABTest', 'CuponUso',
+  'ClienteSegmento', 'CohorteAnalytics', 'Cupon', 'CuponABTest', 'CuponUso', 'CuponCashbackLinea',
   'HistorialPuntos', 'MisionLealtad', 'ProgramaLealtad', 'ProgresoMision',
   'ReferidoLealtad', 'SegmentoCliente', 'TriggerAutomatizacion',
   'TriggerEjecucion', 'WebhookLealtad',
@@ -84,7 +84,7 @@ const EXCLUDED_MODELS = [
   'AccountingPolicyRolloutRun', 'AccountingPolicyRolloutEntry', 'AccountingPolicyTenantApproval', 'AlertHistory',
   'AuditLog', 'ReportHistory', 'ScheduledReport', 'ScenarioSimulation',
   'ProductoCostSheetTemplate', 'ReplayPreflight', 'ReplayApproval', 'ReplayRun',
-  'ShadowPosteoOutbox', 'BackupLog', 'BackupPlan', 'PeriodoCache',
+  'ShadowPosteoOutbox', 'EventoLealtadOutbox', 'DestinoWebhookCrm', 'EntregaWebhookCrm', 'AnalyticsCronCursor', 'AnalyticsCronEjecucion', 'BackupLog', 'BackupPlan', 'PeriodoCache',
 ] as const;
 const BUSINESS_MODEL_NAMES = [
   'Categoria', 'Unidad', 'UnidadConversion', 'Vendor', 'InyeccionCapital',
@@ -191,6 +191,7 @@ const DIRECT_OWNER_PATH_OVERRIDES: Readonly<Record<string, string>> = {
 const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
   RestockIdempotencia:
     'Tenant-owned replay evidence; review JSON receipt fields and same-tenant references before export or restore.',
+  CuponCashbackLinea: 'Tenant-owned historical cashback evidence; restore only with matching CuponUso and ledger, pending full CRM backup manifest.',
   TipoContratoCustom:
     'Tenant-owned model; never infer tenant ownership for legacy NULL tenantId rows.',
   ProductoPlantilla:
@@ -216,6 +217,16 @@ const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
     'Tenant-owned product and stock sync journal; retain with the matching product and stock snapshot to preserve tombstones.',
   MobileProductSyncCursor:
     'Tenant-owned product and stock sequence cursor; retain atomically with its journal to preserve incremental sync continuity.',
+};
+
+const EXCLUDED_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  AnalyticsCronCursor: 'Operational scheduling cursor and leases must not be restored into another environment.',
+  AnalyticsCronEjecucion: 'Operational execution history is excluded from tenant business restore.',
+  EntregaWebhookCrm: 'Operational delivery leases, retry metadata and idempotency; never restore automatically.',
+  DestinoWebhookCrm: 'Approved operational destinations and secret references must not be restored across tenants or environments.',
+  EventoLealtadOutbox:
+    'Operational delivery state; exclude from tenant export and restore until replay and '
+    + 'retention policy is reviewed to prevent duplicate external effects.',
 };
 
 const MODEL_ROWS: readonly TenantBackupModelPolicy[] = [
@@ -244,7 +255,7 @@ const MODEL_ROWS: readonly TenantBackupModelPolicy[] = [
     model,
     kind: 'excluded' as const,
     ownerPath: 'none; excluded',
-    rationale: POLICY_RATIONALE.excluded,
+    rationale: EXCLUDED_RATIONALE_OVERRIDES[model] ?? POLICY_RATIONALE.excluded,
     protectedEvidenceCandidate: PROTECTED_EVIDENCE_MODEL_SET.has(model),
   })),
 ];

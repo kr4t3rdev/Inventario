@@ -1,4 +1,5 @@
 import { ActionError } from '@/lib/server-actions';
+import { calcularDescuentoAcumulado } from './devolucion-descuento';
 
 /**
  * @description Motor puro de devoluciones de venta (DNC): sin I/O ni Prisma.
@@ -67,7 +68,7 @@ export function calcularDisponibles(
 
 /**
  * @description Valida la selección y calcula subtotal, prorrateo de descuento
- * acumulado (floor, cap por subtotal y por descuento pendiente) y total.
+ * (floor acumulado, cap por subtotal y descuento restante) y total.
  * @param {object} params - Ítems de la venta, descuentos y selección a devolver.
  * @returns {MontosDevolucion} Montos calculados de la devolución.
  * @throws {ActionError} CANTIDAD_EXCEDIDA si supera lo disponible;
@@ -131,21 +132,12 @@ export function calcularMontosDevolucion(params: {
 
   const subtotal = items.reduce((sum, i) => sum + i.total, 0);
 
-  // Prorratea sobre todo lo devuelto, no sobre cada línea o cada petición
-  // por separado. Así el último parcial absorbe los centavos de redondeo.
+  // Objetivo acumulado: cada devolución absorbe el residuo de redondeo
+  // de las anteriores, utilizando el descuento registrado (no recalculado).
   const bruto = itemsVenta.reduce((sum, i) => sum + i.total, 0);
-  const brutoPrevio = itemsVenta.reduce(
-    (sum, item) => sum + (item.cantidad - (disponibles.get(item.id) ?? 0)) * item.precioUnitario,
-    0,
-  );
-  const descuentoOriginal = Math.max(0, Math.min(descuentoVenta, bruto));
-  const brutoAcumulado = Math.min(bruto, brutoPrevio + subtotal);
-  // Int × Int puede exceder la precisión de Number aunque los importes no.
-  const objetivo = bruto > 0
-    ? Number(BigInt(descuentoOriginal) * BigInt(brutoAcumulado) / BigInt(bruto))
-    : 0;
-  const descuentoRestante = Math.max(0, descuentoOriginal - descuentoYaDevuelto);
-  const descuento = Math.min(subtotal, descuentoRestante, Math.max(0, objetivo - descuentoYaDevuelto));
+  const brutoPrevio = itemsVenta.reduce((sum, i) =>
+    sum + Math.max(0, i.cantidad - (disponibles.get(i.id) ?? 0)) * i.precioUnitario, 0);
+  const descuento = calcularDescuentoAcumulado(bruto, brutoPrevio, subtotal, descuentoVenta, descuentoYaDevuelto);
   const total = subtotal - descuento;
 
   return { items, subtotal, descuento, total };

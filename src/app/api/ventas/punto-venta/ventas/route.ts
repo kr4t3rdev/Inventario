@@ -1,3 +1,4 @@
+import { ZodError } from 'zod';
 import { NextRequest } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { withAuthPost } from '@/lib/auth-middleware';
@@ -32,11 +33,19 @@ function mapActionErrorStatus(code: string): number {
 export const POST = withAuthPost(
   async (request: NextRequest, _context: unknown, user: AuthenticatedUser) => {
     try {
-      const body = await request.json();
+      const body = await request.json().catch((error: unknown) => {
+        if (error instanceof SyntaxError) {
+          throw new ActionError('El cuerpo de la solicitud no contiene JSON válido', 'VALIDATION_ERROR');
+        }
+        throw error;
+      });
       const result = await VentaMutationService.create({ input: body, user });
       revalidatePath('/busy/sales');
       return successResponse(result);
     } catch (error) {
+      if (error instanceof ZodError) {
+        return errorResponse('Datos de venta inválidos', 400, 'VALIDATION_ERROR', error.flatten().fieldErrors);
+      }
       if (error instanceof ActionError) {
         return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);
       }

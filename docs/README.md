@@ -49,12 +49,20 @@ TCP/
 | `pnpm run start` | Servidor de producción |
 | `pnpm test` | Tests en modo watch |
 | `pnpm run test:run` | Tests una vez |
+| `pnpm run prisma:generate` | Verifica o regenera el cliente Prisma, sin aplicar migraciones |
 | `pnpm run lint` | ESLint |
+
+Los scripts de Vitest en `package.json` verifican primero el cliente Prisma.
+Si ejecutas Vitest directamente, usa antes `pnpm run prisma:generate`.
+El preflight reutiliza el cliente si la huella coincide y los archivos requeridos están presentes.
+CI ejecuta la verificación explícitamente antes de las pruebas unitarias y de integración, y antes
+de combinar cobertura. Las migraciones del job de integración siguen apuntando a su base desechable.
 
 ## Navegacion de Documentacion
 
 - [Indice general de documentacion](./index.md)
 - [Mapa de modulos del sistema](../content/docs/modules/INDEX.md)
+- [CRM y Fidelización auditados](./modules/crm-fidelizacion/README.md)
 
 El indice de modulos agrupa la documentacion funcional por dominio de negocio y sirve como puerta de entrada rapida para `content/docs/modules/`.
 

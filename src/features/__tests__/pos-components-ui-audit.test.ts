@@ -76,3 +76,13 @@ describe('POS + shared components scope UI audit (Impeccable fixes)', () => {
     expect(source).toMatch(/scaleX\(/);
   });
 });
+
+describe('contrato de integración del cupón en caja', () => {
+  it('cotiza y confirma el mismo payload de venta y reinicia la cotización si cambia', () => {
+    const source = readFileSync('src/features/ventas/components/pv-interface.tsx', 'utf8');
+    expect(source).toContain('cotizarCuponPosAction({ ...ventaPayload(cobroObjetivo), cuponCodigo })');
+    expect(source).toContain('key={JSON.stringify(ventaPayload(cobroObjetivo))}');
+    expect(source).toContain('createVentaPos({ ...ventaPayload("simple"), ...cobro })');
+    expect(source).toContain('createVentaPos({ ...ventaPayload("factura"), ...cobro })');
+  });
+});

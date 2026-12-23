@@ -8,7 +8,7 @@ import { canAccessFichaCosto } from "@/features/ficha-costo/lib/access"
 import { type TenantRole } from "@/lib/auth/roles"
 import { normalizeTenantRole } from "@/lib/auth/roles"
 import { getDefaultPermissionsForRole, PERMISSION_REGISTRY, type PermissionCategory } from "@/lib/auth/permission-registry"
-import { SIDEBAR_TENANT_PERMISSION_CATEGORY } from "./sidebar-config"
+import { SIDEBAR_TENANT_PERMISSION_CATEGORY, SIDEBAR_FIDELIZACION_ACCESS } from "./sidebar-config"
 import type { SidebarConfig, SidebarAccessContext, SidebarGroupConfig, SidebarItemConfig } from "./types"
 
 function hasCustomRole(ctx: SidebarAccessContext): boolean {
@@ -42,6 +42,19 @@ function canSeeItem(
         ) as Record<string, boolean> | null
       : null,
     planName: ctx.planName ?? null,
+  }
+
+  const fidelizacion = SIDEBAR_FIDELIZACION_ACCESS[itemTitle]
+  if (fidelizacion) {
+    if (!ctx.role || !ctx.tenantId) return false
+    if (ctx.role === "admin") return true
+    const role = normalizeTenantRole(ctx.tenantRole)
+    const permissions = ctx.permissions ?? (role ? [...getDefaultPermissionsForRole(role)] : [])
+    if (fidelizacion.permission && !permissions.includes(fidelizacion.permission)) return false
+    return fidelizacion.features.some(feature => {
+      const permission = fidelizacion.featurePermissions?.[feature]
+      return user.planFeatures?.[feature] === true && (!permission || permissions.includes(permission))
+    })
   }
 
   if (user.role === "admin") {

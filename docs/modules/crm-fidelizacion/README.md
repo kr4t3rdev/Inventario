@@ -1,38 +1,29 @@
 # CRM y Fidelización — Arquitectura
 
-Ecosistema completo de Customer Data Platform, Loyalty Engine, Cupones, Analytics y Automatización para el SaaS ERP TCP.
+Estado del tren auditado CRM y Fidelización del ERP FinanceMDM. Esta guía describe lo verificado en las ramas del tren, no una activación en producción.
 
-## Visión General
+## Superficies disponibles
 
-El módulo CRM y Fidelización extiende el ERP de inventario y ventas con capacidades de gestión avanzada de clientes. Proporciona un perfil unificado del cliente, un motor de lealtad con puntos y tiers, un sistema de cupones y promociones, analytics de comportamiento de compra, y automatización con triggers en tiempo real.
+El grupo **Fidelización** del sidebar aparece con empresa activa y los features/permiso de la página correspondiente. Los features alternativos se evalúan independientemente; tener acceso a una sección no habilita las demás.
 
-### Problema que resuelve
+| Ruta | Feature requerido (alternativas OR) | Operación verificada |
+|---|---|---|
+| `/busy/fidelizacion/crm` | `crm-cdp` o `crm-segmentacion` | Consulta de segmentos y duplicados según feature; edición explícita de contacto secundario, email o nacimiento con `operaciones.clientes.gestionar`. |
+| `/busy/fidelizacion/lealtad` | `lealtad-programa` o `cupones-promociones` | Consulta de programa activo, saldo, tiers, historial y cupones activos; sin administración ni canjes en la vista. |
+| `/busy/fidelizacion/analitica` | `cliente-analytics` | RFM, cohortes y CLV; riesgo actual con `cliente-churn`; serie histórica no disponible. |
+| `/busy/fidelizacion/automatizacion` | `automatizacion-triggers` o `automatizacion-webhooks`, más `operaciones.clientes.gestionar` | Consulta de configuración, ejecuciones y estados retenidos/simulados. Entrega externa y destinos deshabilitados. |
 
-- El modelo `Cliente` original era mínimo: solo nombre, teléfono y dirección
-- No existía programa de lealtad, cupones, segmentación ni analytics de comportamiento
-- Las notificaciones eran genéricas, sin capacidad de campañas ni triggers
-- No había visibilidad sobre el valor de vida del cliente (CLV) ni riesgo de churn
-
-### Qué incluye
-
-| Módulo | Descripción | Plan mínimo |
-|--------|-------------|-------------|
-| **CDP** | Perfil unificado, segmentación y deduplicación | Profesional |
-| **Loyalty Engine** | Puntos, tiers, gamificación y referidos | Profesional |
-| **Cupones** | Promociones segmentadas con A/B testing | Profesional |
-| **Analytics** | RFM, CLV, basket analysis, churn prediction | Empresarial |
-| **Automatización** | Triggers en tiempo real y webhooks | Profesional (triggers), Empresarial (webhooks) |
-| **Dashboard KPIs** | Métricas de fidelización | Profesional |
+El POS acepta un código explícito con cliente y feature de cupones; cotiza sin escribir y confirma el importe neto revalidado en servidor. Las funciones no descritas como operativas son inventario técnico o trabajo pendiente.
 
 ## Principios Arquitectónicos
 
 ### Tenant Isolation
 
-Todos los modelos nuevos incluyen `tenantId` como campo obligatorio. Las server actions validan el tenant del usuario autenticado antes de cualquier operación. Esto garantiza que cada tenant ve solo sus propios datos.
+Las lecturas y mutaciones auditadas requieren tenant activo, scoping de filas y relaciones, además de la licencia y permisos aplicables. No todos los modelos derivados tienen columna `tenantId`; las relaciones también se comprueban.
 
 ### Server Actions con `withAction`
 
-Todas las mutaciones usan el wrapper `withAction` de `@/lib/server-actions`. Esto proporciona:
+Las server actions auditadas usan el wrapper `withAction` de `@/lib/server-actions`. Esto proporciona:
 
 - Autenticación automática
 - Manejo de errores estandarizado
@@ -40,30 +31,25 @@ Todas las mutaciones usan el wrapper `withAction` de `@/lib/server-actions`. Est
 
 ### Idempotencia
 
-La acumulación de puntos usa claves de idempotencia (`idempotenciaKey`) para evitar duplicados si una operación se ejecuta múltiples veces. La clave se genera a partir del tipo de evento y el ID de referencia (ej. `venta-{ventaId}`).
+La acumulación de puntos usa una clave `COMPRA-{ventaId}` única por tenant y serializa el saldo del cliente; no vuelve a acreditar una venta confirmada. D2 conserva los movimientos y revierte el ledger y CDP una sola vez por origen; esto no implica idempotencia universal de nuevas solicitudes de venta.
 
 ### Job Nocturno
 
-Los cálculos pesados de analytics (RFM, CLV, basket analysis, cohortes) se ejecutan en un job nocturno (`analytics-nightly-job.ts`) para no afectar el rendimiento del checkout. Los resultados se almacenan en modelos denormalizados (`ClienteAnalytics`, `BasketAnalysis`, `CohorteAnalytics`).
+Los cálculos RFM, CLV, basket y cohortes se almacenan en modelos denormalizados. El endpoint `/api/cron/fidelizacion-analytics` verifica Bearer con `CRON_SECRET` y responde 503 si `CRM_ANALYTICS_CRON_ENABLED` no es true. D4 implementa ventana 08:00–10:00 UTC y cursor equitativo, lease y reintentos observables; la programación y activación reales no están habilitadas.
 
 ### API-First
 
-Los eventos de lealtad (puntos acumulados, tier cambiado, cupón redimido) se exponen vía webhooks con verificación HMAC para integraciones externas.
+El outbox transaccional registra eventos locales solamente cuando se habilita explícitamente el feature y su flag. El transportador no efectúa entregas externas; HMAC y simulación tienen cobertura de pruebas, no implican un receptor en producción.
 
 ## Arquitectura de Datos
 
 ```
-ERP (Inventario/Precios) ──diario──→ Loyalty Platform (CRM)
-POS / Checkout ────────────real-time→ Loyalty Platform
-Loyalty Platform ──────────real-time→ App / Web (tarjeta digital)
-Loyalty Platform ────────semanal/mensual→ Reporting / BI
+Venta confirmada → transacción: venta/factura/cobro + cupón/uso + CDP/puntos
+                                      └→ outbox local (si se habilita)
+Resultados de analytics almacenados → vistas de consulta
 ```
 
-**Principio clave:** Un solo sistema es "dueño" de cada campo de datos:
-
-- **ERP** es líder en productos, precios e inventario
-- **Loyalty Platform** es líder en perfil de cliente, consentimientos, puntos, tiers y segmentos
-- **Analytics** es líder en RFM, CLV, churn y cohortes (actualizado por job nocturno)
+No se activa sincronización con terceros, scheduling ni delivery en este tren. La titularidad de datos es del tenant autenticado.
 
 ## Modelos de Datos
 
@@ -89,7 +75,7 @@ El modelo `Cliente` existente se enriqueció con 15 campos nuevos:
 | `clv` | `Float?` | Customer Lifetime Value calculado |
 | `metadata` | `Json?` | Campos personalizados por tenant |
 
-### Modelos nuevos (19)
+### Inventario de modelos (no implica funcionalidad visible)
 
 | Modelo | Módulo | Descripción |
 |--------|--------|-------------|
@@ -111,9 +97,12 @@ El modelo `Cliente` existente se enriqueció con 15 campos nuevos:
 | `CohorteAnalytics` | Analytics | Retención por cohorte de adquisición |
 | `TriggerAutomatizacion` | Automatización | Triggers de automatización |
 | `TriggerEjecucion` | Automatización | Log de ejecuciones de triggers |
-| `WebhookLealtad` | Automatización | Webhooks para eventos de lealtad |
+| `WebhookLealtad` | Automatización | Configuración de destinos; envío externo deshabilitado |
+| `EventoLealtadOutbox` | Automatización | Eventos locales retenidos y simulación verificable |
 
 ## Estructura de Módulos
+
+Inventario de archivos, incluidos servicios y acciones legacy que no están habilitados como operaciones de la nueva UI.
 
 ```
 src/features/
@@ -156,7 +145,7 @@ src/features/
 ├── automatizacion/               # Automatización y Triggers
 │   ├── services/
 │   │   ├── trigger-engine.ts     # Motor de evaluación de triggers
-│   │   └── webhook-dispatcher.ts # Dispatch de webhooks con HMAC
+│   │   └── webhook-dispatcher.ts # Transporte externo deshabilitado
 │   ├── actions.ts                # CRUD de triggers y webhooks
 │   └── schemas.ts                # Validación Zod
 │
@@ -166,28 +155,26 @@ src/features/
 
 ## Integración con Ventas
 
-El módulo se integra con el flujo de ventas en tres puntos:
+1. **Cotización** con código explícito: lectura, sin reservar cupo ni persistir venta.
+2. **Confirmación**: `PuntoDeVenta.cuponPolitica` estricta rechaza `CUPON_INVALIDO`; tolerante continúa sin descuento cuando no aplica. El servidor recalcula y reserva el cupo atómicamente; un conflicto aborta la transacción.
+3. **Compra confirmada**: el uso de cupón, los puntos y CDP sobre el neto se confirman junto con la venta. En un pedido, se acredita al entregar, no al crear; reintentos no duplican la acreditación. Un fallo transaccional revierte los cambios.
 
-1. **Validación de cupones** — Antes de la transacción de venta, se valida el cupón si se proporcionó un código
-2. **Registro de uso de cupón** — Dentro de la transacción, se registra el `CuponUso` y se incrementa `vecesUsado`
-3. **Acumulación de puntos** — Después de confirmar la venta (fuera de la transacción), se acumulan puntos de lealtad y se actualizan los campos RFM del cliente
-
-Los errores de lealtad no fallan la venta: se capturan con `try-catch` y se loguean, pero la venta se completa normalmente.
+D2: reversión de ledger/CDP implementada en el tren de borradores; evento interno retenido detrás del gate; E2E de devolución positiva verificado en Chromium/PostgreSQL desechable y neto cero probado en PostgreSQL. Cashback (D3) implementado detrás del gate explícito y compra/devolución validadas en PG desechable; E2E cashback 4/4 verificado en Chromium/PostgreSQL. D4: cursor de cron y worker de entregas implementados detrás de flags apagados; pruebas PostgreSQL, receptor local y smoke cron desechables verdes. Sin proveedor real de secretos, destinos aprobados, scheduling ni activación de producción. Copy de POS (D1 implementado): permite retirar el código y recalcular el total. No modificar flags de producción.
 
 ## Guías de Uso
 
-- [CDP y Segmentación](./cdp.md) — Perfil unificado, segmentación inteligente y deduplicación
-- [Loyalty Engine](./lealtad.md) — Puntos, tiers, gamificación y referidos
-- [Motor de Cupones](./cupones.md) — Cupones, promociones y A/B testing
+- [CDP y Segmentación](./cdp.md) — Consulta, edición explícita y límites de segmentación/duplicados
+- [Loyalty Engine](./lealtad.md) — Puntos, tiers y operaciones pendientes
+- [Motor de Cupones](./cupones.md) — Cupones, cotización POS y reserva
 - [Analytics de Comportamiento](./analytics.md) — RFM, CLV, basket analysis y churn
-- [Automatización y Triggers](./automatizacion.md) — Triggers en tiempo real y webhooks
+- [Automatización y Triggers](./automatizacion.md) — Observabilidad local y límites de entrega
 - [Dashboard de KPIs](./dashboard-kpis.md) — Métricas de fidelización
 - [Referencia de API](./api-reference.md) — Server actions disponibles
 - [Integración con Ventas](./integracion-ventas.md) — Cómo se integra con el checkout
 
 ## Feature Flags
 
-Los 14 features se registran en `FEATURE_REGISTRY` y se distribuyen por plan:
+Los 14 features se registran en `FEATURE_REGISTRY` y se distribuyen por plan. Un feature nominal no habilita por sí solo una operación pendiente:
 
 | Feature Key | Label | Plan |
 |-------------|-------|------|
@@ -200,6 +187,7 @@ Los 14 features se registran en `FEATURE_REGISTRY` y se distribuyen por plan:
 | `cupones-ab-testing` | A/B Testing de Cupones | Empresarial |
 | `cliente-analytics` | Analytics de Clientes | Empresarial |
 | `cliente-churn` | Predicción de Churn | Empresarial |
+| `cliente-retencion` | Retención | Empresarial |
 | `cliente-basket` | Basket Analysis | Empresarial |
 | `automatizacion-triggers` | Automatización de Triggers | Profesional |
 | `automatizacion-webhooks` | Webhooks de Lealtad | Empresarial |
@@ -207,11 +195,7 @@ Los 14 features se registran en `FEATURE_REGISTRY` y se distribuyen por plan:
 
 ## Migración de Base de Datos
 
-La migración Prisma (`20261113000000_add_crm_cdp_and_fidelizacion`) crea las 19 tablas nuevas y agrega los 15 campos al modelo `Cliente`. Se aplica con:
-
-```bash
-npx prisma migrate deploy
-```
+La migración base es `20261113000000_add_crm_cdp_and_fidelizacion`; el tren agrega política de cupón, marcador CDP, outbox, simulación y reconciliación de columnas de arqueo POS. Las pruebas usan una base PostgreSQL desechable. No ejecutar migraciones sobre datos reales como parte de esta guía.
 
 ## Testing
 
@@ -230,3 +214,12 @@ Se ejecutan con:
 ```bash
 pnpm test -- src/features/lealtad src/features/cliente-analytics src/features/automatizacion
 ```
+
+### Verificación del PR final
+
+Para el PR de integración, usa una rama del repositorio con prefijo `feat/crm-train/` y base `main`.
+En ese PR, **CRM E2E (PostgreSQL / Chromium)** prueba el resultado de integrar con `main`;
+en los PR encadenados conserva el SHA de origen. Cambiar la base del PR también vuelve a evaluar el flujo.
+No se filtra por archivos: así un cambio indirecto no deja sin E2E al PR de integración.
+Antes de fusionar, confirma que el job se ejecutó y aprobó en el PR final, no solo en los del tren.
+Las pruebas siguen usando PostgreSQL y Chromium desechables, sin secretos ni datos de producción.

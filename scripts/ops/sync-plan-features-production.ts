@@ -3,10 +3,12 @@
  * canónica de `prisma/seed/plans-seed.ts` usando SQL directo vía `pg`.
  *
  * Uso:
- *   DATABASE_URL=... pnpm tsx scripts/ops/sync-plan-features-production.ts
+ *   DATABASE_URL=... pnpm tsx scripts/ops/sync-plan-features-production.ts --dry-run
+ * Escribe exclusivamente con --apply.
  */
 
 import pg from 'pg';
+import { applyRequested, runCatalogSync, type CatalogRow } from '../../src/features/planes/catalog-apply';
 
 import {
   PLAN_BASICO_FEATURES,
@@ -30,7 +32,8 @@ export function getCanonicalPlanFeatures(): Record<string, Record<string, boolea
   return FEATURES_BY_PLAN_NAME;
 }
 
-async function main() {
+export async function main(args = process.argv.slice(2)) {
+  const apply = applyRequested(args);
   const connectionString = process.env.DATABASE_URL;
 
   if (!connectionString) {
@@ -43,28 +46,19 @@ async function main() {
   });
 
   try {
-    const { rows } = await pool.query<{
-      planId: string;
-      nombre: string;
-    }>('SELECT "planId", nombre FROM "Plan" ORDER BY precio ASC');
-
-    for (const plan of rows) {
-      const canonicalFeatures = FEATURES_BY_PLAN_NAME[plan.nombre];
-
-      if (!canonicalFeatures) {
-        console.warn(`⚠️ Plan omitido sin preset canónico: ${plan.nombre}`);
-        continue;
-      }
-
-      await pool.query('UPDATE "Plan" SET features = $1::jsonb WHERE "planId" = $2', [
-        JSON.stringify(canonicalFeatures),
-        plan.planId,
-      ]);
-
-      console.log(`✓ ${plan.nombre}: Plan.features alineado.`);
+    const result = await runCatalogSync({
+      list: async () => (await pool.query<CatalogRow>(
+        'SELECT "planId", nombre, features FROM "Plan" ORDER BY precio ASC',
+      )).rows,
+      replace: async (row, features) => (await pool.query(
+        'UPDATE "Plan" SET features = $1::jsonb WHERE "planId" = $2 AND nombre = $3 AND features = $4::jsonb',
+        [JSON.stringify(features), row.planId, row.nombre, JSON.stringify(row.features)],
+      )).rowCount === 1,
+    }, getCanonicalPlanFeatures(), apply);
+    for (const { nombre, changes } of result.actions) {
+      console.log(`${nombre}: ${changes.length} cambio(s)`);
     }
-
-    console.log('✅ Producción alineada: solo Plan.features actualizado.');
+    console.log(apply ? `Planes actualizados: ${result.applied}` : 'Dry-run: sin escrituras.');
   } finally {
     await pool.end();
   }

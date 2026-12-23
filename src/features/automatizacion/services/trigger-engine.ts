@@ -2,7 +2,7 @@
  * @description Motor de evaluación de triggers automatizados.
  *
  * Evalúa los triggers configurados contra eventos del sistema
- * y dispara las acciones correspondientes (email, SMS, push, cupón, puntos).
+ * y selecciona acciones hipotéticas; no realiza ninguna entrega ni mutación externa.
  *
  * @module features/automatizacion/services/trigger-engine
  */
@@ -84,26 +84,30 @@ export function evaluarCondiciones(
   datos: Record<string, unknown>
 ): boolean {
   for (const [clave, valor] of Object.entries(condiciones)) {
+    if (!Object.hasOwn(datos, clave)) return false;
+    const dato = datos[clave];
+    if (!esEscalar(dato)) return false;
     if (typeof valor === 'object' && valor !== null && !Array.isArray(valor)) {
-      // Condiciones con operadores: {minimoGasto: {min: 1000}}
-      const condicion = valor as Record<string, number>;
-      const datoValor = datos[clave];
-
-      if ('min' in condicion && datoValor !== undefined && datoValor !== null) {
-        if (Number(datoValor) < condicion.min) return false;
+      const operadores = Object.entries(valor);
+      if (operadores.length === 0) return false;
+      for (const [operador, limite] of operadores) {
+        if (operador === 'eq') {
+          if (!esEscalar(limite) || dato !== limite) return false;
+        } else if (operador === 'min' || operador === 'max') {
+          if (typeof dato !== 'number' || typeof limite !== 'number'
+              || !Number.isFinite(limite)) return false;
+          if (operador === 'min' ? dato < limite : dato > limite) return false;
+        } else return false;
       }
-      if ('max' in condicion && datoValor !== undefined && datoValor !== null) {
-        if (Number(datoValor) > condicion.max) return false;
-      }
-      if ('eq' in condicion && datoValor !== undefined) {
-        if (String(datoValor) !== String(condicion.eq)) return false;
-      }
-    } else if (valor !== undefined) {
-      // Condición simple: {segmento: "VIP"}
-      if (datos[clave] !== valor) return false;
-    }
+    } else if (!esEscalar(valor) || dato !== valor) return false;
   }
   return true;
+}
+
+/** @description Solo escalares JSON válidos participan en comparaciones, sin coerción. */
+function esEscalar(valor: unknown): boolean {
+  return valor === null || typeof valor === 'string' || typeof valor === 'boolean'
+    || (typeof valor === 'number' && Number.isFinite(valor));
 }
 
 /**
@@ -119,11 +123,14 @@ export function evaluarTriggers(
   ejecucionesPorCliente: Map<string, number> = new Map()
 ): TriggerEjecucionResultado[] {
   const resultados: TriggerEjecucionResultado[] = [];
+  const vistos = new Set<string>();
 
   for (const trigger of triggers) {
-    if (!cumpleTrigger(trigger, evento)) {
+    if (vistos.has(trigger.triggerId) || !cumpleTrigger(trigger, evento)) {
       continue;
     }
+
+    vistos.add(trigger.triggerId);
 
     // Verificar límite de ejecuciones
     const key = `${trigger.triggerId}:${evento.clienteId}`;

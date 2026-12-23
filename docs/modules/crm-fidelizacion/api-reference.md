@@ -1,188 +1,93 @@
 # Referencia de API — Server Actions
 
-Lista completa de todas las server actions del ecosistema CRM y Fidelización.
-
-## Convenciones
-
-Todas las server actions usan el wrapper `withAction` de `@/lib/server-actions`. El retorno es siempre:
-
-```typescript
-// Éxito
-{ success: true, data: T }
-
-// Error
-{ success: false, error: { message: string; code?: string } }
-```
-
-Las actions manejan autenticación automáticamente. Se debe llamar a `requireTenant(user)` dentro de cada action para validar el tenant.
-
----
+Contrato de las superficies auditadas del tren, no un inventario de todas las acciones legacy. Las mutaciones y lecturas requieren sesión, tenant activo y gates indicados. Las acciones envueltas en `withAction` retornan `{ success: true, data }` o `{ success: false, error: { message, code? } }`. No son endpoints REST por el solo hecho de tener un export.
 
 ## Módulo CRM (CDP y Segmentación)
 
 Archivo: `src/features/crm/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getSegmentosAction` | `?` | `{ segmentos: SegmentoCliente[] }` | Lista todos los segmentos del tenant |
-| `createSegmentoAction` | `{ nombre, tipo, reglas?, descripcion?, color? }` | `{ segmento: SegmentoCliente }` | Crea un nuevo segmento |
-| `updateSegmentoAction` | `{ segmentoId, ...datos }` | `{ segmento: SegmentoCliente }` | Actualiza un segmento existente |
-| `deleteSegmentoAction` | `{ segmentoId }` | `{ eliminado: true }` | Elimina un segmento |
-| `asignarSegmentoAction` | `{ clienteId, segmentoId }` | `{ asignado: true }` | Asigna un segmento a un cliente manualmente |
-| `quitarSegmentoAction` | `{ clienteId, segmentoId }` | `{ quitado: true }` | Quita un segmento de un cliente |
-| `ejecutarSegmentacionAutoAction` | `?` | `{ procesados: number }` | Ejecuta la segmentación automática para todos los clientes |
-| `encontrarDuplicadosAction` | `?` | `{ duplicados: DuplicadoGroup[] }` | Busca clientes duplicados |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getSegmentosDeClienteAction` | `clienteId: string` | `crm-segmentacion` | Lista {id, segmento: {nombre}}, relaciones acotadas al tenant. |
+| `buscarDuplicadosAction` | void | `crm-cdp` | Pares {clienteA, clienteB, criteriosMatch, similitud}; IDs/nombres, no contacto. |
+| `actualizarPerfilCdpAction` | `ClienteCdpInput` | `crm-cdp` + `operaciones.clientes.gestionar` | {actualizado: true}; modifica solo campos proporcionados; la UI restringe a un campo explícito. |
 
----
+Gestión de segmentos, segmentación automática y fusión no están expuestas en la vista auditada.
 
 ## Módulo Lealtad
 
 Archivo: `src/features/lealtad/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getProgramaAction` | `?` | `{ programa: ProgramaLealtad }` | Obtiene el programa de lealtad activo |
-| `getClienteLealtadAction` | `{ clienteId }` | `{ perfil: ClienteLealtad; historial: HistorialPuntos[] }` | Obtiene el perfil de lealtad de un cliente |
-| `canjePuntosAction` | `{ clienteId, puntosACanjar }` | `{ exito: boolean; descuento: number; motivo?: string }` | Canjea puntos por descuento |
-| `addPuntosManualesAction` | `{ clienteId, puntos, motivo }` | `{ puntosAgregados: number }` | Agrega puntos manualmente (bonus) |
-| `acumularPuntosPorCompraAction` | `{ clienteId, ventaId, totalCompra }` | `{ puntos: number; motivo: string }` | Acumula puntos por una compra |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getProgramaLealtadAction` | void | `lealtad-programa` | Programa activo canónico o null; tiers activos, sin mutación. |
+| `getClienteLealtadAction` | `clienteId: string` | `lealtad-programa` | Saldo, ganados, canjeados, tier actual y nombre/estado del programa. |
+| `getHistorialPuntosAction` | `clienteId: string` | `lealtad-programa` | Hasta 50 movimientos, referencia de venta en la reversión; sin clave interna ni referencias libres. |
 
-Archivo: `src/features/lealtad/actions-admin.ts`
-
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `createProgramaAction` | `{ nombre, puntosPorPeso?, puntosMinimos?, valorCanje?, reglas? }` | `{ programa: ProgramaLealtad }` | Crea un programa de lealtad |
-| `updateProgramaAction` | `{ programaId, ...datos }` | `{ programa: ProgramaLealtad }` | Actualiza el programa |
-| `toggleProgramaAction` | `{ programaId, activo }` | `{ programa: ProgramaLealtad }` | Activa/desactiva el programa |
-| `createTierAction` | `{ programaId, nombre, orden, umbralGasto, umbralFrecuencia?, beneficios, color?, icono? }` | `{ tier: TierLealtad }` | Crea un nuevo tier |
-| `updateTierAction` | `{ tierId, ...datos }` | `{ tier: TierLealtad }` | Actualiza un tier |
-| `deleteTierAction` | `{ tierId }` | `{ eliminado: true }` | Elimina un tier |
-| `createMisionAction` | `{ programaId, nombre, tipo, reglas, recompensaPuntos, validoDesde, validoHasta? }` | `{ mision: MisionLealtad }` | Crea una misión |
-| `updateMisionAction` | `{ misionId, ...datos }` | `{ mision: MisionLealtad }` | Actualiza una misión |
-| `getMisionesActivasAction` | `{ programaId? }` | `{ misiones: MisionLealtad[] }` | Lista misiones activas |
-| `generarCodigoReferralAction` | `{ clienteId }` | `{ codigo: string }` | Genera código de referido |
-
----
+Acciones de administración, canje y acreditaciones manuales legacy no se exponen en esta UI. Acreditación de compras confirmadas por el servicio transaccional; la reversión D2 del ledger y CDP se ejecuta dentro de la transacción fiscal; no habilita canje.
 
 ## Módulo Cupones
 
 Archivo: `src/features/cupones/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getCuponesAction` | `{ activo?: boolean }` | `{ cupones: Cupon[] }` | Lista cupones del tenant |
-| `getCuponAction` | `{ cuponId }` | `{ cupon: Cupon }` | Obtiene un cupón por ID |
-| `createCuponAction` | `{ codigo, tipo, valor, ... }` | `{ cupon: Cupon }` | Crea un nuevo cupón |
-| `updateCuponAction` | `{ cuponId, ...datos }` | `{ cupon: Cupon }` | Actualiza un cupón |
-| `deleteCuponAction` | `{ cuponId }` | `{ eliminado: true }` | Elimina un cupón |
-| `aplicarCuponAction` | `{ codigo, clienteId?, totalCompra, canal, productoIds? }` | `{ valido: boolean; descuento?: number; motivoRechazo?: string }` | Valida y aplica un cupón en el checkout |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getCuponesAction` | void | `cupones-promociones` | Cupones activos: código, tipo, valor, vigencia y contadores. |
+| `aplicarCuponAction` | `AplicarCuponInput` | `cupones-promociones` + `ventas.venta.registrar` | Solo consulta un uso ya persistido por venta; no reserva ni confirma un cupón nuevo. |
 
----
+Archivo: `src/features/ventas/actions.ts`
+
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `cotizarCuponPosAction` | `CreateVentaInput` | `cupones-promociones` + `ventas-pos` + `ventas.venta.registrar` | {total, descuentoCupon, cashbackPuntos?} calculados en servidor; no escribe. |
+
+REST: `POST /api/ventas/punto-venta/ventas` es el registro POS real con `CreateVentaInput`; envía `cuponCodigo` explícito y desglose de cobro, sin confiar en que una cotización anterior reserve el cupo. El backend aplica política estricta/tolerante y reserva atómicamente; facturar exige `ventas-factura`. Para cashback D3, `cashbackPuntosEsperados` entero positivo confirma los puntos cotizados; el server rechaza discrepancia (`CUPON_INVALIDO`), reserva snapshot y no cambia importe. Flag `CRM_CASHBACK_PUNTOS_ENABLED` apagado por defecto; administración/canje no habilitados.
 
 ## Módulo Analytics
 
 Archivo: `src/features/cliente-analytics/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getClienteAnalyticsAction` | `{ clienteId }` | `{ analytics: ClienteAnalytics }` | Obtiene analytics de un cliente |
-| `getRFMDistributionAction` | `?` | `{ distribution: Record<string, { count, percentage }> }` | Distribución por segmento RFM |
-| `getTopClientesAction` | `{ limit?: number }` | `{ clientes: Array<{ clienteId, nombre, clv }> }` | Top N clientes por CLV |
-| `getBasketRulesAction` | `{ minLevantamiento?: number }` | `{ reglas: BasketRule[] }` | Reglas de basket analysis |
-| `getChurnRiskAction` | `{ probabilidadMin?: number }` | `{ clientes: Array<{ clienteId, probabilidadChurn, senales }> }` | Clientes en riesgo de churn |
-| `getCohortesAction` | `{ periodos?: string[] }` | `{ cohortes: CohorteAnalytics[] }` | Analytics por cohorte |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getSegmentoDistribucionAction` | void | `cliente-analytics` | Lista segmento/conteo RFM. |
+| `getCohortesAction` | void | `cliente-analytics` | Cohortes por periodo/canal; TODOS se normaliza a null. Retención 0–100, null no observable. |
+| `getTopClientesCLVAction` | {topN?: número, 1–100} | `cliente-analytics` | IDs/nombres y CLV en unidades monetarias. |
+| `getClientesChurnRiskAction` | {riesgo?: medio/alto/critico} | `cliente-churn`; página requiere además `cliente-analytics` | Hasta 100 IDs/nombres y probabilidad en [0,1], umbrales .25/.5/.8. |
 
----
+Sin controles de ejecución o programación en la vista. El endpoint `GET /api/cron/fidelizacion-analytics` exige `CRON_SECRET` en Bearer y responde 503 con `CRM_ANALYTICS_CRON_ENABLED` desactivado; ventana 08:00–10:00 UTC, cursor e historial persistidos, respuesta FUERA_VENTANA sin efectos y alertas agregadas; scheduling real apagado.
 
 ## Módulo Automatización
 
 Archivo: `src/features/automatizacion/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getTriggersAction` | `{ activo?: boolean }` | `{ triggers: TriggerAutomatizacion[] }` | Lista triggers del tenant |
-| `createTriggerAction` | `{ nombre, evento, condiciones, accion, payload, canal, delayMinutos?, vecesMaximo? }` | `{ trigger: TriggerAutomatizacion }` | Crea un nuevo trigger |
-| `updateTriggerAction` | `{ triggerId, ...datos }` | `{ trigger: TriggerAutomatizacion }` | Actualiza un trigger |
-| `deleteTriggerAction` | `{ triggerId }` | `{ eliminado: true }` | Elimina un trigger |
-| `toggleTriggerAction` | `{ triggerId, activo }` | `{ trigger: TriggerAutomatizacion }` | Activa/desactiva un trigger |
-| `getTriggerEjecucionesAction` | `{ triggerId, limite?: number }` | `{ ejecuciones: TriggerEjecucion[] }` | Log de ejecuciones de un trigger |
-| `getWebhooksAction` | `?` | `{ webhooks: WebhookLealtad[] }` | Lista webhooks del tenant |
-| `createWebhookAction` | `{ url, eventos, secreto }` | `{ webhook: WebhookLealtad }` | Crea un nuevo webhook |
-| `updateWebhookAction` | `{ webhookId, ...datos }` | `{ webhook: WebhookLealtad }` | Actualiza un webhook |
-| `deleteWebhookAction` | `{ webhookId }` | `{ eliminado: true }` | Elimina un webhook |
-| `testWebhookAction` | `{ webhookId }` | `{ exito: boolean; respuesta?: string }` | Envía un webhook de prueba |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getTriggersAction` | void | `automatizacion-triggers` + `operaciones.clientes.gestionar` | Configuración resumida, sin payload. |
+| `getWebhooksAction` | void | `automatizacion-webhooks` + `operaciones.clientes.gestionar` | Metadatos; solo origen de URL y entregaHabilitada false, sin secreto. |
+| `createWebhookAction` | `WebhookLealtadInput` | `automatizacion-webhooks` + `operaciones.clientes.gestionar` | Bloqueada: FEATURE_DISABLED (D4). |
 
----
+Archivo: `src/features/automatizacion/actions-observabilidad.ts`
+
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getEjecucionesTriggerAction` | void | `automatizacion-triggers` + `operaciones.clientes.gestionar` | Hasta 20 ejecuciones; estado normalizado y error genérico, sin payload. |
+| `getEstadoAutomatizacionAction` | void | `automatizacion-webhooks` o `automatizacion-triggers` + `operaciones.clientes.gestionar` | {retenidos, simulados, entregaHabilitada: false}. |
+| `simularEventoRetenidoAction` | id local | `automatizacion-webhooks` + `operaciones.clientes.gestionar` | Deshabilitada por defecto (`CRM_LOYALTY_SIMULATION_ENABLED`); simulación local, nunca entrega externa. |
+
+CRUD de triggers no expuesto por la vista; configuración, simulación y envío real no equivalen. No existe operación de envío de prueba externa habilitada.
 
 ## Módulo Dashboard KPIs
 
 Archivo: `src/features/fidelizacion-dashboard/actions.ts`
 
-| Action | Parámetros | Retorno | Descripción |
-|--------|-----------|---------|-------------|
-| `getFidelizacionKPIsAction` | `{ periodo? }` | `{ repeatPurchaseRate, clvPromedio, aov, redemptionRate, breakage, churnRate, ... }` | KPIs generales de fidelización |
-| `getRFMDistributionAction` | `?` | `{ distribution: Record<string, { count, percentage }> }` | Distribución por segmento RFM |
-| `getTierDistributionAction` | `?` | `{ tiers: Array<{ nombre, count, percentage }> }` | Distribución de tiers |
-| `getChurnTrendAction` | `{ periodos?: number }` | `{ trend: Array<{ mes, churnRate, clientesPerdidos }> }` | Tendencia de churn |
-| `getCLVDistributionAction` | `?` | `{ buckets: Array<{ rango, count, label }> }` | Distribución de CLV |
-| `getRedemptionTrendAction` | `{ periodos?: number }` | `{ trend: Array<{ mes, puntosEmitidos, puntosCanjeados, rate }> }` | Tendencia de redención |
+| Action | Entrada | Feature / permiso | Resultado auditado |
+|---|---|---|---|
+| `getRFMDistribucionAction` | void | `fidelizacion-dashboard` | Distribución RFM; la nueva vista usa analytics. |
+| `getChurnTrendAction` | void | `fidelizacion-dashboard` | FEATURE_DISABLED: no hay snapshots históricos. |
+| `getCLVDistribucionAction` | void | `fidelizacion-dashboard` | Promedio, mínimo, máximo y totalClientes; no buckets. |
 
----
+La API legacy incluye otros KPIs y lecturas no expuestos por esta vista. No se afirma ejecución ni redención histórica validada.
 
-## Errores Comunes
+## Errores y límites
 
-| Código de Error | Descripción | Solución |
-|----------------|-------------|----------|
-| `CUPON_INVALIDO` | El cupón no cumple las reglas de validación | Verificar fechas, límites y condiciones del cupón |
-| `CUPON_NO_ENCONTRADO` | El código de cupón no existe o no está activo | Verificar que el código sea correcto y el cupón esté activo |
-| `SALDO_INSUFICIENTE` | El cliente no tiene suficientes puntos para el canje | Verificar el saldo de puntos del cliente |
-| `PROGRAMA_NO_ACTIVO` | No hay programa de lealtad activo | Crear o activar un programa de lealtad |
-| `DUPLICATE` | Ya existe un registro con ese identificador | Verificar unicidad del código o nombre |
-| `NOT_FOUND` | El recurso no existe | Verificar el ID del recurso |
-| `PERMISSION_DENIED` | El usuario no tiene permiso para la operación | Verificar los permisos del usuario |
-
----
-
-## Ejemplo de Uso en Componente React
-
-```typescript
-'use client';
-
-import { useState } from 'react';
-import { createCuponAction } from '@/features/cupones/actions';
-
-export function CrearCuponForm() {
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleSubmit = async (data: any) => {
-    setIsSubmitting(true);
-    setError(null);
-
-    try {
-      const result = await createCuponAction(data);
-
-      if (!result.success) {
-        throw new Error(result.error?.message || 'Error al crear el cupón');
-      }
-
-      // Éxito: recargar datos o mostrar notificación
-      console.log('Cupón creado:', result.data.cupon.codigo);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handleSubmit}>
-      {/* Campos del formulario */}
-      {error && <p className="text-red-500">{error}</p>}
-      <button type="submit" disabled={isSubmitting}>
-        {isSubmitting ? 'Creando...' : 'Crear Cupón'}
-      </button>
-    </form>
-  );
-}
-```
+`VALIDATION_ERROR`, `NOT_FOUND`, `PERMISSION_DENIED`, `FEATURE_DISABLED` y `CUPON_INVALIDO` deben tratarse como errores, no como resultados vacíos. Una lectura válida sin registros puede devolver [] o null. D1 implementado; D2–D4 pendientes de implementación; no se usan acciones legacy como atajo para activar funciones bloqueadas.

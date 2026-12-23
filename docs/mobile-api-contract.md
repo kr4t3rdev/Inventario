@@ -214,9 +214,14 @@ Authorization: Bearer <accessToken>
 
 Usa el mismo payload lógico que hoy consume la creación web de ventas. La validación y la lógica de stock/facturación viven en `VentaMutationService`.
 
+- El descuento manual no puede superar el subtotal de productos resuelto por el servidor; el transporte no amplía ese límite.
+- Una venta positiva al contado debe indicar el método y los importes en centavos que suman el neto. Un método único solo admite importe en su campo. El efectivo recibido no forma parte de la suma.
+- Una factura pendiente con cliente y licencia de cuentas por cobrar requiere vencimiento explícito (`fecha` o `plazo`); no registra cobro al contado. El alta a crédito requiere cliente.
+- Los pedidos no registran pago al crearse. Una venta de neto cero puede confirmarse sin importes.
+
 Errores esperables de negocio:
 
-- `VALIDATION_ERROR` → `400`
+- `VALIDATION_ERROR` / `COBRO_INCONSISTENTE` / `CUPON_TOTAL_INCONSISTENTE` → `400`
 - `INSUFFICIENT_STOCK` → `400`
 - `TENANT_REQUIRED` → `403`
 

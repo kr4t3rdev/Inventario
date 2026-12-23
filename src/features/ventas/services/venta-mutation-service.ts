@@ -1,10 +1,17 @@
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
-import { Prisma } from '@/generated/prisma/client';
+import { Prisma, type Cupon } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
-import { hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
-import { validarCupon } from '@/features/cupones/services/cupon-validator';
-import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
+import { hasFeature, hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
+import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-validator';
+import { registrarUsoCupon } from '@/features/cupones/services/cupon-reserva';
+import type { BeneficioCashback } from '@/features/cupones/services/cashback-calculo';
+import { coincideCashback } from '@/features/cupones/services/cashback-reserva';
+import { cargarCashbackPos, snapshotCashbackPos } from './cashback-pos-contexto';
+import { otorgarCashbackPorUso } from '@/features/lealtad/services/cashback-ledger-service';
+import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
+import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
+import { retenerEventosCompra } from '@/features/automatizacion/services/outbox-compra';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
@@ -175,32 +182,15 @@ async function aplicarEfectosInventario(
   await allocateFifoForSale(tx, tenantId, ventaId);
 }
 
-/**
- * @description Shared sales mutation service for web and mobile adapters.
- */
-export const VentaMutationService = {
-  /**
-   * @description Creates a sale with its items and stock effects.
-   */
-  async create({
-    input,
-    user,
-  }: {
-    input: CreateVentaInput;
-    user: AuthenticatedUser;
-  }) {
+type VentaRequest = { input: CreateVentaInput; user: AuthenticatedUser };
+
+// Resolución exclusivamente de lectura, compartida por cotización y confirmación.
+async function prepararVenta({ input, user }: VentaRequest) {
     requireFeature(user, 'ventas-pos', 'realizar ventas');
     requirePermission(user, 'ventas.venta.registrar', 'registrar ventas');
     const parsed = createVentaSchema.parse(input);
     const tenantId = requireTenant(user);
     const hasFacturacion = user.planFeatures?.facturacion === true;
-
-    const requestedMaturity = parsed.tipoVencimiento
-      ?? (parsed.fechaVencimiento ? 'fecha' : null);
-    if (!parsed.modoPedido && parsed.clienteId && hasFacturacion && requestedMaturity &&
-      requestedMaturity !== 'contra_pago') {
-      requireFeature(user, 'cuentas-cobrar', 'crear facturas con saldo pendiente');
-    }
 
     if (parsed.clienteId && !hasFacturacion) {
       throw new ActionError(
@@ -214,23 +204,12 @@ export const VentaMutationService = {
       requireFeature(user, 'ventas-factura', 'generar factura desde ventas');
     }
 
-    let turnoId: string | null = parsed.turnoId ?? null;
-    if (!turnoId) {
-      const turnoResult = await getOrCreateTurnoActivo({
-        puntoDeVentaId: parsed.puntoDeVentaId,
-        empleadoId: parsed.empleadoId,
-      });
-      if (turnoResult.success) {
-        turnoId = turnoResult.data.turnoId;
-      }
-    }
-
     // ── Resolución server-side de precios (LP-0 + LP-1.2): el precioUnitario
     // del payload nunca se persiste tal cual; se valida contra la cadena
     // cliente > PV > default del tenant > base antes de abrir la transacción.
     const puntoVenta = await prisma.puntoDeVenta.findFirst({
       where: { pvId: parsed.puntoDeVentaId, tenantId },
-      select: { pvId: true, listaPrecioId: true },
+      select: { pvId: true, listaPrecioId: true, cuponPolitica: true },
     });
     if (!puntoVenta) {
       throw new ActionError('Punto de venta no encontrado', 'NOT_FOUND');
@@ -245,16 +224,18 @@ export const VentaMutationService = {
 
     let clienteListaId: string | null = null;
     let clienteLimiteCredito: number | null = null;
+    let segmentoCliente: string | null = null;
     if (parsed.clienteId) {
       const cliente = await prisma.cliente.findFirst({
         where: { clienteId: parsed.clienteId, tenantId },
-        select: { listaPrecioId: true, limiteCredito: true },
+        select: { listaPrecioId: true, limiteCredito: true, segmento: true },
       });
       if (!cliente) {
         throw new ActionError('Cliente no encontrado', 'NOT_FOUND');
       }
       clienteListaId = cliente.listaPrecioId;
       clienteLimiteCredito = cliente.limiteCredito;
+      segmentoCliente = cliente.segmento;
     }
     const productoIds = [...new Set(parsed.items.map((item) => item.productoId))];
     const productosParaPrecio = await prisma.producto.findMany({
@@ -263,6 +244,7 @@ export const VentaMutationService = {
         id: true,
         nombre: true,
         precioVenta: true,
+        categoriaId: true,
         unidadId: true,
         unidad: {
           select: { unidadId: true, tenantId: true, nombre: true, simbolo: true, dimension: true },
@@ -426,52 +408,16 @@ export const VentaMutationService = {
 
     const subtotalVenta = itemsData.reduce((sum, item) => sum + item.total, 0);
     const cargoTransporte = parsed.cargoTransporte ?? 0;
-    const totalVenta = subtotalVenta - (parsed.descuento ?? 0) + cargoTransporte;
-    const totalCantidad = itemsData.reduce((sum, item) => sum + item.cantidad, 0);
-    // CRM-T2: una venta al crédito exige que el tope del cliente la cubra; con
-    // permiso de override solo deja rastro (el AuditLog real se escribe dentro
-    // de la transacción posterior).
-    let creditoOverrideUsado = false;
-    let montoCreditoRequerido = 0;
-    const montoCreditoSolicitado = parsed.montoCredito ?? 0;
-    const usaCredito = parsed.metodoPago === 'CREDITO' || montoCreditoSolicitado > 0;
-    if (usaCredito && parsed.modoPedido !== true && parsed.clienteId && clienteLimiteCredito != null) {
-      const cuentasVivas = await prisma.cuentaPorCobrar.findMany({
-        where: {
-          tenantId,
-          clienteId: parsed.clienteId,
-          estado: { not: 'ANULADA' },
-        },
-        select: { montoDeuda: true, montoPagado: true, estado: true },
-      });
-      const saldoVivo = saldoVivoCliente(
-        cuentasVivas.map((c) => ({
-          montoDeuda: Number(c.montoDeuda),
-          montoPagado: Number(c.montoPagado),
-          estado: c.estado,
-        })),
-      );
-      const requerido =
-        montoCreditoSolicitado ||
-        (parsed.metodoPago === 'CREDITO' ? Math.max(totalVenta, 0) : 0);
-      montoCreditoRequerido = requerido;
-      if (
-        superaLimiteCredito({
-          saldoVivo,
-          montoRequerido: requerido,
-          limiteCredito: clienteLimiteCredito,
-        })
-      ) {
-        if (!hasPermission(user, 'ventas.venta.credito-override')) {
-          throw new ActionError(
-            `La venta a crédito supera el límite del cliente. Saldo: ${saldoVivo}, requerido: ${requerido}, límite: ${clienteLimiteCredito}. Solicita override al manager.`,
-            'CREDITO_EXCEDIDO',
-          );
-        }
-        creditoOverrideUsado = true;
-      }
+    const descuentoManual = parsed.descuento ?? 0;
+    const maxMonto = 2147483647;
+    if (descuentoManual > subtotalVenta) {
+      throw new ActionError('El descuento no puede superar el subtotal de los productos.', 'VALIDATION_ERROR');
     }
-
+    if (!Number.isSafeInteger(subtotalVenta) || subtotalVenta > maxMonto || cargoTransporte > maxMonto) {
+      throw new ActionError('El importe de la venta está fuera del rango permitido.', 'VALIDATION_ERROR');
+    }
+    const totalVenta = subtotalVenta - descuentoManual + cargoTransporte;
+    const totalCantidad = itemsData.reduce((sum, item) => sum + item.cantidad, 0);
     const esPedido = parsed.modoPedido === true;
 
     // VC: defensa de la invariante del recibido (el schema Zod ya la valida) y
@@ -491,11 +437,42 @@ export const VentaMutationService = {
 
     // CRM-T6: validar cupón antes de la transacción (si hay cuponCodigo)
     let cuponDescuento = 0;
-    let cuponUsado = false;
-    if (parsed.cuponCodigo && parsed.clienteId) {
+    let cuponIdAplicado: string | null = null;
+    let cashback: BeneficioCashback | undefined;
+    let cashbackContexto: Awaited<ReturnType<typeof cargarCashbackPos>> = null;
+    const cuponCodigo = parsed.cuponCodigo?.trim().toUpperCase();
+    const calcularCupon = (cupon: Cupon, usosPorCliente: number) => {
+      const validacion = validarCupon({
+        cupon: {
+          ...cupon,
+          tipo: cupon.tipo as CuponInfo['tipo'],
+          filtros: cupon.filtros as Record<string, unknown> | null,
+        },
+        totalCompra: subtotalVenta,
+        canal: 'POS',
+        clienteId: parsed.clienteId,
+        segmentoCliente,
+        contexto: {
+          lineas: itemsData.map((item) => ({
+            productoId: item.productoId,
+            categoriaId: productoPrecioMap.get(item.productoId)?.categoriaId,
+            cantidad: item.cantidad,
+            precioUnitario: item.precioUnitario,
+          })),
+        },
+        usosPorCliente,
+        ...(cupon.tipo === 'CASHBACK_PUNTOS' && cashbackContexto ? { cashback: cashbackContexto.contexto } : {}),
+      });
+      return {
+        descuento: validacion.valido
+          ? Math.min(validacion.descuento ?? 0, subtotalVenta - descuentoManual) : 0,
+        cashback: validacion.valido ? validacion.cashback : undefined,
+      };
+    };
+    if (cuponCodigo && parsed.clienteId && !esPedido && hasFeature(user, 'cupones-promociones')) {
       try {
         const cupon = await prisma.cupon.findFirst({
-          where: { tenantId, codigo: parsed.cuponCodigo, activo: true },
+          where: { tenantId, codigo: cuponCodigo, activo: true },
         });
         if (cupon) {
           // Contar usos por cliente
@@ -505,46 +482,155 @@ export const VentaMutationService = {
               })
             : 0;
 
-          const validacion = validarCupon({
-            cupon: {
-              cuponId: cupon.cuponId,
-              codigo: cupon.codigo,
-              tipo: cupon.tipo as 'PORCENTAJE' | 'FIJO' | '2X1' | 'ENVIO_GRATIS' | 'PRODUCTO_GRATIS' | 'CASHBACK_PUNTOS',
-              valor: cupon.valor,
-              usoMinimo: cupon.usoMinimo,
-              usoMaximo: cupon.usoMaximo,
-              vecesMaximo: cupon.vecesMaximo,
-              vecesPorCliente: cupon.vecesPorCliente,
-              validoDesde: cupon.validoDesde,
-              validoHasta: cupon.validoHasta,
-              activo: cupon.activo,
-              aplicableA: cupon.aplicableA,
-              filtros: cupon.filtros as Record<string, unknown> | null,
-              canalAplicacion: cupon.canalAplicacion,
-              segmentoTarget: cupon.segmentoTarget,
-              vecesUsado: cupon.vecesUsado,
-            },
-            totalCompra: subtotalVenta,
-            canal: 'POS',
-            clienteId: parsed.clienteId,
-            segmentoCliente: null,
-            productoIds: productoIds,
-            usosPorCliente,
-          });
-
-          if (validacion.valido && validacion.descuento != null && validacion.descuento > 0) {
-            cuponDescuento = validacion.descuento;
-            cuponUsado = true;
+          if (cupon.tipo === 'CASHBACK_PUNTOS') {
+            cashbackContexto = await cargarCashbackPos(prisma, user, tenantId, parsed.clienteId, parsed.descuento ?? 0);
           }
+          const beneficio = calcularCupon(cupon, usosPorCliente);
+          cuponDescuento = beneficio.descuento;
+          cashback = beneficio.cashback;
+          if (cuponDescuento > 0 || cashback) cuponIdAplicado = cupon.cuponId;
         }
       } catch {
-        // Errores de validación de cupón no fallan la venta
-        console.warn('Cupón no válido, se continúa sin descuento:', parsed.cuponCodigo);
+        // La política del punto de venta determina si la operación puede continuar.
       }
+    }
+    if (parsed.cuponCodigo && !cuponIdAplicado) {
+      if (puntoVenta.cuponPolitica === 'ESTRICTA') {
+        throw new ActionError('Cupón no válido', 'CUPON_INVALIDO');
+      }
+      console.warn('Cupón no válido, se continúa sin descuento.');
     }
 
     // Recalcular total con descuento de cupón
-    const totalVentaConCupon = Math.max(totalVenta - cuponDescuento, 0);
+    const totalVentaConCupon = totalVenta - cuponDescuento;
+    if (!Number.isSafeInteger(totalVentaConCupon) || totalVentaConCupon < 0 || totalVentaConCupon > maxMonto) {
+      throw new ActionError('El total de la venta está fuera del rango permitido.', 'VALIDATION_ERROR');
+    }
+
+    return {
+      parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
+      clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
+      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte, cashback, cashbackContexto,
+    };
+}
+
+/**
+ * @description Shared sales mutation service for web and mobile adapters.
+ */
+export const VentaMutationService = {
+  async cotizarCupon({ input, user }: VentaRequest) {
+    requireFeature(user, 'cupones-promociones', 'cotizar cupones');
+    if (!input.cuponCodigo?.trim() || input.modoPedido) {
+      throw new ActionError('Datos de cupón inválidos', 'VALIDATION_ERROR');
+    }
+    const { totalVentaConCupon, cuponDescuento, cashback } = await prepararVenta({ input, user });
+    return { total: totalVentaConCupon, descuentoCupon: cuponDescuento, ...(cashback ? { cashbackPuntos: cashback.puntos } : {}) };
+  },
+
+  async create({ input, user }: VentaRequest) {
+    const {
+      parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
+      clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
+      cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte, cashback, cashbackContexto,
+    } = await prepararVenta({ input, user });
+
+    if (parsed.cashbackPuntosEsperados !== cashback?.puntos) {
+      throw new ActionError('Cupón no válido; vuelve a cotizar', 'CUPON_INVALIDO');
+    }
+    const itemsConId: Array<(typeof itemsData)[number] & { id?: string }> = cashback
+      ? itemsData.map(item => ({ ...item, id: crypto.randomUUID() })) : itemsData;
+    const snapshot = cashback && cashbackContexto
+      ? snapshotCashbackPos(cashbackContexto.programaId, cashback, itemsConId) : null;
+
+    const vencimiento = parsed.tipoVencimiento ?? (parsed.fechaVencimiento ? 'fecha' : 'contra_pago');
+    const facturaPositiva = Boolean(!esPedido && hasFacturacion && parsed.clienteId && totalVentaConCupon > 0);
+    const facturaPendiente = facturaPositiva && vencimiento !== 'contra_pago';
+    if (facturaPendiente) requireFeature(user, 'cuentas-cobrar', 'crear facturas con saldo pendiente');
+
+    const usaCaja = (parsed.montoEfectivo ?? 0) > 0;
+    const usaBanco = (parsed.montoTarjeta ?? 0) > 0 || (parsed.montoTransferencia ?? 0) > 0;
+
+    if (!esPedido) {
+      const metodos = {
+        EFECTIVO: parsed.montoEfectivo ?? 0,
+        TARJETA: parsed.montoTarjeta ?? 0,
+        TRANSFERENCIA: parsed.montoTransferencia ?? 0,
+        CREDITO: parsed.montoCredito ?? 0,
+      };
+      const suma = Object.values(metodos).reduce((total, monto) => total + monto, 0);
+      const metodo = parsed.metodoPago;
+      const sinDesglose = [parsed.montoEfectivo, parsed.montoTarjeta, parsed.montoTransferencia, parsed.montoCredito]
+        .every(monto => monto == null);
+      const creditoImplicito = metodo === 'CREDITO' && sinDesglose;
+      const coincideTotal = metodo == null
+        ? suma === 0 && (totalVentaConCupon === 0 || facturaPendiente)
+        : creditoImplicito || (suma === totalVentaConCupon && (metodo === 'MIXTO' || metodos[metodo] === suma));
+      const recibido = parsed.montoRecibidoEfectivo ?? 0;
+      const llevaCredito = metodo === 'CREDITO' || metodos.CREDITO > 0;
+      const vencimientoIncompatible = (facturaPendiente && metodo != null && metodo !== 'CREDITO')
+        || (totalVentaConCupon > 0 && llevaCredito && !facturaPendiente);
+      if (!coincideTotal || vencimientoIncompatible || (llevaCredito && !parsed.clienteId)
+        || recibido > 2147483647 || (recibido > 0 && metodos.EFECTIVO === 0 && !(metodo === 'EFECTIVO' && totalVentaConCupon === 0))) {
+        throw new ActionError('El método o los importes del cobro no coinciden con el total de la venta.',
+          parsed.cuponCodigo ? 'CUPON_TOTAL_INCONSISTENTE' : 'COBRO_INCONSISTENTE');
+      }
+      if (facturaPositiva && !facturaPendiente && usaCaja && usaBanco) {
+        throw new ActionError('La factura no admite combinar caja y banco en una sola conciliación.',
+          'COBRO_MIXTO_NO_CONFIGURADO');
+      }
+    }
+
+    // CRM-T2: una venta al crédito exige que el tope del cliente la cubra; con
+    // permiso de override solo deja rastro (el AuditLog real se escribe dentro
+    // de la transacción posterior).
+    let creditoOverrideUsado = false;
+    let montoCreditoRequerido = 0;
+    if (facturaPendiente && parsed.clienteId && clienteLimiteCredito != null) {
+      const cuentasVivas = await prisma.cuentaPorCobrar.findMany({
+        where: {
+          tenantId,
+          clienteId: parsed.clienteId,
+          estado: { not: 'ANULADA' },
+        },
+        select: { montoDeuda: true, montoPagado: true, estado: true },
+      });
+      const saldoVivo = saldoVivoCliente(
+        cuentasVivas.map((c) => ({
+          montoDeuda: Number(c.montoDeuda),
+          montoPagado: Number(c.montoPagado),
+          estado: c.estado,
+        })),
+      );
+      const requerido = totalVentaConCupon;
+      montoCreditoRequerido = requerido;
+      if (
+        superaLimiteCredito({
+          saldoVivo,
+          montoRequerido: requerido,
+          limiteCredito: clienteLimiteCredito,
+        })
+      ) {
+        if (!hasPermission(user, 'ventas.venta.credito-override')) {
+          throw new ActionError(
+            `La venta a crédito supera el límite del cliente. Saldo: ${saldoVivo}, requerido: ${requerido}, límite: ${clienteLimiteCredito}. Solicita override al manager.`,
+            'CREDITO_EXCEDIDO',
+          );
+        }
+        creditoOverrideUsado = true;
+      }
+    }
+
+
+    let turnoId: string | null = parsed.turnoId ?? null;
+    if (!turnoId) {
+      const turnoResult = await getOrCreateTurnoActivo({
+        puntoDeVentaId: parsed.puntoDeVentaId,
+        empleadoId: parsed.empleadoId,
+      });
+      if (turnoResult.success) {
+        turnoId = turnoResult.data.turnoId;
+      }
+    }
 
     let ventaId: string | null = null;
     await prisma.$transaction(async (tx) => {
@@ -553,7 +639,7 @@ export const VentaMutationService = {
       // pudo quedar obsoleto frente a otro crédito concurrente del mismo
       // cliente (venta de servicios, facturación, edición de deuda). El
       // resultado con lock es el que se audita como override.
-      if (usaCredito && parsed.modoPedido !== true && parsed.clienteId && montoCreditoRequerido > 0) {
+      if (facturaPendiente && parsed.clienteId && montoCreditoRequerido > 0) {
         await lockCreditoCliente(tx, tenantId, parsed.clienteId);
         const resCredito = await exigirLimiteCredito({
           client: tx,
@@ -639,10 +725,29 @@ export const VentaMutationService = {
           cantidad: totalCantidad,
           esVentaUnica: true,
           items: {
-            create: itemsData,
+            create: itemsConId,
           },
         },
       });
+
+      // Reservar antes de efectos de stock/factura; cualquier conflicto revierte la venta.
+      if (cuponIdAplicado) {
+        await registrarUsoCupon(tx, {
+          tenantId,
+          ventaId: venta.ventaId,
+          cuponId: cuponIdAplicado,
+          clienteId: parsed.clienteId ?? null,
+          descuentoAplicado: cuponDescuento,
+          canal: 'POS',
+          ...(snapshot ? { cashback: snapshot } : {}),
+        }, (vigente, usos) => {
+          const actual = calcularCupon(vigente, usos);
+          const actualSnapshot = actual.cashback && cashbackContexto
+            ? snapshotCashbackPos(cashbackContexto.programaId, actual.cashback, itemsConId) : null;
+          return vigente.codigo === cuponCodigo && actual.descuento === cuponDescuento
+            && coincideCashback(snapshot, actualSnapshot);
+        });
+      }
 
       // CRM-T2: se persiste evidencia del override dentro de la transacción.
       if (creditoOverrideUsado) {
@@ -711,28 +816,6 @@ export const VentaMutationService = {
         }
       }
 
-      // CRM-T6: registrar uso de cupón dentro de la transacción
-      if (cuponUsado && parsed.cuponCodigo) {
-        const cupon = await tx.cupon.findFirst({
-          where: { tenantId, codigo: parsed.cuponCodigo },
-        });
-        if (cupon) {
-          await tx.cuponUso.create({
-            data: {
-              tenantId,
-              cuponId: cupon.cuponId,
-              clienteId: parsed.clienteId,
-              ventaId: venta.ventaId,
-              descuentoAplicado: cuponDescuento,
-              canal: 'POS',
-            },
-          });
-          await tx.cupon.update({
-            where: { cuponId: cupon.cuponId },
-            data: { vecesUsado: { increment: 1 } },
-          });
-        }
-      }
 
       if (hasFacturacion && parsed.clienteId && serie) {
         const factura = await tx.factura.create({
@@ -748,14 +831,14 @@ export const VentaMutationService = {
             descuento: (parsed.descuento ?? 0) + cuponDescuento,
             cargoTransporte,
             total: totalVentaConCupon,
-            estado: 'PENDIENTE',
+            estado: totalVentaConCupon === 0 ? 'PAGADA' : 'PENDIENTE',
             creadoPor: user.userId || 'sistema',
-            fechaVencimiento: parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
+            fechaVencimiento: facturaPendiente && parsed.fechaVencimiento ? new Date(parsed.fechaVencimiento) : null,
             cuentaBancariaId: parsed.cuentaBancariaId || null,
           },
         });
 
-        if (parsed.tipoVencimiento || parsed.fechaVencimiento) {
+        if (facturaPositiva) {
           await applyFacturacionCobroWorkflow(tx, {
             ventaId: venta.ventaId,
             facturaId: factura.idFactura,
@@ -764,7 +847,8 @@ export const VentaMutationService = {
             usuarioId: user.userId || 'sistema',
             tenantId,
             observaciones: parsed.observaciones,
-            tipoVencimiento: parsed.tipoVencimiento || undefined,
+            tipoVencimiento: vencimiento,
+            claseTesoreria: facturaPendiente ? undefined : usaCaja ? 'caja' : 'banco',
             fechaVencimiento: parsed.fechaVencimiento || undefined,
             cuentaBancariaId: parsed.cuentaBancariaId || undefined,
             fechaEmision: factura.fechaEmision,
@@ -772,25 +856,18 @@ export const VentaMutationService = {
         }
       }
 
-      // Capturar ventaId para uso fuera de la transacción
+      // Conserva CDP para planes de lealtad legacy y para CRM sin programa de puntos.
+      if (parsed.clienteId && !esPedido) {
+        const compra = { clienteId: parsed.clienteId, ventaId: venta.ventaId, tenantId };
+        const lealtad = hasFeature(user, 'lealtad-programa');
+        if (lealtad || hasFeature(user, 'crm-cdp')) await registrarCompraEnPerfil(tx, compra);
+        if (lealtad) await acumularPuntosPorCompraTx(tx, compra);
+        if (snapshot) await otorgarCashbackPorUso(tx, compra);
+        await retenerEventosCompra(tx, compra,
+          hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
+      }
       ventaId = venta.ventaId;
     });
-
-    // CRM-T6: acumular puntos de lealtad después de confirmar la venta
-    // (fuera de la transacción para no bloquear el checkout)
-    if (parsed.clienteId && !esPedido && ventaId) {
-      try {
-        await acumularPuntosPorCompraVenta({
-          clienteId: parsed.clienteId,
-          ventaId,
-          totalCompra: totalVentaConCupon,
-          tenantId,
-        });
-      } catch (error) {
-        // Errores de lealtad no fallan la venta
-        console.error('Error acumulando puntos de lealtad:', error);
-      }
-    }
 
     // Re-consultar la venta completa para el retorno
     if (ventaId) {
@@ -813,22 +890,39 @@ export const VentaMutationService = {
   }) {
     requireFeature(user, 'ventas-pos', 'editar ventas');
     requirePermission(user, 'ventas.venta.editar', 'editar ventas');
-    const { ventaId, ...data } = input;
+    // No permitir que una propiedad extra del payload reabra el marcador CDP o el estado.
+    const { ventaId, observaciones, descuento } = input;
+    const data: Prisma.VentaUpdateInput = observaciones !== undefined ? { observaciones } : {};
     const tenantId = requireTenant(user);
+    const where: Prisma.VentaWhereUniqueInput = { ventaId, tenantId, deletedAt: null };
     const existing = await prisma.venta.findFirst({
-      where: { ventaId, tenantId, deletedAt: null },
-      select: { ventaId: true },
+      where,
+      select: { ventaId: true, estado: true, total: true, descuento: true, items: { select: { total: true } } },
     });
 
     if (!existing) {
       throw new ActionError('Venta no encontrada', 'NOT_FOUND');
     }
 
-    return prisma.venta.update({
-      where: { ventaId },
-      data,
-      select: VENTA_SELECT,
-    });
+    if (descuento !== undefined && descuento !== (existing.descuento ?? 0)) {
+      if (existing.estado !== 'PEDIDO') {
+        throw new ActionError('El descuento de una venta confirmada no se puede modificar', 'VALIDATION_ERROR');
+      }
+      const bruto = existing.items.reduce((suma, item) => suma + item.total, 0);
+      const previo = existing.descuento ?? 0;
+      const totalNuevo = (existing.total ?? 0) + previo - descuento;
+      if (!Number.isSafeInteger(descuento) || descuento < 0 || descuento > bruto ||
+          existing.total === null || existing.items.length === 0 ||
+          existing.total + previo < bruto || totalNuevo < 0 || totalNuevo > 2147483647) {
+        throw new ActionError('Descuento o total de pedido inválido', 'VALIDATION_ERROR');
+      }
+      data.descuento = descuento;
+      data.total = totalNuevo;
+      // Compare-and-set: no cambiar el neto si el pedido fue entregado o editado.
+      Object.assign(where, { estado: 'PEDIDO', total: existing.total, descuento: existing.descuento });
+    }
+
+    return prisma.venta.update({ where, data, select: VENTA_SELECT });
   },
 
   /**

@@ -1,232 +1,43 @@
 # Integración con Ventas
 
-Cómo el módulo CRM y Fidelización se integra con el flujo de ventas y el checkout del POS.
+Estado verificado del checkout POS y entrega de pedido en el tren CRM. No implica despliegue ni activación de funciones bloqueadas.
 
-## Visión General
+## Flujo POS
 
-La integración con ventas ocurre en tres puntos del flujo de creación de venta:
+1. Cliente y productos seleccionados: el servidor determina precios, identidad, tenant y feature/permiso.
+2. `cotizarCuponPosAction` con `CreateVentaInput` verifica el código y devuelve total/descuento y, cuando aplica, puntos estimados de cashback, sin persistir ni reservar.
+3. Diálogo de pago muestra total neto. La edición del código invalida la cotización. La solicitud `POST /api/ventas/punto-venta/ventas` lleva código explícito y desglose.
+4. `VentaMutationService.create` vuelve a calcular condiciones, importe cobrado, política POS y revalida el cupo en la transacción.
 
-1. **Validación de cupones** — Antes de la transacción, se valida el cupón si se proporcionó un código
-2. **Registro de uso de cupón** — Dentro de la transacción, se registra el `CuponUso` y se incrementa `vecesUsado`
-3. **Acumulación de puntos** — Después de confirmar la venta (fuera de la transacción), se acumulan puntos de lealtad y se actualizan los campos RFM del cliente
+`PuntoDeVenta.cuponPolitica`: ESTRICTA rechaza código inválido (`CUPON_INVALIDO`); TOLERANTE/null continúa a total completo. Si ya se cotizó beneficio y cambia/excede cupo al confirmar, la transacción aborta: no alterar silenciosamente el total de cobro. D1 implementado: rechazo accionable y retirada del código con recotización; D3 cashback implementado en el tren; apagado por defecto. Confirmar `cashbackPuntosEsperados` antes de cobrar y exigir igualdad con cálculo server-side.
 
-## Cambios en el Schema de Ventas
+## Implementación en el servicio de venta
 
-### `cuponCodigo` en `createVentaSchema`
+En `src/features/ventas/services/venta-mutation-service.ts`: `prepararVenta` calcula precio, subtotal elegible, descuentos y condiciones. El POS exige cliente al usar explícitamente cupón y no acepta beneficio en pedido.
 
-Archivo: `src/features/ventas/schemas.ts`
+La transacción crea venta, reserva cupón mediante `registrarUsoCupon`, actualiza inventario, documento/factura y cobro/contabilidad según modo. La reserva serializa la venta y el cupón con locks, comprueba límites y recalcula beneficio antes de registrar `CuponUso` e incrementar `vecesUsado`; nunca invocar una creación independiente de uso. Cashback conserva total/pago, reserva un snapshot de base por línea y parámetros bajo lock de programa, acredita ledger independiente y eventos dentro de la misma transacción.
 
-```typescript
-const createVentaSchema = z.object({
-  // ... campos existentes ...
-  /** Código de cupón opcional para aplicar descuento promocional (CRM/Fidelización). */
-  cuponCodigo: z.string().optional().nullable(),
-  items: z.array(ventaItemSchema).min(1, 'Debe tener al menos un producto'),
-  // ...
-});
-```
+### Facturación y cobro inmediato
 
-## Flujo Completo de una Venta con CRM/Fidelización
+Una factura positiva sin vencimiento y con cobro al contado usa `contra_pago`: exige una cuenta de caja o banco apropiada, activa y en CUP, y concilia una sola vez. El cobro a crédito exige un vencimiento válido (`fecha` o `plazo`) y la función de CxC; `plazo` aplica 30 días sin fecha manual. Cero queda pagado sin conciliación ni deuda; un pedido aún no factura ni cobra.
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ 1. Recepción del pedido de venta                                │
-│    - Incluye: clienteId, items, cuponCodigo (opcional)          │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ 2. Validación de cupón (si cuponCodigo está presente)           │
-│    - Buscar cupón en BD                                         │
-│    - Validar con cupon-validator.ts                              │
-│    - Si es inválido → rechazar venta con CUPON_INVALIDO         │
-│    - Si es válido → calcular descuento                          │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ 3. Transacción de venta (Prisma.$transaction)                   │
-│    - Crear Venta                                                │
-│    - Crear VentaItem[]                                          │
-│    - Actualizar stock                                           │
-│    - Registrar CuponUso (si aplica)                              │
-│    - Incrementar Cupon.vecesUsado (si aplica)                    │
-│    - Actualizar Cliente.ultimaCompra, totalComprado,             │
-│      cantidadCompras, canalPreferido                             │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ 4. Post-venta: Lealtad (fuera de la transacción)                │
-│    - Acumular puntos de lealtad                                 │
-│    - Evaluar tier del cliente                                   │
-│    - Evaluar progreso de misiones                               │
-│    - Si hay error → loguear, pero NO fallar la venta            │
-└─────────────────────────────────────────────────────────────────┘
-```
+La factura POS solo admite una cuenta de conciliación. No combina caja con banco hasta que contabilidad y replay modelen ese desglose. Antes de integrar, comprobar el manejo de estos errores y requisitos desde clientes iOS y Android; se verificaron los contratos de entrada del servidor.
 
-## Implementación en `venta-mutation-service.ts`
+## Compra confirmada y ledger
 
-### Paso 1: Validación de Cupón
+`acumularPuntosPorCompraTx` y `registrarCompraEnPerfil` se llaman dentro de la transacción de venta o entrega confirmada, con tenant y venta persistida. CDP se registra con feature CRM o lealtad; puntos solamente con feature lealtad y programa activo. El saldo del cliente se serializa y la clave `COMPRA-{ventaId}` evita un segundo movimiento de compra. Se calcula floor(neto en centavos × puntosPorPeso / 100). Si no hay programa activo o se obtienen cero puntos, no se fabrica movimiento.
 
-```typescript
-// Antes de la transacción
-import { validarCupon } from '@/features/cupones/services/cupon-validator';
+CDP reclama `cdpCompraProcesada=false` antes de sumar neto, cantidad 1 y última compra; null histórico se preserva. Al crear pedido pendiente no otorga puntos/CDP; al entregar confirma una vez. Facturar después no vuelve a acreditar.
 
-let cuponDescuento = 0;
-let cuponIdAplicado: string | null = null;
+Falla de stock, cobro, factura, contabilidad, reserva, ledger o CDP durante la transacción revierte efectos conjuntos. D2 ajusta ledger histórico y perfil CDP en la misma transacción de devolución/anulación, después de efectos fiscales y antes de auditoría estricta. No se libera cupo ni se promete idempotencia universal para nuevos IDs de venta. Los tiers, canjes, misiones y referidos no se activan desde este checkout.
 
-if (parsed.cuponCodigo && parsed.cuponCodigo.trim()) {
-  const cupon = await prisma.cupon.findFirst({
-    where: { tenantId, codigo: parsed.cuponCodigo.trim(), activo: true },
-  });
+Outbox opcional local, con licencia y flag explícito; no se programan trabajos/entregas externas. Los eventos retenidos/simulados no implican delivery.
 
-  if (cupon) {
-    // Contar usos por cliente si aplica
-    let usosPorCliente = 0;
-    if (parsed.clienteId) {
-      usosPorCliente = await prisma.cuponUso.count({
-        where: { cuponId: cupon.cuponId, clienteId: parsed.clienteId },
-      });
-    }
+## Pruebas y ejecución segura
 
-    const validacion = validarCupon({
-      cupon: { /* mapear campos del cupón */ },
-      totalCompra: subtotalVenta,
-      canal: 'POS',
-      clienteId: parsed.clienteId || null,
-      productoIds: parsed.items.map((it) => it.productoId),
-      usosPorCliente,
-    });
+- PostgreSQL desechable: rollback real de venta/cobro/factura, cupón concurrente, puntos y CDP, entrega de pedido sin doble acreditación.
+- Chromium mediante `playwright.crm.config.ts`: cuatro escenarios independientes, datos sintéticos (válido, reintento, devolución, cashback). Cupón válido 150 → descuento 15 → neto 135; un uso, un punto y CDP 135/1. Rechazo no escribe, recotizar y doble click confirman a lo sumo una venta.
+- Migraciones en base desechable incluyen corrección de columnas de arqueo existentes en schema; consulta real de turno activo y navegación FACTURA verificadas.
+- Para ejecutar, usar checkout sin archivos de entorno, PostgreSQL local con nombre `tcp_test_*`, URL explícita igual para DATABASE_URL, DATABASE_URL_TEST y DIRECT_URL, ALLOW_DISPOSABLE_TEST_DB=1, E2E_CRM_PORT dedicado y contraseña sintética E2E_TEST_PASSWORD de al menos 16 caracteres. Aplicar migraciones y seed de planes **solo** a esa base; ejecutar el Playwright instalado con `--config playwright.crm.config.ts`. El setup crea cuatro escenarios CRM; flags de cashback y captura interna solo en este proceso guardado, teardown elimina el esquema desechable completo. Nunca reutilizar servidor ni apuntar a datos reales.
 
-    if (!validacion.valido) {
-      throw new ActionError(validacion.motivoRechazo, 'CUPON_INVALIDO');
-    }
-
-    if (validacion.descuento && validacion.descuento > 0) {
-      cuponDescuento = validacion.descuento;
-      cuponIdAplicado = cupon.cuponId;
-    }
-  } else {
-    throw new ActionError('El código de cupón no existe o no está activo', 'CUPON_NO_ENCONTRADO');
-  }
-}
-
-// Calcular total con descuento de cupón
-const totalVenta = subtotalVenta - (parsed.descuento ?? 0) - cuponDescuento + cargoTransporte;
-```
-
-### Paso 2: Registro de CuponUso (dentro de la transacción)
-
-```typescript
-// Dentro de prisma.$transaction
-if (cuponIdAplicado) {
-  await tx.cuponUso.create({
-    data: {
-      tenantId,
-      cuponId: cuponIdAplicado,
-      clienteId: parsed.clienteId || null,
-      ventaId: venta.ventaId,
-      descuentoAplicado: cuponDescuento,
-      canal: 'POS',
-    },
-  });
-
-  await tx.cupon.update({
-    where: { cuponId: cuponIdAplicado },
-    data: { vecesUsado: { increment: 1 } },
-  });
-}
-```
-
-### Paso 3: Acumulación de Puntos (fuera de la transacción)
-
-```typescript
-// Después de prisma.$transaction
-import { acumularPuntosPorCompraVenta } from '@/features/ventas/services/lealtad-integration';
-
-if (!esPedido && parsed.clienteId) {
-  try {
-    await acumularPuntosPorCompraVenta({
-      clienteId: parsed.clienteId,
-      ventaId: venta.ventaId,
-      totalCompra: Math.max(totalVenta, 0),
-      tenantId,
-    });
-  } catch (error) {
-    // Error en lealtad no debe fallar la venta; solo se loguea
-    console.error('[VentaMutationService] Error acumulando puntos de lealtad:', error);
-  }
-}
-```
-
-## `lealtad-integration.ts` — Puente entre Ventas y Lealtad
-
-Archivo: `src/features/ventas/services/lealtad-integration.ts`
-
-Esta función es el puente entre el módulo de ventas y el de lealtad. Se llama fuera de la transacción principal para no bloquear el checkout.
-
-```typescript
-export async function acumularPuntosPorCompraVenta(params: {
-  clienteId: string;
-  ventaId: string;
-  totalCompra: number;
-  tenantId: string;
-}): Promise<{ puntos: number; motivo: string }>
-```
-
-### Qué hace internamente
-
-1. Busca el programa de lealtad activo del tenant
-2. Verifica la idempotencia con la clave `COMPRA-{ventaId}`
-3. Calcula los puntos: `floor(totalCompra * puntosPorPeso)`
-4. Obtiene o crea el perfil `ClienteLealtad`
-5. Crea el registro en `HistorialPuntos`
-6. Actualiza el saldo en `ClienteLealtad`
-7. Actualiza los campos denormalizados de `Cliente`:
-   - `ultimaCompra` → fecha actual
-   - `totalComprado` → incrementa con el total de la compra
-   - `cantidadCompras` → incrementa en 1
-
-### Por qué está fuera de la transacción
-
-La acumulación de puntos ocurre **después** de que la venta se confirma, en una transacción separada. Esto garantiza que:
-
-- **La venta no se bloquea** por operaciones de lealtad lentas
-- **El checkout es rápido** — el usuario no espera a que se procesen los puntos
-- **Si falla la lealtad, la venta sigue siendo válida** — solo se loguea el error
-
-## Consideraciones de Performance
-
-| Operación | Ubicación | Impacto en checkout |
-|-----------|-----------|---------------------|
-| Validación de cupón | Antes de la transacción | Bajo (~1-2ms) |
-| Registro de CuponUso | Dentro de la transacción | Bajo (~1ms) |
-| Acumulación de puntos | Fuera de la transacción | Nulo (async) |
-| Evaluación de tier | Fuera de la transacción | Nulo (async) |
-| Evaluación de misiones | Fuera de la transacción | Nulo (async) |
-
-## Manejo de Errores
-
-| Escenario | Comportamiento |
-|-----------|---------------|
-| Cupón inválido | Se rechaza la venta con `CUPON_INVALIDO` |
-| Cupón no encontrado | Se rechaza la venta con `CUPON_NO_ENCONTRADO` |
-| Error acumulando puntos | Se loguea, la venta se completa normalmente |
-| Sin programa de lealtad activo | Se loguea silenciosamente, la venta se completa |
-| Puntos ya procesados (idempotencia) | Se retorna el resultado existente sin duplicar |
-
-## Pruebas
-
-Para probar la integración:
-
-1. Crear un programa de lealtad activo
-2. Crear un cupón activo
-3. Crear una venta con `cuponCodigo`
-4. Verificar que:
-   - El descuento se aplicó correctamente
-   - Se registró el `CuponUso`
-   - Se incrementó `vecesUsado`
-   - Se acumularon puntos en `HistorialPuntos`
-   - Se actualizó `ClienteLealtad.saldoPuntos`
-   - Se actualizaron `Cliente.ultimaCompra`, `totalComprado`, `cantidadCompras`
+D1 y el ajuste D2 de ledger/CDP/outbox implementados en el tren; E2E de devolución con nota de crédito verificado; neto cero con reposición FIFO validado en PostgreSQL. D3 implementado y validado en PG desechable; E2E cashback 4/4 verificado con teardown. D4 implementado en código y validado con fixtures; sin activar producción.

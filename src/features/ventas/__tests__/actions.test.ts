@@ -146,6 +146,7 @@ describe("Ventas Server Actions", () => {
 	describe("createVentaAction", () => {
 				const validInput = {
 			puntoDeVentaId: "pv-1",
+			metodoPago: "EFECTIVO", montoEfectivo: 1000,
 			items: [{ productoId: "prod-1", cantidad: 2, precioUnitario: 500 }],
 		} as any;
 
@@ -258,6 +259,7 @@ describe("Ventas Server Actions", () => {
 
 			const result = await createVentaAction({
 				puntoDeVentaId: "pv-1",
+				metodoPago: "EFECTIVO", montoEfectivo: 1500,
 				items: [{ productoId: "prod-1", cantidad: 3, precioUnitario: 500 }],
 			} as any);
 
@@ -305,6 +307,7 @@ describe("Ventas Server Actions", () => {
 
 			const result = await createVentaAction({
 				puntoDeVentaId: "pv-1",
+				metodoPago: "EFECTIVO", montoEfectivo: 5000,
 				items: [{ productoId: "prod-1", cantidad: 10, precioUnitario: 500 }],
 			} as any);
 
@@ -341,6 +344,7 @@ describe("Ventas Server Actions", () => {
 
 			const result = await createVentaAction({
 				puntoDeVentaId: "pv-1",
+				metodoPago: "EFECTIVO", montoEfectivo: 1000,
 				items: [{ productoId: "prod-1", cantidad: 2, precioUnitario: 500 }],
 			} as any);
 
@@ -384,6 +388,7 @@ describe("Ventas Server Actions", () => {
 
 			const result = await createVentaAction({
 				puntoDeVentaId: "pv-1",
+				metodoPago: "EFECTIVO", montoEfectivo: 2500,
 				items: [{ productoId: "prod-1", cantidad: 5, precioUnitario: 500 }],
 			} as any);
 
@@ -423,6 +428,7 @@ describe("Ventas Server Actions", () => {
 
 			const result = await createVentaAction({
 				puntoDeVentaId: "pv-1",
+				metodoPago: "EFECTIVO", montoEfectivo: 1000,
 				items: [{ productoId: "prod-1", cantidad: 2, precioUnitario: 500 }],
 			} as any);
 

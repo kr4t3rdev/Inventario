@@ -74,7 +74,10 @@ export type CanjePuntosInput = z.infer<typeof canjePuntosSchema>;
 
 export const puntosManualesSchema = z.object({
   clienteId: z.string().min(1),
-  puntos: z.number().int('Debe ser un número entero'),
+  puntos: z.number().int('Debe ser un número entero').min(-2147483648).max(2147483647)
+    .refine((puntos) => puntos !== 0, 'El ajuste debe cambiar el saldo'),
+  motivo: z.string().trim().min(3, 'Indica el motivo del ajuste').max(500),
+  operacionId: z.string().uuid().transform((id) => id.toLowerCase()),
   tipo: z.enum(['BONUS', 'CUMPLEANOS', 'MANUAL']),
   referenciaId: z.string().optional().nullable(),
 });

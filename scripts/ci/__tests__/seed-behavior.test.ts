@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   construct: vi.fn(),
   commitFailure: false,
   deleted: [] as string[],
+  crmPeriod: vi.fn(), crmPurchase: vi.fn(), crmPurchaseItem: vi.fn(), crmTurn: vi.fn(),
+  crmClient: vi.fn(), crmCoupon: vi.fn(), crmProgram: vi.fn(), crmPv: vi.fn(),
 }));
 vi.mock('../../../src/generated/prisma/client', () => ({
   RolCuenta: {
@@ -33,20 +35,26 @@ vi.mock('../../../src/lib/db/create-prisma-client', () => ({
       producto: { create: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('producto'); return { count: 2 }; }) },
       servicios: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('servicio'); return { count: 2 }; }) },
       vendor: { create: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('vendor'); return { count: 1 }; }) },
-      cliente: { create: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('cliente'); return { count: 1 }; }) },
+      cliente: { create: state.crmClient, upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('cliente'); return { count: 1 }; }) },
       unidad: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('unidad'); return { count: 2 }; }) },
       categoria: { create: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('categoria'); return { count: 1 }; }) },
       almacen: { create: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('almacen'); return { count: 1 }; }) },
       // LP-1.4: fixtures de listas de precios sembradas por seedPrecioListaCatalog.
       listaPrecio: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('listaPrecio'); return { count: 2 }; }) },
       precioProducto: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('precioProducto'); return { count: 2 }; }) },
-      puntoDeVenta: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('puntoDeVenta'); return { count: 1 }; }) },
+      puntoDeVenta: { upsert: vi.fn(), update: state.crmPv, deleteMany: vi.fn(() => { state.deleted.push('puntoDeVenta'); return { count: 1 }; }) },
       stockUbicacion: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('stockUbicacion'); return { count: 1 }; }) },
       cuentaBancaria: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('cuentaBancaria'); return { count: 1 }; }) },
       tipoPago: { upsert: vi.fn(), deleteMany: vi.fn(() => { state.deleted.push('tipoPago'); return { count: 1 }; }) },
       diario: { upsert: vi.fn() },
       cuentaContable: { upsert: vi.fn(async (args: { create: Record<string, unknown> }) => ({ ...args.create, cuentaContableId: `${String(args.create.tenantId)}-${String(args.create.codigo)}`, activa: true })) },
       cuentaRolTenant: { upsert: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
+      periodoContable: { create: state.crmPeriod },
+      compraDocumento: { create: state.crmPurchase },
+      compraDocumentoItem: { create: state.crmPurchaseItem },
+      turnoPuntoVenta: { create: state.crmTurn },
+      cupon: { create: state.crmCoupon },
+      programaLealtad: { create: state.crmProgram },
       plantillaAsiento: { upsert: vi.fn() },
       });
       if (state.commitFailure) throw new Error('commit failed');
@@ -124,6 +132,8 @@ it('returns fixture ownership and refuses destructive schema cleanup', async () 
     productoId: `${ownership.tenantId}-producto-aceite`,
     proveedorId: `${ownership.tenantId}-proveedor-1`,
   });
+  expect(state.crmCoupon).not.toHaveBeenCalled();
+  expect(state.crmProgram).not.toHaveBeenCalled();
   expect(ownership.initTenant).toMatchObject({
     tenantId: `${ownership.tenantId}-init`,
     email: expect.stringMatching(/^e2e-.*-init@test\.invalid$/),
@@ -134,4 +144,39 @@ it('returns fixture ownership and refuses destructive schema cleanup', async () 
   });
   await expect(cleanup(ownership)).rejects.toThrow('Limpieza E2E deshabilitada');
   expect(state.deleted).toEqual([]);
+});
+
+it('seeds four isolated CRM customers and limited coupons only on explicit opt-in', async () => {
+  environment();
+  vi.stubEnv('E2E_CRM_FIXTURES', '1');
+  state.create.mockResolvedValueOnce({ userId: 'crm-user' });
+  state.create.mockResolvedValueOnce({ userId: 'init-user' });
+  const { run } = await import('../../seed-e2e-user');
+  const ownership = await run();
+  const tenantId = ownership.tenantId;
+  expect(state.crmProgram).toHaveBeenCalledWith({ data: {
+    tenantId, programaId: tenantId + '-crm-programa', nombre: 'E2E Lealtad', puntosPorPeso: 1,
+    monedaCanje: 'CUP', puntosMinimos: 100, valorCanje: 100,
+  } });
+  expect(state.crmPeriod).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'ABIERTO' }) });
+  expect(state.crmPurchase).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'RECIBIDA' }) });
+  expect(state.crmPurchaseItem).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, cantidad: 50, totalLinea: 6000 }) });
+  expect(state.crmTurn).toHaveBeenCalledWith({ data: { tenantId, puntoDeVentaId: tenantId + '-pv-lista', estado: 'ABIERTO' } });
+  expect(state.crmPv).toHaveBeenCalledWith({ where: { tenantId, pvId: tenantId + '-pv-lista' }, data: { cuponPolitica: 'ESTRICTA' } });
+  for (const scenario of ['valido', 'reintento', 'devolucion', 'cashback']) {
+    const clienteId = tenantId + '-crm-' + scenario;
+    expect(state.crmClient).toHaveBeenCalledWith({ data: {
+      tenantId, clienteId, nombre: 'E2E CRM ' + scenario, listaPrecioId: tenantId + '-lista-cliente',
+    } });
+    expect(state.crmCoupon).toHaveBeenCalledWith({ data: expect.objectContaining({
+      tenantId, cuponId: tenantId + '-cupon-' + scenario, codigo: 'E2E-' + scenario.toUpperCase(),
+      tipo: scenario === 'cashback' ? 'CASHBACK_PUNTOS' : 'PORCENTAJE', valor: 10, vecesMaximo: 1, vecesPorCliente: 1, canalAplicacion: 'POS',
+    }) });
+  }
+  expect(ownership.fixtures).toMatchObject({ crm: {
+    valid: { clienteId: tenantId + '-crm-valido', cuponId: tenantId + '-cupon-valido', codigo: 'E2E-VALIDO' },
+    retry: { clienteId: tenantId + '-crm-reintento', cuponId: tenantId + '-cupon-reintento', codigo: 'E2E-REINTENTO' },
+    cashback: { clienteId: tenantId + '-crm-cashback', cuponId: tenantId + '-cupon-cashback', codigo: 'E2E-CASHBACK' },
+    programaId: tenantId + '-crm-programa',
+  } });
 });
