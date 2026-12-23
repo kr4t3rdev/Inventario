@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
+import { getCurrentUser } from '@/lib/server-actions/get-current-user';
+import { getGastosPendientesAction } from '../actions-reconciliacion';
 import { buildAppliedFxEvidence } from '../domain/fx-evidence';
 import { reconciliarGastoAdapter } from '../api/reconciliacion-gastos-adapter';
 import { applyPagoGastoWorkflow } from '@/lib/services/pago-gastos-workflow';
@@ -83,6 +85,17 @@ afterAll(async () => {
 });
 
 describe('R20 gastos pendientes #84–86', () => {
+  it('84 saldo parcial funcional para los 5 tipos, paginación y filtro', async () => {
+    const f = await fixture();
+    await withTestTenant(f.tenantId, async () => {
+      const refs = [{ tipo: 'gastoDE', id: (await f.de()).gastosDEId }, { tipo: 'compra', id: (await f.compra()).gastoCompraId },
+        { tipo: 'salario', id: (await f.salario()).pgId }, { tipo: 'servicio', id: (await f.servicio()).compraServicioId }, { tipo: 'venta_servicio', id: (await f.ventaServicio()).ventaServicioId }];
+      for (const ref of refs) await f.pay(ref.tipo, ref.id, 'PARCIAL', 40);
+      vi.mocked(getCurrentUser).mockResolvedValue(f.actor);
+      const web = await getGastosPendientesAction({ soloNoReconciliados: true, limit: 3 });
+      expect(web).toMatchObject({ success: true, data: { pagination: { total: 5, totalPages: 2 } } });
+    });
+  });
   it('85 adapter permite primer pago real tras una fila no aplicada, no duplica pago posterior', async () => {
     const f = await fixture();
     await withTestTenant(f.tenantId, async () => {

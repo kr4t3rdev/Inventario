@@ -14,7 +14,6 @@ import {
 	isGastoWorkflowError,
 } from "@/lib/services/pago-gastos-workflow";
 import { AuditLogService } from "@/lib/services/audit-log-service";
-import { queryPendingExpenseRows, calculatePendingExpenseTotals, calculateOpenExpenseBalance, calculateOpenExpenseBalanceFromAppliedAmount } from "./services/pending-expense-balances";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import {
 	validateServiceCollectionInput,
@@ -26,8 +25,8 @@ import {
 import {
 	getReconciliationStats,
 } from "@/features/contabilidad/services/reconciliation-stats-service";
+import { listPendingExpenseBalances } from "./services/pending-expense-balances";
 import { guardAccountingWriteInTransaction } from "@/features/contabilidad/services/period-close-write-guard";
-import { getPayrollPaymentAmount } from "@/features/pago-salario/payroll-amounts";
 
 // ─── Stats Hub ────────────────────────────────────────────
 
@@ -427,151 +426,19 @@ export const reconciliarServicioAction = withAction(
 // ─── Gastos ────────────────────────────────────────────────
 
 export const getGastosPendientesAction = withAction(
-	async (
-		params: {
-			fechaDesde?: string;
-			fechaHasta?: string;
-			tipoGasto?: string;
-			soloNoReconciliados?: boolean;
-			page?: number;
-			limit?: number;
-		} = {},
-		user: AuthenticatedUser,
-	) => {
-		requireFeature(user, 'contabilidad', 'consultar reconciliación de gastos');
-		const tenantId = requireTenant(user);
-
-		const { gastosDERaw: gastosDE, gastosCompraRaw: gastosCompra, pagosSalarioRaw: pagosSalario, comprasServicioRaw: comprasServicio, ventasServicioRaw: ventasServicio, reconciliadosServicioIds, reconciliadosVentaServicioIds } = await queryPendingExpenseRows({ ...params, tenantId });
-		const page = params.page || 1;
-		const limit = params.limit || 50;
-
-		const { totalFuncionalByService, totalFuncionalByPurchase, costoFuncionalBySaleService, appliedByService, appliedBySaleService, comprasServicioFiltradas, ventasServicioFiltradas } = await calculatePendingExpenseTotals({ ...params, tenantId }, { gastosCompra, comprasServicio, ventasServicio, reconciliadosServicioIds, reconciliadosVentaServicioIds });
-
-		// Mapear a GastoPendiente
-		const gastos = [
-			...gastosDE.map((g: any) => ({
-				tipo: "gastoDE" as const,
-				referenciaId: g.gastosDEId,
-				descripcion: g.descripcion || `Gasto DE #${g.gastosDEId.slice(0, 8)}`,
-				monto: calculateOpenExpenseBalance(Number(g.monto || g.total || 0), g.reconciliaciones),
-				periodo: g.periodo || undefined,
-				detalles: {
-					proveedor: g.proveedor || undefined,
-					descripcionOriginal: g.descripcion || undefined,
-					isPagado: g.isPagado || undefined,
-				},
-				createdAt: g.createdAt.toISOString(),
-				updatedAt: g.updatedAt.toISOString(),
-			})),
-			...gastosCompra.map((g: any) => ({
-				tipo: "compra" as const,
-				referenciaId: g.gastoCompraId,
-				descripcion: g.descripcion || `Compra #${g.gastoCompraId.slice(0, 8)}`,
-				monto: calculateOpenExpenseBalance(
-					totalFuncionalByPurchase.get(g.gastoCompraId) ?? 0,
-					g.reconciliaciones,
-				),
-				periodo: g.periodo || undefined,
-				detalles: {
-					vendor: (g as any).vendor?.nombre || undefined,
-					producto: (g as any).producto?.nombre || undefined,
-					cantidad: g.cantidad || undefined,
-					precioUnitario: g.precioUnitario || undefined,
-					fechaCompra: g.fechaCompra?.toISOString() || undefined,
-				},
-				createdAt: g.createdAt.toISOString(),
-				updatedAt: g.updatedAt.toISOString(),
-			})),
-			...pagosSalario.map((g: any) => ({
-				tipo: "salario" as const,
-				referenciaId: g.pgId,
-				descripcion:
-					`Salario de ${g.empleado?.nombre || ""} ${g.empleado?.apellido || ""}`.trim() ||
-					`Pago #${g.pgId.slice(0, 8)}`,
-				monto: calculateOpenExpenseBalance(getPayrollPaymentAmount({
-					salario: Number(g.salario || 0),
-					bonificaciones: Number(g.bonificaciones || 0),
-					deducciones: Number(g.deducciones || 0),
-					montoHorasExtras: Number(g.montoHorasExtras || 0),
-				}), g.ReconciliacionGasto),
-				periodo: g.periodo || undefined,
-				detalles: {
-					empleado: g.empleado
-						? {
-								nombre: g.empleado.nombre,
-								apellido: g.empleado.apellido,
-								cargo: g.empleado.cargo,
-							}
-						: undefined,
-					salarioBases: g.salario || undefined,
-					bonificaciones: g.bonificaciones || undefined,
-					deducciones: g.deducciones || undefined,
-					horasExtras: (g.horasExtrasHoras ?? g.horasExtras) || undefined,
-					montoHorasExtras: g.montoHorasExtras || undefined,
-				},
-				createdAt: g.createdAt.toISOString(),
-				updatedAt: g.updatedAt.toISOString(),
-			})),
-			...comprasServicioFiltradas.map((g: any) => ({
-				tipo: "servicio" as const,
-				referenciaId: g.compraServicioId,
-				descripcion: `${g.servicio?.nombre || "Servicio"} - ${g.proveedor?.nombre || "Sin proveedor"}`,
-				monto: calculateOpenExpenseBalanceFromAppliedAmount(
-					totalFuncionalByService.get(g.compraServicioId) ?? 0,
-					appliedByService.get(g.compraServicioId) ?? 0,
-				),
-				periodo: undefined,
-				detalles: {
-					servicio: g.servicio?.nombre || undefined,
-					proveedorNombre: g.proveedor?.nombre || undefined,
-					cantidad: g.cantidad || undefined,
-					costoUnitario: g.costoUnitario || undefined,
-					numeroFactura: g.numeroFactura || undefined,
-				},
-				createdAt:
-					g.fechaServicio?.toISOString?.() ||
-					g.createdAt?.toISOString?.() ||
-					new Date().toISOString(),
-				updatedAt: g.updatedAt?.toISOString?.() || new Date().toISOString(),
-			})),
-			...ventasServicioFiltradas.map((g: any) => ({
-				tipo: "venta_servicio" as const,
-				referenciaId: g.ventaServicioId,
-				descripcion: `Costo: ${g.servicio?.nombre || "Servicio"} - ${g.cliente?.nombre || "Sin cliente"}`,
-				monto: calculateOpenExpenseBalanceFromAppliedAmount(
-					costoFuncionalBySaleService.get(g.ventaServicioId) ?? 0,
-					appliedBySaleService.get(g.ventaServicioId) ?? 0,
-				),
-				periodo: g.createdAt?.toISOString?.()?.slice(0, 7) || undefined,
-				detalles: {
-					servicio: g.servicio?.nombre || undefined,
-					clienteNombre: g.cliente?.nombre || undefined,
-					cantidad: g.cantidad || undefined,
-					costoUnitario: g.costo || undefined,
-				},
-				createdAt: g.createdAt?.toISOString?.() || new Date().toISOString(),
-				updatedAt: g.updatedAt?.toISOString?.() || new Date().toISOString(),
-			})),
-		];
-
-		// Ordenar por createdAt desc
-		gastos.sort(
-			(a, b) =>
-				new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-		);
-
-		const gastosPendientes = params.soloNoReconciliados
-			? gastos.filter((gasto) => gasto.monto > 0.1)
-			: gastos;
-		const total = gastosPendientes.length;
-		const paginated = gastosPendientes.slice((page - 1) * limit, page * limit);
-
-		return {
-			gastos: paginated,
-			pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
-		};
-	},
+  async (params: {
+    fechaDesde?: string;
+    fechaHasta?: string;
+    tipoGasto?: string;
+    soloNoReconciliados?: boolean;
+    page?: number;
+    limit?: number;
+  } = {}, user: AuthenticatedUser) => {
+    requireFeature(user, 'contabilidad', 'consultar reconciliación de gastos');
+    return listPendingExpenseBalances({ ...params, tenantId: requireTenant(user) });
+  },
 );
+
 
 export const getHistorialReconciliacionGastosAction = withAction(
 	async (

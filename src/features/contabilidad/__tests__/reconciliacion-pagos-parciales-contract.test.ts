@@ -5,12 +5,11 @@ const source = readFileSync(
   'src/features/contabilidad/services/pending-expense-balances.ts',
   'utf8',
 );
-
 const web = readFileSync('src/features/contabilidad/actions-reconciliacion.ts', 'utf8');
 
 describe('listas de reconciliación y cuentas auxiliares', () => {
   it('excluye compras con CxP activa de gastos pendientes', () => {
-    expect(web).toContain('await queryPendingExpenseRows(');
+    expect(web).toContain('return listPendingExpenseBalances(');
     expect(source).toContain('cuentaPorPagar:');
     expect(source).toContain('NOT: exclusionCxP');
     expect(source).toContain("estado: { in: ['PENDIENTE', 'PARCIAL'] }");
