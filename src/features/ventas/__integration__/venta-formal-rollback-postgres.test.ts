@@ -19,6 +19,7 @@ import {
   seedPlantillasGlobales,
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
 import { VentaLifecycleService } from '@/features/ventas/services/venta-lifecycle-service';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import { DevolucionVentaService } from '@/features/ventas/services/devolucion-venta-service';
 import {
@@ -375,6 +376,41 @@ describe(
         expect(arqueo).toMatchObject({ billetes10Cup: 0, billetes5Cup: 0, billetes1Cup: 0 });
       } finally { await prisma.arqueoCaja.delete({ where: { id: arqueo.id } }); }
     });
+
+    it('R18 #71 anulación respeta el orden contabilidad antes de venta de la conciliación', async () => {
+      const venta = await crearVenta({
+        puntoDeVentaId: pvId, clienteId, turnoId, metodoPago: 'CREDITO', montoCredito: 500,
+        tipoVencimiento: 'plazo', items: [{ productoId, cantidad: 1, precioUnitario: 500 }],
+      });
+      let cancellation!: Promise<PromiseSettledResult<unknown>>;
+      const accounting = prisma.$transaction(async tx => {
+        await acquireAccountingTenantLock(tx, tenantId);
+        const [holder] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        cancellation = Promise.allSettled([withTestTenant(tenantId, () =>
+          VentaLifecycleService.anularVentaPorEstado({ ventaId: venta.ventaId, user: userFor(userId) })
+        )]).then(results => results[0]);
+        // Wait for the actual cancellation to request the very lock held by accounting.
+        let reached = false;
+        for (let i = 0; i < 150; i++) {
+          const [row] = await prisma.$queryRaw<Array<{ n: bigint }>>`
+            SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database()
+              AND ${holder.pid} = ANY(pg_blocking_pids(pid)) AND query LIKE '%pg_advisory_xact_lock%'
+          `;
+          if (Number(row.n) === 1) { reached = true; break; }
+          await new Promise(r => setTimeout(r, 20));
+        }
+        expect(reached, 'anulación llegó al lock contable real').toBe(true);
+        // Same sequence as reconcileSale: accounting lock, then sale row.
+        // With the old order, PostgreSQL detects the real cycle and aborts one transaction.
+        await tx.$queryRaw`SELECT "ventaId" FROM "Venta" WHERE "tenantId" = ${tenantId}
+          AND "ventaId" = ${venta.ventaId} FOR UPDATE`;
+      }, { timeout: 15000 });
+      const [accountingResult] = await Promise.allSettled([accounting]);
+      expect(cancellation).toBeDefined();
+      const cancellationResult = await cancellation;
+      expect([accountingResult.status, cancellationResult.status]).toEqual(['fulfilled', 'fulfilled']);
+      expect((await prisma.venta.findUniqueOrThrow({ where: { ventaId: venta.ventaId } })).estado).toBe('ANULADA');
+    }, 20000);
 
     it('contabiliza la venta a credito con su factura y su cuenta por cobrar', async () => {
       const before = await readSnapshot();
