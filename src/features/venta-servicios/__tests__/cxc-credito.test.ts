@@ -314,6 +314,17 @@ describe('enforcement del límite de crédito en venta de servicios (C-2)', () =
       { servicioId: 'sv-1', moneda: 'CUP', precio: 10000 },
     ] as never);
 
+    const { applyAnticipoAllocations } = await import('@/lib/services/anticipos-workflow');
+    vi.mocked(applyAnticipoAllocations).mockResolvedValueOnce([{
+      anticipoId: 'ant-1', movimientoId: 'mov-1', montoAplicado: 19500, saldoRestante: 0,
+    }]);
+    mockTx.anticipo.findUnique.mockResolvedValueOnce({
+      tipo: 'COBRO', moneda: 'CUP', cuentaOrigenId: 'cta-1',
+      tipoPagoOrigenId: 'tp-1', clienteId: 'cli-1',
+    } as never);
+    mockTx.tenantAccountingPolicy.findUnique.mockResolvedValueOnce({ functionalCurrencyCode: 'CUP' } as never);
+    mockTx.ventaServicios.create.mockResolvedValueOnce({ ventaServicioId: 'vs-1', total: 20000 });
+
     const result = await createVentaServicioAction({
       servicioId: 'sv-1',
       cantidad: 2,
@@ -323,7 +334,23 @@ describe('enforcement del límite de crédito en venta de servicios (C-2)', () =
     } as never);
 
     expect(result.success).toBe(true);
-    expect(mockTx.ventaServicios.create).toHaveBeenCalled();
+    expect(mockTx.ventaServicios.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ total: 20000 }),
+    });
+    expect(applyAnticipoAllocations).toHaveBeenCalledWith(mockTx,
+      [{ anticipoId: 'ant-1', montoAplicado: 19500 }],
+      expect.objectContaining({ tenantId: 'tenant-test', documentoDestinoId: 'vs-1' }),
+    );
+    expect(mockTx.reconciliacionServicio.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        ventaServicioId: 'vs-1', monto: 19500, montoConvertido: 19500,
+        moneda: 'CUP', functionalCurrency: 'CUP', fxProvenanceKind: 'SAME_CURRENCY',
+      }),
+    });
+    expect(mockTx.cuentaPorCobrar.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ ventaServicioId: 'vs-1', montoDeuda: 500 }),
+    });
+    expect(mockTx.auditLog.create).not.toHaveBeenCalled();
   });
 
   it('CONTADO nunca evalúa el tope aunque el cliente lo tenga agotado', async () => {

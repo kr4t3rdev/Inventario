@@ -639,6 +639,26 @@ describe('anticipos-workflow', () => {
     expect(tx.anticipo.updateMany).not.toHaveBeenCalled()
   })
 
+  it.each(['CUP', 'USD'])('no inventa valoración histórica incompleta del anticipo en %s', async (moneda) => {
+    const tx = createTxMock()
+    tx.tenantAccountingPolicy.findUnique.mockResolvedValue({ functionalCurrencyCode: 'CUP' })
+    tx.anticipo.findFirst.mockResolvedValue({
+      anticipoId: 'ant-historical', tipo: 'PAGO', estado: 'RESERVADO',
+      saldoDisponible: 100, montoFinanciado: 100, montoOriginal: 100, moneda,
+      referenciaExterna: null,
+    })
+    tx.anticipoMovimiento.findMany.mockResolvedValue([{
+      tipoMovimiento: 'ENTREGA', monto: 100, montoFuncional: null,
+      functionalCurrency: null, fxEvidenceFingerprint: null,
+    }])
+
+    await expect(applyAnticipoAllocations(tx, [{ anticipoId: 'ant-historical', montoAplicado: 100 }], {
+      tenantId: 'tenant-1', documentoDestinoId: 'compra-1', contexto: 'COMPRA_PRODUCTO', usuarioId: 'user-1',
+    })).rejects.toMatchObject({ code: 'VALORACION_FONDOS_INCOMPLETA' })
+    expect(tx.anticipo.updateMany).not.toHaveBeenCalled()
+    expect(tx.anticipoMovimiento.create).not.toHaveBeenCalled()
+  })
+
   it('aplica una asignación con tenant scope y decremento atómico', async () => {
     const tx = createTxMock()
     tx.anticipo.findFirst

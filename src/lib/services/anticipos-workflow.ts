@@ -699,6 +699,9 @@ export async function reverseAnticipo(
   const idempotencyKey = params.idempotencyKey?.trim()
     || `legacy:${params.documentoDestinoId}:${params.montoReverso}`
 
+  // Serializa el replay y el saldo con financiación, reintegro y aplicación.
+  await acquireAccountingTenantLock(tx, params.tenantId)
+
   const anticipo = await tx.anticipo.findFirst({
     where: { anticipoId: params.anticipoId, tenantId: params.tenantId },
     select: {
@@ -789,9 +792,7 @@ export async function reverseAnticipo(
   if (saldoRepuesto > limiteSaldo + 0.000001) {
     throw createAnticipoWorkflowError(409, 'SALDO_REVERSO_EXCEDE_FINANCIACION', 'El reverso excede los fondos disponibles')
   }
-  const estadoRepuesto = saldoRepuesto >= Number(anticipo.montoOriginal) - 0.000001
-    ? 'RESERVADO'
-    : anticipo.estado
+  const estadoRepuesto = saldoRepuesto > 0 ? 'RESERVADO' : anticipo.estado
   const actualizacion = await tx.anticipo.updateMany({
     where: {
       anticipoId: anticipo.anticipoId,
@@ -880,6 +881,7 @@ export async function reverseAnticipo(
       saldoAntes,
       saldoDespues: saldoRepuesto,
       usuarioId: params.usuarioId,
+      idempotencyKey,
       observaciones: params.observaciones || null,
     },
   })
@@ -937,6 +939,8 @@ export async function applyAnticipoAllocations(
     return []
   }
 
+  // La valoración del saldo se lee bajo el mismo bloqueo que sus mutaciones.
+  await acquireAccountingTenantLock(tx, context.tenantId)
   const results: AnticipoAllocationResult[] = []
 
   for (const allocation of allocations) {
@@ -1009,44 +1013,53 @@ export async function applyAnticipoAllocations(
     let fxEvidenceFingerprint: string | null = null
     if (!esSaldoNotaCredito) {
       const movimientosValorados = await tx.anticipoMovimiento.findMany({
-        where: { anticipoId, tipoMovimiento: { in: ['RECEPCION', 'ENTREGA', 'EJECUCION'] } },
+        where: { anticipoId, tipoMovimiento: { in: ['RECEPCION', 'ENTREGA', 'EJECUCION', 'REVERSO', 'DEVOLUCION', 'REINTEGRO'] } },
         select: {
           tipoMovimiento: true,
           monto: true,
           montoFuncional: true,
-          tasaAplicada: true,
+          valorAnticipoFuncional: true,
           functionalCurrency: true,
           fxEvidenceFingerprint: true,
         },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { movimientoId: 'asc' }],
       })
-      const financiaciones = movimientosValorados.filter((movimiento) =>
-        movimiento.tipoMovimiento === 'RECEPCION' || movimiento.tipoMovimiento === 'ENTREGA',
-      )
-      const aplicacionesPrevias = movimientosValorados.filter((movimiento) =>
-        movimiento.tipoMovimiento === 'EJECUCION',
-      )
-      const montoFinanciado = financiaciones.reduce((total, movimiento) => total + Number(movimiento.monto), 0)
-      const valorFinanciado = financiaciones.reduce(
-        (total, movimiento) => total + Number(movimiento.montoFuncional ?? movimiento.monto),
-        0,
-      )
-      const montoAplicadoPreviamente = aplicacionesPrevias.reduce((total, movimiento) => total + Number(movimiento.monto), 0)
-      const valorAplicadoPreviamente = aplicacionesPrevias.reduce(
-        (total, movimiento) => total + Number(movimiento.montoFuncional ?? movimiento.monto),
-        0,
-      )
-      const saldoFinanciado = montoFinanciado - montoAplicadoPreviamente
-      const saldoValorado = valorFinanciado - valorAplicadoPreviamente
-      if (saldoFinanciado + 0.000001 < montoAplicado || saldoFinanciado <= 0) {
+      const policy = await tx.tenantAccountingPolicy.findUnique({
+        where: { tenantId: context.tenantId },
+        select: { functionalCurrencyCode: true },
+      })
+      monedaFuncional = policy?.functionalCurrencyCode?.trim().toUpperCase() || 'CUP'
+      const monedaOriginal = anticipo.moneda.trim().toUpperCase()
+      let saldoFinanciado = new Prisma.Decimal(0)
+      let saldoValorado = new Prisma.Decimal(0)
+      for (const movimiento of movimientosValorados) {
+        const reintegro = movimiento.tipoMovimiento === 'DEVOLUCION' || movimiento.tipoMovimiento === 'REINTEGRO'
+        // El reintegro descuenta el valor en libros, no el valor corriente de tesorería.
+        const valor = reintegro ? movimiento.valorAnticipoFuncional : movimiento.montoFuncional
+        if (valor == null ||
+          movimiento.functionalCurrency?.trim().toUpperCase() !== monedaFuncional ||
+          (monedaOriginal !== monedaFuncional && !movimiento.fxEvidenceFingerprint?.trim())) {
+          throw createAnticipoWorkflowError(409, 'VALORACION_FONDOS_INCOMPLETA', 'La valoración histórica del anticipo requiere conciliación')
+        }
+        const cantidad = new Prisma.Decimal(movimiento.monto)
+        const valorLibro = new Prisma.Decimal(valor)
+        if (!cantidad.isFinite() || !cantidad.gt(0) || !valorLibro.isFinite() || !valorLibro.gt(0)) {
+          throw createAnticipoWorkflowError(409, 'VALORACION_FONDOS_INCOMPLETA', 'La valoración histórica del anticipo requiere conciliación')
+        }
+        const entrada = movimiento.tipoMovimiento === 'RECEPCION' ||
+          movimiento.tipoMovimiento === 'ENTREGA' || movimiento.tipoMovimiento === 'REVERSO'
+        saldoFinanciado = entrada ? saldoFinanciado.plus(cantidad) : saldoFinanciado.minus(cantidad)
+        saldoValorado = entrada ? saldoValorado.plus(valorLibro) : saldoValorado.minus(valorLibro)
+      }
+      if (saldoFinanciado.minus(anticipo.saldoDisponible).abs().gt(0.000001) ||
+        saldoFinanciado.lt(montoAplicado) || !saldoFinanciado.gt(0) || !saldoValorado.gt(0)) {
         throw createAnticipoWorkflowError(409, 'VALORACION_FONDOS_INCOMPLETA', 'No hay valoración persistida suficiente para aplicar el anticipo')
       }
-      valorFuncionalAplicado = montoAplicado * saldoValorado / saldoFinanciado
-      monedaFuncional = financiaciones.find((movimiento) => movimiento.functionalCurrency)?.functionalCurrency ?? anticipo.moneda
-      tasaPromedio = anticipo.moneda.trim().toUpperCase() === monedaFuncional.trim().toUpperCase()
+      valorFuncionalAplicado = saldoValorado.mul(montoAplicado).div(saldoFinanciado).toNumber()
+      tasaPromedio = monedaOriginal === monedaFuncional
         ? null
-        : valorFinanciado / montoFinanciado
-      const huellas = financiaciones
+        : saldoValorado.div(saldoFinanciado).toNumber()
+      const huellas = movimientosValorados
         .map((movimiento) => movimiento.fxEvidenceFingerprint)
         .filter((fingerprint): fingerprint is string => Boolean(fingerprint))
         .sort()

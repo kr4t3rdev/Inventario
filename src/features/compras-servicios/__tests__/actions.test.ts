@@ -24,6 +24,7 @@ vi.mock("@/features/contabilidad-formal/services/service-purchase-posting-servic
 }));
 
 const mockTx = {
+	asiento: { findFirst: vi.fn().mockResolvedValue(null) },
 	compraServicio: {
 		create: vi.fn(),
 		findFirst: vi.fn(),
@@ -367,7 +368,8 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			const result = await createCompraServicioAction({
-				...validInput,
+				// 100 USD × 24.5 = 2450 CUP; no sobrecobertura.
+				...validInput, costoUnitario: 1225,
 				anticipos: [{ anticipoId: "a1", montoAplicado: 100 }],
 			});
 
@@ -511,7 +513,8 @@ describe("ComprasServicios Server Actions", () => {
 			});
 
 			const result = await createCompraServicioAction({
-				...validInput,
+				// Cobertura exacta de 2450 CUP; el espejo conserva la tasa original.
+				...validInput, costoUnitario: 1225,
 				anticipos: [{ anticipoId: "a1", montoAplicado: 100 }],
 			});
 
