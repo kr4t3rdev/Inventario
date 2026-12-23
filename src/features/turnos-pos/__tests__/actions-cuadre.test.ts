@@ -20,6 +20,7 @@ const mockPrisma = vi.hoisted(() => ({
 		findMany: vi.fn(),
 	},
 	venta: {
+		findMany: vi.fn(),
 		aggregate: vi.fn(),
 	},
 	stockUbicacion: {
@@ -147,7 +148,7 @@ describe("getCuadreTurnoAction", () => {
 		]);
 
 		// Mock aggregate de venta (totalVentaTurno)
-		mockPrisma.venta.aggregate.mockResolvedValue({ _sum: { total: 65000 } }); // $650.00
+		mockPrisma.venta.findMany.mockResolvedValue([{ estado: "ENTREGADA", metodoPago: "EFECTIVO", total: 65000, montoEfectivo: 65000 }]); // $650.00
 		mockPrisma.devolucionVenta.aggregate.mockResolvedValueOnce({ _sum: { montoReembolsado: 300 } });
 
 		const result = await getCuadreTurnoAction("turno-1");
@@ -209,7 +210,7 @@ describe("getCuadreTurnoAction", () => {
 		mockPrisma.turnoPuntoVenta.findFirst.mockResolvedValue(buildTurno());
 		mockPrisma.ventaItem.findMany.mockResolvedValue([]);
 		mockPrisma.stockUbicacion.findMany.mockResolvedValue([]);
-		mockPrisma.venta.aggregate.mockResolvedValue({ _sum: { total: 0 } });
+		mockPrisma.venta.findMany.mockResolvedValue([]);
 
 		const result = await getCuadreTurnoAction("turno-1");
 
@@ -231,7 +232,7 @@ describe("getCuadreTurnoAction", () => {
 		);
 		mockPrisma.ventaItem.findMany.mockResolvedValue([]);
 		mockPrisma.stockUbicacion.findMany.mockResolvedValue([]);
-		mockPrisma.venta.aggregate.mockResolvedValue({ _sum: { total: 0 } });
+		mockPrisma.venta.findMany.mockResolvedValue([]);
 
 		const result = await getCuadreTurnoAction("turno-1");
 
@@ -275,7 +276,7 @@ describe("getCuadreTurnoAction", () => {
 		// Solo PV (sin fallback a almacén). Sin StockUbicacion en PV → stock 0
 		mockPrisma.stockUbicacion.findMany.mockResolvedValue([]);
 
-		mockPrisma.venta.aggregate.mockResolvedValue({ _sum: { total: 50000 } });
+		mockPrisma.venta.findMany.mockResolvedValue([{ estado: "ENTREGADA", metodoPago: "EFECTIVO", total: 50000, montoEfectivo: 50000 }]);
 
 		const result = await getCuadreTurnoAction("turno-1");
 
@@ -326,7 +327,7 @@ describe("getCuadreTurnoAction", () => {
 			{ productoId: "prod-1", cantidad: 10 },
 		]);
 
-		mockPrisma.venta.aggregate.mockResolvedValue({ _sum: { total: 50000 } }); // $500.00
+		mockPrisma.venta.findMany.mockResolvedValue([{ estado: "ENTREGADA", metodoPago: "EFECTIVO", total: 50000, montoEfectivo: 50000 }]); // $500.00
 
 		const result = await getCuadreTurnoAction("turno-1");
 
