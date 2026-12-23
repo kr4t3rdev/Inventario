@@ -41,6 +41,7 @@ vi.mock('@/features/turnos-pos', () => ({
 
 const { mockTx } = vi.hoisted(() => {
 	const mockTx = {
+		turnoPuntoVenta: { findFirst: vi.fn().mockResolvedValue({ id: "turno-1", puntoDeVentaId: "pv-1", estado: "ABIERTO" }) },
 		$queryRaw: vi.fn(),
 		$executeRaw: vi.fn(),
 		venta: {
@@ -407,7 +408,7 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 		);
 	});
 
-	it('no amarra un turno cerrado si no se puede abrir uno nuevo', async () => {
+	it('rechaza cobro cuando no existe turno abierto del POS', async () => {
 		mirarVenta({
 			...ventaEntregada,
 			turnoId: 't-0',
@@ -417,16 +418,12 @@ describe('facturarVenta (ENTREGADA → FACTURADA)', () => {
 			success: false,
 			error: { message: 'NO_TURNO_ACTIVO' },
 		} as never);
-		await svc.facturarVenta({
+		await expect(svc.facturarVenta({
 			ventaId: 'venta-1',
 			input: { metodoPago: 'EFECTIVO', montoEfectivo: 1000 },
 			user: adminUser,
-		});
-		expect(mockTx.venta.updateMany).toHaveBeenCalledWith(
-			expect.objectContaining({
-				data: expect.objectContaining({ turnoId: null, estado: 'FACTURADA' }),
-			}),
-		);
+		})).rejects.toMatchObject({ code: 'NO_TURNO_ACTIVO' });
+		expect(mockTx.venta.updateMany).not.toHaveBeenCalled();
 	});
 
 	it('exige que el desglose MIXTO sume exactamente el total de la venta', async () => {

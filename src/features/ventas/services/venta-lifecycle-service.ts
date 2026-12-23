@@ -5,6 +5,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
+import { requireOpenShift } from '@/features/turnos-pos/shift-lock';
 import { hasFeature, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento, revertirMovimientosDeOrigen, getMovimientosDeOrigen } from '@/features/inventario/movimientos';
@@ -380,22 +381,21 @@ export const VentaLifecycleService = {
     const clienteId = venta.clienteId;
 
     // El cobro se amarra al turno vigente AHORA (no al turno del pedido, que puede
-    // estar cerrado). Se resuelve ANTES de abrir la transacción, como en el create
-    // clásico, porque getOrCreateTurnoActivo usa el cliente global de Prisma. Si no
-    // hay turno abierto y no se puede abrir uno, el cobro queda sin turno (igual que
-    // una venta del flujo clásico sin turno); nunca se conserva un turno cerrado.
+    // estar cerrado). Se resuelve antes de la transacción y se revalida bajo el
+    // lock de turno. Si el módulo exige turno, un error de apertura bloquea el cobro;
+    // solo un tenant sin gestión de turnos puede facturar sin asociar turno.
     let turnoCobroId: string | null =
       venta.turnoId && venta.turno?.estado === 'ABIERTO' ? venta.turnoId : null;
-    if (!turnoCobroId) {
+    if (!turnoCobroId && hasFeature(user, 'turnos-pos')) {
       const turnoActual = await getOrCreateTurnoActivo({
         puntoDeVentaId: venta.puntoDeVentaId,
       });
-      if (turnoActual.success) {
-        turnoCobroId = turnoActual.data.turnoId;
-      }
+      if (!turnoActual.success) throw new ActionError(turnoActual.error?.message ?? 'Debe abrir un turno antes de cobrar', 'NO_TURNO_ACTIVO');
+      turnoCobroId = turnoActual.data.turnoId;
     }
 
     return prisma.$transaction(async (tx) => {
+      if (turnoCobroId) await requireOpenShift(tx, tenantId, turnoCobroId, venta.puntoDeVentaId);
       const current = await tx.venta.findUnique({
         where: { ventaId },
         select: { estado: true, deletedAt: true },

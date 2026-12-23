@@ -19,6 +19,7 @@ vi.mock("@/lib/services/audit-log-service", () => ({
 
 const { mockTx, mockPrismaExtras } = vi.hoisted(() => {
 	const mockTx = {
+		turnoPuntoVenta: { findFirst: vi.fn().mockResolvedValue({ id: "turno-1", puntoDeVentaId: "pv-1", estado: "ABIERTO" }) },
 		$queryRaw: vi.fn(),
 		serieFacturacion: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 		venta: { create: vi.fn(), findUnique: vi.fn() },
@@ -131,6 +132,7 @@ function mockHappyPath() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+		vi.mocked(prisma.turnoPuntoVenta.findFirst).mockResolvedValue({ id: "turno-1", puntoDeVentaId: "pv-1", estado: "ABIERTO" } as never);
 	vi.mocked(prisma.productoPlantilla.findFirst).mockResolvedValue(null as any);
 	vi.mocked(prisma.venta.findUnique).mockResolvedValue(mockVenta as any);
 	// Defaults: PV sin lista, sin lista default, sin cliente, producto con precio base 500.
