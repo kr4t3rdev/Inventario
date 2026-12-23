@@ -9,6 +9,7 @@ import { POST as legacyPost } from '@/app/api/contabilidad/reconciliacion/ventas
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { AccountingReconciliationService, type SaleReconciliationInput } from '../services/accounting-reconciliation-service';
 import { updateCuentaPorCobrarAction, anularCuentaPorCobrarAction } from '../actions-cuentas';
+import { AccountingAccountsService } from '../services/accounting-accounts-service';
 
 assertDisposableDatabase(process.env);
 vi.mock('@/lib/server-actions/get-current-user');
@@ -162,6 +163,32 @@ describe('TLA R15 PostgreSQL', () => {
     expect(await bankBalance()).toBe(before);
     expect(await prisma.reconciliacionVenta.count({ where: { tenantId, ventaId } })).toBe(0);
     expect((await prisma.cuentaPorCobrar.findUniqueOrThrow({ where: { id: cxcId } })).estado).toBe('ANULADA');
+  });
+
+  it('51 totaliza saldo pendiente y no deuda bruta', async () => {
+    const before = (await AccountingAccountsService.getReceivablesMetrics({ tenantId })).totalPendiente;
+    const { ventaId } = await sale();
+    await mobile(pay(ventaId, 30));
+    expect((await AccountingAccountsService.getReceivablesMetrics({ tenantId })).totalPendiente - before).toBe(70);
+    await mobile(pay(ventaId, 70));
+    expect((await AccountingAccountsService.getReceivablesMetrics({ tenantId })).totalPendiente).toBe(before);
+  });
+
+  it('51 aísla el saldo funcional de cuentas entre tenants', async () => {
+    const before = (await AccountingAccountsService.getReceivablesMetrics({ tenantId })).totalPendiente;
+    const other = await prisma.tenant.create({ data: { nombre: prefix + '-other', slug: prefix + '-other' } });
+    try {
+      const client = await prisma.cliente.create({ data: { tenantId: other.tenantId, nombre: prefix } });
+      await prisma.cuentaPorCobrar.create({ data: { tenantId: other.tenantId, clienteId: client.clienteId,
+        montoDeuda: 100, montoPagado: 30, estado: 'PARCIAL', monedaOriginal: 'USD',
+        monedaFuncional: 'CUP', montoDeudaFuncional: 2400, montoPagadoFuncional: 720 } });
+      expect((await AccountingAccountsService.getReceivablesMetrics({ tenantId: other.tenantId })).totalPendiente).toBe(1680);
+      expect((await AccountingAccountsService.getReceivablesMetrics({ tenantId })).totalPendiente).toBe(before);
+    } finally {
+      await prisma.cuentaPorCobrar.deleteMany({ where: { tenantId: other.tenantId } });
+      await prisma.cliente.deleteMany({ where: { tenantId: other.tenantId } });
+      await prisma.tenant.deleteMany({ where: { tenantId: other.tenantId } });
+    }
   });
 
 });

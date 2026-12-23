@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { Prisma } from '@/generated/prisma/client';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 import { ActionError } from '@/lib/server-actions';
 import {
@@ -392,30 +393,33 @@ export const AccountingAccountsService = {
   async getReceivablesMetrics(input: { tenantId: string }) {
     const ahora = new Date();
 
-    const pendientesAgg = await prisma.cuentaPorCobrar.aggregate({
-      where: { tenantId: input.tenantId, estado: { in: [...ACTIVE_RECEIVABLE_STATES] } },
-      _sum: { montoDeuda: true },
-    });
-
-    const [vencidas, cuentasActivas, totalCuentas] = await Promise.all([
-      prisma.cuentaPorCobrar.count({
-        where: {
-          tenantId: input.tenantId,
-          estado: { in: [...ACTIVE_RECEIVABLE_STATES] },
-          fechaVencimiento: { lt: ahora, not: null },
-        },
+    const [pendientes, policy, totalCuentas] = await Promise.all([
+      prisma.cuentaPorCobrar.findMany({
+        where: { tenantId: input.tenantId, estado: { in: [...ACTIVE_RECEIVABLE_STATES] } },
+        select: { montoDeuda: true, montoPagado: true, monedaOriginal: true, monedaFuncional: true,
+          montoDeudaFuncional: true, montoPagadoFuncional: true, fechaVencimiento: true,
+          prestamoCash: { select: { moneda: true } } },
       }),
-      prisma.cuentaPorCobrar.count({
-        where: {
-          tenantId: input.tenantId,
-          estado: { in: [...ACTIVE_RECEIVABLE_STATES] },
-        },
-      }),
+      prisma.tenantAccountingPolicy.findUnique({ where: { tenantId: input.tenantId }, select: { functionalCurrencyCode: true } }),
       prisma.cuentaPorCobrar.count({ where: { tenantId: input.tenantId } }),
     ]);
+    const currency = policy?.functionalCurrencyCode.trim().toUpperCase() ?? 'CUP';
+    const saldo = pendientes.reduce((sum, cuenta) => {
+      const original = (cuenta.monedaOriginal ?? cuenta.prestamoCash?.moneda ?? 'CUP').trim().toUpperCase();
+      const functional = cuenta.monedaFuncional?.trim().toUpperCase();
+      const hasFunctional = cuenta.montoDeudaFuncional != null && cuenta.montoPagadoFuncional != null;
+      if ((hasFunctional && functional !== currency) || (!hasFunctional && original !== currency)) {
+        throw new ActionError('Hay cuentas por cobrar sin saldo funcional verificable', 'FX_EVIDENCE_REQUIRED');
+      }
+      const deuda = hasFunctional ? cuenta.montoDeudaFuncional! : cuenta.montoDeuda;
+      const pagado = hasFunctional ? cuenta.montoPagadoFuncional! : cuenta.montoPagado;
+      return sum.plus(Prisma.Decimal.max(0, new Prisma.Decimal(deuda).minus(pagado)));
+    }, new Prisma.Decimal(0));
+    const cuentasActivas = pendientes.length;
+    const vencidas = pendientes.filter(cuenta => cuenta.fechaVencimiento && cuenta.fechaVencimiento < ahora).length;
 
     return {
-      totalPendiente: Number(pendientesAgg._sum.montoDeuda ?? 0),
+      totalPendiente: saldo.toNumber(),
       porVencer: Math.max(0, cuentasActivas - vencidas),
       vencidas,
       cuentasActivas,
