@@ -11,6 +11,7 @@ import { expectActionSuccess } from "@/test/action-response";
 // ── Mocks de dependencias externas ────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
+	devolucionVenta: { aggregate: vi.fn().mockResolvedValue({ _sum: { montoReembolsado: 0 } }) },
 	puntoDeVenta: {
 		findFirst: vi.fn(),
 	},
@@ -297,7 +298,7 @@ describe("cerrarTurnoAction", () => {
 		// Turno con arqueo y puntoDeVenta (include requerido)
 		// fondoInicialCup=50000, totalEfectivoCup=60000 → neto efectivo = 10000 centavos ($100)
 		// totalTarjeta=0, totalTransferencia=0, totalCredito=0
-		// → arqueoTotalPesos = (60000 - 50000 + 0 + 0 + 0) / 100 = 100
+		// → arqueo total = 10000 centavos
 		mockPrisma.turnoPuntoVenta.findFirst.mockResolvedValue({
 			...buildTurno(),
 			arqueos: [
@@ -314,9 +315,9 @@ describe("cerrarTurnoAction", () => {
 			],
 			puntoDeVenta: { pvId: "pv-1" },
 		});
-		// Venta.total está en pesos → $100 coincide con arqueoTotalPesos
+		// Venta.total está en centavos → 10000 coincide con el arqueo
 		mockPrisma.venta.aggregate.mockResolvedValue({
-			_sum: { total: 100 },
+			_sum: { total: 10000 },
 		});
 		mockPrisma.turnoPuntoVenta.update.mockResolvedValue(
 			buildTurno({ estado: "CERRADO" }),

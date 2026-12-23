@@ -5,6 +5,7 @@
  */
 "use server";
 
+import { getReembolsosTurnoCup } from '@/lib/services/reembolsos-turno';
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
@@ -57,6 +58,7 @@ export interface CuadreTurnoData {
 		diferenciaUsd: number;
 	} | null;
 	totalVentaTurno: number;
+	reembolsosCup: number;
 	productos: ProductoCuadre[];
 	resumen: {
 		totalStock: number;
@@ -201,10 +203,10 @@ export const getCuadreTurnoAction = withAction(
 
 		// 7. Calcular total de venta del turno (desde Venta.total)
 		const ventasTurno = await prisma.venta.aggregate({
-			where: { turnoId: parsed.turnoId, deletedAt: null },
+			where: { turnoId: parsed.turnoId, tenantId, deletedAt: null },
 			_sum: { total: true },
 		});
-		const totalVentaTurno = ventasTurno._sum.total ?? 0; // Venta.total ya está en pesos
+		const totalVentaTurno = ventasTurno._sum.total ?? 0; // Venta.total está en centavos CUP
 
 		return {
 			turno: {
@@ -221,6 +223,7 @@ export const getCuadreTurnoAction = withAction(
 			},
 			arqueo: ultimoArqueo,
 			totalVentaTurno,
+			reembolsosCup: await getReembolsosTurnoCup(parsed.turnoId, tenantId),
 			productos,
 			resumen: {
 				totalStock,
