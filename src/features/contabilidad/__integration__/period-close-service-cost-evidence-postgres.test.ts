@@ -411,6 +411,7 @@ describe('period close service-cost evidence — PostgreSQL', { timeout: 90_000 
     const reconciliationPromise = accountingReconciliationService.reconcileSale({
       user: currentUser(),
       input: {
+        idempotencyKey: crypto.randomUUID(),
         ventaId: 'missing-mobile-sale-race-test',
         cuentaId: 'missing-mobile-account-race-test',
         tipoPagoId: 'missing-mobile-payment-type-race-test',

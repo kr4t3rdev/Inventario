@@ -133,7 +133,7 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   },
   {
     file: 'src/features/contabilidad/services/accounting-reconciliation-service.ts',
-    occurrences: 4,
+    occurrences: 6,
     reason: 'Agregados paginados y locks de venta/documento para reconciliación.',
     tenantGuarantee: 'SQL parametrizado por tenantId; locks contienen tenantId o ventaServicioId explícitos.',
   },
