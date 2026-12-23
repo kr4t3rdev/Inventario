@@ -8,6 +8,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
 const mockPrisma = vi.hoisted(() => ({
+	$queryRaw: vi.fn(),
+	venta: { findMany: vi.fn() },
 	turnoPuntoVenta: {
 		findFirst: vi.fn(),
 		update: vi.fn(),
@@ -88,6 +90,7 @@ function buildTurno(overrides: Record<string, unknown> = {}) {
 describe("getEsperadosArqueoAction", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockPrisma.venta.findMany.mockResolvedValue(buildTurno().ventas);
 	});
 
 	it("should calculate expected values from turno", async () => {
@@ -138,13 +141,9 @@ describe("getEsperadosArqueoAction", () => {
 		if (result.success && result.data) {
 			expect(result.data.esperadoEfectivoCup).toBe(100000);
 		}
-		expect(mockPrisma.turnoPuntoVenta.findFirst).toHaveBeenCalledWith(
-			expect.objectContaining({
-				include: expect.objectContaining({
-					ventas: expect.objectContaining({ where: { deletedAt: null } }),
-				}),
-			}),
-		);
+		expect(mockPrisma.venta.findMany).toHaveBeenCalledWith(expect.objectContaining({
+			where: { turnoId: "turno-1", tenantId: "tenant-mock-1", deletedAt: null, estado: { notIn: ["PEDIDO", "ANULADA"] } },
+		}));
 	});
 
 	it("should fail if turno does not exist", async () => {
@@ -164,6 +163,7 @@ describe("getEsperadosArqueoAction", () => {
 describe("realizarArqueoAction", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockPrisma.venta.findMany.mockResolvedValue(buildTurno().ventas);
 	});
 
 	it("should succeed when contado = esperado (diferencia 0)", async () => {
@@ -252,6 +252,7 @@ describe("realizarArqueoAction", () => {
 				ventas: [buildTurno().ventas[0]],
 			}),
 		);
+		mockPrisma.venta.findMany.mockResolvedValue([buildTurno().ventas[0]]);
 		mockPrisma.arqueoCaja.create.mockResolvedValue({ id: "arqueo-1" });
 
 		const result = await realizarArqueoAction(
@@ -286,13 +287,9 @@ describe("realizarArqueoAction", () => {
 				data: expect.objectContaining({ esperadoEfectivoCup: 100000 }),
 			}),
 		);
-		expect(mockPrisma.turnoPuntoVenta.findFirst).toHaveBeenCalledWith(
-			expect.objectContaining({
-				include: expect.objectContaining({
-					ventas: expect.objectContaining({ where: { deletedAt: null } }),
-				}),
-			}),
-		);
+		expect(mockPrisma.venta.findMany).toHaveBeenCalledWith(expect.objectContaining({
+			where: { turnoId: "turno-1", tenantId: "tenant-mock-1", deletedAt: null, estado: { notIn: ["PEDIDO", "ANULADA"] } },
+		}));
 	});
 
 	it("should detect sobrante when contado > esperado", async () => {
