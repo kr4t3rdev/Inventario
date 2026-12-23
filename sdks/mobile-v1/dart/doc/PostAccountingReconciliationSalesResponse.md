@@ -17,6 +17,8 @@ Name | Type | Description | Notes
 **montoConvertido** | **num** |  | [optional] 
 **fechaReconciliacion** | [**DateTime**](DateTime.md) |  | [optional] 
 **observaciones** | **String** |  | [optional] 
+**montoCuenta** | **num** |  | [optional] 
+**monedaCuenta** | **String** |  | [optional] 
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

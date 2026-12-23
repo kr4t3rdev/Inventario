@@ -23,7 +23,8 @@ import {
 	buildPersistedAccountingAmount,
 	cerrarDocumentoServicio,
 	lockDocumentoServicio,
-	validateSaleReconciliationInput,
+	AccountingReconciliationService,
+	type SaleReconciliationInput,
 } from "@/features/contabilidad/services/accounting-reconciliation-service";
 import {
 	getReconciliationStats,
@@ -345,242 +346,17 @@ export const getHistorialReconciliacionVentasAction = withAction(
 );
 
 export const reconciliarVentaAction = withAction(
-	withPeriodValidation(
-		(input) =>
-			input.fechaReconciliacion
-				? new Date(input.fechaReconciliacion)
-				: new Date(),
-		async (
-			input: {
-				ventaId: string;
-				cuentaId: string;
-				tipoPagoId: string;
-				monto: number;
-				moneda?: string;
-				tasaCambio?: number;
-				fechaReconciliacion?: string;
-				observaciones?: string;
-			},
-			user: AuthenticatedUser,
-		) => {
-			requireFeature(user, 'contabilidad', 'reconciliar ventas');
-			const tenantId = requireTenant(user);
-			validateSaleReconciliationInput(input);
-			const fechaReconciliacion = input.fechaReconciliacion
-				? new Date(input.fechaReconciliacion)
-				: new Date();
-			let fxCatalogRateId: string | null = null;
-			if ((input.moneda || 'CUP').trim().toUpperCase() !== 'CUP') {
-				try {
-					const rate = await exchangeRateProvider.getRateAsOf({
-						sourceCurrency: input.moneda || 'CUP',
-						boundaryAt: fechaReconciliacion,
-					});
-					fxCatalogRateId = rate?.tasaId ?? null;
-				} catch {
-					fxCatalogRateId = null;
-				}
-			}
-			const conversion = buildPersistedAccountingAmount(
-				input.monto,
-				input.moneda || 'CUP',
-				input.tasaCambio,
-				fechaReconciliacion,
-				fxCatalogRateId,
-			);
-
-			const result = await prisma.$transaction(async (tx) => {
-				await guardAccountingWriteInTransaction({
-					client: tx,
-					tenantId,
-					businessDate: fechaReconciliacion,
-					actorId: user.userId,
-				});
-				// Re-read the sale and its receivable while holding the transaction.
-				// Cancellation claims deletedAt atomically, so this prevents a late
-				// reconciliation from reactivating an annulled CxC or bank balance.
-				if (tx.$queryRaw) {
-					await tx.$queryRaw`
-						SELECT 1 FROM "Venta"
-						WHERE "ventaId" = ${input.ventaId}
-						  AND "tenantId" = ${tenantId}
-						FOR UPDATE
-					`;
-				}
-				const ventaWithFactura = await tx.venta.findUnique({
-					where: { ventaId: input.ventaId },
-					select: {
-						tenantId: true,
-						deletedAt: true,
-						factura: { select: { idFactura: true } },
-					},
-				});
-				if (!ventaWithFactura || ventaWithFactura.tenantId !== tenantId) {
-					throw new ActionError('Venta no encontrada', 'NOT_FOUND');
-				}
-				if (ventaWithFactura.deletedAt) {
-					throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
-				}
-
-				const facturaIdReal = ventaWithFactura.factura?.idFactura;
-				const cuentaPorCobrar = await tx.cuentaPorCobrar.findFirst({
-					where: {
-						OR: [
-							{ facturaId: input.ventaId },
-							...(facturaIdReal ? [{ facturaId: facturaIdReal }] : []),
-						],
-						tenantId,
-					},
-					select: {
-						idCC: true,
-						montoDeuda: true,
-						montoPagado: true,
-						estado: true,
-					},
-				});
-				if (cuentaPorCobrar?.estado === 'ANULADA') {
-					throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
-				}
-
-				if (tx.$queryRaw) {
-					await tx.$queryRaw`
-						SELECT 1 FROM "CuentaBancaria"
-						WHERE "cuentaId" = ${input.cuentaId}
-						  AND "tenantId" = ${tenantId}
-						FOR UPDATE
-					`;
-					await tx.$queryRaw`
-						SELECT 1 FROM "TipoPago"
-						WHERE "tipoId" = ${input.tipoPagoId}
-						  AND "tenantId" = ${tenantId}
-						FOR UPDATE
-					`;
-				}
-				const cuentaBancaria = await tx.cuentaBancaria.findFirst({
-					where: { cuentaId: input.cuentaId, tenantId },
-					select: { cuentaId: true, isActive: true, tipoCuenta: true, moneda: true },
-				});
-				if (!cuentaBancaria || !cuentaBancaria.isActive) {
-					throw new ActionError(
-						'Cuenta bancaria no encontrada o inactiva',
-						'NOT_FOUND',
-					);
-				}
-				const tipoPago = await tx.tipoPago.findFirst({
-					where: { tipoId: input.tipoPagoId, tenantId },
-					select: { tipoId: true, isActive: true },
-				});
-				if (!tipoPago || !tipoPago.isActive) {
-					throw new ActionError('Tipo de pago no encontrado o inactivo', 'NOT_FOUND');
-				}
-
-				// Incrementar saldo de la cuenta bancaria (ingreso por venta)
-				const saldoActualizado = await tx.cuentaBancaria.updateMany({
-					where: { cuentaId: input.cuentaId, tenantId },
-					data: { saldo: { increment: input.monto } },
-				});
-				if (saldoActualizado.count !== 1) {
-					throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
-				}
-
-				const reconciliacion = await tx.reconciliacionVenta.create({
-					data: {
-						ventaId: input.ventaId,
-						cuentaId: input.cuentaId,
-						tipoPagoId: input.tipoPagoId,
-						monto: input.monto,
-						efectosBancarios: [{
-						  cuentaId: cuentaBancaria.cuentaId, moneda: cuentaBancaria.moneda,
-						  delta: String(input.monto),
-						}],
-						moneda: input.moneda || "CUP",
-						montoConvertido: conversion.montoConvertido,
-						tasaCambio: conversion.tasaCambio,
-						fechaReconciliacion,
-						...(conversion.fxEvidence ?? {}),
-						observaciones: input.observaciones,
-						tenantId,
-						reconciliadoPor: user.userId,
-					},
-				});
-
-				// Emisor formal no Cash (COBRO_CXC). El gate de rollout mantiene
-				// el comportamiento inerte por defecto.
-				await emitirEventoLiquidacion(
-					tx,
-					{ tenantId, userId: user.userId },
-					{
-						tipo: 'COBRO_CXC',
-						reconciliacion: {
-							reconciliacionId: reconciliacion.reconciliacionId,
-							monto: reconciliacion.monto,
-							moneda: reconciliacion.moneda,
-							montoConvertido: reconciliacion.montoConvertido,
-							functionalCurrency: reconciliacion.functionalCurrency,
-							tasaCambio: reconciliacion.tasaCambio,
-							fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-							fechaReconciliacion: reconciliacion.fechaReconciliacion,
-						},
-						treasuryAccountType: cuentaBancaria.tipoCuenta,
-						descripcion: input.observaciones ?? 'Cobro de venta',
-					},
-				);
-
-				if (cuentaPorCobrar) {
-					// Sumar todas las reconciliaciones de esta venta para calcular el total pagado
-					const reconciliaciones = await tx.reconciliacionVenta.findMany({
-						where: { ventaId: input.ventaId, tenantId },
-						select: { monto: true, moneda: true, tasaCambio: true },
-					});
-
-					const totalPagado = reconciliaciones.reduce((sum, rec) => {
-						const tasa = rec.tasaCambio ? Number(rec.tasaCambio) : 1;
-						return sum + Number(rec.monto) * tasa;
-					}, 0);
-
-					const montoDeuda = Number(cuentaPorCobrar.montoDeuda);
-					const nuevoEstado =
-						totalPagado >= montoDeuda - 0.01
-							? "PAGADA"
-							: totalPagado > 0
-								? "PARCIAL"
-								: "PENDIENTE";
-
-					if (nuevoEstado !== cuentaPorCobrar.estado) {
-						await tx.cuentaPorCobrar.updateMany({
-							where: { idCC: cuentaPorCobrar.idCC, tenantId },
-							data: {
-								estado: nuevoEstado,
-								montoPagado: totalPagado,
-							},
-						});
-					}
-				}
-
-				return reconciliacion;
-			});
-
-			AuditLogService.log({
-				accion: "CREATE",
-				entidad: "RECONCILIACION",
-				entidadId: result.reconciliacionId,
-				usuarioId: user.userId,
-				detalles: {
-					tipo: "VENTA",
-					ventaId: input.ventaId,
-					cuentaId: input.cuentaId,
-					tipoPagoId: input.tipoPagoId,
-					monto: input.monto,
-					moneda: input.moneda || "CUP",
-				},
-			}).catch((err) => console.error("[AuditLog] Error logging reconciliacion venta:", err));
-
-			revalidatePath("/busy/contabilidad/reconciliacion");
-			revalidatePath("/busy/contabilidad/cuentas-por-cobrar");
-			revalidatePath("/busy/contabilidad");
-			return result;
-		},
-	),
+  withPeriodValidation(
+    (input: SaleReconciliationInput) => input.fechaReconciliacion ? new Date(input.fechaReconciliacion) : new Date(),
+    async (input: SaleReconciliationInput, user: AuthenticatedUser) => {
+      requireFeature(user, 'contabilidad', 'reconciliar ventas');
+      const result = await AccountingReconciliationService.reconcileSale({ input, user });
+      revalidatePath('/busy/contabilidad/reconciliacion');
+      revalidatePath('/busy/contabilidad/cuentas-por-cobrar');
+      revalidatePath('/busy/contabilidad');
+      return result;
+    },
+  ),
 );
 
 // ─── Servicios ─────────────────────────────────────────────

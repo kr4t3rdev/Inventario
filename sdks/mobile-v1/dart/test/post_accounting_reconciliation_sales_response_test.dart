@@ -61,6 +61,16 @@ void main() {
       // TODO
     });
 
+    // num montoCuenta
+    test('to test the property `montoCuenta`', () async {
+      // TODO
+    });
+
+    // String monedaCuenta
+    test('to test the property `monedaCuenta`', () async {
+      // TODO
+    });
+
 
   });
 

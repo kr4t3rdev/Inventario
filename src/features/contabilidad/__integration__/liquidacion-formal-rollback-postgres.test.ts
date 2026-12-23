@@ -390,6 +390,7 @@ describe(
 
       auth.user = userFor(userId);
       const resultado = await reconciliarVentaAction({
+        idempotencyKey: crypto.randomUUID(),
         ventaId,
         cuentaId: bancoId,
         tipoPagoId,
@@ -413,6 +414,7 @@ describe(
 
       auth.user = userFor(ledgerFailUserId);
       const resultado = await reconciliarVentaAction({
+        idempotencyKey: crypto.randomUUID(),
         ventaId,
         cuentaId: bancoId,
         tipoPagoId,

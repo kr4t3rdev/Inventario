@@ -20,6 +20,9 @@ class SaleReconciliationRequest {
     this.moneda,
     this.fechaReconciliacion,
     this.observaciones,
+    required this.idempotencyKey,
+    this.tasaCambio,
+    this.tasaCambioCuenta,
   });
 
   String ventaId;
@@ -54,6 +57,27 @@ class SaleReconciliationRequest {
   ///
   String? observaciones;
 
+  /// Clave estable por cobro lógico; reutilizar al reintentar la misma solicitud.
+  String idempotencyKey;
+
+  /// Tasa moneda del pago hacia CUP; obligatoria cuando el pago no es CUP.
+  ///
+  /// Please note: This property should have been non-nullable! Since the specification file
+  /// does not include a default value (using the "default:" property), however, the generated
+  /// source code must fall back to having a nullable type.
+  /// Consider adding a "default:" property in the specification file to hide this note.
+  ///
+  num? tasaCambio;
+
+  /// Tasa moneda del pago hacia moneda de cuenta bancaria cuando difieren.
+  ///
+  /// Please note: This property should have been non-nullable! Since the specification file
+  /// does not include a default value (using the "default:" property), however, the generated
+  /// source code must fall back to having a nullable type.
+  /// Consider adding a "default:" property in the specification file to hide this note.
+  ///
+  num? tasaCambioCuenta;
+
   @override
   bool operator ==(Object other) => identical(this, other) || other is SaleReconciliationRequest &&
     other.ventaId == ventaId &&
@@ -62,7 +86,10 @@ class SaleReconciliationRequest {
     other.monto == monto &&
     other.moneda == moneda &&
     other.fechaReconciliacion == fechaReconciliacion &&
-    other.observaciones == observaciones;
+    other.observaciones == observaciones &&
+    other.idempotencyKey == idempotencyKey &&
+    other.tasaCambio == tasaCambio &&
+    other.tasaCambioCuenta == tasaCambioCuenta;
 
   @override
   int get hashCode =>
@@ -73,10 +100,13 @@ class SaleReconciliationRequest {
     (monto.hashCode) +
     (moneda == null ? 0 : moneda!.hashCode) +
     (fechaReconciliacion == null ? 0 : fechaReconciliacion!.hashCode) +
-    (observaciones == null ? 0 : observaciones!.hashCode);
+    (observaciones == null ? 0 : observaciones!.hashCode) +
+    (idempotencyKey.hashCode) +
+    (tasaCambio == null ? 0 : tasaCambio!.hashCode) +
+    (tasaCambioCuenta == null ? 0 : tasaCambioCuenta!.hashCode);
 
   @override
-  String toString() => 'SaleReconciliationRequest[ventaId=$ventaId, cuentaId=$cuentaId, tipoPagoId=$tipoPagoId, monto=$monto, moneda=$moneda, fechaReconciliacion=$fechaReconciliacion, observaciones=$observaciones]';
+  String toString() => 'SaleReconciliationRequest[ventaId=$ventaId, cuentaId=$cuentaId, tipoPagoId=$tipoPagoId, monto=$monto, moneda=$moneda, fechaReconciliacion=$fechaReconciliacion, observaciones=$observaciones, idempotencyKey=$idempotencyKey, tasaCambio=$tasaCambio, tasaCambioCuenta=$tasaCambioCuenta]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
@@ -98,6 +128,17 @@ class SaleReconciliationRequest {
       json[r'observaciones'] = this.observaciones;
     } else {
       json[r'observaciones'] = null;
+    }
+      json[r'idempotencyKey'] = this.idempotencyKey;
+    if (this.tasaCambio != null) {
+      json[r'tasaCambio'] = this.tasaCambio;
+    } else {
+      json[r'tasaCambio'] = null;
+    }
+    if (this.tasaCambioCuenta != null) {
+      json[r'tasaCambioCuenta'] = this.tasaCambioCuenta;
+    } else {
+      json[r'tasaCambioCuenta'] = null;
     }
     return json;
   }
@@ -128,6 +169,9 @@ class SaleReconciliationRequest {
         moneda: mapValueOfType<String>(json, r'moneda'),
         fechaReconciliacion: mapDateTime(json, r'fechaReconciliacion', r''),
         observaciones: mapValueOfType<String>(json, r'observaciones'),
+        idempotencyKey: mapValueOfType<String>(json, r'idempotencyKey')!,
+        tasaCambio: num.parse('${json[r'tasaCambio']}'),
+        tasaCambioCuenta: num.parse('${json[r'tasaCambioCuenta']}'),
       );
     }
     return null;
@@ -179,6 +223,7 @@ class SaleReconciliationRequest {
     'cuentaId',
     'tipoPagoId',
     'monto',
+    'idempotencyKey',
   };
 }
 
