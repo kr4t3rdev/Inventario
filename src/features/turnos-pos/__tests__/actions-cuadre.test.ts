@@ -9,6 +9,7 @@ import type { AuthenticatedUser } from "@/lib/auth-middleware";
 // ── Mocks de dependencias externas ────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
+	devolucionVenta: { aggregate: vi.fn().mockResolvedValue({ _sum: { montoReembolsado: 0 } }) },
 	turnoPuntoVenta: {
 		findFirst: vi.fn(),
 		findMany: vi.fn(),
@@ -147,6 +148,7 @@ describe("getCuadreTurnoAction", () => {
 
 		// Mock aggregate de venta (totalVentaTurno)
 		mockPrisma.venta.aggregate.mockResolvedValue({ _sum: { total: 65000 } }); // $650.00
+		mockPrisma.devolucionVenta.aggregate.mockResolvedValueOnce({ _sum: { montoReembolsado: 300 } });
 
 		const result = await getCuadreTurnoAction("turno-1");
 
@@ -171,6 +173,7 @@ describe("getCuadreTurnoAction", () => {
 
 			// Total venta turno
 			expect(result.data.totalVentaTurno).toBe(65000);
+			expect(result.data.reembolsosCup).toBe(300);
 
 			// Resumen
 			expect(result.data.resumen.totalVendido).toBe(8);

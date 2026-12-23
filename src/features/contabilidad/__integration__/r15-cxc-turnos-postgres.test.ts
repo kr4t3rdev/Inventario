@@ -10,6 +10,8 @@ import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { AccountingReconciliationService, type SaleReconciliationInput } from '../services/accounting-reconciliation-service';
 import { updateCuentaPorCobrarAction, anularCuentaPorCobrarAction } from '../actions-cuentas';
 import { AccountingAccountsService } from '../services/accounting-accounts-service';
+import { cerrarTurnoAction } from '@/features/turnos-pos/actions';
+import { POST as closeMobile } from '@/app/api/mobile/pos/turnos/cerrar/route';
 
 assertDisposableDatabase(process.env);
 vi.mock('@/lib/server-actions/get-current-user');
@@ -189,6 +191,45 @@ describe('TLA R15 PostgreSQL', () => {
       await prisma.cliente.deleteMany({ where: { tenantId: other.tenantId } });
       await prisma.tenant.deleteMany({ where: { tenantId: other.tenantId } });
     }
+  });
+
+  it.each(['web', 'mobile'] as const)('52 cierre %s con 500 centavos y fondo 10000', async path => {
+    const shiftPv = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: prefix + path } });
+    const turno = await prisma.turnoPuntoVenta.create({ data: {
+      tenantId, puntoDeVentaId: shiftPv.pvId, fondoInicialCup: 10000, estado: 'ABIERTO',
+    } });
+    await prisma.venta.create({ data: { tenantId, puntoDeVentaId: shiftPv.pvId, turnoId: turno.id,
+      cantidad: 1, total: 500, metodoPago: 'EFECTIVO', montoEfectivo: 500, estado: 'ENTREGADA' } });
+    const arqueo = await prisma.arqueoCaja.create({ data: {
+      tenantId, puntoDeVentaId: shiftPv.pvId, turnoId: turno.id, totalEfectivoCup: 10502, esperadoEfectivoCup: 500,
+    } });
+    const close = async () => path === 'web'
+      ? (await cerrarTurnoAction({ turnoId: turno.id })).success
+      : (await closeMobile(new Request('http://localhost/api/mobile/pos/turnos/cerrar', {
+        method: 'POST', body: JSON.stringify({ turnoId: turno.id }),
+      }))).ok;
+    expect(await close()).toBe(false);
+    expect((await prisma.turnoPuntoVenta.findUniqueOrThrow({ where: { id: turno.id } })).estado).toBe('ABIERTO');
+    await prisma.arqueoCaja.update({ where: { id: arqueo.id }, data: { totalEfectivoCup: 10500 } });
+    expect(await close()).toBe(true);
+    expect((await prisma.turnoPuntoVenta.findUniqueOrThrow({ where: { id: turno.id } })).estado).toBe('CERRADO');
+  });
+  it.each(['web', 'mobile'] as const)('52 admite un arqueo neto %s después de un reembolso registrado', async path => {
+    const shiftPv = await prisma.puntoDeVenta.create({ data: { tenantId, nombre: prefix + '-refund-' + path } });
+    const turno = await prisma.turnoPuntoVenta.create({ data: { tenantId, puntoDeVentaId: shiftPv.pvId, fondoInicialCup: 10000 } });
+    const venta = await prisma.venta.create({ data: { tenantId, puntoDeVentaId: shiftPv.pvId, turnoId: turno.id,
+      cantidad: 1, total: 500, metodoPago: 'MIXTO', montoEfectivo: 300, montoTransferencia: 200, estado: 'ENTREGADA' } });
+    await prisma.devolucionVenta.create({ data: { tenantId, ventaId: venta.ventaId, turnoReembolsoId: turno.id,
+      subtotal: 100, descuento: 0, total: 100, montoReembolsado: 100, createdById: userId } });
+    await prisma.arqueoCaja.create({ data: { tenantId, puntoDeVentaId: shiftPv.pvId, turnoId: turno.id,
+      totalEfectivoCup: 10200, totalTransferencia: 200, esperadoEfectivoCup: 200, esperadoTransferencia: 200 } });
+    const result = path === 'web'
+      ? (await cerrarTurnoAction({ turnoId: turno.id })).success
+      : (await closeMobile(new Request('http://localhost/api/mobile/pos/turnos/cerrar', {
+        method: 'POST', body: JSON.stringify({ turnoId: turno.id }),
+      }))).ok;
+    expect(result).toBe(true);
+    expect((await prisma.turnoPuntoVenta.findUniqueOrThrow({ where: { id: turno.id } })).estado).toBe('CERRADO');
   });
 
 });

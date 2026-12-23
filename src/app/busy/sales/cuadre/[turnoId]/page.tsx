@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import { cerrarTurnoAction } from "@/features/turnos-pos/actions";
 import { getCuadreTurnoAction } from "@/features/turnos-pos/actions-cuadre";
+import { shiftBalance } from "@/features/turnos-pos/shift-balance";
 import type { CuadreTurnoData } from "@/features/turnos-pos/actions-cuadre";
 import {
 	CuadreDetailActions,
@@ -152,18 +153,12 @@ export default function CuadrePage() {
 	// ── Datos para gráficos ────────────────────────────────
 
 	// totalEfectivoCup incluye fondoInicialCup, restamos para obtener ingresos por ventas
-	const arqueoTotalCup = data?.arqueo
-		? (data.arqueo.totalEfectivoCup -
-				data.turno.fondoInicialCup +
-				data.arqueo.totalTarjeta +
-				data.arqueo.totalTransferencia +
-				data.arqueo.totalCredito) /
-			100
-		: 0;
-
-	const totalVenta = data?.totalVentaTurno ?? 0;
-	const diferencia = arqueoTotalCup - totalVenta;
-	const tieneDiferencia = Math.abs(diferencia) > 0.01;
+	const ventasCentavos = (data?.totalVentaTurno ?? 0) - (data?.reembolsosCup ?? 0);
+	const saldo = data?.arqueo ? shiftBalance(ventasCentavos, data.turno.fondoInicialCup, data.arqueo) : null;
+	const arqueoTotalCup = (saldo?.contado ?? 0) / 100;
+	const totalVenta = ventasCentavos / 100;
+	const diferencia = (saldo?.diferencia ?? 0) / 100;
+	const tieneDiferencia = saldo != null && !saldo.coincide;
 	const isReadOnly = data?.turno.estado === "CERRADO";
 	const backHref = fromHistory || isReadOnly ? "/busy/sales/cuadres" : "/busy/sales/new";
 	const backLabel = fromHistory || isReadOnly ? "Volver al historial" : "Volver al POS";
