@@ -2,6 +2,7 @@ import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { Prisma } from '@/generated/prisma/client';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { ActionError } from '@/lib/server-actions';
+import { requireOpenShift } from '@/features/turnos-pos/shift-lock';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
 import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
@@ -114,6 +115,7 @@ export async function facturarOfertaWorkflow(
   tx: Prisma.TransactionClient,
   params: FacturarOfertaWorkflowParams,
 ): Promise<FacturarOfertaWorkflowResult> {
+  if (params.turnoId) await requireOpenShift(tx, params.tenantId, params.turnoId, params.puntoDeVentaId);
   // Guarda de venta vinculada (limbo de ofertas): si la oferta ya tiene una
   // venta NO anulada, no se consume numeración ni se crea nada. Las ventas
   // anuladas no bloquean porque anularVentaPorEstado libera el ofertaId.

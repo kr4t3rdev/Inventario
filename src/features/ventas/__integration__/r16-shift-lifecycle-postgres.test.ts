@@ -17,7 +17,10 @@ assertDisposableDatabase(process.env);
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('@/lib/auth-middleware', async original => ({ ...await original<typeof import('@/lib/auth-middleware')>(), authenticateUser: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-vi.mock('@/lib/services/audit-log-service', () => ({ AuditLogService: { log: vi.fn(async () => null) } }));
+vi.mock('@/lib/services/audit-log-service', async original => {
+  const { AuditLogService } = await original<typeof import('@/lib/services/audit-log-service')>();
+  return { AuditLogService: { log: vi.fn(async () => null), logStrict: AuditLogService.logStrict } };
+});
 
 const prefix = 'r16-' + randomUUID();
 let tenantId = '', userId = '', categoriaId = '', almacenId = '', vendorId = '';

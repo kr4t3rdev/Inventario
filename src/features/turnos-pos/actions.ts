@@ -3,6 +3,7 @@
  */
 "use server";
 
+import { requireShiftEmployee } from './shift-employee';
 import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
@@ -52,6 +53,7 @@ export const abrirTurnoAction = withAction(
 			where: { pvId: parsed.puntoDeVentaId, tenantId },
 		});
 		if (!pv) throw new ActionError("Punto de venta no encontrado", "NOT_FOUND");
+		await requireShiftEmployee(prisma, tenantId, parsed.empleadoId);
 
 		// Validar que no exista otro turno ABIERTO en el mismo POS
 		const turnoActivo = await prisma.turnoPuntoVenta.findFirst({
@@ -192,6 +194,7 @@ export const getOrCreateTurnoActivo = withAction(
 		const parsed = turnoAutomaticoSchema.parse(params);
 		const tenantId = requireTenant(user);
 		requireFeature(user, 'turnos-pos', 'gestionar turnos POS');
+		await requireShiftEmployee(prisma, tenantId, parsed.empleadoId);
 
 		// Buscar turno activo existente dentro del tenant
 		const turnoActivo = await prisma.turnoPuntoVenta.findFirst({
