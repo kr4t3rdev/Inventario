@@ -681,7 +681,7 @@ export const AccountingCashOperationsMutationService = {
         include: { cuentaPorCobrar: true },
       });
       if (!prestamo) throw new ActionError('Préstamo no encontrado', 'NOT_FOUND');
-      if (prestamo.estado === 'PAGADO' || prestamo.estado === 'CANCELADO') {
+      if (prestamo.estado === 'PAGADO' || prestamo.estado === 'CANCELADO' || prestamo.cuentaPorCobrar?.estado === 'ANULADA') {
         throw new ActionError('El préstamo no admite más pagos', 'VALIDATION_ERROR');
       }
       if (prestamo.cuentaPorCobrar?.inicializacionId) {
@@ -836,8 +836,8 @@ export const AccountingCashOperationsMutationService = {
         .plus(paymentAmount).toDecimalPlaces(4).toNumber();
       const nuevoSaldo = nuevoTotalDeuda.minus(nuevoMontoPagado).toDecimalPlaces(4).toNumber();
       const nuevoEstadoCuenta = nuevoSaldo === 0 ? 'PAGADA' : 'PARCIAL';
-      await tx.cuentaPorCobrar.update({
-        where: { id: prestamo.cuentaPorCobrarId },
+      const claimed = await tx.cuentaPorCobrar.updateMany({
+        where: { id: prestamo.cuentaPorCobrarId, tenantId, estado: { not: 'ANULADA' } },
         data: {
           montoDeuda: nuevoTotalDeuda,
           montoDeudaFuncional: nuevoTotalFuncional,
@@ -846,6 +846,7 @@ export const AccountingCashOperationsMutationService = {
           estado: nuevoEstadoCuenta,
         },
       });
+      if (claimed.count !== 1) throw new ActionError('La cuenta por cobrar está anulada o cambió durante el cobro', 'VALIDATION_ERROR');
       if (nuevoEstadoCuenta === 'PAGADA') {
         await tx.prestamoCash.update({
           where: { id: prestamo.id },

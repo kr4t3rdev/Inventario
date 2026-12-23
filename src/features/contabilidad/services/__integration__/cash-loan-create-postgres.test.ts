@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { AccountingCashOperationsMutationService } from '../accounting-cash-operations-mutation-service';
+import { AccountingAccountsService } from '../accounting-accounts-service';
 
 const suffix = randomUUID().replaceAll('-', '');
 const tenantAId = `it_loan_a_${suffix}`;
@@ -675,6 +676,20 @@ describe('cash-loan create on isolated PostgreSQL', () => {
     })).toMatchObject({ saldo: 500 });
   });
 
+  it('R16 #57 no admite pago de préstamo cuya CxC fue anulada', async () => {
+    const loan = await createLoan({ idempotencyKey: `r16-terminal-${suffix}`, montoCapital: 10 });
+    const user = { userId: userAId, tenantId: tenantAId } as AuthenticatedUser;
+    const cxcId = loan.cuentaPorCobrarId;
+    const annulled = await withTestTenant(tenantAId, () => AccountingAccountsService.annulReceivable({ id: cxcId, tenantId: tenantAId }));
+    expect(annulled?.changed).toBe(true);
+    const before = (await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: cuentaAId } })).saldo;
+    const input = { id: loan.id, monto: 1, cuentaId: cuentaAId, tipoPagoId, moneda: 'CUP', idempotencyKey: `r16-terminal-pay-${suffix}` };
+    await expect(withTestTenant(tenantAId, () => AccountingCashOperationsMutationService.registerCashLoanPayment({ input, user }))).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect((await prisma.cuentaPorCobrar.findUniqueOrThrow({ where: { id: cxcId } })).estado).toBe('ANULADA');
+    expect((await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: cuentaAId } })).saldo).toBe(before);
+    expect(await prisma.reconciliacionVenta.count({ where: { tenantId: tenantAId, prestamoCashId: loan.id, tipoReconciliacion: 'PRESTAMO_CASH' } })).toBe(0);
+  });
+
   it('rolls back every writer effect when strict audit raises a SQL error', async () => {
     const paymentLoan = await createLoan({
       idempotencyKey: `audit-payment-create-${suffix}`,
@@ -876,4 +891,6 @@ describe('cash-loan create on isolated PostgreSQL', () => {
     expect(desembolso).not.toBeNull();
     expect(desembolso?.idempotencyKey).toBeNull();
   });
+
+
 });

@@ -8,7 +8,7 @@ const { tx, prismaMock, validarEscrituraPeriodo, postEventoMock } = vi.hoisted((
     prestamoCash: { findFirst: vi.fn(), update: vi.fn() },
     cuentaBancaria: { findFirst: vi.fn(), update: vi.fn() },
     cuentaPorPagar: { update: vi.fn() },
-    cuentaPorCobrar: { update: vi.fn() },
+    cuentaPorCobrar: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     cashPaymentInterestAllocation: { create: vi.fn() },
   };
   return {
@@ -290,7 +290,7 @@ describe('cash payment precision', () => {
       data: { saldo: { increment: 0.0123 } },
     }));
     expect(tx.cuentaPorPagar.update).not.toHaveBeenCalled();
-    expect(tx.cuentaPorCobrar.update).toHaveBeenCalledWith(expect.objectContaining({
+    expect(tx.cuentaPorCobrar.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ montoPagado: 0.0123, estado: 'PARCIAL' }),
     }));
   });
@@ -460,7 +460,7 @@ describe('cash payment precision', () => {
           fxProvenanceSource: 'cash-loan-payment',
           fxEvidenceVersion: 1,
         });
-        expect(tx.cuentaPorCobrar.update.mock.calls.at(-1)?.[0].data.montoPagadoFuncional.toString())
+        expect(tx.cuentaPorCobrar.updateMany.mock.calls.at(-1)?.[0].data.montoPagadoFuncional.toString())
           .toBe('3.69');
         expect(tx.cuentaBancaria.update.mock.calls.at(-1)?.[0].data.saldo.increment)
           .toBe(3.69);
