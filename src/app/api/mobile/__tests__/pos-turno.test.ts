@@ -6,7 +6,7 @@ const { prismaMock, setFeature } = vi.hoisted(() => {
     puntoDeVenta: { findMany: vi.fn(), findFirst: vi.fn() },
     turnoPuntoVenta: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     devolucionVenta: { aggregate: vi.fn().mockResolvedValue({ _sum: { montoReembolsado: 0 } }) },
-    arqueoCaja: { create: vi.fn() },
+    arqueoCaja: { create: vi.fn(), findFirst: vi.fn().mockResolvedValue(null) },
     venta: { aggregate: vi.fn(), findMany: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn((fn: (tx: unknown) => unknown) => fn(prismaMock)),

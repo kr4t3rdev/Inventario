@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { tx, db, workflow, lock } = vi.hoisted(() => {
   const tx = {
+    $queryRaw: vi.fn(),
+    turnoPuntoVenta: { findFirst: vi.fn() },
     oferta: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     ofertaItem: { deleteMany: vi.fn(), createMany: vi.fn() },
     venta: { findFirst: vi.fn(), create: vi.fn() },
@@ -42,6 +44,7 @@ const offer = {
 describe('offer lock regression', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    tx.turnoPuntoVenta.findFirst.mockResolvedValue({ id: 'turn', puntoDeVentaId: 'pv', estado: 'ABIERTO' });
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
     db.oferta.findFirst.mockResolvedValue(offer);

@@ -16,6 +16,7 @@ const mockPrisma = vi.hoisted(() => ({
 	},
 	arqueoCaja: {
 		create: vi.fn(),
+		findFirst: vi.fn().mockResolvedValue(null),
 		findMany: vi.fn(),
 	},
 	devolucionVenta: {

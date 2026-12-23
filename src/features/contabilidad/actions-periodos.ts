@@ -26,6 +26,7 @@ import {
 	EstadoPeriodo,
 	CategoriaPeriodo,
 	ModoContable,
+	WRITABLE_STATES,
 } from "@/lib/services/periodo-contable-types";
 import { getAccountingYear } from "@/lib/services/fecha-operacion-registry";
 import { isTenantAdminRole } from "@/lib/auth/roles";
@@ -1686,82 +1687,111 @@ export const obtenerDashboardPeriodosAction = withAction(
  */
 export const integrarArqueosEnPeriodoAction = withAction(
 	async (periodoId: string, user: AuthenticatedUser) => {
-			requirePeriodManagementAccess(user, 'integrar arqueos en períodos contables');
+		requirePeriodManagementAccess(user, 'integrar arqueos en períodos contables');
 		const tenantId = requireTenant(user);
 
-		const periodo = await prisma.periodoContable.findFirst({
-			where: { periodoId, tenantId },
-			include: { apertura: true },
+		return prisma.$transaction(async (tx) => {
+			await acquireAccountingTenantLock(tx, tenantId);
+			const periodo = await tx.periodoContable.findFirst({
+				where: { periodoId, tenantId },
+				include: { apertura: true },
+			});
+			if (!periodo) throw new ActionError("Período no encontrado", "NOT_FOUND");
+			if (!WRITABLE_STATES.includes(periodo.estado as EstadoPeriodo)) {
+				throw new ActionError("El período no permite escrituras contables", "PERIODO_BLOQUEADO");
+			}
+
+			// Los arqueos de turnos abiertos todavía pueden cambiar. Sólo integrar
+			// evidencia de turnos cerrados y pertenecientes al mismo tenant.
+			const arqueos = await tx.arqueoCaja.findMany({
+				where: {
+					tenantId,
+					createdAt: { gte: periodo.fechaInicio, lte: periodo.fechaFin },
+					contabilizado: false,
+					turno: { tenantId, estado: "CERRADO" },
+				},
+				orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+			});
+			if (arqueos.length === 0) return { arqueosIntegrados: 0 };
+
+			if (!periodo.apertura || periodo.apertura.tenantId !== tenantId) {
+				throw new ActionError(
+					"No se pueden integrar arqueos sin una apertura contable existente y verificable. Revise los saldos iniciales antes de reintentar.",
+					"APERTURA_SALDOS_NO_VERIFICABLES",
+				);
+			}
+
+			const anterior = periodo.apertura.detalleJson ?? {};
+			if (typeof anterior !== "object" || Array.isArray(anterior) ||
+				(anterior.arqueos !== undefined && !Array.isArray(anterior.arqueos))) {
+				throw new ActionError("Detalle de apertura no verificable", "APERTURA_SALDOS_NO_VERIFICABLES");
+			}
+			const historicos = anterior.arqueos ?? [];
+			const porId = new Map<string, Prisma.JsonObject>();
+			for (const a of historicos) {
+				if (!a || typeof a !== "object" || Array.isArray(a) || typeof a.arqueoId !== "string" || porId.has(a.arqueoId)) {
+					throw new ActionError("Historial de arqueos no verificable", "APERTURA_SALDOS_NO_VERIFICABLES");
+				}
+				porId.set(a.arqueoId, a);
+			}
+			const detalle = {
+				...anterior,
+				arqueos: [...historicos],
+				ventasPorMetodoPago: {} as Record<string, number>,
+			};
+			for (const a of arqueos) {
+				const evidencia = {
+					arqueoId: a.id,
+					puntoDeVentaId: a.puntoDeVentaId,
+					totalEfectivoCup: a.totalEfectivoCup,
+					totalEfectivoUsd: a.totalEfectivoUsd,
+					totalTarjeta: a.totalTarjeta,
+					totalTransferencia: a.totalTransferencia,
+					totalCredito: a.totalCredito,
+					diferenciaCup: a.diferenciaCup,
+					diferenciaUsd: a.diferenciaUsd,
+				};
+				const previo = porId.get(a.id);
+				if (previo) {
+					// Un fallo histórico pudo persistir el detalle sin confirmar la marca.
+					// Sólo completar ese claim si la evidencia coincide; nunca sobrescribirla.
+					if (Object.entries(evidencia).some(([key, value]) => previo[key] !== value)) {
+						throw new ActionError("El arqueo ya tiene evidencia distinta", "APERTURA_SALDOS_NO_VERIFICABLES");
+					}
+				} else {
+					detalle.arqueos.push(evidencia);
+				}
+			}
+
+			// Recalcular el agregado completo, no sumar de nuevo lotes previos.
+			const ventasPeriodo = await tx.venta.findMany({
+				where: {
+					tenantId,
+					createdAt: { gte: periodo.fechaInicio, lte: periodo.fechaFin },
+					metodoPago: { not: null },
+					deletedAt: null,
+					estado: { notIn: ["PEDIDO", "ANULADA"] },
+				},
+				select: { metodoPago: true, total: true },
+			});
+			for (const v of ventasPeriodo) {
+				const mp = v.metodoPago?.toLowerCase() ?? "sin_dato";
+				detalle.ventasPorMetodoPago[mp] = (detalle.ventasPorMetodoPago[mp] ?? 0) + (v.total ?? 0);
+			}
+
+			await tx.aperturaPeriodo.update({
+				where: { periodoId, tenantId },
+				data: { detalleJson: detalle as Prisma.InputJsonValue },
+			});
+			const claim = await tx.arqueoCaja.updateMany({
+				where: { tenantId, contabilizado: false, id: { in: arqueos.map((a) => a.id) } },
+				data: { contabilizado: true },
+			});
+			if (claim.count !== arqueos.length) {
+				throw new ActionError("Los arqueos cambiaron durante la integración", "CONFLICT");
+			}
+			return { arqueosIntegrados: claim.count };
 		});
-		if (!periodo) {
-			throw new ActionError("Período no encontrado", "NOT_FOUND");
-		}
-
-		// Obtener arqueos del período no contabilizados
-		const arqueos = await prisma.arqueoCaja.findMany({
-			where: {
-				tenantId,
-				createdAt: { gte: periodo.fechaInicio, lte: periodo.fechaFin },
-				contabilizado: false,
-			},
-		});
-
-		if (arqueos.length === 0) {
-			return { arqueosIntegrados: 0 };
-		}
-
-		if (!periodo.apertura) {
-			throw new ActionError(
-				"No se pueden integrar arqueos sin una apertura contable existente y verificable. Revise los saldos iniciales antes de reintentar.",
-				"APERTURA_SALDOS_NO_VERIFICABLES",
-			);
-		}
-
-		// Calcular agregados
-		const detalle = {
-			arqueos: arqueos.map((a) => ({
-				arqueoId: a.id,
-				puntoDeVentaId: a.puntoDeVentaId,
-				totalEfectivoCup: a.totalEfectivoCup,
-				totalEfectivoUsd: a.totalEfectivoUsd,
-				totalTarjeta: a.totalTarjeta,
-				totalTransferencia: a.totalTransferencia,
-				totalCredito: a.totalCredito,
-				diferenciaCup: a.diferenciaCup,
-				diferenciaUsd: a.diferenciaUsd,
-			})),
-			ventasPorMetodoPago: {} as Record<string, number>,
-		};
-
-		// Acumular ventas por metodoPago del período
-		const ventasPeriodo = await prisma.venta.findMany({
-			where: {
-				tenantId,
-				createdAt: { gte: periodo.fechaInicio, lte: periodo.fechaFin },
-				metodoPago: { not: null },
-			},
-			select: { metodoPago: true, total: true },
-		});
-
-		for (const v of ventasPeriodo) {
-			const mp = v.metodoPago?.toLowerCase() ?? "sin_dato";
-			detalle.ventasPorMetodoPago[mp] =
-				(detalle.ventasPorMetodoPago[mp] ?? 0) + (v.total ?? 0);
-		}
-
-		// Actualizar AperturaPeriodo.detalleJson
-		await prisma.aperturaPeriodo.update({
-			where: { periodoId },
-			data: { detalleJson: detalle as unknown as Prisma.InputJsonValue },
-		});
-
-		// Marcar arqueos como contabilizados
-		await prisma.arqueoCaja.updateMany({
-			where: { id: { in: arqueos.map((a) => a.id) } },
-			data: { contabilizado: true },
-		});
-
-		return { arqueosIntegrados: arqueos.length };
 	},
 );
 
