@@ -17,6 +17,8 @@ vi.mock('@/lib/services/fifo-allocation', () => ({ allocateFifoForSale: vi.fn() 
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({ upsertStockUbicacion: vi.fn() }));
 
 const mockTx = {
+  $queryRaw: vi.fn(),
+  turnoPuntoVenta: { findFirst: vi.fn() },
   $executeRaw: vi.fn(),
   oferta: {
     findFirst: vi.fn(),
@@ -110,6 +112,7 @@ const mockCliente: Cliente = {
 describe('Ofertas Server Actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTx.turnoPuntoVenta.findFirst.mockResolvedValue({ id: 'turno-1', puntoDeVentaId: 'pv-1', estado: 'ABIERTO' });
     mockTx.oferta.updateMany.mockResolvedValue({ count: 1 } as any);
     vi.mocked(getOrCreateTurnoActivo).mockResolvedValue({
       success: true,

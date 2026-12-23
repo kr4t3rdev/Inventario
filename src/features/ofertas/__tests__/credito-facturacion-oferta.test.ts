@@ -40,6 +40,8 @@ vi.mock('@/features/ventas/services/facturacion-workflow', async (importOriginal
 }));
 
 const mockTx = {
+  $queryRaw: vi.fn(),
+  turnoPuntoVenta: { findFirst: vi.fn() },
   $executeRaw: vi.fn(),
   oferta: { findFirst: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   venta: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() },
@@ -131,6 +133,7 @@ function locksDeCredito(tx: typeof mockTx): number {
 describe('facturarOfertaAction — tope de crédito (Sesión C)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTx.turnoPuntoVenta.findFirst.mockResolvedValue({ id: 'turno-1', puntoDeVentaId: 'pv-1', estado: 'ABIERTO' });
     vi.mocked(getCurrentUser).mockResolvedValue(SIN_OVERRIDE);
     vi.mocked(prisma.oferta.findFirst).mockResolvedValue(ofertaMock() as never);
     mockTx.oferta.findFirst.mockResolvedValue(ofertaMock() as never);

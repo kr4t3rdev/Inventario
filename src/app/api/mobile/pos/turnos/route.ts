@@ -1,3 +1,4 @@
+import { requireShiftEmployee } from '@/features/turnos-pos/shift-employee';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import prisma from '@/lib/prisma';
@@ -70,6 +71,7 @@ export async function POST(request: Request) {
       return errorResponse('Punto de venta no encontrado', 404, 'NOT_FOUND');
     }
 
+    await requireShiftEmployee(prisma, tenantId, parsed.empleadoId);
     const turnoActivo = await prisma.turnoPuntoVenta.findFirst({
       where: { puntoDeVentaId: parsed.puntoDeVentaId, estado: 'ABIERTO' },
       select: { id: true },
@@ -97,6 +99,7 @@ export async function POST(request: Request) {
     if ((error as ActionError).code === 'FEATURE_NOT_AVAILABLE') {
       return errorResponse('Función no disponible en tu plan', 403, 'FEATURE_NOT_AVAILABLE');
     }
+    if ((error as ActionError).code === 'NOT_FOUND') return errorResponse('Empleado no encontrado', 404, 'NOT_FOUND');
     console.error('Error abriendo turno (mobile):', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }

@@ -12,6 +12,7 @@ import { requireFeature, requirePermission, requireTenant } from '@/lib/services
 import { convertirOfertaAPedido } from './services/convertir-oferta-pedido';
 import { applyAnticipoAllocations } from '@/lib/services/anticipos-workflow';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
+import { requireOpenShift } from '@/features/turnos-pos/shift-lock';
 import { ofertaSchema, ofertaUpdateSchema, facturarOfertaSchema } from './schemas';
 import { facturarOfertaWorkflow } from './services/facturar-oferta-workflow';
 import { normalizeTipoVencimiento } from '@/features/ventas/services/facturacion-workflow';
@@ -489,6 +490,7 @@ export const facturarOfertaAction = withAction(async (input: FacturarOfertaInput
   const turnoId = turnoResult.data.turnoId;
 
   const resultado = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    await requireOpenShift(tx, tenantId, turnoId, parsed.puntoDeVentaId);
     // Serializa con la edición de ítems y la conversión a pedido: el snapshot
     // de la venta se toma bajo el mismo lock que usan los demás writers,
     // sobre una lectura fresca del estado y los ítems.

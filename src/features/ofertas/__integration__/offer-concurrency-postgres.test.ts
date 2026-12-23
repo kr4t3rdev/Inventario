@@ -5,10 +5,6 @@ import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 assertDisposableDatabase(process.env);
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user');
-// Only the unrelated shift bootstrap is stubbed: offer locks, reads and writes are real.
-vi.mock('@/features/turnos-pos', () => ({ getOrCreateTurnoActivo: vi.fn(async () => ({
-  success: true, data: { turnoId: 'unused-expired-offer' },
-})) }));
 
 let db!: typeof import('@/lib/prisma').prisma;
 let observer!: InstanceType<typeof import('@/generated/prisma/client').PrismaClient>;
@@ -87,10 +83,11 @@ describe('offers concurrency — PostgreSQL', () => {
       precioVenta: 100, precioCosto: 0, stock: 0,
     } })).id;
     pvId = (await db.puntoDeVenta.create({ data: { tenantId, nombre: prefix } })).pvId;
+    await db.turnoPuntoVenta.create({ data: { tenantId, puntoDeVentaId: pvId, estado: 'ABIERTO' } });
     vi.mocked(getCurrentUser).mockResolvedValue({
       userId: 'unused-offer-actor', name: 'Test actor', email: 'test@example.invalid',
       tenantId, role: 'admin', tenantRole: 'manager', isActive: true,
-      planFeatures: { ofertas: true, 'ventas-pedidos': true },
+      planFeatures: { ofertas: true, 'ventas-pedidos': true, 'turnos-pos': true },
     });
   });
   afterAll(async () => {
@@ -99,6 +96,7 @@ describe('offers concurrency — PostgreSQL', () => {
       await db.oferta.deleteMany({ where: { tenantId } });
       await db.producto.deleteMany({ where: { tenantId } });
       await db.categoria.deleteMany({ where: { tenantId } });
+      await db.turnoPuntoVenta.deleteMany({ where: { tenantId } });
       await db.puntoDeVenta.deleteMany({ where: { tenantId } });
       await db.almacen.deleteMany({ where: { tenantId } });
       await db.cliente.deleteMany({ where: { tenantId } });
