@@ -876,8 +876,11 @@ export async function POST(request: NextRequest) {
 
 					if (existingCxC) {
 						// Actualizar existente
-						await tx.cuentaPorCobrar.update({
-							where: { id: existingCxC.id },
+						if (existingCxC.estado === "ANULADA") {
+							throw createReconciliacionError(409, "CXC_ANULADA", "La cuenta por cobrar está anulada");
+						}
+						const claimed = await tx.cuentaPorCobrar.updateMany({
+							where: { id: existingCxC.id, tenantId, estado: { not: "ANULADA" } },
 							data: {
 								montoPagado: totalPagado,
 								estado: nuevoEstado,
@@ -886,6 +889,7 @@ export async function POST(request: NextRequest) {
 									referenciaTransferencia || existingCxC.idTransferencia,
 							},
 						});
+						if (claimed.count !== 1) throw createReconciliacionError(409, "CXC_ANULADA", "La cuenta por cobrar cambió durante el cobro");
 					} else if (saldoRestante > 0.01) {
 						if (!hasFeature(user, "cuentas-cobrar")) {
 							throw createReconciliacionError(
