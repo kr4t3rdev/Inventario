@@ -32,6 +32,8 @@ jobs:
       DIRECT_URL: postgresql://test:test@127.0.0.1:5432/tcp_test_crm
       DATABASE_URL_TEST: postgresql://test:test@127.0.0.1:5432/tcp_test_crm
       E2E_CRM_PORT: '38123'
+      # PostgreSQL de este job es efímero; no ejecutar limpieza por filas.
+      E2E_RETAIN_FIXTURES: '1'
       E2E_TEST_PASSWORD: synthetic-crm-password-only
       JWT_SECRET: synthetic-crm-access-secret-0123456789
       REFRESH_JWT_SECRET: synthetic-crm-refresh-secret-0123456789

@@ -1,8 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { E2EFixtureOwnership } from '../scripts/seed-e2e-user';
-import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../scripts/ci/disposable-database.cjs';
-import { createPrismaClient } from '../src/lib/db/create-prisma-client';
+import { assertDisposableDatabase } from '../scripts/ci/disposable-database.cjs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { snapshotCrmScenario } from '../scripts/crm-e2e-snapshot';
 
 type CrmFixtures = NonNullable<E2EFixtureOwnership['fixtures']['crm']>;
 type Scenario = 'valid' | 'retry' | 'refund' | 'cashback';
@@ -16,49 +18,11 @@ export function fixture(scenario: Scenario) {
 
 export async function snapshot(scenario: Scenario) {
   assertDisposableDatabase(process.env);
-  const { tenantId, clienteId, cuponId, programaId } = fixture(scenario);
-  const db = createPrismaClient();
-  try {
-    const [identity] = await db.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`
-      SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"
-    `;
-    assertDisposableDatabaseIdentity(identity, process.env);
-    const ventas = await db.venta.findMany({ where: { tenantId, clienteId },
-      select: { ventaId: true, total: true, descuento: true, montoEfectivo: true, cdpCompraProcesada: true, cdpImporteRevertido: true, cdpFrecuenciaRevertida: true, estado: true, items: { select: { id: true } } } });
-    const usos = await db.cuponUso.findMany({ where: { tenantId, cuponId },
-      select: { clienteId: true, ventaId: true, descuentoAplicado: true, canal: true } });
-    const puntos = await db.historialPuntos.findMany({ where: { tenantId, clienteId, programaId },
-      select: { referenciaId: true, puntos: true, saldoAcumulado: true, tipo: true } });
-    const cliente = await db.cliente.findUniqueOrThrow({ where: { tenantId, clienteId },
-      select: { totalComprado: true, cantidadCompras: true } });
-    const cupon = await db.cupon.findUniqueOrThrow({ where: { tenantId, cuponId }, select: { vecesUsado: true } });
-    const devoluciones = await db.devolucionVenta.findMany({ where: { tenantId, venta: { tenantId, clienteId } },
-      select: { total: true, estado: true, montoSaldoFavor: true, facturaNotaCredito: { select: { total: true, tipoDocumento: true } } } });
-    const perfil = await db.clienteLealtad.findFirst({ where: { tenantId, clienteId, programaId },
-      select: { saldoPuntos: true, puntosGanados: true } });
-    const cashbackUsos = scenario === 'cashback' ? await db.cuponUso.findMany({ where: { tenantId, cuponId },
-      select: { usoId: true, cashbackPuntos: true, cashbackProgramaId: true, cashbackMoneda: true, cashbackBaseCentavos: true,
-        cashbackRecompensaCentavos: true, cashbackLineas: { select: { ventaItemId: true, cantidadOriginal: true, baseElegibleCentavos: true } } } }) : [];
-    const eventos = scenario === 'cashback' ? await db.eventoLealtadOutbox.findMany({ where: { tenantId, clienteId },
-      select: { tipo: true, datos: true, estado: true } }) : [];
-    const ventaIds = ventas.map(v => v.ventaId);
-    const facturas = scenario === 'cashback' ? await db.factura.findMany({
-      where: { tenantId, ventaId: { in: ventaIds } },
-      select: { ventaId: true, total: true, descuento: true },
-    }) : [];
-    const conciliaciones = scenario === 'cashback' ? await db.reconciliacionVenta.findMany({
-      where: { tenantId, ventaId: { in: ventaIds } }, select: { ventaId: true, monto: true },
-    }) : [];
-    return { ventas, usos, puntos, cliente, cupon, perfil, cashbackUsos, eventos,
-      facturas: facturas.map(f => ({ ...f, total: Number(f.total), descuento: Number(f.descuento) })),
-      conciliaciones: conciliaciones.map(c => ({ ...c, monto: Number(c.monto) })), devoluciones: devoluciones.map(d => ({
-      ...d, facturaNotaCredito: d.facturaNotaCredito && {
-        ...d.facturaNotaCredito, total: d.facturaNotaCredito.total.toString(),
-      },
-    })) };
-  } finally {
-    await db.$disconnect();
-  }
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--import', 'tsx', 'scripts/crm-e2e-snapshot-runner.mjs', scenario,
+    JSON.stringify(fixture(scenario)),
+  ], { cwd: process.cwd(), maxBuffer: 1024 * 1024 });
+  return JSON.parse(stdout) as Awaited<ReturnType<typeof snapshotCrmScenario>>;
 }
 
 export async function openCheckout(page: Page, name: string) {
