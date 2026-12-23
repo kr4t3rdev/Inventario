@@ -28,12 +28,14 @@ export function isOnboardingFlowOpen(status: string | null): boolean {
  * @returns {string | null} Token encontrado o null si no existe.
  */
 export function getOnboardingToken(request: NextRequest): string | null {
+  const cookieToken = request.cookies.get(ONBOARDING_TOKEN_COOKIE)?.value.trim()
+  if (cookieToken) return cookieToken
+
   const authorization = request.headers.get('authorization') ?? ''
   if (authorization.startsWith('Bearer ')) {
     const bearerToken = authorization.slice('Bearer '.length).trim()
     if (bearerToken) return bearerToken
   }
 
-  const cookieToken = request.cookies.get(ONBOARDING_TOKEN_COOKIE)?.value.trim()
-  return cookieToken || null
+  return null
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isOnboardingFlowOpen } from '../onboarding-session'
+import { NextRequest } from 'next/server'
+import { getOnboardingToken, isOnboardingFlowOpen } from '../onboarding-session'
 
 describe('isOnboardingFlowOpen', () => {
   it.each([
@@ -17,4 +18,21 @@ describe('isOnboardingFlowOpen', () => {
     ('rejects a closed or unknown onboarding status %s', (status) => {
       expect(isOnboardingFlowOpen(status)).toBe(false)
     })
+})
+
+
+describe('getOnboardingToken', () => {
+  it('prefers the newly issued HttpOnly cookie over a stale browser Bearer token', () => {
+    const request = new NextRequest('https://app.example.com/api/auth/onboarding/me', {
+      headers: { cookie: 'onboarding_token=current', authorization: 'Bearer stale' },
+    })
+    expect(getOnboardingToken(request)).toBe('current')
+  })
+
+  it('keeps legacy Bearer-only onboarding working', () => {
+    const request = new NextRequest('https://app.example.com/api/auth/onboarding/me', {
+      headers: { authorization: 'Bearer legacy' },
+    })
+    expect(getOnboardingToken(request)).toBe('legacy')
+  })
 })
