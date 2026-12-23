@@ -9,12 +9,13 @@ const evento = crearEventoLealtad({ tenantId: 't1', clienteId: 'c1', referenciaI
   tipo: 'COMPRA_COMPLETADA', datos: { totalCentavos: 500 }, ahora });
 const fila = { ...evento, ocurridoEn: ahora, estado: 'RETENIDO' };
 const destino = { destinoId: 'dest1', url: 'https://public.example.com/hook', aprobadoEn: new Date(0), aprobadoPor: 'op1' };
-const db = { eventoLealtadOutbox: { findFirst: vi.fn() }, destinoWebhookCrm: { findMany: vi.fn() }, entregaWebhookCrm: { createMany: vi.fn() } };
+const db = { $queryRaw: vi.fn().mockResolvedValue([]), eventoLealtadOutbox: { findFirst: vi.fn() }, destinoWebhookCrm: { findMany: vi.fn() }, entregaWebhookCrm: { createMany: vi.fn() } };
 const tx = db as unknown as Prisma.TransactionClient;
 const input = { tenantId: 't1', eventoId: evento.id, ahora };
 const encolar = (autorizado = true) => runWithTenantContext('t1', () => encolarEntregasCrm(tx, input, autorizado));
 beforeEach(() => {
   vi.resetAllMocks();
+  db.$queryRaw.mockResolvedValue([]);
   vi.stubEnv('CRM_LOYALTY_DELIVERY_ENABLED', 'true');
   db.eventoLealtadOutbox.findFirst.mockResolvedValue(fila);
   db.destinoWebhookCrm.findMany.mockResolvedValue([destino]);

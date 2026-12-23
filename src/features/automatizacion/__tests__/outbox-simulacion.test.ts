@@ -17,7 +17,7 @@ const simulada = { ...fila, estado: 'SIMULADO', simuladoEn: ahora, destinoSimula
 function fixture() {
   const mock = { findFirst: vi.fn().mockResolvedValue(fila),
     updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
-  const tx = { eventoLealtadOutbox: mock } as unknown as Prisma.TransactionClient;
+  const tx = { eventoLealtadOutbox: mock, $queryRaw: vi.fn().mockResolvedValue([]) } as unknown as Prisma.TransactionClient;
   return { tx, mock };
 }
 
@@ -29,7 +29,7 @@ describe('simulación de evento retenido', () => {
       expect(await runWithTenantContext('t-1', () => simularEventoRetenido(tx, input))).toBe(true);
       expect(mock.findFirst).toHaveBeenCalledWith({ where: { tenantId: 't-1', id: evento.id } });
       expect(mock.updateMany).toHaveBeenCalledWith({
-        where: { tenantId: 't-1', id: evento.id, estado: 'RETENIDO' },
+        where: { tenantId: 't-1', id: evento.id, estado: 'RETENIDO', entregas: { none: {} } },
         data: { estado: 'SIMULADO', simuladoEn: ahora, destinoSimulado: 'SIMULADOR_LOCAL' },
       });
       expect(fetch).not.toHaveBeenCalled();
