@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
-import { requireFeature, requirePermission, requireTenant } from "@/lib/services/tenant-scope";
+import { requireFeature, requireTenant } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
 import {
 	applyPagoGastoWorkflow,
@@ -18,11 +18,7 @@ import { AuditLogService } from "@/lib/services/audit-log-service";
 import { endOfDay } from "@/lib/date-range";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import {
-	assertServiceCollectionTargets,
 	validateServiceCollectionInput,
-	buildPersistedAccountingAmount,
-	cerrarDocumentoServicio,
-	lockDocumentoServicio,
 	AccountingReconciliationService,
 	assertPendingSaleFxEvidence,
 	appliedSaleReconciliationAmountSql,
@@ -34,7 +30,6 @@ import {
 import { guardAccountingWriteInTransaction } from "@/features/contabilidad/services/period-close-write-guard";
 import { getPayrollPaymentAmount } from "@/features/pago-salario/payroll-amounts";
 import { resolveAppliedReconciliationAmount } from "@/features/contabilidad/domain/applied-reconciliation-amount";
-import { emitirEventoLiquidacion } from "@/features/contabilidad-formal/services/settlement-posting-service";
 
 // ─── Stats Hub ────────────────────────────────────────────
 
@@ -410,132 +405,7 @@ export const reconciliarServicioAction = withAction(
 			},
 			user: AuthenticatedUser,
 		) => {
-			requireFeature(user, 'servicios', 'reconciliar servicios');
-			requirePermission(user, 'financiero.conciliaciones.gestionar', 'reconciliar servicios');
-			const tenantId = requireTenant(user);
-
-			validateServiceCollectionInput(input);
-
-			const result = await prisma.$transaction(async (tx) => {
-				const collectionDate = input.fechaReconciliacion
-					? new Date(input.fechaReconciliacion)
-					: new Date();
-				await guardAccountingWriteInTransaction({
-					client: tx,
-					tenantId,
-					businessDate: collectionDate,
-					actorId: user.userId,
-				});
-				// Orden común: tenant contable → documento → filas de venta y cobro.
-				await lockDocumentoServicio(tx, input.ventaServicioId);
-				const { sale } = await assertServiceCollectionTargets(tx, tenantId, input);
-				const precioServicio = Number(sale.total);
-
-				const montoTotalDistribuido = input.distribuciones.reduce(
-					(sum, d) => sum + d.monto,
-					0,
-				);
-
-				if (Math.abs(montoTotalDistribuido - precioServicio) > 0.01) {
-					throw new ActionError(
-						`El monto total distribuido (${montoTotalDistribuido.toFixed(2)}) debe ser igual al precio del servicio (${precioServicio.toFixed(2)})`,
-						"VALIDATION_ERROR",
-					);
-				}
-
-				// Tipo de tesorería por cuenta: lo exige el emisor formal para
-				// distinguir el asiento de cobro del saldo en cuenta corriente.
-				for (const dist of input.distribuciones) {
-					// Incrementar saldo de la cuenta bancaria (ingreso por servicio)
-					const cuentaTesoreria = await tx.cuentaBancaria.update({
-						where: { cuentaId: dist.cuentaId, tenantId },
-						data: { saldo: { increment: dist.monto } },
-						select: { cuentaId: true, moneda: true, tipoCuenta: true },
-					});
-
-					const fechaDistribucion = input.fechaReconciliacion
-						? new Date(input.fechaReconciliacion)
-						: new Date();
-					let distRateId: string | null = null;
-					if ((dist.moneda || 'CUP').trim().toUpperCase() !== 'CUP') {
-						try {
-							const rate = await exchangeRateProvider.getRateAsOf({
-								sourceCurrency: dist.moneda || 'CUP',
-								boundaryAt: fechaDistribucion,
-							});
-							distRateId = rate?.tasaId ?? null;
-						} catch {
-							distRateId = null;
-						}
-					}
-					const conversion = buildPersistedAccountingAmount(
-						dist.monto,
-						dist.moneda || 'CUP',
-						dist.tasaCambio,
-						fechaDistribucion,
-						distRateId,
-					);
-
-					const reconciliacion = await tx.reconciliacionServicio.create({
-						data: {
-							ventaServicioId: input.ventaServicioId,
-							cuentaId: dist.cuentaId,
-							tipoPagoId: dist.tipoPagoId,
-							monto: dist.monto,
-							efectosBancarios: [{
-							  cuentaId: cuentaTesoreria.cuentaId,
-							  moneda: cuentaTesoreria.moneda,
-							  delta: String(dist.monto),
-							}],
-							moneda: dist.moneda || "CUP",
-							montoConvertido: conversion.montoConvertido,
-							tasaCambio: conversion.tasaCambio,
-							fechaReconciliacion: fechaDistribucion,
-							...(conversion.fxEvidence ?? {}),
-							observaciones: dist.observaciones,
-							tenantId,
-							reconciliadoPor: user.userId,
-						},
-					});
-
-					// Emisor formal no Cash (COBRO_SERVICIO). El gate de rollout
-					// mantiene el comportamiento inerte por defecto. La action web
-					// comparte el mismo writer formal que la ruta movil.
-					await emitirEventoLiquidacion(
-						tx,
-						{ tenantId, userId: user.userId },
-						{
-							tipo: "COBRO_SERVICIO",
-							reconciliacion: {
-								reconciliacionId: reconciliacion.reconciliacionId,
-								monto: reconciliacion.monto,
-								moneda: reconciliacion.moneda,
-								montoConvertido: reconciliacion.montoConvertido,
-								functionalCurrency: reconciliacion.functionalCurrency,
-								tasaCambio: reconciliacion.tasaCambio,
-								fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-								fechaReconciliacion: reconciliacion.fechaReconciliacion,
-							},
-							treasuryAccountType: cuentaTesoreria.tipoCuenta,
-							descripcion: dist.observaciones ?? "Cobro de servicio",
-						},
-					);
-				}
-
-				// Marcar el servicio como reconciliado
-				await tx.ventaServicios.update({
-					where: { ventaServicioId: input.ventaServicioId, tenantId },
-					data: { reconciliado: true },
-				});
-
-				// C-6: el cobro cierra el ciclo del documento (Factura y CxC).
-				await cerrarDocumentoServicio(tx, input.ventaServicioId);
-
-				return {
-					reconciliado: true,
-					distribuciones: input.distribuciones.length,
-				};
-			});
+			const result = await AccountingReconciliationService.reconcileService({ input, user });
 
 			AuditLogService.log({
 				accion: "CREATE",
@@ -546,7 +416,6 @@ export const reconciliarServicioAction = withAction(
 					tipo: "SERVICIO",
 					ventaServicioId: input.ventaServicioId,
 					distribuciones: input.distribuciones,
-					moneda: "CUP",
 				},
 			}).catch((err) => console.error("[AuditLog] Error logging reconciliacion servicio:", err));
 

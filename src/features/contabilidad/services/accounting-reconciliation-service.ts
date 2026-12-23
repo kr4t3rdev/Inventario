@@ -851,31 +851,52 @@ export const AccountingReconciliationService = {
       });
       // Orden común: tenant contable → documento → filas de venta y cobro.
       await lockDocumentoServicio(tx, input.ventaServicioId);
-      const { sale } = await assertServiceCollectionTargets(tx, tenantId, input);
-      const precioServicio = Number(sale.total);
-
-      const montoTotalDistribuido = input.distribuciones.reduce((sum, d) => sum + d.monto, 0);
-
-      if (Math.abs(montoTotalDistribuido - precioServicio) > 0.01) {
-        throw new ActionError(
-          `El monto total distribuido (${montoTotalDistribuido.toFixed(2)}) debe ser igual al precio del servicio (${precioServicio.toFixed(2)})`,
-          'VALIDATION_ERROR',
-        );
+      const { sale, accounts } = await assertServiceCollectionTargets(tx, tenantId, input);
+      const policy = await tx.tenantAccountingPolicy.findUnique({
+        where: { tenantId }, select: { functionalCurrencyCode: true },
+      });
+      const funcional = policy?.functionalCurrencyCode.trim().toUpperCase() || 'CUP';
+      const documental = sale.moneda.trim().toUpperCase();
+      let totalAplicado = new Prisma.Decimal(0);
+      const valorizadas = input.distribuciones.map(dist => {
+        const moneda = (dist.moneda ?? 'CUP').trim().toUpperCase();
+        const cuenta = accounts.get(dist.cuentaId)!;
+        const monedaCuenta = cuenta.moneda.trim().toUpperCase();
+        if (!documental || !monedaCuenta || (documental !== funcional && moneda !== documental)) {
+          throw new ActionError('Moneda documental no convertible con la evidencia del cobro', 'VALIDATION_ERROR');
+        }
+        if (moneda === funcional && dist.tasaCambio != null && dist.tasaCambio !== 1) {
+          throw new ActionError('Tasa contradictoria para moneda funcional', 'VALIDATION_ERROR');
+        }
+        // Se aplica la tasa declarada a la fecha de la operación; no se atribuye
+        // un catálogo que no necesariamente coincide con la tasa aportada.
+        const conversion = buildPersistedAccountingAmount(dist.monto, moneda, dist.tasaCambio, collectionDate, null, funcional);
+        if (!conversion.fxEvidence || conversion.montoConvertido == null || conversion.montoConvertido <= 0
+          || !Number.isFinite(conversion.montoConvertido)) {
+          throw new ActionError('Tasa y evidencia funcional válidas requeridas', 'VALIDATION_ERROR');
+        }
+        const importe = new Prisma.Decimal(dist.monto);
+        const funcionalAplicado = importe.mul(conversion.tasaCambio ?? 1);
+        totalAplicado = totalAplicado.plus(documental === funcional ? funcionalAplicado : importe);
+        if (monedaCuenta !== moneda && monedaCuenta !== funcional) {
+          throw new ActionError('Falta evidencia de conversión a la moneda de la cuenta', 'VALIDATION_ERROR');
+        }
+        const importeCuenta = monedaCuenta === moneda ? importe : funcionalAplicado;
+        if (!importeCuenta.gt(0) || !Number.isFinite(importeCuenta.toNumber())) {
+          throw new ActionError('Importe de tesorería inválido', 'VALIDATION_ERROR');
+        }
+        return { dist, moneda, cuenta, monedaCuenta, importeCuenta, conversion };
+      });
+      if (!totalAplicado.eq(sale.total)) {
+        throw new ActionError('El total distribuido debe coincidir exactamente con el precio en ' + documental, 'VALIDATION_ERROR');
       }
 
-      for (const dist of input.distribuciones) {
+      for (const { dist, moneda, cuenta, monedaCuenta, importeCuenta, conversion } of valorizadas) {
         const cuentaTesoreria = await tx.cuentaBancaria.update({
-          where: { cuentaId: dist.cuentaId, tenantId },
-          data: { saldo: { increment: dist.monto } },
+          where: { cuentaId: cuenta.cuentaId, tenantId, isActive: true },
+          data: { saldo: { increment: importeCuenta.toNumber() } },
           select: { cuentaId: true, moneda: true, tipoCuenta: true },
         });
-
-        const fechaDistribucion = input.fechaReconciliacion
-          ? new Date(input.fechaReconciliacion)
-          : new Date();
-        const conversion = buildPersistedAccountingAmount(
-          dist.monto, dist.moneda || 'CUP', dist.tasaCambio,
-        );
         const reconciliacion = await tx.reconciliacionServicio.create({
           data: {
             ventaServicioId: input.ventaServicioId,
@@ -884,14 +905,14 @@ export const AccountingReconciliationService = {
             monto: dist.monto,
             efectosBancarios: [{
               cuentaId: cuentaTesoreria.cuentaId,
-              moneda: cuentaTesoreria.moneda,
-              delta: String(dist.monto),
+              moneda: monedaCuenta,
+              delta: importeCuenta.toString(),
             }],
-            moneda: dist.moneda || 'CUP',
+            moneda,
             montoConvertido: conversion.montoConvertido,
             tasaCambio: conversion.tasaCambio,
             ...(conversion.fxEvidence ?? {}),
-            fechaReconciliacion: fechaDistribucion,
+            fechaReconciliacion: collectionDate,
             observaciones: dist.observaciones,
             tenantId,
             reconciliadoPor: user.userId,

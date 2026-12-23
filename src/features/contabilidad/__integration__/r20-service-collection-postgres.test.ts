@@ -7,6 +7,7 @@ import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { authenticateUser, type AuthenticatedUser } from '@/lib/auth-middleware';
 import { AccountingReconciliationService } from '../services/accounting-reconciliation-service';
 import { reconciliarServicioAction } from '../actions-reconciliacion';
+import { POST as mobilePost } from '@/app/api/mobile/v1/accounting/reconciliation/services/route';
 
 assertDisposableDatabase(process.env);
 vi.mock('@/lib/server-actions/get-current-user');
@@ -47,12 +48,52 @@ const payload = (ventaServicioId: string, ids: { cuentaId: string; tipoPagoId: s
   ({ ventaServicioId, distribuciones: [{...ids, monto, moneda, tasaCambio }], fechaReconciliacion: fecha });
 const direct = (input: Input, user = actor()) => inTenant(() => AccountingReconciliationService.reconcileService({ input, user }));
 const web = (input: Input) => inTenant(() => reconciliarServicioAction(input));
+const mobile = (input: Input) => inTenant(() => mobilePost(new Request('http://localhost/api/mobile/v1/accounting/reconciliation/services', {
+  method: 'POST', body: JSON.stringify(input), headers: { 'Content-Type': 'application/json' },
+})));
 async function untouched(ventaServicioId: string, cuentaId: string) {
   expect(await prisma.ventaServicios.findUniqueOrThrow({ where: { ventaServicioId } })).toMatchObject({ reconciliado: false });
   expect(await prisma.reconciliacionServicio.count({ where: { tenantId, ventaServicioId } })).toBe(0);
   expect(Number((await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId } })).saldo)).toBe(0);
 }
 describe('R20 service reconciliation', () => {
+  it('79 rejects USD nominal matching CUP debt, not its currency value', async () => {
+    const id = await sale(500), bank = await account('USD');
+    await expect(direct(payload(id, bank, 500, 'USD', 25))).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await untouched(id, bank.cuentaId);
+  });
+  it('79 accepts exact functional amount split between CUP and USD', async () => {
+    const id = await sale(500), cash = await account(), usd = await account('USD');
+    await expect(direct({ ventaServicioId: id, fechaReconciliacion: fecha, distribuciones: [
+      { ...cash, monto: 250, moneda: 'CUP' }, { ...usd, monto: 10, moneda: 'USD', tasaCambio: 25 },
+    ] })).resolves.toMatchObject({ reconciliado: true, distribuciones: 2 });
+  });
+  it('80 foreign document payment persists FX evidence and date on mobile route', async () => {
+    const id = await sale(500, 'USD'), bank = await account('USD');
+    const response = await mobile(payload(id, bank, 500, 'USD', 25));
+    expect(response.status).toBe(200);
+    const row = await prisma.reconciliacionServicio.findFirstOrThrow({ where: { tenantId, ventaServicioId: id } });
+    expect(Number(row.montoConvertido)).toBe(12500);
+    expect(row.rateEffectiveAt?.toISOString()).toBe(fecha);
+    expect(row.fxEvidenceFingerprint).toBeTruthy();
+  });
+  it('80 web rejects absent FX rate before financial effects', async () => {
+    const id = await sale(500, 'USD'), bank = await account('USD');
+    expect(await web(payload(id, bank, 500, 'USD'))).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    await untouched(id, bank.cuentaId);
+  });
+  it('81 bank functional currency receives converted, not nominal units', async () => {
+    const id = await sale(100, 'USD'), bank = await account('CUP');
+    await direct(payload(id, bank, 100, 'USD', 25));
+    const row = await prisma.reconciliacionServicio.findFirstOrThrow({ where: { tenantId, ventaServicioId: id } });
+    expect(Number((await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: bank.cuentaId } })).saldo)).toBe(2500);
+    expect(row.efectosBancarios).toEqual([{ cuentaId: bank.cuentaId, moneda: 'CUP', delta: '2500' }]);
+  });
+  it('81 rejects cross foreign currencies without account conversion evidence', async () => {
+    const id = await sale(100, 'USD'), bank = await account('EUR');
+    await expect(direct(payload(id, bank, 100, 'USD', 25))).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await untouched(id, bank.cuentaId);
+  });
   it.each([[false,true],[true,false]])('82 rejects inactive account/payment (%s,%s)', async (a,p) => {
     const id = await sale(500), bank = await account('CUP', a, p);
     await expect(direct(payload(id, bank, 500))).rejects.toMatchObject({ code: 'NOT_FOUND' });
