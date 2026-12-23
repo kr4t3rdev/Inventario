@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     requireFeature(authResult.user, 'turnos-pos', 'gestionar turnos POS');
     const parsed = realizarArqueoSchema.parse(await request.json());
 
-    const { arqueo: result, diferencias, advertencia } = await registerShiftCount(tenantId, parsed);
+    const { arqueo: result, diferencias, advertencia } = await registerShiftCount(tenantId, authResult.user.userId, parsed);
     return successResponse(
       {
         arqueo: {
