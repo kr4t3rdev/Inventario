@@ -17,6 +17,12 @@ export interface RawSqlAllowlistEntry {
  */
 export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   {
+    file: 'src/features/turnos-pos/shift-lock.ts',
+    occurrences: 1,
+    reason: 'Serializa las mutaciones y el cierre del turno con un lock de fila.',
+    tenantGuarantee: 'Identidad del turno y tenant autenticado parametrizados en la cláusula WHERE.',
+  },
+  {
     file: 'src/lib/services/inventory-product-lock.ts',
     occurrences: 1,
     reason: 'Serializa escritores de stock y asignaciones FIFO en orden estable.',
