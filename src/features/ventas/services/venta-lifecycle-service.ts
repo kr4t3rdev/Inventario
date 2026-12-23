@@ -1,6 +1,7 @@
 import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { Prisma } from '@/generated/prisma/client';
 import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
 import { prisma } from '@/lib/prisma';
@@ -578,6 +579,10 @@ export const VentaLifecycleService = {
     await prisma.$transaction(async (tx) => {
       // Same order as cash count, invoice and refund: shift before sale/inventory.
       if (venta.turnoId) await lockShiftRow(tx, tenantId, venta.turnoId);
+      // Offer writers take offer before accounting; reconciliation takes accounting
+      // before sale. Acquire both in that order, before the sale row.
+      if (venta.ofertaId) await lockOferta(tx, tenantId, venta.ofertaId);
+      await acquireAccountingTenantLock(tx, tenantId);
       await tx.$queryRaw`
         SELECT "ventaId" FROM "Venta"
         WHERE "ventaId" = ${parsed.ventaId} AND "tenantId" = ${tenantId}
@@ -590,6 +595,9 @@ export const VentaLifecycleService = {
 
       if (!currentVenta || currentVenta.tenantId !== tenantId) {
         throw new ActionError('Venta no encontrada', 'NOT_FOUND');
+      }
+      if (currentVenta.ofertaId !== venta.ofertaId) {
+        throw new ActionError('La oferta vinculada cambió. Reintente la anulación.', 'CONFLICT');
       }
       if (currentVenta.turnoId !== venta.turnoId) {
         throw new ActionError('El turno de la venta cambió. Reintente la anulación.', 'CONFLICT');
@@ -652,10 +660,7 @@ export const VentaLifecycleService = {
       // Limbo de ofertas: una oferta cuya venta se anuló vuelve a ACEPTADA
       // para permitir reintento de conversión o facturación directa.
       if (currentVenta.ofertaId) {
-        // Serializa con la facturación, la conversión y la edición de ítems de
-        // la misma oferta: sin este lock la anulación podía reabrir una
-        // oferta que otra transacción acababa de marcar FACTURADA.
-        await lockOferta(tx, tenantId, currentVenta.ofertaId);
+        // El lock se tomó antes del contable y de la venta.
         const ofertaActual = await tx.oferta.findFirst({
           where: { id: currentVenta.ofertaId, tenantId },
           select: {

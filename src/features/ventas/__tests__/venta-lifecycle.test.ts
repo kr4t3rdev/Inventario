@@ -642,10 +642,15 @@ describe('anularVentaPorEstado', () => {
 			mirarVenta({ ...ventaPedido, ofertaId: 'of-lock' });
 			await svc.anularVentaPorEstado({ ventaId: 'venta-1', motivo: null, user: adminUser });
 
-			// El lock se toma con $executeRaw (el FOR UPDATE de la venta usa
-			// $queryRaw), de modo que la anulación se serializa con la
-			// facturación y la conversión de la misma oferta.
-			expect(mockTx.$executeRaw).toHaveBeenCalled();
+			// Oferta → contabilidad → venta: verificar identidades y orden,
+			// no sólo una llamada genérica que ahora también toma el lock contable.
+			expect(mockTx.$executeRaw.mock.calls.map(call => call[1])).toEqual([
+				JSON.stringify(['oferta', adminUser.tenantId, 'of-lock']), adminUser.tenantId,
+			]);
+			const saleLockIndex = mockTx.$queryRaw.mock.calls.findIndex(call => String(call[0]).includes('FROM "Venta"'));
+			expect(saleLockIndex).toBeGreaterThanOrEqual(0);
+			expect(mockTx.$executeRaw.mock.invocationCallOrder[1])
+				.toBeLessThan(mockTx.$queryRaw.mock.invocationCallOrder[saleLockIndex]);
 		});
 
 		it('no reabre una oferta FACTURADA cuya venta viva ya tomó el vínculo', async () => {
