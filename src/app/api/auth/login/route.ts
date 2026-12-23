@@ -1,3 +1,5 @@
+import { NextResponse } from 'next/server';
+import { ONBOARDING_TOKEN_COOKIE, onboardingCookieOptions } from '@/features/auth/services/onboarding-session';
 import { ActionError } from '@/lib/server-actions';
 import { AuthService } from '@/features/auth/services/auth-service';
 
@@ -31,22 +33,17 @@ export async function POST(request: Request) {
       },
     });
 
-    const response = Response.json({
+    const response = NextResponse.json({
       user: result.user,
       redirectTo: result.redirectTo,
       onboardingToken: result.onboardingToken,
     });
 
-    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-    response.headers.append(
-      'Set-Cookie',
-      `auth_token=${result.tokens.accessToken}; Path=/; Max-Age=${result.tokens.accessTokenMaxAge}; HttpOnly; SameSite=Lax${secure}`,
-    );
-    response.headers.append(
-      'Set-Cookie',
-      `refreshToken=${result.tokens.refreshToken}; Path=/; Max-Age=${result.tokens.refreshTokenMaxAge}; HttpOnly; SameSite=Lax${secure}`,
-    );
+    const options = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/' };
+    response.cookies.set('auth_token', result.tokens.accessToken, { ...options, maxAge: result.tokens.accessTokenMaxAge });
+    response.cookies.set('refreshToken', result.tokens.refreshToken, { ...options, maxAge: result.tokens.refreshTokenMaxAge });
 
+    response.cookies.set(ONBOARDING_TOKEN_COOKIE, result.onboardingToken ?? '', onboardingCookieOptions(result.onboardingToken));
     return response;
   } catch (error) {
     if (error instanceof ActionError) {

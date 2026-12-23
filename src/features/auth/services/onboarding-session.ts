@@ -4,6 +4,13 @@ export const ONBOARDING_TOKEN_COOKIE = 'onboarding_token'
 export const ONBOARDING_TOKEN_COOKIE_PATH = '/api/auth/onboarding'
 export const ONBOARDING_TOKEN_MAX_AGE_SECONDS = 48 * 60 * 60
 
+export function onboardingCookieOptions(token?: string) {
+  return {
+    httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const,
+    path: ONBOARDING_TOKEN_COOKIE_PATH, maxAge: token ? ONBOARDING_TOKEN_MAX_AGE_SECONDS : 0,
+  }
+}
+
 const ONBOARDING_FLOW_STATUSES = new Set([
   'pending_email_verification',
   'selecting_user_type',

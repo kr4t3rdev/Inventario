@@ -8,8 +8,7 @@ import { withCredentialLock } from '@/features/auth/services/credential-lock'
 import { REFRESH_TTL_SECONDS } from '@/lib/auth/session-scope';
 import {
   ONBOARDING_TOKEN_COOKIE,
-  ONBOARDING_TOKEN_COOKIE_PATH,
-  ONBOARDING_TOKEN_MAX_AGE_SECONDS,
+  onboardingCookieOptions,
   isOnboardingFlowOpen as isMidOAuthOnboarding,
 } from '@/features/auth/services/onboarding-session'
 import { signOnboardingToken } from '@/lib/auth/onboarding'
@@ -84,12 +83,8 @@ function clearOAuthStateCookie(response: NextResponse): void {
 function onboardingResponse(request: NextRequest, user: { userId: string; email: string }) {
   const response = redirectAfterOAuth(request, '/onboarding')
   if (response.status !== 307) return response
-  response.cookies.set(ONBOARDING_TOKEN_COOKIE, signOnboardingToken(
-    { userId: user.userId, email: user.email, purpose: 'onboarding' }, '48h',
-  ), {
-    httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
-    path: ONBOARDING_TOKEN_COOKIE_PATH, maxAge: ONBOARDING_TOKEN_MAX_AGE_SECONDS,
-  })
+  const token = signOnboardingToken({ userId: user.userId, email: user.email, purpose: 'onboarding' }, '48h')
+  response.cookies.set(ONBOARDING_TOKEN_COOKIE, token, onboardingCookieOptions(token))
   response.cookies.set('auth_token', '', { path: '/', maxAge: 0 })
   response.cookies.set('refreshToken', '', { path: '/', maxAge: 0 })
   return response
@@ -309,6 +304,7 @@ export async function GET(request: NextRequest) {
       undefined,
       isMidOnboarding ? { isNewUser: 'true' } : {},
     )
+    response.cookies.set(ONBOARDING_TOKEN_COOKIE, '', onboardingCookieOptions())
     response.cookies.set('auth_token', accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

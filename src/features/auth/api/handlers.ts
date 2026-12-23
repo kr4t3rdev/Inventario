@@ -15,6 +15,8 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import {
 	getOnboardingToken,
 	isOnboardingFlowOpen,
+	ONBOARDING_TOKEN_COOKIE,
+	onboardingCookieOptions,
 } from "@/features/auth/services/onboarding-session";
 
 function getVerificationAppUrl(request: NextRequest): string | null {
@@ -243,6 +245,7 @@ export async function verifyEmail(request: NextRequest) {
 				onboardingStatus: "selecting_user_type",
 			},
 		});
+		res.cookies.set(ONBOARDING_TOKEN_COOKIE, onboardingToken, onboardingCookieOptions(onboardingToken));
 		res.headers.set("X-RateLimit-Remaining", String(rate.remaining));
 		return res;
 	} catch (error) {
