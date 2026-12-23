@@ -2,10 +2,11 @@ import { costoMovimientoConsistente } from '@/features/inventario/costo-movimien
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { parseBankSaleEffects } from '@/features/contabilidad/services/bank-sale-effects';
 import { Prisma } from '@/generated/prisma/client';
+import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
 import { prisma } from '@/lib/prisma';
 import { ActionError } from '@/lib/server-actions';
 import { getOrCreateTurnoActivo } from '@/features/turnos-pos';
-import { requireOpenShift } from '@/features/turnos-pos/shift-lock';
+import { lockShiftRow, requireOpenShift } from '@/features/turnos-pos/shift-lock';
 import { hasFeature, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento, revertirMovimientosDeOrigen, getMovimientosDeOrigen } from '@/features/inventario/movimientos';
@@ -99,6 +100,7 @@ const ANULAR_SELECT = {
   tenantId: true,
   estado: true,
   puntoDeVentaId: true,
+  turnoId: true,
   ofertaId: true,
   deletedAt: true,
   factura: { select: { idFactura: true, tenantId: true } },
@@ -574,6 +576,8 @@ export const VentaLifecycleService = {
     }
 
     await prisma.$transaction(async (tx) => {
+      // Same order as cash count, invoice and refund: shift before sale/inventory.
+      if (venta.turnoId) await lockShiftRow(tx, tenantId, venta.turnoId);
       await tx.$queryRaw`
         SELECT "ventaId" FROM "Venta"
         WHERE "ventaId" = ${parsed.ventaId} AND "tenantId" = ${tenantId}
@@ -586,6 +590,9 @@ export const VentaLifecycleService = {
 
       if (!currentVenta || currentVenta.tenantId !== tenantId) {
         throw new ActionError('Venta no encontrada', 'NOT_FOUND');
+      }
+      if (currentVenta.turnoId !== venta.turnoId) {
+        throw new ActionError('El turno de la venta cambió. Reintente la anulación.', 'CONFLICT');
       }
       if (currentVenta.factura?.tenantId && currentVenta.factura.tenantId !== tenantId) {
         throw new ActionError('Venta no encontrada', 'NOT_FOUND');
@@ -821,6 +828,9 @@ export const VentaLifecycleService = {
       );
     }, {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    }).catch(error => {
+      if (isTransactionWriteConflict(error)) throw new ActionError('La venta o su arqueo cambiaron. Reintente la anulación.', 'CONFLICT');
+      throw error;
     });
 
     return { ventaId: parsed.ventaId, anulada: true };
