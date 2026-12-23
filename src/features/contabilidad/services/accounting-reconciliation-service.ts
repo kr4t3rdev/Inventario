@@ -4,6 +4,7 @@ import { exchangeRateProvider } from './exchange-rate-provider';
 import { resolveAppliedReconciliationAmount } from '@/features/contabilidad/domain/applied-reconciliation-amount';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { prisma } from '@/lib/prisma';
+import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import { ActionError } from '@/lib/server-actions';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
@@ -523,6 +524,7 @@ export const AccountingReconciliationService = {
     const idempotencyPayloadHash = salePaymentPayloadHash(input, currency);
 
     const { row, created } = await prisma.$transaction(async (tx) => {
+      await lockSaleMutation(tx, tenantId, input.ventaId);
       await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaReconciliacion, actorId: user.userId });
       const existing = await tx.reconciliacionVenta.findUnique({
         where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },

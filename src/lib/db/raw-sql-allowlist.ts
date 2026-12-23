@@ -367,6 +367,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'SQL tagged parametriza JSON.stringify con ["contratos", "alertas-vencimiento"]; es un lock global del job (sin datos de tenant) tomado por un script de cron con PrismaClient directo.',
   },
   {
+    file: 'src/features/ventas/services/sale-mutation-lock.ts',
+    occurrences: 1,
+    reason: 'Advisory lock transaccional por venta antes de los locks de turno, inventario o contabilidad.',
+    tenantGuarantee: 'SQL tagged parametriza JSON.stringify con ["venta-mutation", tenantId, ventaId]; la venta se vuelve a validar dentro de la transacción.',
+  },
+  {
     file: 'src/features/ofertas/lib/oferta-lock.ts',
     occurrences: 1,
     reason: 'Lock advisory transaccional por oferta: serializa la edición de ítems con la facturación y la conversión a pedido para que el snapshot de la venta coincida con el contenido persistido.',

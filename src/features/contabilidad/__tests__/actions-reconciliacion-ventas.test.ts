@@ -607,6 +607,8 @@ describe('Reconciliación — ventas anuladas y carreras de servicios', () => {
 		});
 
 		expect(result.success).toBe(true);
+		expect(txMock.$executeRaw.mock.calls[0]?.[1]).toEqual(JSON.stringify(['venta-mutation', 'tenant-1', 'venta-1']));
+		expect(txMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(txMock.$queryRaw.mock.invocationCallOrder[0]);
 		expect(emitterMock.emitirEventoLiquidacion).toHaveBeenCalledTimes(1);
 		const [txArg, ctxArg, payload] = emitterMock.emitirEventoLiquidacion.mock.calls[0];
 		expect(txArg).toBe(txMock);

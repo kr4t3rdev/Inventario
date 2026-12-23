@@ -186,6 +186,7 @@ describe('web accounting reconciliation sales route - GET', () => {
     const transactionClient = {
       venta: { findFirst: vi.fn().mockResolvedValue({ factura: null }) },
       $queryRaw: vi.fn().mockResolvedValue([]),
+      $executeRaw: vi.fn(),
       cuentaBancaria: {
         findFirst: vi.fn().mockResolvedValue({
           cuentaId: 'cuenta-own', tenantId: 'tenant-user', isActive: true, moneda: 'CUP', saldo: 0,
@@ -297,6 +298,7 @@ describe('web accounting reconciliation sales route - POST', () => {
     const transactionClient = {
       venta: { findFirst: vi.fn().mockResolvedValue({ factura: null }) },
       $queryRaw: vi.fn().mockResolvedValue([]),
+      $executeRaw: vi.fn(),
       cuentaBancaria: {
         findFirst: vi.fn().mockResolvedValue({
           cuentaId: 'cuenta-own',
@@ -353,6 +355,8 @@ describe('web accounting reconciliation sales route - POST', () => {
     expect(prisma.cuentaBancaria.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { cuentaId: 'cuenta-own', tenantId: 'tenant-user' } }),
     );
+    expect(transactionClient.$executeRaw.mock.calls[0]?.[1]).toEqual(JSON.stringify(['venta-mutation', 'tenant-user', 'venta-own']));
+    expect(transactionClient.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(transactionClient.$queryRaw.mock.invocationCallOrder[0]);
     expect(getSqlText(transactionClient.$queryRaw.mock.calls[0]?.[0])).toContain('"tenantId"');
     expect(getSqlText(transactionClient.$queryRaw.mock.calls[1]?.[0])).toContain('"tenantId"');
     expect(transactionClient.cuentaBancaria.findFirst).toHaveBeenCalledWith(
