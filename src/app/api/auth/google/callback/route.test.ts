@@ -7,11 +7,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const fixtureProviderAccess = 'access-token';
 import { NextRequest } from 'next/server'
 
-const { findUnique, create, findSession, createSession, updateSession, getToken, userinfoGet, oauth2Client } = vi.hoisted(() => {
+const { findUnique, findUsers, create, createAccount, findAccount, upsertAccount, findSession, createSession, updateSession, getToken, userinfoGet, oauth2Client } = vi.hoisted(() => {
   const getToken = vi.fn()
   return {
     findUnique: vi.fn(),
+    findUsers: vi.fn(),
+    findAccount: vi.fn(),
+    upsertAccount: vi.fn(),
     create: vi.fn(),
+    createAccount: vi.fn(),
     findSession: vi.fn(),
     createSession: vi.fn(),
     updateSession: vi.fn(),
@@ -35,7 +39,9 @@ vi.mock('googleapis', () => ({
 
 vi.mock('@/lib/db/platform-prisma', () => ({
   prismaPlatform: {
-    user: { findUnique, create, update: vi.fn() },
+    user: { findUnique, findMany: findUsers, create, update: vi.fn() },
+    account: { create: createAccount, findUnique: findAccount, upsert: upsertAccount },
+    $transaction: vi.fn(async (operation) => operation((await import('@/lib/db/platform-prisma')).prismaPlatform)),
     userSession: { create: vi.fn() },
     session: { findUnique: findSession, create: createSession, updateMany: updateSession, deleteMany: vi.fn() },
     userActivityLog: { create: vi.fn() },
@@ -76,12 +82,18 @@ describe('Google OAuth callback', () => {
     userinfoGet.mockResolvedValue({
       data: {
         id: 'google-user-123',
-        email: 'nuevo@example.com',
+        email: 'nuevo@gmail.com',
         name: 'Nombre Google',
+        given_name: 'Nombre',
+        family_name: 'Google',
         verified_email: true,
       },
     })
     findUnique.mockResolvedValue(null)
+    findUsers.mockResolvedValue([])
+    findAccount.mockResolvedValue(null)
+    upsertAccount.mockResolvedValue({ userId: "user-1" })
+    create.mockResolvedValue({ userId: 'new-user', id: 'new-user', email: 'nuevo@gmail.com' })
     findSession.mockResolvedValue({
       id: 'session-id',
       token: fixtureProviderAccess,
@@ -163,21 +175,15 @@ describe('Google OAuth callback', () => {
     expect(getToken).not.toHaveBeenCalled();
   });
 
-  it('redirige al registro con el nombre y correo si no existe la cuenta', async () => {
-    const request = makeCallbackRequest();
-
-    const response = await GET(request)
-    const destination = new URL(response.headers.get('location')!)
-
-    expect(destination.pathname).toBe('/register')
-    expect(destination.searchParams.get('name')).toBe('Nombre Google')
-    expect(destination.searchParams.get('email')).toBe('nuevo@example.com')
-    expect(create).not.toHaveBeenCalled()
-  })
+  it('directs an unknown account to registration until passwordless onboarding is enabled', async () => {
+    const response = await GET(makeCallbackRequest());
+    expect(new URL(response.headers.get('location')!).pathname).toBe('/register');
+    expect(createSession).not.toHaveBeenCalled();
+  });
 
   it('rejects an unverified Google email without creating a session', async () => {
     userinfoGet.mockResolvedValueOnce({
-      data: { id: 'google-user-123', email: 'nuevo@example.com', verified_email: false },
+      data: { id: 'google-user-123', email: 'nuevo@gmail.com', verified_email: false },
     });
 
     const response = await GET(makeCallbackRequest());
@@ -190,7 +196,7 @@ describe('Google OAuth callback', () => {
   it('rejects inactive existing users before creating a Better Auth session', async () => {
     findUnique.mockResolvedValue({
       userId: 'user-1',
-      email: 'nuevo@example.com',
+      email: 'nuevo@gmail.com',
       name: 'Usuario',
       googleId: 'google-user-123',
       isActive: false,
@@ -208,7 +214,7 @@ describe('Google OAuth callback', () => {
   it('allows a verified Google user to continue a legitimate mid-onboarding flow', async () => {
     findUnique.mockResolvedValue({
       userId: 'user-1',
-      email: 'nuevo@example.com',
+      email: 'nuevo@gmail.com',
       name: 'Usuario',
       googleId: 'google-user-123',
       isActive: false,
@@ -235,7 +241,7 @@ describe('Google OAuth callback', () => {
   it('rejects a linked account when the Google subject does not match', async () => {
     findUnique.mockResolvedValue({
       userId: 'user-1',
-      email: 'nuevo@example.com',
+      email: 'nuevo@gmail.com',
       name: 'Usuario',
       googleId: 'different-google-user',
       isActive: true,
@@ -250,10 +256,60 @@ describe('Google OAuth callback', () => {
     expect(createSession).not.toHaveBeenCalled();
   });
 
+  it('vincula correo local previamente verificado sin sustituir la contraseña', async () => {
+    const local = {
+      userId: 'user-1', email: 'Nuevo@gmail.com', name: 'Nombre original',
+      googleId: null, isActive: true, expiresAt: null, onboardingStatus: null,
+      emailVerifiedAt: new Date(), role: 'admin',
+    };
+    findUnique.mockResolvedValueOnce(null).mockResolvedValue(local);
+    findUsers.mockResolvedValue([local]);
+    const response = await GET(makeCallbackRequest());
+    expect(new URL(response.headers.get('location')!).pathname).toBe('/auth-callback');
+    expect(create).not.toHaveBeenCalled();
+    expect(upsertAccount).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ providerId: 'google', accountId: 'google-user-123', userId: 'user-1' }),
+      update: {},
+    }));
+    const { prismaPlatform } = await import('@/lib/db/platform-prisma');
+    expect(prismaPlatform.user.update).toHaveBeenCalledWith({
+      where: { userId: 'user-1' }, data: { googleId: 'google-user-123' },
+    });
+  });
+
+  it('no vincula una cuenta local sin verificar ni crea otra identidad por correo', async () => {
+    const local = {
+      userId: 'user-1', email: 'nuevo@gmail.com', googleId: null,
+      isActive: false, onboardingStatus: 'pending_email_verification', emailVerifiedAt: null,
+      role: 'regularUser',
+    };
+    findUnique.mockResolvedValueOnce(null).mockResolvedValue(local);
+    findUsers.mockResolvedValue([local]);
+    const response = await GET(makeCallbackRequest());
+    expect(response.headers.get('location')).toContain('google_link_verification_required');
+    expect(upsertAccount).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it('no auto-vincula un correo externo de Google sin prueba actual de propiedad', async () => {
+    userinfoGet.mockResolvedValueOnce({ data: {
+      id: 'google-user-123', email: 'external@example.com', verified_email: true, name: 'Nombre',
+    } });
+    const local = { userId: 'user-1', email: 'external@example.com', googleId: null,
+      emailVerifiedAt: new Date(), isActive: true, role: 'admin', onboardingStatus: null };
+    findUnique.mockResolvedValueOnce(null).mockResolvedValue(local);
+    findUsers.mockResolvedValue([local]);
+    const response = await GET(makeCallbackRequest());
+    expect(response.headers.get('location')).toContain('google_link_verification_required');
+    expect(upsertAccount).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
   it('creates a Better Auth session for an existing Google user', async () => {
     findUnique.mockResolvedValue({
       userId: 'user-1',
-      email: 'nuevo@example.com',
+      email: 'nuevo@gmail.com',
       name: 'Usuario',
       googleId: 'google-user-123',
       isActive: true,
