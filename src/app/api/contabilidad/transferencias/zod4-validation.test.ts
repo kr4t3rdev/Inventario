@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({ transaction: vi.fn(), findUnique: vi.fn() }));
-vi.mock('@/lib/prisma', () => ({
-  default: { $transaction: mocks.transaction, cuentaBancaria: { findUnique: mocks.findUnique } },
-}));
+vi.mock('@/lib/prisma', () => {
+  const client = { $transaction: mocks.transaction, cuentaBancaria: { findUnique: mocks.findUnique } };
+  return { default: client, prisma: client };
+});
 vi.mock('@/lib/auth-middleware', () => ({
   authenticateUser: vi.fn().mockResolvedValue({
     user: { userId: 'u1', tenantId: 't1', role: 'admin' },
@@ -37,5 +38,16 @@ describe('validación de transferencias con Zod 4', () => {
     ]));
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.findUnique).not.toHaveBeenCalled();
+  });
+  it('rechaza ejecución sin clave estable antes de cualquier escritura', async () => {
+    const { POST } = await import('./route');
+    const response = await POST(new NextRequest('http://localhost/api/contabilidad/transferencias', {
+      method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'prueba' }),
+    }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ['idempotencyKey'] }),
+    ]));
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });

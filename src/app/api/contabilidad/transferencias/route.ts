@@ -2,21 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { z } from 'zod'
 import { authenticateUser } from '@/lib/auth-middleware'
-import { AuditLogService } from '@/lib/services/audit-log-service'
 import { canAccessAccountingItem } from '@/lib/plan-access'
-import { guardAccountingWriteInTransaction } from '@/features/contabilidad/services/period-close-write-guard'
 import { ActionError } from '@/lib/server-actions'
-import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service'
-
-// Schema for creating a bank transfer
-const createTransferenciaSchema = z.object({
-  cuentaOrigenId: z.string().min(1, 'Cuenta origen es requerida'),
-  cuentaDestinoId: z.string().min(1, 'Cuenta destino es requerida'),
-  montoOrigen: z.number().positive('El monto debe ser positivo'),
-  motivo: z.string().min(1, 'El motivo es requerido'),
-  descripcion: z.string().optional(),
-  tasaCambio: z.number().positive().optional()
-})
+import { AccountingOperationsMutationService } from '@/features/contabilidad/services/accounting-operations-mutation-service'
 
 // GET /api/contabilidad/transferencias - List bank transfers
 export async function GET(request: NextRequest) {
@@ -137,215 +125,26 @@ export async function GET(request: NextRequest) {
 // POST /api/contabilidad/transferencias - Execute bank transfer
 export async function POST(request: NextRequest) {
   try {
-    const authResultUser = await authenticateUser(request)
-    if ('status' in authResultUser) return authResultUser as Response
-    const user = authResultUser.user
-
-    if (user.role !== 'admin' && !canAccessAccountingItem(user, 'Transferencias Bancarias')) {
-      return NextResponse.json({ error: 'Prohibido' }, { status: 403 })
-    }
-
-    const tenantId = user.tenantId
-    if (!tenantId) return NextResponse.json({ error: 'Tenant requerido' }, { status: 403 })
-
-    const body = await request.json()
-    const validatedData = createTransferenciaSchema.parse(body)
-
-    const {
-      cuentaOrigenId,
-      cuentaDestinoId,
-      montoOrigen,
-      motivo,
-      descripcion,
-      tasaCambio
-    } = validatedData
-
-    // Validate that origin and destination accounts are different
-    if (cuentaOrigenId === cuentaDestinoId) {
-      return NextResponse.json(
-        { error: 'La cuenta origen y destino deben ser diferentes' },
-        { status: 400 }
-      )
-    }
-
-    const transferencia = await prisma.$transaction(async (tx) => {
-      await acquireAccountingTenantLock(tx, tenantId)
-      const fechaTransferencia = new Date()
-      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaTransferencia, actorId: user.userId })
-    // Get both accounts
-    const [cuentaOrigen, cuentaDestino] = await Promise.all([
-      tx.cuentaBancaria.findFirst({
-        where: { cuentaId: cuentaOrigenId, tenantId }
-      }),
-      tx.cuentaBancaria.findFirst({
-        where: { cuentaId: cuentaDestinoId, tenantId }
-      })
-    ])
-
-    if (!cuentaOrigen) {
-      throw NextResponse.json(
-        { error: 'Cuenta origen no encontrada' },
-        { status: 404 }
-      )
-    }
-
-    if (!cuentaDestino) {
-      throw NextResponse.json(
-        { error: 'Cuenta destino no encontrada' },
-        { status: 404 }
-      )
-    }
-
-    // Check if both accounts are active
-    if (!cuentaOrigen.isActive) {
-      throw NextResponse.json(
-        { error: 'La cuenta origen no está activa' },
-        { status: 400 }
-      )
-    }
-
-    if (!cuentaDestino.isActive) {
-      throw NextResponse.json(
-        { error: 'La cuenta destino no está activa' },
-        { status: 400 }
-      )
-    }
-
-    // Check sufficient balance
-    if (cuentaOrigen.saldo < montoOrigen) {
-      throw NextResponse.json(
-        { error: 'Saldo insuficiente en la cuenta origen' },
-        { status: 400 }
-      )
-    }
-
-    // Calculate destination amount - simplified logic
-    let montoDestino = montoOrigen
-    let tasaCambioFinal = tasaCambio
-   // const decrementarDestino = false
-
-    if (cuentaOrigen.moneda !== cuentaDestino.moneda || cuentaDestino.moneda !== 'CUP') {
-      if (!tasaCambio) {
-        throw NextResponse.json(
-          { error: 'Tasa de cambio requerida para transferencias entre diferentes monedas o cuando la cuenta destino no es la principal' },
-          { status: 400 }
-        )
-      }
-      
-      // Always subtract amount * exchange rate from destination account
-      montoDestino = montoOrigen * tasaCambio
-      //decrementarDestino = true
-      tasaCambioFinal = tasaCambio
-    }
-
-    // Generate consecutive voucher number
-    const lastTransferencia = await tx.transferenciaBancaria.findFirst({
-      where: { tenantId },
-      orderBy: { numeroComprobante: 'desc' },
-      select: { numeroComprobante: true }
+    const authResult = await authenticateUser(request)
+    if ('status' in authResult) return authResult as Response
+    const { transferencia } = await AccountingOperationsMutationService.createBankTransfer({
+      input: await request.json(), user: authResult.user,
     })
-
-    let nextNumber = 1
-    if (lastTransferencia?.numeroComprobante) {
-      const lastNumber = parseInt(lastTransferencia.numeroComprobante.replace(/\D/g, ''))
-      nextNumber = lastNumber + 1
-    }
-
-    const numeroComprobante = `TRF-${nextNumber.toString().padStart(6, '0')}`
-
-      // Update origin account balance
-      await tx.cuentaBancaria.update({
-        where: { cuentaId: cuentaOrigenId },
-        data: {
-          saldo: {
-            decrement: montoOrigen
-          }
-        }
-      })
-
-      // Update destination account balance
-      await tx.cuentaBancaria.update({
-        where: { cuentaId: cuentaDestinoId },
-        data: {
-          saldo: { increment: montoDestino }
-        }
-      })
-
-      // Create transfer record
-      const nuevaTransferencia = await tx.transferenciaBancaria.create({
-        data: {
-          tenantId,
-          fechaTransferencia,
-          numeroComprobante,
-          cuentaOrigenId,
-          cuentaDestinoId,
-          montoOrigen,
-          monedaOrigen: cuentaOrigen.moneda,
-          montoDestino,
-          monedaDestino: cuentaDestino.moneda,
-          tasaCambio: tasaCambioFinal,
-          motivo,
-          descripcion,
-          comprobanteGenerado: true,
-          // Temporary actor until auth wiring is added
-        } as any,
-        include: {
-          cuentaOrigen: {
-            select: {
-              nombreBanco: true,
-              numeroCuenta: true,
-              moneda: true
-            }
-          },
-          cuentaDestino: {
-            select: {
-              nombreBanco: true,
-              numeroCuenta: true,
-              moneda: true
-            }
-          }
-        }
-      })
-
-      return nuevaTransferencia
-    })
-
-    await AuditLogService.log({
-      accion: "CREATE",
-      entidad: "TRANSFERENCIA",
-      entidadId: transferencia.transferenciaId,
-      usuarioId: user.userId,
-      detalles: {
-        numeroComprobante: transferencia.numeroComprobante,
-        cuentaOrigen: transferencia.cuentaOrigen.nombreBanco,
-        cuentaDestino: transferencia.cuentaDestino.nombreBanco,
-        montoOrigen: transferencia.montoOrigen,
-        monedaOrigen: transferencia.monedaOrigen,
-        montoDestino: transferencia.montoDestino,
-        monedaDestino: transferencia.monedaDestino,
-        motivo: transferencia.motivo
-      }
-    });
-
-    return NextResponse.json({
-      message: 'Transferencia ejecutada exitosamente',
-      transferencia
-    }, { status: 201 })
-
+    return NextResponse.json({ message: 'Transferencia ejecutada exitosamente', transferencia: {
+      ...transferencia, montoOrigen: String(transferencia.montoOrigen), montoDestino: String(transferencia.montoDestino),
+      tasaCambio: transferencia.tasaCambio == null ? null : String(transferencia.tasaCambio),
+    } }, { status: 201 })
   } catch (error) {
-    if (error instanceof Response) return error
-    if (error instanceof ActionError) return NextResponse.json({ error: error.message, code: error.code }, { status: 400 })
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: 'Datos inválidos', details: error.issues },
-        { status: 400 }
-      )
+    if (error instanceof ActionError) {
+      const status = error.code === 'NOT_FOUND' ? 404
+        : error.code === 'IDEMPOTENCY_CONFLICT' ? 409
+        : ['FORBIDDEN', 'TENANT_REQUIRED', 'FEATURE_NOT_AVAILABLE'].includes(error.code) ? 403 : 400
+      return NextResponse.json({ error: error.message, code: error.code }, { status })
     }
-
+    if (error instanceof z.ZodError) {
+      return NextResponse.json({ error: 'Datos inválidos', details: error.issues }, { status: 400 })
+    }
     console.error('Error creating transferencia:', error)
-    return NextResponse.json(
-      { error: 'Error interno del servidor' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 })
   }
 }
