@@ -12,8 +12,8 @@ import { hasPermission, requireFeature, requireTenant, requirePermission } from 
 import { empleadoSchema, empleadoUpdateSchema } from "./schemas";
 import type { EmpleadoInput, EmpleadoUpdateInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
-import { Prisma } from '@/generated/prisma/client';
 import { createVacationRequest, canonicalVacation, vacationStatusFilter } from './vacation-requests';
+import { registerAttendance, updateManualAttendance } from './attendance-mutations';
 import { z } from "zod";
 import { createOrGetPayroll } from "./payroll-generation";
 import {
@@ -325,66 +325,7 @@ export const registerAsistenciaAction = withAction(
 		const tenantId = requireTenant(user);
 		const parsed = registerAsistenciaSchema.parse(input);
 
-		const empleado = await prisma.empleado.findFirst({
-			where: { empleadoId: parsed.employeeId, tenantId },
-		});
-		if (!empleado) throw new ActionError("Empleado no encontrado", "NOT_FOUND");
-
-		const now = new Date();
-		const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-		let asistencia = await prisma.attendance.findFirst({
-			where: {
-				employeeId: parsed.employeeId,
-				date: {
-					gte: today,
-					lt: new Date(today.getTime() + 24 * 60 * 60 * 1000),
-				},
-			},
-		});
-
-		if (parsed.action === "checkin") {
-			if (asistencia?.checkIn) {
-				throw new ActionError("Ya se registró entrada para hoy", "CONFLICT");
-			}
-			if (!asistencia) {
-				asistencia = await prisma.attendance.create({
-					data: {
-						employeeId: parsed.employeeId,
-						date: today,
-						checkIn: now,
-						status: "PRESENT",
-					},
-				});
-			} else {
-				asistencia = await prisma.attendance.update({
-					where: { attendanceId: asistencia.attendanceId },
-					data: { checkIn: now, status: "PRESENT" },
-				});
-			}
-		} else {
-			// checkout
-			if (!asistencia?.checkIn) {
-				throw new ActionError("Debe registrar entrada primero", "BAD_REQUEST");
-			}
-			if (asistencia.checkOut) {
-				throw new ActionError("Ya se registró salida para hoy", "CONFLICT");
-			}
-
-			const checkInTime = asistencia.checkIn.getTime();
-			const hoursWorked = (now.getTime() - checkInTime) / (1000 * 60 * 60);
-			const totalHours = new Prisma.Decimal(hoursWorked);
-
-			asistencia = await prisma.attendance.update({
-				where: { attendanceId: asistencia.attendanceId },
-				data: { checkOut: now, totalHours, status: "PRESENT" },
-				include: {
-					employee: { select: { nombre: true, apellido: true, cargo: true } },
-				},
-			});
-		}
-
-		return asistencia;
+		return registerAttendance(tenantId, parsed.employeeId, parsed.action);
 	},
 );
 
@@ -410,67 +351,7 @@ export const updateAsistenciaAction = withAction(
 		const tenantId = requireTenant(user);
 		const parsed = manualAsistenciaSchema.parse(input);
 
-		const existing = await prisma.attendance.findUnique({
-			where: { attendanceId: parsed.attendanceId },
-			include: { employee: { select: { tenantId: true } } },
-		});
-		if (!existing)
-			throw new ActionError(
-				"Registro de asistencia no encontrado",
-				"NOT_FOUND",
-			);
-		if (existing.employee.tenantId !== tenantId)
-			throw new ActionError("No autorizado", "FORBIDDEN");
-
-		let totalHours = existing.totalHours;
-		let overtimeHours = existing.overtimeHours;
-
-		if (parsed.manualCheckIn && parsed.manualCheckOut) {
-			const checkInTime = new Date(parsed.manualCheckIn).getTime();
-			const checkOutTime = new Date(parsed.manualCheckOut).getTime();
-			const hoursWorked = (checkOutTime - checkInTime) / (1000 * 60 * 60);
-			totalHours = new Prisma.Decimal(hoursWorked);
-
-			const dayOfWeek = new Date(existing.date).getDay();
-			const workSchedule = await prisma.employeeWorkSchedule.findFirst({
-				where: {
-					employeeId: existing.employeeId,
-					dayOfWeek,
-					isWorkingDay: true,
-				},
-			});
-			if (workSchedule) {
-				const scheduledHours = Number(workSchedule.scheduledHours);
-				if (hoursWorked > scheduledHours) {
-					overtimeHours = new Prisma.Decimal(hoursWorked - scheduledHours);
-				}
-			}
-		}
-
-		const updated = await prisma.attendance.update({
-			where: { attendanceId: parsed.attendanceId },
-			data: {
-				...(parsed.manualCheckIn && {
-					manualCheckIn: new Date(parsed.manualCheckIn),
-				}),
-				...(parsed.manualCheckOut && {
-					manualCheckOut: new Date(parsed.manualCheckOut),
-				}),
-				...(totalHours && { totalHours }),
-				...(overtimeHours && { overtimeHours }),
-				...(parsed.notes !== undefined && { notes: parsed.notes }),
-				isManualEntry: true,
-				...(parsed.approvedBy && {
-					approvedBy: parsed.approvedBy,
-					approvedAt: new Date(),
-				}),
-			},
-			include: {
-				employee: { select: { nombre: true, apellido: true, cargo: true } },
-			},
-		});
-
-		return updated;
+		return updateManualAttendance(tenantId, parsed);
 	},
 );
 
