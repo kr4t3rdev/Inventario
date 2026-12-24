@@ -35,6 +35,10 @@ export const updateFacturaAction = withAction(async (input: UpdateFacturaInput, 
   where: { idFactura: facturaId, tenantId }
   });
   if (!ex) throw new ActionError('Factura no encontrada', 'NOT_FOUND');
+  const terminal = (estado: string) => estado === 'PAGADA' || estado === 'ANULADA';
+  if (data.estado !== undefined && data.estado !== ex.estado && (terminal(ex.estado) || terminal(data.estado))) {
+    throw new ActionError('El estado económico de la factura se cambia mediante el flujo de cobro o anulación correspondiente.', 'FACTURA_ESTADO_ECONOMICO');
+  }
   const upd: any = {};
   if (data.estado !== undefined) upd.estado = data.estado;
   if (data.tipoDocumento !== undefined) upd.tipoDocumento = data.tipoDocumento;
@@ -43,7 +47,7 @@ export const updateFacturaAction = withAction(async (input: UpdateFacturaInput, 
   if (data.terminosPago !== undefined) upd.terminosPago = data.terminosPago;
   if (data.metodoPago !== undefined) upd.metodoPago = data.metodoPago;
   const f = await prisma.factura.update({
-  where: { idFactura: facturaId }, data: upd, include: FACTURA_INCLUDE
+  where: { idFactura: facturaId, tenantId, ...(data.estado !== undefined ? { estado: ex.estado } : {}) }, data: upd, include: FACTURA_INCLUDE
   });
   revalidatePath('/busy/facturas');
   return {

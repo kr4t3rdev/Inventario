@@ -334,7 +334,6 @@ export function ProductoForm({
 					vendorId: data.vendorId || null,
 					precioCosto: data.precioCosto,
 					precioVenta: data.precioVenta,
-					stock: data.stock,
 					stockMinimo: data.stockMinimo ?? 0,
 					fotos: data.fotos ?? [],
 					...(JSON.stringify(data.fotos ?? []) !==
@@ -386,7 +385,7 @@ export function ProductoForm({
 					vendorId: data.vendorId || null,
 					precioCosto: data.precioCosto,
 					precioVenta: data.precioVenta,
-					stock: data.stock,
+					stock: 0,
 					stockMinimo: data.stockMinimo ?? 0,
 					fotos: data.fotos ?? [],
 					photoAssets,
@@ -977,20 +976,21 @@ export function ProductoForm({
 											<FormItem>
 												<FormLabel className="flex items-center gap-2">
 													<Package className="h-4 w-4 text-muted-foreground" />
-													Stock inicial
+													{isEditing ? "Stock total (solo lectura)" : "Stock inicial"}
 												</FormLabel>
 												<FormControl>
 													<Input
 														type="number"
 														min={0}
 														placeholder="0"
+														readOnly
 														disabled={isLoading}
 														className="transition-all duration-200 focus-visible:ring-primary/30"
 														{...field}
 													/>
 												</FormControl>
 												<FormDescription>
-													Cantidad disponible al registrar.
+													{isEditing ? "Los cambios de existencias se registran mediante movimientos de inventario." : "Alta con stock cero; registra después una entrada documentada de inventario."}
 												</FormDescription>
 												<FormMessage />
 											</FormItem>
@@ -1107,7 +1107,7 @@ export function ProductoForm({
 													</SelectContent>
 												</Select>
 												<FormDescription>
-													Ubicación principal para el stock inicial.
+													Almacén base del catálogo. Los movimientos de stock se documentan por separado.
 												</FormDescription>
 												<FormMessage />
 											</FormItem>

@@ -46,7 +46,11 @@ export function ActualizarEstadoFactura({ factura, showLabel = true }: { factura
     }
   }
 
-  const estadosDisponibles: Factura['estado'][] = ['PENDIENTE', 'PAGADA', 'ANULADA', 'VENCIDA']
+  // Cobro y anulación cambian saldos mediante sus flujos canónicos, no mediante etiquetas.
+  if (factura.estado === 'PAGADA' || factura.estado === 'ANULADA') {
+    return showLabel ? <EstadoFacturaBadge estado={factura.estado} /> : null
+  }
+  const estadosDisponibles: Factura['estado'][] = ['PENDIENTE', 'VENCIDA']
 
   return (
     <motion.div 
