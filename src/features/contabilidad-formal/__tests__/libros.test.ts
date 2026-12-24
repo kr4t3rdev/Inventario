@@ -77,6 +77,7 @@ beforeEach(() => {
 	prismaMock.$transaction.mockImplementation(
 		(callback: (tx: typeof prismaMock) => Promise<unknown>) => callback(prismaMock),
 	);
+	prismaMock.tenantAccountingPolicy.findUnique.mockResolvedValue({ functionalCurrencyCode: 'CUP' });
 	prismaMock.asiento.findMany.mockResolvedValue([asientoRow()]);
 	prismaMock.asiento.count.mockResolvedValue(1);
 });
@@ -93,8 +94,8 @@ describe('obtenerLibroDiario', () => {
 		expect(resultado.asientos).toHaveLength(1);
 		const fila = resultado.asientos[0];
 		expect(fila.etiqueta).toBe('VTA-3');
-		expect(fila.totalDebe).toBe(1000);
-		expect(fila.totalHaber).toBe(1000);
+		expect(fila.totalDebe).toBe('1000');
+		expect(fila.totalHaber).toBe('1000');
 		expect(fila.lineas).toHaveLength(2);
 		expect(fila.lineas[0].cuentaCodigo).toBe('1.1.01');
 		expect(resultado.total).toBe(1);
@@ -143,11 +144,11 @@ describe('obtenerLibroMayor', () => {
 
 		expect(resultado.cuenta.codigo).toBe('1.1.01');
 		// Deudora: saldo inicial = debe - haber previo al período
-		expect(resultado.saldoInicial).toBe(500);
+		expect(resultado.saldoInicial).toBe('500');
 		expect(resultado.movimientos).toHaveLength(2);
-		expect(resultado.movimientos[0].saldoCorrido).toBe(1000);
-		expect(resultado.movimientos[1].saldoCorrido).toBe(700);
-		expect(resultado.saldoFinal).toBe(700);
+		expect(resultado.movimientos[0].saldoCorrido).toBe('1000');
+		expect(resultado.movimientos[1].saldoCorrido).toBe('700');
+		expect(resultado.saldoFinal).toBe('700');
 		expect(resultado.moneda).toBe('CUP');
 	});
 
@@ -171,12 +172,12 @@ describe('obtenerBalanceComprobacion', () => {
 
 		expect(resultado.filas).toHaveLength(2);
 		const caja = resultado.filas.find((f) => f.codigo === '1.1.01')!;
-		expect(caja.sumaDebe).toBe(3000);
-		expect(caja.sumaHaber).toBe(2000);
-		expect(caja.saldoDeudor).toBe(1000);
-		expect(caja.saldoAcreedor).toBe(0);
+		expect(caja.sumaDebe).toBe('3000');
+		expect(caja.sumaHaber).toBe('2000');
+		expect(caja.saldoDeudor).toBe('1000');
+		expect(caja.saldoAcreedor).toBe('0');
 		const ventas = resultado.filas.find((f) => f.codigo === '4.1')!;
-		expect(ventas.saldoAcreedor).toBe(1000);
+		expect(ventas.saldoAcreedor).toBe('1000');
 		// Totales cuadrados siempre
 		expect(resultado.totales.debe).toBe(resultado.totales.haber);
 		expect(resultado.totales.saldoDeudor).toBe(resultado.totales.saldoAcreedor);
@@ -684,4 +685,41 @@ describe('obtenerConciliacionCruzada', () => {
 		expect(tesoreria.diferencia).toBe('0');
 		expect(tesoreria.estado).toBe('OK');
 	});
+});
+
+describe('R25 reportes exactos', () => {
+ it('incluye originales anulados con reverso en comprobación', async () => {
+  prismaMock.asientoLinea.groupBy.mockResolvedValue([]);
+  await obtenerBalanceComprobacion(TENANT, { periodoId: PERIODO });
+  expect(prismaMock.asientoLinea.groupBy.mock.calls[0][0].where.asiento.OR).toEqual([
+   { estado: 'CONTABILIZADO' }, { estado: 'ANULADO', revertidoPorId: { not: null } },
+  ]);
+ });
+ it('utiliza una sola transacción RepeatableRead para mayor y diario', async () => {
+  prismaMock.cuentaContable.findFirst.mockResolvedValue(CUENTA_CAJA);
+  prismaMock.asientoLinea.groupBy.mockResolvedValue([]);
+  prismaMock.asientoLinea.findMany.mockResolvedValue([]);
+  await obtenerLibroMayor(TENANT, { cuentaId: 'cta-caja', fechaDesde: '2026-09-01', fechaHasta: '2026-09-30' });
+  expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: 'RepeatableRead' }));
+  prismaMock.$transaction.mockClear();
+  await obtenerLibroDiario(TENANT, {});
+  expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: 'RepeatableRead' }));
+ });
+ it('publica moneda funcional sin asumir CUP', async () => {
+  prismaMock.tenantAccountingPolicy.findUnique.mockResolvedValue({ functionalCurrencyCode: 'USD' });
+  prismaMock.asientoLinea.groupBy.mockResolvedValue([]);
+  expect(await obtenerLibroDiario(TENANT, {})).toMatchObject({ moneda: 'USD' });
+  expect(await obtenerBalanceComprobacion(TENANT, {})).toMatchObject({ moneda: 'USD' });
+ });
+ it('conserva residuo exacto representable en Decimal(20,4)', async () => {
+  prismaMock.cuentaContable.findFirst.mockResolvedValue(CUENTA_CAJA);
+  prismaMock.cuentaContable.findMany.mockResolvedValue([CUENTA_CAJA]);
+  prismaMock.asientoLinea.groupBy.mockResolvedValue([{ cuentaId: 'cta-caja', _sum: { debe: '99999999999999.0001', haber: '99999999999999' } }]);
+  prismaMock.asientoLinea.findMany.mockResolvedValue([]);
+  const balance = await obtenerBalanceComprobacion(TENANT, {});
+  const mayor = await obtenerLibroMayor(TENANT, { cuentaId: 'cta-caja', fechaDesde: '2026-09-01', fechaHasta: '2026-09-30' });
+  expect(balance.filas[0].saldoDeudor).toBe('0.0001');
+  expect(mayor.saldoInicial).toBe('0.0001');
+  expect(mayor.saldoFinal).toBe('0.0001');
+ });
 });

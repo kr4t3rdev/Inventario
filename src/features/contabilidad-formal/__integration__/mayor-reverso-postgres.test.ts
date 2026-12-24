@@ -52,10 +52,10 @@ describe('historical ledger with a later reversal', () => {
   it('preserves the original at January cutoff and applies the reversal in February', async () => {
     const january = await getLedger(tenantId, { cuentaId: accountId, fechaDesde: '2026-01-01T00:00:00Z', fechaHasta: '2026-01-31T23:59:59Z' });
     const february = await getLedger(tenantId, { cuentaId: accountId, fechaDesde: '2026-02-01T00:00:00Z', fechaHasta: '2026-02-28T23:59:59Z' });
-    expect(january.saldoFinal).toBe(100);
+    expect(january.saldoFinal).toBe('100');
     expect(january.movimientos).toHaveLength(1);
-    expect(february.saldoInicial).toBe(100);
-    expect(february.saldoFinal).toBe(0);
+    expect(february.saldoInicial).toBe('100');
+    expect(february.saldoFinal).toBe('0');
     expect(february.movimientos).toHaveLength(1);
   });
 });

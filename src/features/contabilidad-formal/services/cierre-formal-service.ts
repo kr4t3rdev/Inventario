@@ -27,6 +27,7 @@ import {
 	insertarAsientoConNumeracion,
 	type LineaAsientoResuelta,
 } from '@/features/contabilidad-formal/services/posting-engine';
+import { historicalPostedStatus } from './historical-posted-status';
 import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
 
 /** Tipos de cuenta que constituyen el resultado del período. */
@@ -179,7 +180,7 @@ export async function generarAsientoCierre(
 			asiento: {
 				tenantId: params.tenantId,
 				periodoId: params.periodoId,
-				estado: 'CONTABILIZADO',
+				OR: historicalPostedStatus,
 			},
 			cuenta: { tipo: { in: [...TIPOS_RESULTADO] } },
 		},

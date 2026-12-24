@@ -6,6 +6,9 @@
  */
 
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
+import { historicalPostedStatus } from './historical-posted-status';
+import { bookDecimal, functionalBookCurrency, sumBookValues } from './book-reading-values';
 
 export interface FiltrosComprobacion {
 	periodoId?: string;
@@ -19,19 +22,20 @@ export interface FilaComprobacion {
 	nombre: string;
 	tipo: string;
 	naturaleza: string;
-	sumaDebe: number;
-	sumaHaber: number;
-	saldoDeudor: number;
-	saldoAcreedor: number;
+	sumaDebe: string;
+	sumaHaber: string;
+	saldoDeudor: string;
+	saldoAcreedor: string;
 }
 
 export interface ResultadoComprobacion {
 	filas: FilaComprobacion[];
+	moneda: string;
 	totales: {
-		debe: number;
-		haber: number;
-		saldoDeudor: number;
-		saldoAcreedor: number;
+		debe: string;
+		haber: string;
+		saldoDeudor: string;
+		saldoAcreedor: string;
 	};
 }
 
@@ -45,9 +49,13 @@ export async function obtenerBalanceComprobacion(
 	tenantId: string,
 	filtros: FiltrosComprobacion,
 ): Promise<ResultadoComprobacion> {
+	return prisma.$transaction((db) => leerBalanceComprobacion(db, tenantId, filtros), { isolationLevel: 'RepeatableRead' });
+}
+async function leerBalanceComprobacion(db: Prisma.TransactionClient, tenantId: string, filtros: FiltrosComprobacion): Promise<ResultadoComprobacion> {
+	const moneda = await functionalBookCurrency(db, tenantId);
 	const whereAsiento: Record<string, unknown> = {
 		tenantId,
-		estado: 'CONTABILIZADO',
+		OR: historicalPostedStatus,
 	};
 	if (filtros.periodoId) whereAsiento.periodoId = filtros.periodoId;
 	if (filtros.fechaDesde || filtros.fechaHasta) {
@@ -57,7 +65,7 @@ export async function obtenerBalanceComprobacion(
 		};
 	}
 
-	const agregados = await prisma.asientoLinea.groupBy({
+	const agregados = await db.asientoLinea.groupBy({
 		by: ['cuentaId'],
 		where: { asiento: whereAsiento },
 		_sum: { debe: true, haber: true },
@@ -65,7 +73,7 @@ export async function obtenerBalanceComprobacion(
 
 	const cuentasConMovimiento = agregados.map((a) => a.cuentaId);
 	const cuentas = cuentasConMovimiento.length
-		? await prisma.cuentaContable.findMany({
+		? await db.cuentaContable.findMany({
 				where: { cuentaContableId: { in: cuentasConMovimiento }, tenantId },
 				orderBy: { codigo: 'asc' },
 			})
@@ -75,30 +83,31 @@ export async function obtenerBalanceComprobacion(
 	const filas: FilaComprobacion[] = agregados
 		.map((a) => {
 			const cuenta = porId.get(a.cuentaId);
-			const sumaDebe = Number(a._sum.debe ?? 0);
-			const sumaHaber = Number(a._sum.haber ?? 0);
-			const diferencial = sumaDebe - sumaHaber;
+			const sumaDebe = bookDecimal(a._sum.debe);
+			const sumaHaber = bookDecimal(a._sum.haber);
+			const diferencial = sumaDebe.sub(sumaHaber);
 			return {
 				cuentaId: a.cuentaId,
 				codigo: cuenta?.codigo ?? '—',
 				nombre: cuenta?.nombre ?? 'Cuenta desconocida',
 				tipo: cuenta?.tipo ?? '',
 				naturaleza: cuenta?.naturaleza ?? '',
-				sumaDebe,
-				sumaHaber,
-				saldoDeudor: diferencial > 0 ? diferencial : 0,
-				saldoAcreedor: diferencial < 0 ? -diferencial : 0,
+				sumaDebe: sumaDebe.toFixed(),
+				sumaHaber: sumaHaber.toFixed(),
+				saldoDeudor: diferencial.gt(0) ? diferencial.toFixed() : '0',
+				saldoAcreedor: diferencial.lt(0) ? diferencial.negated().toFixed() : '0',
 			};
 		})
 		.sort((a, b) => a.codigo.localeCompare(b.codigo));
 
 	return {
 		filas,
+		moneda,
 		totales: {
-			debe: filas.reduce((s, f) => s + f.sumaDebe, 0),
-			haber: filas.reduce((s, f) => s + f.sumaHaber, 0),
-			saldoDeudor: filas.reduce((s, f) => s + f.saldoDeudor, 0),
-			saldoAcreedor: filas.reduce((s, f) => s + f.saldoAcreedor, 0),
+			debe: sumBookValues(filas.map((f) => f.sumaDebe)),
+			haber: sumBookValues(filas.map((f) => f.sumaHaber)),
+			saldoDeudor: sumBookValues(filas.map((f) => f.saldoDeudor)),
+			saldoAcreedor: sumBookValues(filas.map((f) => f.saldoAcreedor)),
 		},
 	};
 }

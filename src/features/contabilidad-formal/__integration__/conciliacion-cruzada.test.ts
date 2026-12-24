@@ -2,11 +2,14 @@
  * @description Verifica la conciliación cruzada contra PostgreSQL desechable:
  * moneda funcional, saldos bancarios extranjeros, corte parcial y aislamiento.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 import { seedPlanContable } from '@/features/contabilidad-formal/services/seed-plan-contable';
 import { obtenerConciliacionCruzada } from '@/features/contabilidad-formal/services/conciliacion-cruzada-service';
+import { obtenerBalanceComprobacion } from '@/features/contabilidad-formal/services/balance-comprobacion-service';
+import { leerLibroMayor, obtenerLibroMayor } from '@/features/contabilidad-formal/services/libro-mayor-service';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 
 interface Fixture {
@@ -303,6 +306,59 @@ describe('conciliación cruzada — integración PostgreSQL', { timeout: 60_000 
 		expect(resultado.rubros.every((r) =>
 			r.saldoLibros === null && r.saldoOperativo === null && r.diferencia === null,
 		)).toBe(true);
+	});
+
+	async function asientoR25(fixture: Fixture, numero: number, debeRol: string, haberRol: string, importe: string, fecha = '2026-02-01T12:00:00Z') {
+		const roles = await prisma.cuentaRolTenant.findMany({ where: { tenantId: fixture.tenantId } });
+		const id = (rol: string) => roles.find((r) => r.rol === rol)!.cuentaId;
+		const diario = await prisma.diario.findFirstOrThrow({ where: { tenantId: fixture.tenantId, codigo: 'CAJ' } });
+		return prisma.asiento.create({ data: {
+			tenantId: fixture.tenantId, diarioId: diario.diarioId, periodoId: fixture.periodoId,
+			numero, fecha: new Date(fecha), descripcion: 'R25 Reporte', origenTipo: 'r25_reportes', origenId: crypto.randomUUID(),
+			hash: crypto.randomUUID().replaceAll('-', '').repeat(2), createdBy: 'r25-reportes',
+			lineas: { create: [
+				{ orden: 1, cuentaId: id(debeRol), debe: importe, haber: 0, monedaOriginal: 'CUP', montoOriginal: importe },
+				{ orden: 2, cuentaId: id(haberRol), debe: 0, haber: importe, monedaOriginal: 'CUP', montoOriginal: importe },
+			] },
+		} });
+	}
+	it('R25 #126 conserva original revertido en comprobación y conciliación', async () => {
+		const fixture = await crearFixture('R25 reverso', 100);
+		const original = await asientoR25(fixture, 2, 'CAJA_PRINCIPAL', 'VENTAS_PRODUCTOS', '40');
+		const reverso = await asientoR25(fixture, 3, 'VENTAS_PRODUCTOS', 'CAJA_PRINCIPAL', '40');
+		await prisma.asiento.update({ where: { asientoId: original.asientoId }, data: { estado: 'ANULADO', revertidoPorId: reverso.asientoId } });
+		const caja = await prisma.cuentaRolTenant.findUniqueOrThrow({ where: { tenantId_rol: { tenantId: fixture.tenantId, rol: 'CAJA_PRINCIPAL' } } });
+		const balance = await obtenerBalanceComprobacion(fixture.tenantId, { periodoId: fixture.periodoId });
+		const rubro = (await obtenerConciliacionCruzada(fixture.tenantId, {})).rubros.find((r) => r.clave === 'TESORERIA');
+		expect(String(balance.filas.find((r) => r.cuentaId === caja.cuentaId)?.saldoDeudor)).toBe('100');
+		expect(rubro).toMatchObject({ saldoLibros: '100', saldoOperativo: '100', estado: 'OK' });
+	});
+	it('R25 #134 no mezcla subtotal previo con dos commits posteriores', async () => {
+		const fixture = await crearFixture('R25 snapshot mayor', 100);
+		const caja = await prisma.cuentaRolTenant.findUniqueOrThrow({ where: { tenantId_rol: { tenantId: fixture.tenantId, rol: 'CAJA_PRINCIPAL' } } });
+		let interleaved = false;
+		function interleave(db: Prisma.TransactionClient) {
+			const original = db.asientoLinea.groupBy.bind(db.asientoLinea);
+			return vi.spyOn(db.asientoLinea, 'groupBy').mockImplementation((async (args: never) => {
+				const result = await original(args);
+				if (!interleaved) {
+					interleaved = true;
+					await asientoR25(fixture, 2, 'CAJA_PRINCIPAL', 'VENTAS_PRODUCTOS', '40', '2026-01-20T12:00:00Z');
+					await asientoR25(fixture, 3, 'CAJA_PRINCIPAL', 'VENTAS_PRODUCTOS', '20');
+				}
+				return result;
+			}) as never);
+		}
+		const mayor = await prisma.$transaction(async (tx) => {
+			const spy = interleave(tx);
+			try {
+				return await leerLibroMayor(tx, fixture.tenantId, { cuentaId: caja.cuentaId, fechaDesde: '2026-02-01T00:00:00Z', fechaHasta: '2026-02-28T23:59:59Z' });
+			} finally { spy.mockRestore(); }
+		}, { isolationLevel: 'RepeatableRead' });
+		expect(interleaved).toBe(true);
+		expect(String(mayor.saldoFinal)).toBe('100');
+		const final = await obtenerLibroMayor(fixture.tenantId, { cuentaId: caja.cuentaId, fechaDesde: '2026-02-01T00:00:00Z', fechaHasta: '2026-02-28T23:59:59Z' });
+		expect(String(final.saldoFinal)).toBe('160');
 	});
 
 });
