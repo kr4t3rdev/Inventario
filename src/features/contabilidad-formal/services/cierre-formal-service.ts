@@ -295,9 +295,12 @@ export async function generarAsientoCierre(
 	// El cierre pertenece al período que cierra: si se aprueba con posterioridad
 	// a su fin, se fecha el último día del período.
 	const hoy = params.fecha ?? new Date();
-	const finCivil = endOfDay(periodo.fechaFin.toISOString());
+	// Solo las fechas civiles históricas a medianoche UTC representan el día entero.
+	// Un corte con hora explícita conserva su instante exacto, incluida la fracción.
+	const fin = periodo.fechaFin;
+	const finEfectivo = fin.toISOString().endsWith('T00:00:00.000Z') ? endOfDay(fin.toISOString()) : fin;
 	const fechaContable =
-		hoy < periodo.fechaInicio || hoy > finCivil ? finCivil : hoy;
+		hoy < periodo.fechaInicio || hoy > finEfectivo ? finEfectivo : hoy;
 
 	const resultado = await insertarAsientoConNumeracion(
 		tx,
