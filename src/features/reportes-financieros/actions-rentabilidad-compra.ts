@@ -5,6 +5,8 @@
  */
 "use server";
 
+import { Prisma } from "@/generated/prisma/client";
+import { isPersistedFifoAllocationSnapshotValid } from "@/lib/services/fifo-allocation";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { prisma } from "@/lib/prisma";
 import { requireFeature, requireTenant } from "@/lib/services/tenant-scope";
@@ -16,6 +18,7 @@ const COMPRA_SEARCH_SELECT = {
 	compraDocumentoId: true,
 	numeroFactura: true,
 	total: true,
+	moneda: true,
 	estado: true,
 	formaPago: true,
 	fechaCompra: true,
@@ -63,6 +66,7 @@ export interface CompraResult {
 	numeroFactura: string;
 	proveedorNombre: string | null;
 	total: number;
+	moneda: string;
 	estado: string;
 	formaPago: string;
 	fechaCompra: string;
@@ -131,6 +135,7 @@ export const searchComprasAction = withAction(
 			numeroFactura: c.numeroFactura,
 			proveedorNombre: c.proveedor?.nombre ?? null,
 			total: c.total,
+			moneda: c.moneda,
 			estado: c.estado,
 			formaPago: c.formaPago,
 			fechaCompra: c.fechaCompra.toISOString(),
@@ -176,6 +181,7 @@ export const getRentabilidadCompraAction = withAction(
 				numeroFactura: true,
 				fechaCompra: true,
 				total: true,
+				moneda: true,
 				estado: true,
 				formaPago: true,
 				proveedor: { select: { vendorId: true, nombre: true } },
@@ -202,6 +208,15 @@ export const getRentabilidadCompraAction = withAction(
 		}
 
 		const fechaCompra = compra.fechaCompra;
+		const monedaCompra = compra.moneda.trim().toUpperCase();
+		const foreign = monedaCompra !== "CUP";
+		const unavailable = () => new ActionError(
+			"Rentabilidad no disponible: la compra no tiene costo completo verificable en CUP.",
+			"VALORIZACION_MONEDA_NO_VERIFICABLE",
+		);
+		if (foreign && compra.items.reduce((sum, item) => sum + item.totalLinea, 0) !== compra.total) {
+			throw unavailable();
+		}
 
 		// 2. Para cada item, obtener allocations + ventas
 		const productos: ProductoAnalisis[] = await Promise.all(
@@ -211,6 +226,9 @@ export const getRentabilidadCompraAction = withAction(
 					where: { compraDocumentoItemId: item.compraDocumentoItemId },
 					select: {
 						cantidad: true,
+						costoUnitarioSnapshot: true, fifoMonedaOrigen: true, fifoFechaFuente: true,
+						fifoMonedaFuncional: true, fifoCostoFuncional: true, fifoTasaCambio: true,
+						fifoFechaTasa: true, fifoEvidenciaFx: true, recepcionItemId: true,
 						ventaItem: {
 							select: {
 								precioUnitario: true,
@@ -229,10 +247,22 @@ export const getRentabilidadCompraAction = withAction(
 					(s, a) => s + a.cantidad * (a.ventaItem?.precioUnitario ?? 0),
 					0,
 				);
-				const costoVendido = unidadesVendidas * item.precioUnitario;
+				// Only full direct-purchase coverage with canonical persisted CUP evidence
+				// can determine both the original purchase total and the sold cost.
+				if (foreign && (unidadesVendidas !== item.cantidad || !allocations.length ||
+					allocations.some((a) => a.recepcionItemId || a.fifoMonedaOrigen?.toUpperCase() !== monedaCompra ||
+						Number(a.costoUnitarioSnapshot) !== item.precioUnitario ||
+						a.fifoFechaFuente?.getTime() !== fechaCompra.getTime() ||
+						!isPersistedFifoAllocationSnapshotValid(a, "CUP")))) {
+					throw unavailable();
+				}
+				const costoVendido = foreign
+					? allocations.reduce((sum, a) => sum.plus(a.fifoCostoFuncional ?? 0), new Prisma.Decimal(0)).toNumber()
+					: unidadesVendidas * item.precioUnitario;
+				const costoTotalCompra = foreign ? costoVendido : item.totalLinea;
+				const costoUnitario = foreign ? costoTotalCompra / item.cantidad : item.precioUnitario;
 				const ganancia = ingresos - costoVendido;
 				const margen = ingresos > 0 ? (ganancia / ingresos) * 100 : 0;
-
 				// Días promedio para vender
 				const diasReales = allocations
 					.filter((a) => a.ventaItem?.createdAt)
@@ -270,8 +300,8 @@ export const getRentabilidadCompraAction = withAction(
 					productoId: item.productoId,
 					productoNombre: item.producto?.nombre ?? "Producto eliminado",
 					cantidadComprada: item.cantidad,
-					costoUnitario: item.precioUnitario,
-					costTotal: item.totalLinea,
+					costoUnitario,
+					costTotal: costoTotalCompra,
 					unidadesVendidas,
 					ingresos,
 					costoVendido,
@@ -287,7 +317,7 @@ export const getRentabilidadCompraAction = withAction(
 		);
 
 		// 3. Calcular resumen general
-		const totalComprado = compra.total;
+		const totalComprado = foreign ? productos.reduce((sum, p) => sum.plus(p.costTotal), new Prisma.Decimal(0)).toNumber() : compra.total;
 		const totalVendido = productos.reduce((s, p) => s + p.ingresos, 0);
 		const gananciaTotal = productos.reduce((s, p) => s + p.ganancia, 0);
 		const costoTotalVendido = productos.reduce((s, p) => s + p.costoVendido, 0);
@@ -310,7 +340,8 @@ export const getRentabilidadCompraAction = withAction(
 				compraDocumentoId: compra.compraDocumentoId,
 				numeroFactura: compra.numeroFactura,
 				fechaCompra: compra.fechaCompra.toISOString(),
-				total: compra.total,
+				total: totalComprado,
+				monedaOrigen: monedaCompra,
 				estado: compra.estado,
 				formaPago: compra.formaPago,
 				proveedor: compra.proveedor,

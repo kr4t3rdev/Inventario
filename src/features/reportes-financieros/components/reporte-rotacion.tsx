@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { format, subDays } from 'date-fns';
 import { FileDown } from 'lucide-react';
 
@@ -27,8 +27,10 @@ export function ReporteRotacion() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const version = useRef(0);
   const consultar = async (evento?: React.FormEvent<HTMLFormElement>) => {
     evento?.preventDefault();
+    const consulta = ++version.current;
     setIsLoading(true);
     setError(null);
     try {
@@ -36,17 +38,21 @@ export function ReporteRotacion() {
         fechaDesde: new Date(`${desde}T00:00:00.000Z`),
         fechaHasta: new Date(`${hasta}T00:00:00.000Z`),
       });
+      if (consulta !== version.current) return;
       if (respuesta.success) setDatos(respuesta.data);
       else { setDatos(null); setError(respuesta.error?.message ?? 'No se pudo consultar la rotación'); }
     } catch {
+      if (consulta !== version.current) return;
       setDatos(null);
       setError('No se pudo consultar la rotación');
     } finally {
-      setIsLoading(false);
+      if (consulta === version.current) setIsLoading(false);
     }
   };
 
   const cambiarPeriodo = (tipo: 'desde' | 'hasta', valor: string) => {
+    version.current++;
+    setIsLoading(false);
     if (tipo === 'desde') setDesde(valor);
     else setHasta(valor);
     setDatos(null);
@@ -55,11 +61,15 @@ export function ReporteRotacion() {
 
   const exportar = () => {
     if (!datos) return;
+    const inicio = datos.periodo.inicio.slice(0, 10);
+    const finInclusivo = new Date(datos.periodo.fin);
+    finInclusivo.setUTCDate(finInclusivo.getUTCDate() - 1);
+    const fin = finInclusivo.toISOString().slice(0, 10);
     exportToCsv(datos.porProducto.map((fila) => ({
-      'Fecha desde': desde, 'Fecha hasta': hasta, Producto: fila.productoNombre,
+      'Fecha desde': inicio, 'Fecha hasta': fin, Producto: fila.productoNombre,
       'Unidades salidas': fila.unidadesSalidas, 'Existencias promedio': fila.existenciasPromedio,
       Rotación: fila.rotacion ?? 'Sin existencias',
-    })), `Rotacion_Inventario_${desde}_${hasta}`);
+    })), `Rotacion_Inventario_${inicio}_${fin}`);
   };
 
   return (
