@@ -1,4 +1,5 @@
 import prisma from '@/lib/prisma'
+import type { Prisma } from '@/generated/prisma/client'
 
 /**
  * @description Reset all products and categories for a specific tenant when EAN-13 is activated.
@@ -7,15 +8,16 @@ import prisma from '@/lib/prisma'
  * @param {string} tenantId - ID del tenant cuyo catálogo se va a resetear.
  * @returns Promise<{deletedProducts: number, deletedCategorias: number}>
  */
-export async function resetProductsForEan13(tenantId: string): Promise<{
+export async function resetProductsForEan13(tenantId: string, tx?: Prisma.TransactionClient): Promise<{
   deletedProducts: number
   deletedCategorias: number
 }> {
-  const productos = await prisma.producto.deleteMany({ where: { tenantId } })
+  if (!tx) return prisma.$transaction(client => resetProductsForEan13(tenantId, client))
+  const productos = await tx.producto.deleteMany({ where: { tenantId } })
 
   // Break self-referential FK before bulk-deleting categories
-  await prisma.categoria.updateMany({ where: { tenantId }, data: { parentId: null } })
-  const categorias = await prisma.categoria.deleteMany({ where: { tenantId } })
+  await tx.categoria.updateMany({ where: { tenantId }, data: { parentId: null } })
+  const categorias = await tx.categoria.deleteMany({ where: { tenantId } })
 
   return { deletedProducts: productos.count, deletedCategorias: categorias.count }
 }
@@ -26,10 +28,10 @@ export async function resetProductsForEan13(tenantId: string): Promise<{
  * @param {string} tenantId - ID del tenant cuyos códigos se van a limpiar.
  * @returns Promise<{clearedProducts: number}>
  */
-export async function clearEan13Codes(tenantId: string): Promise<{
+export async function clearEan13Codes(tenantId: string, tx?: Prisma.TransactionClient): Promise<{
   clearedProducts: number
 }> {
-  const result = await prisma.producto.updateMany({
+  const result = await (tx ?? prisma).producto.updateMany({
     where: { tenantId },
     data: {
       codigoNegocio: null,

@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
     miEmpresa: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -41,6 +43,7 @@ const manager: AuthenticatedUser = {
 describe('upsertMiEmpresa - ventana de alerta de vencimiento', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.$transaction).mockImplementation((async (cb: (tx: typeof prisma) => unknown) => cb(prisma)) as never);
     vi.mocked(prisma.miEmpresa.findUnique).mockResolvedValue(null as never);
     vi.mocked(prisma.miEmpresa.upsert).mockResolvedValue({ id: 'empresa-1' } as never);
   });
