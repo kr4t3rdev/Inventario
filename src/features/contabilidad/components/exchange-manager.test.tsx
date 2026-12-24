@@ -83,6 +83,20 @@ describe('ExchangeManager — moneda principal desde la política contable', () 
     })
   })
 
+  it('R26 #147 conserva lectura de monedas pero oculta edición global al tenant', async () => {
+    render(<ExchangeManager />)
+    await screen.findByText('Moneda principal activa')
+    expect(screen.queryByRole('button', { name: 'Nueva moneda' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument()
+  })
+
+  it('R26 #147 muestra edición global para plataforma autorizada', async () => {
+    render(<ExchangeManager puedeGestionarCatalogoGlobal />)
+    await screen.findByText('Moneda principal activa')
+    expect(screen.getByRole('button', { name: 'Nueva moneda' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Editar' })).toHaveLength(2)
+  })
+
   it('muestra la moneda de la política contable como principal, no la del catálogo', async () => {
     render(<ExchangeManager />)
 

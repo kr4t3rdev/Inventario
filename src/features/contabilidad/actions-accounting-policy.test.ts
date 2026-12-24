@@ -73,6 +73,7 @@ describe('accounting policy actions', () => {
       actorUserId: 'user-a',
       functionalCurrencyCode: 'CUP',
       origin: 'TENANT_UI',
+      allowCurrencyChange: false,
     }));
   });
 
