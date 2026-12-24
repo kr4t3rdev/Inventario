@@ -54,6 +54,7 @@ describe('SalesAgentTenantPaymentSection', () => {
         tenantId: 'tenant-1',
         tenantLicenseId: 'license-1',
         amountPaidUsd: 100,
+        expectedPaymentCycleEndsAt: '2030-01-01T00:00:00.000Z',
         idempotencyKey: 'sales-agent:license-1:2030-01-01T00:00:00.000Z',
       });
     });

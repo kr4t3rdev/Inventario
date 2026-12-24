@@ -167,6 +167,33 @@ describe('sales-agent actions', () => {
     expect(expectActionSuccess(result).data).not.toHaveProperty('tenantId');
   });
 
+  it('R29 #213 excludes referrals without active membership and includes an older eligible license', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue(agent as never);
+    vi.mocked(prisma.salesAgentProfile.findUnique).mockResolvedValue({
+      referralCode: 'SA-OWNER', status: 'active',
+    } as never);
+    const valid = { activa: true, expiracion: new Date('2030-01-01') };
+    const laterInactive = { activa: false, expiracion: new Date('2031-01-01') };
+    const fixture = Array.from({ length: 11 }, (_, i) => ({
+      salesAgentReferralId: String(i), status: 'attributed',
+      referredTenant: { nombre: 'Tenant', _count: { memberships: i === 10 ? 0 : 1 },
+        licencias: i === 0 ? [laterInactive, valid] : [valid] },
+    }));
+    vi.mocked(prisma.salesAgentReferral.findMany).mockResolvedValue(fixture as never);
+    vi.mocked(prisma.salesAgentCommissionLedger.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.salesAgentBalance.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.salesAgentPayout.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.notification.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.tasaCambio.findFirst).mockResolvedValue(null);
+    const result = await getSalesAgentDashboardAction({});
+    expect(result).toMatchObject({ success: true, data: {
+      summary: { activeReferrals: 10, commissionRate: '0.05' },
+      referrals: [expect.objectContaining({ tenant: expect.objectContaining({ licenseStatus: 'active' }) }),
+        ...Array.from({ length: 9 }, () => expect.anything()),
+        expect.objectContaining({ tenant: expect.objectContaining({ licenseStatus: 'inactive' }) })],
+    } });
+  });
+
   it('impide que un gestor consulte datos de otro gestor', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(agent as never);
 
@@ -190,6 +217,7 @@ describe('sales-agent actions', () => {
       attributedAt: new Date('2026-07-01T00:00:00.000Z'),
       referredTenant: {
         nombre: 'Comercial Permitido',
+        _count: { memberships: 1 },
         licencias: [{
           activa: true,
           expiracion: new Date('2030-01-01T00:00:00.000Z'),

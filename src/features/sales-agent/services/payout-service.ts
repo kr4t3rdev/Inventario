@@ -3,7 +3,7 @@ import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 
-import { calculateSalesAgentPayout } from './commission-service';
+import { calculatePayoutCup, calculateSalesAgentPayout } from './commission-service';
 import {
   createSalesAgentEvent,
   deliverSalesAgentEmails,
@@ -76,6 +76,9 @@ export async function confirmSalesAgentPayout(input: ConfirmSalesAgentPayoutInpu
       throw new ActionError('El Gestor no tiene saldo disponible', 'INSUFFICIENT_BALANCE');
     }
 
+    if (!calculatePayoutCup(amountUsd, rate).gt(0)) {
+      throw new ActionError('El monto convertido a CUP debe ser mayor que cero', 'VALIDATION_ERROR');
+    }
     let snapshot;
     try {
       snapshot = calculateSalesAgentPayout({
