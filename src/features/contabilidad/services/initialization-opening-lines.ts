@@ -2,13 +2,17 @@ import { Prisma } from '@/generated/prisma/client';
 import type { InitializationData } from './initialization-contract';
 import type { ValuedOpeningAccount } from './initialization-valuation';
 
+export function openingTreasuryRole(tipoCuenta: string): 'CAJA_PRINCIPAL' | 'BANCOS' {
+  return tipoCuenta.trim().toUpperCase() === 'EFECTIVO' ? 'CAJA_PRINCIPAL' : 'BANCOS';
+}
+
 export type OpeningCounterpartRol = 'CAPITAL_SOCIAL' | 'DEUDAS_RECIBIDAS' | 'RESULTADOS_ACUMULADOS';
 
 export type OpeningEntryLine = {
   index: number;
   numeroCuenta: string;
   lado: 'DEBE' | 'HABER';
-  rolCuenta: 'BANCOS' | 'INVENTARIOS' | 'CXC_CLIENTES' | 'CXP_PROVEEDORES' | OpeningCounterpartRol;
+  rolCuenta: 'BANCOS' | 'CAJA_PRINCIPAL' | 'INVENTARIOS' | 'CXC_CLIENTES' | 'CXP_PROVEEDORES' | OpeningCounterpartRol;
   moneda: string;
   montoOriginal: string;
   tasaCambio: number | null;
@@ -40,7 +44,7 @@ export type OpeningEntryLines = {
 
 /**
  * @description Construye las líneas del asiento de apertura desde las cuentas
- * valoradas: cada cuenta debita Bancos y acredita su contrapartida (capital,
+ * valoradas: cada cuenta debita Caja o Bancos y acredita su contrapartida (capital,
  * deuda o resultados acumulados para saldos no documentados). El inventario
  * debita Inventarios contra Resultados acumulados. Cada fila de CxC debita
  * CxC contra Resultados acumulados y cada fila de CxP debita Resultados
@@ -87,7 +91,7 @@ export function buildOpeningEntryLines(input: {
       index,
       numeroCuenta: cuenta.numeroCuenta,
       lado: 'DEBE',
-      rolCuenta: 'BANCOS',
+      rolCuenta: openingTreasuryRole(cuenta.tipoCuenta),
       moneda: cuenta.moneda,
       montoOriginal: cuenta.saldoInicial,
       tasaCambio: v.tasaCambio,

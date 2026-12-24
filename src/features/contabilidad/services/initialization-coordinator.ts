@@ -270,8 +270,7 @@ function decimalEquals(left: unknown, right: unknown): boolean {
 /**
  * @description Re-verifica en solo lectura una inicialización completada: fila
  * y hash, período, apertura con su detalle, asiento de apertura línea a línea,
- * identidad de las cuentas contra el detalle (número, moneda, cuenta contable
- * inicial) y totales por moneda contra la evidencia inmutable (líneas DEBE del
+ * identidad estable de las cuentas (id, tenant, moneda, cuenta contable inicial) y totales por moneda contra la evidencia inmutable (líneas DEBE del
  * asiento + inyecciones). El saldo operativo vivo no se compara: un cobro o pago
  * posterior no invalida el replay. Cualquier diferencia rechaza el replay como
  * incompleto, sin escribir nada.
@@ -339,12 +338,15 @@ export async function verifyInitializationReplay(input: {
     if (typeof cuenta.cuentaId !== 'string') throw incompleteError();
     const persisted = await prisma.cuentaBancaria.findUnique({ where: { cuentaId: cuenta.cuentaId as string } });
     if (!persisted || persisted.tenantId !== input.tenantId || persisted.moneda !== cuenta.moneda ||
-      (cuenta.nombreCuenta != null && persisted.nombreCuenta !== cuenta.nombreCuenta) ||
       (cuenta.cuentaContableInicialId != null && persisted.cuentaContableInicialId !== cuenta.cuentaContableInicialId)) {
       throw incompleteError();
     }
     const detalleCuenta = detalleByCuentaId.get(cuenta.cuentaId as string);
-    if (!detalleCuenta || detalleCuenta.numeroCuenta !== persisted.numeroCuenta ||
+    // Los nombres y números históricos forman parte del expediente original,
+    // no deben compararse con los metadatos operativos editables.
+    if (!detalleCuenta || typeof detalleCuenta.numeroCuenta !== 'string' ||
+      detalleCuenta.moneda !== cuenta.moneda ||
+      (detalleCuenta.cuentaContableInicialId ?? null) !== (cuenta.cuentaContableInicialId ?? null) ||
       !decimalEquals(detalleCuenta.saldoOriginal, cuenta.saldo)) {
       throw incompleteError();
     }
@@ -609,8 +611,20 @@ export async function verifyInitializationReplay(input: {
       injectedByCurrency.set(inyeccion.moneda, current.add(new Prisma.Decimal(inyeccion.montoRecibido.toString())));
     }
     if (ref.tipo === 'ANTICIPO') {
-      const movimiento = await prisma.anticipoMovimiento.findFirst({ where: { idempotencyKey: ref.referencia } });
-      if (!movimiento) throw incompleteError();
+      const movimientos = await prisma.anticipoMovimiento.findMany({
+        where: { idempotencyKey: ref.referencia, tipoMovimiento: 'RECEPCION', anticipo: { tenantId: input.tenantId } },
+      });
+      if (movimientos.length !== 1) throw incompleteError();
+      const movimiento = movimientos[0];
+      const asiento = await prisma.asiento.findFirst({
+        where: { tenantId: input.tenantId, periodoId: stored.periodoId as string,
+          origenTipo: 'anticipo_movimiento', origenId: movimiento.movimientoId,
+          OR: [{ estado: 'CONTABILIZADO' }, { estado: 'ANULADO', revertidoPorId: { not: null } }] },
+        select: { asientoId: true },
+      });
+      // La referencia antigua podía ser nula; solo se admite con asiento real,
+      // sin modificar su evidencia histórica ni inventar una referencia.
+      if (!asiento || (ref.asientoId != null && ref.asientoId !== asiento.asientoId)) throw incompleteError();
       // El asiento de apertura excluye los índices de anticipo: su pierna de
       // banco la aporta el evento formal del movimiento, así que su importe
       // suma aquí igual que las inyecciones de capital.

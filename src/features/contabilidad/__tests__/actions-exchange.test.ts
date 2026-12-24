@@ -196,6 +196,45 @@ describe('actions-exchange', () => {
     expect(prismaMock.tasaCambio.create).not.toHaveBeenCalled()
   })
 
+  it('R26 #147 tenant manager puede leer pero no mutar catálogo global', async () => {
+    getCurrentUserMock.mockResolvedValue({ userId: 'manager', tenantId: 'tenant-1',
+      role: 'user', tenantRole: 'manager', isActive: true,
+      planFeatures: { 'multi-moneda': true } })
+    prismaMock.moneda.findUnique.mockImplementation(async ({ where }) => where.codigo === 'EUR' ? null : { codigo: 'USD', isActive: true })
+    prismaMock.moneda.create.mockResolvedValue({ codigo: 'EUR' })
+    exchangeProviderMock.exchangeRateProvider.getCurrency.mockResolvedValue({ codigo: 'USD', isActive: true })
+    exchangeProviderMock.exchangeRateProvider.getLatestRate.mockResolvedValue(null)
+    exchangeProviderMock.exchangeRateProvider.createRate.mockResolvedValue({ tasaId: 'new' })
+    prismaMock.moneda.update.mockResolvedValue({ codigo: 'USD' })
+    const { createMonedaAction, updateMonedaAction, updateTasaCambioAction, getMonedasAction } =
+      await import('@/features/contabilidad/actions-exchange')
+    exchangeProviderMock.exchangeRateProvider.listCurrencies.mockResolvedValue([])
+    expect((await getMonedasAction()).success).toBe(true)
+    const results = await Promise.all([
+      createMonedaAction({ codigo: 'EUR', nombre: 'Euro', simbolo: '€', esPrincipal: true }),
+      updateMonedaAction({ codigo: 'USD', isActive: false, esPrincipal: true }),
+      updateTasaCambioAction({ monedaOrigenId: 'USD', monedaDestino: 'CUP', tasa: 500 }),
+    ])
+    expect(results.map(r => expectActionFailure(r).error?.code)).toEqual(['FORBIDDEN', 'FORBIDDEN', 'FORBIDDEN'])
+    expect(prismaMock.moneda.create).not.toHaveBeenCalled()
+    expect(prismaMock.moneda.update).not.toHaveBeenCalled()
+    expect(prismaMock.moneda.updateMany).not.toHaveBeenCalled()
+    expect(exchangeProviderMock.exchangeRateProvider.createRate).not.toHaveBeenCalled()
+  })
+
+  it('R26 #147 permite al admin global gestionar monedas y tasas mediante los mismos contratos', async () => {
+    prismaMock.moneda.findUnique.mockImplementation(async ({ where }) => where.codigo === 'EUR' ? null : { codigo: 'USD', isActive: true })
+    prismaMock.moneda.create.mockResolvedValue({ codigo: 'EUR' })
+    prismaMock.moneda.update.mockResolvedValue({ codigo: 'USD' })
+    exchangeProviderMock.exchangeRateProvider.getCurrency.mockResolvedValue({ codigo: 'USD', isActive: true })
+    exchangeProviderMock.exchangeRateProvider.getLatestRate.mockResolvedValue(null)
+    exchangeProviderMock.exchangeRateProvider.createRate.mockResolvedValue({ tasaId: 'new' })
+    const { createMonedaAction, updateMonedaAction, updateTasaCambioAction } = await import('@/features/contabilidad/actions-exchange')
+    expect((await createMonedaAction({ codigo: 'EUR', nombre: 'Euro', simbolo: '€' })).success).toBe(true)
+    expect((await updateMonedaAction({ codigo: 'USD', isActive: false })).success).toBe(true)
+    expect((await updateTasaCambioAction({ monedaOrigenId: 'USD', monedaDestino: 'CUP', tasa: 500 })).success).toBe(true)
+  })
+
   describe('cambiarMonedaPrincipalAction', () => {
     const empresarialUser = {
       userId: 'user-1',

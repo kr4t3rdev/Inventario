@@ -31,7 +31,7 @@ import {
 } from './services/initialization-idempotency';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { valueOpeningAccounts } from './services/initialization-valuation';
-import { buildOpeningEntryLines } from './services/initialization-opening-lines';
+import { buildOpeningEntryLines, openingTreasuryRole } from './services/initialization-opening-lines';
 import { ensureCutoffPeriod } from './services/initialization-period';
 import { persistInitialInventory } from './services/initial-inventory-persistence';
 import { reconcileInitialInventory } from './services/initial-inventory-reconciliation';
@@ -451,7 +451,7 @@ export const initializeBankAccountsAction = withAction(
         cuentasPorPagar: payables.filas,
       });
       const periodo = await ensureCutoffPeriod(tx, { tenantId, fechaCorte: parsed.fechaCorte, actor: user.userId });
-      const bancosCuentaId = await resolveRoleAccountId(tx, tenantId, 'BANCOS').catch(() => null);
+
       const createdAccounts: Array<{ cuentaId: string; nombreCuenta: string; saldo: number; moneda: string; cuentaContableInicialId: string | null }> = [];
       const asientos: OpeningAsientoRef[] = [];
       const deudas: InitialDebtDetail[] = [];
@@ -493,17 +493,22 @@ export const initializeBankAccountsAction = withAction(
       for (const [index, item] of parsed.cuentas.entries()) {
         const openingBalance = Number(item.saldoInicial);
         const isAdvance = item.origen?.tipo === 'ANTICIPO';
+        const treasuryRole = openingTreasuryRole(item.tipoCuenta);
+        const cuentaContableInicialId = await resolveRoleAccountId(tx, tenantId, treasuryRole).catch((error: unknown) => {
+          if (openingBalance > 0) throw error;
+          return null;
+        });
         const created = await tx.cuentaBancaria.create({
           data: {
             nombreCuenta: item.nombreCuenta,
             nombreBanco: item.nombreBanco,
             numeroCuenta: item.numeroCuenta,
-            tipoCuenta: item.tipoCuenta,
+            tipoCuenta: item.tipoCuenta.trim().toUpperCase(),
             saldo: isAdvance ? 0 : openingBalance,
             moneda: item.moneda,
             isActive: true,
             tenantId,
-            cuentaContableInicialId: bancosCuentaId,
+            cuentaContableInicialId,
           },
           select: CUENTA_SELECT,
         });
@@ -562,7 +567,13 @@ export const initializeBankAccountsAction = withAction(
                 fxEvidenceFingerprint: valued[index].fxEvidenceFingerprint,
               },
             });
-            asientos.push({ tipo: 'ANTICIPO', asientoId: null, estado: movement.idempotentReplay ? 'YA_EXISTENTE' : 'EMITIDO_POR_FLUJO', referencia: movementKey });
+            const postedAdvance = await tx.asiento.findFirst({
+              where: { tenantId, periodoId: periodo.periodoId, origenTipo: 'anticipo_movimiento',
+                origenId: movement.movimientoId, estado: 'CONTABILIZADO' },
+              select: { asientoId: true },
+            });
+            if (!postedAdvance) throw new ActionError('El anticipo inicial no tiene asiento formal confirmado', 'INITIALIZATION_POSTING_NO_CONFIRMADO');
+            asientos.push({ tipo: 'ANTICIPO', asientoId: postedAdvance.asientoId, estado: movement.idempotentReplay ? 'YA_EXISTENTE' : 'CONTABILIZADO', referencia: movementKey });
             await AuditLogService.logStrict({
               accion: 'CREATE', entidad: 'ANTICIPO', entidadId: anticipo.anticipoId,
               usuarioId: user.userId,
@@ -571,6 +582,10 @@ export const initializeBankAccountsAction = withAction(
           } else {
             const isCapital = item.origen.tipo === 'CAPITAL_SOCIAL';
             const resolvedRate = valued[index].tasaCambio;
+            const montoConvertido = new Prisma.Decimal(valued[index].montoFuncional);
+            const treasuryEvidence = { version: 1, functionalCurrency,
+              medium: treasuryRole === 'CAJA_PRINCIPAL' ? 'CAJA' : 'BANCOS',
+              linkedLedgerId: cuentaContableInicialId } as const;
             const counterpart = await tx.inyeccionCapital.create({
               data: {
                 tenantId,
@@ -578,6 +593,8 @@ export const initializeBankAccountsAction = withAction(
                 montoRecibido: openingBalance,
                 moneda: item.moneda,
                 tasaCambio: resolvedRate,
+                montoConvertido,
+                formalPostingEvidence: treasuryEvidence,
                 cuentaId: created.cuentaId,
                 socio: isCapital ? item.origen.tercero : null,
                 entidadPrestamista: isCapital ? null : item.origen.tercero,
@@ -596,6 +613,9 @@ export const initializeBankAccountsAction = withAction(
               monto: openingBalance,
               moneda: item.moneda,
               tasaCambio: resolvedRate,
+              montoConvertido,
+              treasuryEvidence,
+              cuentaId: created.cuentaId,
               referencia: movementKeyFor(parsed.idempotencyKey, index),
               descripcion: 'Contrapartida del saldo inicial de la cuenta bancaria',
               tipo: isCapital ? 'CAPITAL_SOCIAL' : 'DEUDA_EXTERNA',
@@ -611,7 +631,7 @@ export const initializeBankAccountsAction = withAction(
               const deuda = await persistInitialDebt(tx, {
                 tenantId, inicializacionId, fechaCorte: parsed.fechaCorte, tasas: parsed.tasas,
                 monedaFuncional: functionalCurrency, numeroCuenta: item.numeroCuenta, moneda: item.moneda,
-                saldoInicial: item.saldoInicial, tercero: item.origen.tercero, tasaCambio: item.origen.tasaCambio,
+                saldoInicial: item.saldoInicial, tercero: item.origen.tercero, tasaCambio: resolvedRate == null ? undefined : String(resolvedRate),
                 proveedorId: item.origen.proveedorId, tasaInteres: item.origen.tasaInteres,
                 tasaInteresMoratorio: item.origen.tasaInteresMoratorio, fechaVencimiento: item.origen.fechaVencimiento,
                 cuentaBancariaId: created.cuentaId, inyeccionId: counterpart.id, usuarioId: user.userId,
@@ -652,7 +672,7 @@ export const initializeBankAccountsAction = withAction(
             fuenteSaldoInicial: item.origen?.tipo ?? null,
           },
         }, tx);
-        createdAccounts.push({ cuentaId: created.cuentaId, nombreCuenta: item.nombreCuenta, saldo: openingBalance, moneda: item.moneda, cuentaContableInicialId: bancosCuentaId });
+        createdAccounts.push({ cuentaId: created.cuentaId, nombreCuenta: item.nombreCuenta, saldo: openingBalance, moneda: item.moneda, cuentaContableInicialId });
       }
       const openingEntry = await postOpeningEntry(tx, {
         tenantId, userId: user.userId, periodoId: periodo.periodoId,

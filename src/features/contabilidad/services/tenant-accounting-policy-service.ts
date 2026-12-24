@@ -20,6 +20,7 @@ import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 export type PolicyErrorCode =
   | 'TENANT_ACCOUNTING_POLICY_REQUIRED'
   | 'FUNCTIONAL_CURRENCY_NOT_AVAILABLE'
+  | 'FEATURE_NOT_AVAILABLE'
   | 'FUNCTIONAL_CURRENCY_IMMUTABLE'
   | 'ACCOUNTING_POLICY_CONFLICT'
   | 'ACCOUNTING_POLICY_FORBIDDEN'
@@ -167,6 +168,16 @@ export async function provisionTenantAccountingPolicyInTransaction(
     };
     await auditProvisioningResult(tx, input, result);
     return result;
+  }
+
+  // La lectura de la Server Action no es una reserva. Si otra petición creó
+  // la política, una inicialización sin el feature no puede cambiarla.
+  if (existing && input.origin === 'TENANT_UI' && input.allowCurrencyChange !== true) {
+    throw new TenantAccountingPolicyError(
+      'Tu plan actual no permite cambiar la moneda principal', 'FEATURE_NOT_AVAILABLE',
+      { result: 'BLOCKED', functionalCurrencyCode: currencyCode,
+        existingCurrencyCode: existing.functionalCurrencyCode, evidence: 'REVIEW_REQUIRED' },
+    );
   }
 
   const evidence = await classifyAccountingPolicyEvidence(
@@ -348,6 +359,7 @@ interface SetTenantAccountingPolicyParams {
   tenantId: string;
   functionalCurrencyCode: string;
   updatedBy: string;
+  allowCurrencyChange?: boolean;
 }
 
 /**
@@ -363,6 +375,7 @@ export async function setTenantAccountingPolicy(
     functionalCurrencyCode: params.functionalCurrencyCode,
     actorUserId: params.updatedBy,
     origin: 'TENANT_UI',
+    allowCurrencyChange: params.allowCurrencyChange === true,
     reason: 'Configuración interactiva de moneda funcional',
     correlationId: `legacy-${params.tenantId}`,
   });

@@ -118,6 +118,7 @@ export default function ExchangePage() {
       </div>
       <div className={surfaceCardClass}>
         <ExchangeManager
+          puedeGestionarCatalogoGlobal={user?.role === 'admin'}
           puedeCambiarMonedaPrincipal={
             user?.role === 'admin' ||
             user?.planFeatures?.['moneda-principal-cambio'] === true

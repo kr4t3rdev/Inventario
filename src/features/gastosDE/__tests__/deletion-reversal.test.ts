@@ -11,7 +11,9 @@ const tx = vi.hoisted(() => ({
   transaccionMoneda: { deleteMany: vi.fn() },
   anticipoMovimiento: { findMany: vi.fn() },
   anticipo: { update: vi.fn(), findUnique: vi.fn() },
-  $queryRaw: vi.fn(),
+  $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+  $executeRaw: vi.fn().mockResolvedValue(1),
+  asiento: { findMany: vi.fn().mockResolvedValue([]) },
 }));
 
 const prisma = vi.hoisted(() => ({

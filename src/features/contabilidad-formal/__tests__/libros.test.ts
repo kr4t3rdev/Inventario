@@ -624,7 +624,7 @@ describe('obtenerConciliacionCruzada', () => {
 		expect(tesoreria.nota).toMatch(/moneda distinta de la funcional/i);
 		expect(prismaMock.cuentaBancaria.findMany).toHaveBeenCalledWith({
 			where: { tenantId: TENANT, isActive: true },
-			select: { saldo: true, moneda: true },
+			select: { saldo: true, moneda: true, cuentaContableInicialId: true },
 		});
 	});
 

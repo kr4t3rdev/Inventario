@@ -10,6 +10,7 @@ export interface AccountingEvidenceClient {
   reconciliacionVenta: CountDelegate;
   reconciliacionServicio: CountDelegate;
   reconciliacionGasto: CountDelegate;
+  asiento: CountDelegate;
 }
 
 /**
@@ -23,7 +24,7 @@ export async function classifyAccountingPolicyEvidence(
   tenantId: string,
 ): Promise<AccountingPolicyEvidenceResult> {
   try {
-    const [checkpoints, snapshots, sales, services, expenses] = await Promise.all([
+    const [checkpoints, snapshots, sales, services, expenses, formalEntries] = await Promise.all([
       client.financialAuxiliaryCheckpoint.count({ where: { tenantId } }),
       client.snapshotPeriodo.count({
         where: { periodo: { tenantId, estado: 'APROBADO' } },
@@ -31,8 +32,9 @@ export async function classifyAccountingPolicyEvidence(
       client.reconciliacionVenta.count({ where: { tenantId, fxEvidenceVersion: 1 } }),
       client.reconciliacionServicio.count({ where: { tenantId, fxEvidenceVersion: 1 } }),
       client.reconciliacionGasto.count({ where: { tenantId, fxEvidenceVersion: 1 } }),
+      client.asiento.count({ where: { tenantId, estado: { in: ['CONTABILIZADO', 'ANULADO'] } } }),
     ]);
-    const counts = { checkpoints, snapshots, sales, services, expenses };
+    const counts = { checkpoints, snapshots, sales, services, expenses, formalEntries };
 
     return {
       classification: Object.values(counts).some((count) => count > 0) ? 'PRESENT' : 'NONE',

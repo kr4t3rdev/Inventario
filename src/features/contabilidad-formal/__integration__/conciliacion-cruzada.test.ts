@@ -227,6 +227,25 @@ describe('conciliación cruzada — integración PostgreSQL', { timeout: 60_000 
 		if (creoMonedaCUP) await prisma.moneda.delete({ where: { codigo: 'CUP' } });
 	});
 
+	it('R26 #146 incluye mayor exclusivo vinculado sin duplicar tesorería genérica', async () => {
+		const fixture = await crearFixture('R26 linked treasury', 100);
+		const linked = await prisma.cuentaContable.create({ data: {
+			tenantId: fixture.tenantId, codigo: 'R26.146', nombre: 'Banco vinculado',
+			tipo: 'ACTIVO', naturaleza: 'DEUDORA',
+		} });
+		await prisma.cuentaBancaria.update({ where: { cuentaId: fixture.cuentaBancariaId },
+			data: { cuentaContableInicialId: linked.cuentaContableId } });
+		const caja = await prisma.cuentaRolTenant.findUniqueOrThrow({ where: {
+			tenantId_rol: { tenantId: fixture.tenantId, rol: 'CAJA_PRINCIPAL' },
+		} });
+		await prisma.asientoLinea.updateMany({ where: { tenantId: fixture.tenantId, cuentaId: caja.cuentaId },
+			data: { cuentaId: linked.cuentaContableId } });
+		const result = await obtenerConciliacionCruzada(fixture.tenantId, {});
+		expect(result.rubros.find(r => r.clave === 'TESORERIA')).toMatchObject({
+			saldoLibros: '100', saldoOperativo: '100', diferencia: '0', estado: 'OK',
+		});
+	});
+
 	it('concilia un saldo CUP real y no mezcla datos de otro tenant', async () => {
 		const fixtureB = await crearFixture('Conciliación B', 999);
 

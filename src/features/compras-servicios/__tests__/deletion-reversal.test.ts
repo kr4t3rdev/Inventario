@@ -15,7 +15,9 @@ const tx = vi.hoisted(() => ({
   anticipoMovimiento: { findMany: vi.fn() },
   anticipo: { findUnique: vi.fn(), update: vi.fn() },
   anticipoMovimientoCreate: vi.fn(),
-  $queryRaw: vi.fn(),
+  asiento: { findMany: vi.fn().mockResolvedValue([]) },
+  $executeRaw: vi.fn().mockResolvedValue(1),
+  $queryRaw: vi.fn().mockResolvedValue([{ version: 0 }]),
 }));
 const prisma = vi.hoisted(() => ({
   $transaction: vi.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
