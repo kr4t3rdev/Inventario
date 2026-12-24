@@ -248,7 +248,7 @@ describe("Productos Server Actions", () => {
 			descripcion: "Descripción",
 			precioCosto: 500,
 			precioVenta: 1000,
-			stock: 100,
+			stock: 0,
 			stockMinimo: 5,
 			codigoInterno: null as string | null,
 			proveedorCodigo: null as string | null,
@@ -261,7 +261,7 @@ describe("Productos Server Actions", () => {
 			fotos: [],
 		};
 
-		it("espera el bloqueo contable antes de crear stock inicial", async () => {
+		it("espera el bloqueo contable antes de crear el catálogo", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			vi.mocked(prisma.producto.create).mockResolvedValue(mockProducto);
 			let release!: () => void;
@@ -308,7 +308,7 @@ describe("Productos Server Actions", () => {
 			expect(prisma.producto.create).not.toHaveBeenCalled();
 		});
 
-	it("no registra el stock inicial preexistente como una compra por indicar proveedor", async () => {
+	it("alta EAN a cero no registra compra por indicar proveedor", async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 		vi.mocked(prisma.miEmpresa.findUnique).mockResolvedValue({ usaCodigoEan13: true } as never);
 		vi.mocked(prisma.vendor.findUnique).mockResolvedValue({ vendorId: "vendor-1", vendorCode: "12" } as never);
@@ -322,9 +322,7 @@ describe("Productos Server Actions", () => {
 		});
 
 		expect(result.success).toBe(true);
-		expect(upsertStockUbicacion).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-			modo: "set", valor: 100, ubicacionId: "almacen-1",
-		}));
+		expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		expect(prisma.gastoCompra.create).not.toHaveBeenCalled();
 	});
 
@@ -366,31 +364,22 @@ describe("Productos Server Actions", () => {
 			});
 		});
 
-		it("no duplica el stock inicial entre almacén y punto de venta", async () => {
+		it("alta a cero no crea existencias al indicar almacén y POS", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			vi.mocked(prisma.producto.create).mockResolvedValue(mockProducto);
-
-			const result = await createProductoAction({
-				...validInput,
-				puntoDeVentaId: "punto-venta-1",
-			});
-
+			const result = await createProductoAction({ ...validInput, puntoDeVentaId: "punto-venta-1" });
 			expect(result.success).toBe(true);
-			// El stock inicial va completo al almacén; el punto de venta NO recibe stock.
-			expect(upsertStockUbicacion).toHaveBeenCalledTimes(1);
-			expect(upsertStockUbicacion).toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({
-					tipoUbicacion: "almacen",
-					ubicacionId: "almacen-1",
-					modo: "set",
-					valor: 100,
-				}),
-			);
-			expect(upsertStockUbicacion).not.toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({ tipoUbicacion: "punto_venta" }),
-			);
+			expect(upsertStockUbicacion).not.toHaveBeenCalled();
+			expect(prisma.producto.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ stock: 0 }) }));
+		});
+		it.each([false, true])("rechaza stock positivo sin entrada documentada (EAN: %s)", async usaCodigoEan13 => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(prisma.miEmpresa.findUnique).mockResolvedValue({ usaCodigoEan13 } as never);
+			const result = await createProductoAction({ ...validInput, stock: 100 });
+			expect(result.success).toBe(false);
+			expect(expectActionFailure(result).error?.code).toBe("STOCK_INICIAL_REQUIERE_ENTRADA");
+			expect(prisma.producto.create).not.toHaveBeenCalled();
+			expect(upsertStockUbicacion).not.toHaveBeenCalled();
 		});
 	});
 
@@ -447,7 +436,7 @@ describe("Productos Server Actions", () => {
 				rechazarSiHayUso as unknown as typeof prisma.producto.update,
 			);
 
-			const result = await updateProductoAction({ ...validUpdate, unidadId: "unidad-nueva", stock: 0 });
+			const result = await updateProductoAction({ ...validUpdate, unidadId: "unidad-nueva" });
 
 			expect(result.success).toBe(false);
 			expect(expectActionFailure(result).error?.code).toBe("UNIDAD_BASE_EN_USO");
@@ -479,7 +468,17 @@ describe("Productos Server Actions", () => {
 			}));
 		});
 
-		it("retorna error si el producto no existe", async () => {
+		it("ignora la fotografía total vigente del stock al editar metadata", async () => {
+      vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+      vi.mocked(prisma.producto.findUnique).mockResolvedValue({ ...mockProducto, stock: 4 });
+      vi.mocked(prisma.stockUbicacion.findMany).mockResolvedValue([{ productoId: "prod-1", cantidad: 4 }, { productoId: "prod-1", cantidad: 6 }] as never);
+      vi.mocked(prisma.producto.update).mockResolvedValue(mockProducto);
+      const result = await updateProductoAction({ ...validUpdate, stock: 10 });
+      expect(result.success).toBe(true);
+      expect(prisma.producto.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.not.objectContaining({ stock: expect.anything() }) }));
+      expect(upsertStockUbicacion).not.toHaveBeenCalled();
+    });
+    it("retorna error si el producto no existe", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			vi.mocked(prisma.producto.findUnique).mockResolvedValue(null);
 

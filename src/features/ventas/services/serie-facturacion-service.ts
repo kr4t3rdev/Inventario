@@ -5,6 +5,7 @@
  * productos y servicios.
  */
 import type { Prisma } from '@/generated/prisma/client';
+import { ActionError } from '@/lib/server-actions';
 
 type SerieTx = Pick<Prisma.TransactionClient, 'serieFacturacion'>;
 
@@ -27,15 +28,17 @@ export async function resolverSerieYNumero(
   tenantId: string,
 ): Promise<SerieYNumero> {
   let serie = await tx.serieFacturacion.findFirst({
-    where: { tenantId, esPorDefecto: true },
+    where: { tenantId, esPorDefecto: true, activa: true },
   });
   if (!serie) {
     serie = await tx.serieFacturacion.findFirst({
-      where: { tenantId },
+      where: { tenantId, activa: true },
       orderBy: { createdAt: 'asc' },
     });
   }
   if (!serie) {
+    const historical = await tx.serieFacturacion.findFirst({ where: { tenantId }, select: { serieId: true } });
+    if (historical) throw new ActionError('No hay series de facturación activas; revise la configuración.', 'SERIE_ACTIVA_REQUERIDA');
     serie = await tx.serieFacturacion.create({
       data: {
         tenantId,
@@ -47,7 +50,7 @@ export async function resolverSerieYNumero(
     });
   }
   const updatedSerie = await tx.serieFacturacion.update({
-    where: { serieId: serie.serieId },
+    where: { serieId: serie.serieId, tenantId, activa: true },
     data: { consecutivo: { increment: 1 } },
   });
   const numeroConsecutivo = updatedSerie.consecutivo - 1;

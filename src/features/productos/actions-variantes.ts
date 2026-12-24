@@ -7,7 +7,6 @@ import { ActionError, withAction } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { requireFeature, requirePermission, requireTenant, validateTenantLimit } from '@/lib/services/tenant-scope';
-import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { getStockTotalProductosBatch } from '@/lib/services/stock-ubicacion-queries';
 import { buildVariantCombinations, type CombinacionVariante } from './services/variantes';
 
@@ -107,6 +106,9 @@ export const createPlantillaVariantesAction = withAction(
     requirePermission(user, 'inventario.productos.crear', 'crear variantes de productos');
     requireFeature(user, 'variantes', 'gestión de variantes de producto');
     requireFeature(user, 'productos', 'gestión de productos');
+    if (parsed.stockInicial !== 0) {
+      throw new ActionError('Crea variantes con stock cero y registra una entrada documentada de inventario.', 'STOCK_INICIAL_REQUIERE_ENTRADA');
+    }
 
     const variants = buildVariantCombinations(parsed.atributos, parsed.skuPrefijo);
     const plantillaCandidates = await prisma.productoPlantilla.findMany({
@@ -272,7 +274,7 @@ export const createPlantillaVariantesAction = withAction(
             descripcion: parsed.descripcion ?? null,
             precioCosto: parsed.precioCosto,
             precioVenta: parsed.precioVenta,
-            stock: parsed.stockInicial,
+            stock: 0,
             stockMinimo: parsed.stockMinimo,
             categoriaId: parsed.categoriaId,
             subcategoriaId: parsed.subcategoriaId ?? null,
@@ -324,16 +326,6 @@ export const createPlantillaVariantesAction = withAction(
           throw new ActionError('No se pudo crear la variante', 'SKU_NO_DISPONIBLE');
         }
 
-        if (parsed.stockInicial > 0) {
-          await upsertStockUbicacion(tx, {
-            tenantId,
-            productoId: producto.id,
-            tipoUbicacion: 'almacen',
-            ubicacionId: parsed.almacenId,
-            modo: 'set',
-            valor: parsed.stockInicial,
-          });
-        }
         productos.push(producto);
       }
 

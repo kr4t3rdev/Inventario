@@ -7,6 +7,7 @@ vi.mock('@/lib/prisma', () => ({
     purchaseAllocation: { findMany: vi.fn() },
   },
 }));
+import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { prisma } from '@/lib/prisma';
 import { getRentabilidadCompraAction } from '@/features/reportes-financieros/actions-rentabilidad-compra';
@@ -25,6 +26,47 @@ const u: AuthenticatedUser = {
 describe('getRentabilidadCompraAction — ingresos proporcionales a la asignación FIFO', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('R30 #225 does not subtract a USD source cost from CUP sale revenue', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue(u);
+    vi.mocked(prisma.compraDocumento.findFirst).mockResolvedValue({
+      compraDocumentoId: 'c1', fechaCompra: new Date('2026-08-01'), moneda: 'USD',
+      total: 100, items: [{ compraDocumentoItemId: 'ci1', productoId: 'p1',
+        cantidad: 1, precioUnitario: 100, totalLinea: 100 }],
+    } as never);
+    vi.mocked(prisma.purchaseAllocation.findMany).mockResolvedValue([
+      { cantidad: 1, ventaItem: { precioUnitario: 1000, createdAt: new Date('2026-08-10') } },
+    ] as never);
+    expect(await getRentabilidadCompraAction('c1')).toMatchObject({
+      success: false, error: { code: 'VALORIZACION_MONEDA_NO_VERIFICABLE' },
+    });
+  });
+
+  it('R30 #225 preserves a fully covered direct purchase with valid functional evidence', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue(u);
+    const fechaCompra = new Date('2026-08-01');
+    vi.mocked(prisma.compraDocumento.findFirst).mockResolvedValue({
+      compraDocumentoId: 'c1', fechaCompra, moneda: 'USD', total: 100,
+      items: [{ compraDocumentoItemId: 'ci1', productoId: 'p1',
+        cantidad: 1, precioUnitario: 100, totalLinea: 100 }],
+    } as never);
+    const fx = buildAppliedFxEvidence({ originalAmount: 100, originalCurrency: 'USD',
+      functionalCurrency: 'CUP', exchangeRate: 5, convertedAmount: 500,
+      rateEffectiveAt: fechaCompra, fxCatalogRateId: 'synthetic-rate', source: 'fifo-allocation' });
+    vi.mocked(prisma.purchaseAllocation.findMany).mockResolvedValue([{
+      cantidad: 1, costoUnitarioSnapshot: 100, fifoMonedaOrigen: 'USD', fifoFechaFuente: fechaCompra,
+      fifoMonedaFuncional: 'CUP', fifoCostoFuncional: 500, fifoTasaCambio: 5,
+      fifoFechaTasa: fechaCompra, fifoEvidenciaFx: JSON.stringify({
+        ...fx, rawConvertedAmount: 500, rawExchangeRate: 5,
+      }),
+      ventaItem: { precioUnitario: 1000, createdAt: new Date('2026-08-10') },
+    }] as never);
+    expect(await getRentabilidadCompraAction('c1')).toMatchObject({
+      success: true, data: { compra: { total: 500, monedaOrigen: 'USD' },
+        resumen: { totalComprado: 500, costoTotalVendido: 500, gananciaTotal: 500 },
+        productos: [{ costoUnitario: 500, costTotal: 500, costoVendido: 500, ingresos: 1000 }] },
+    });
+  });
+
   it('calcula ingresos como cantidad asignada × precioUnitario, no el total de la línea completa', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(u);
     vi.mocked(prisma.compraDocumento.findFirst).mockResolvedValue({
@@ -33,6 +75,7 @@ describe('getRentabilidadCompraAction — ingresos proporcionales a la asignaci�
       fechaCompra: new Date('2026-08-01T00:00:00.000Z'),
       total: 600,
       estado: 'COMPLETADA',
+      moneda: 'CUP',
       formaPago: 'EFECTIVO',
       proveedor: { vendorId: 'v1', nombre: 'Proveedor' },
     items: [

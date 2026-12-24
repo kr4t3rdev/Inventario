@@ -50,7 +50,7 @@ export function VariantesCreateForm({
       atributos: atributosInput,
       precioCosto: Number(formData.get('precioCosto') ?? 0),
       precioVenta: Number(formData.get('precioVenta') ?? 0),
-      stockInicial: Number(formData.get('stockInicial') ?? 0),
+      stockInicial: 0,
       stockMinimo: Number(formData.get('stockMinimo') ?? 0),
       categoriaId: String(formData.get('categoriaId') ?? ''),
       almacenId: String(formData.get('almacenId') ?? ''),
@@ -120,7 +120,8 @@ export function VariantesCreateForm({
         </label>
         <label className="space-y-1 text-sm">
           <span>Stock inicial por variante</span>
-          <input name="stockInicial" type="number" min="0" step="1" required defaultValue="0" className="w-full rounded-md border bg-background px-3 py-2" />
+          <input name="stockInicial" type="number" readOnly value={0} className="w-full rounded-md border bg-background px-3 py-2" />
+          <span className="block text-xs text-muted-foreground">Registra las existencias mediante una entrada documentada después del alta.</span>
         </label>
       </div>
       <section className="space-y-3" aria-label="Atributos de las variantes">

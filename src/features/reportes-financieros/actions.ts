@@ -4,6 +4,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { getStockTotalProductosBatch } from '@/lib/services/stock-ubicacion-queries';
+import { assertInventoryValuationInCup } from './lib/valuation-currency';
 import { calcularValuacionFifo } from './lib/valoracion-fifo';
 import { reporteSchema } from './schemas';
 import type { ReporteInput } from './schemas';
@@ -49,7 +50,7 @@ export const getValorInventarioFifoAction = withAction(async (_input: void, user
   const [lotes, allocPorLote, productos] = await Promise.all([
     prisma.compraDocumentoItem.findMany({
       where: { tenantId, compraDocumento: { deletedAt: null, estado: { not: 'ANULADA' } } },
-      select: { compraDocumentoItemId: true, productoId: true, cantidad: true, precioUnitario: true },
+      select: { compraDocumentoItemId: true, productoId: true, cantidad: true, precioUnitario: true, compraDocumento: { select: { moneda: true } } },
     }),
     prisma.purchaseAllocation.groupBy({
       by: ['compraDocumentoItemId'],
@@ -75,6 +76,7 @@ export const getValorInventarioFifoAction = withAction(async (_input: void, user
     }
   }
 
+  assertInventoryValuationInCup(lotes, asignacionesPorCompra, stockPorProducto);
   return calcularValuacionFifo(
     lotes.map((l) => ({
       id: l.compraDocumentoItemId,

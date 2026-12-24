@@ -1,5 +1,4 @@
 "use client"
-import { useState, useEffect } from "react"
 import { useProductos } from '@/features/productos/hooks/use-productos'
 import { useCategorias } from "@/features/categorias/hooks/use-categorias"
 import { Button } from "@/components/ui/button"
@@ -17,8 +16,8 @@ import { formatCurrency } from "@/lib/utils"
 
 import { SURFACE_CARD_CLASS, CHART_COLORS } from "@/features/reportes-financieros/lib/reporte-styles"
 import { deriveCategoryInsights } from "@/features/reportes-financieros/lib/category-insights"
-import { getValorInventarioFifoAction } from "@/features/reportes-financieros/actions"
-import type { ValuacionInventario } from "@/features/reportes-financieros/lib/valoracion-fifo"
+import { useInventoryValuation } from "./use-inventory-valuation"
+
 
 export function ReportePorCategoria() {
   const { productos, isLoading: isLoadingProductos, error: productosError } = useProductos()
@@ -27,16 +26,7 @@ export function ReportePorCategoria() {
   const getTotalStock = (producto: { stock?: number; stockTotal?: number }) =>
     producto.stockTotal ?? producto.stock ?? 0
 
-  // Valoración FIFO: cada producto vale su costo de lotes remanentes; sin lote,
-  // fallback a precioCosto (misma fuente que la pestaña General).
-  const [valuacion, setValuacion] = useState<ValuacionInventario | null>(null)
-  useEffect(() => {
-    let mounted = true
-    getValorInventarioFifoAction()
-      .then((r) => { if (mounted && r.success && r.data) setValuacion(r.data) })
-      .catch(() => { /* fallback a precioCosto */ })
-    return () => { mounted = false }
-  }, [])
+  const { valuacion, valoracionError, loadingValuation } = useInventoryValuation()
   const fifoValorPorProducto = new Map((valuacion?.porProducto ?? []).map((p) => [p.productoId, p.valorFifo]))
   const valorCostoDe = (producto: { id: string; precioCosto: number; stock?: number; stockTotal?: number }) =>
     fifoValorPorProducto.get(producto.id) ?? producto.precioCosto * getTotalStock(producto)
@@ -113,6 +103,12 @@ export function ReportePorCategoria() {
   }
 
 
+
+  if (valoracionError) return <ReportErrorState title="Valorización no disponible" description={valoracionError} />;
+  if (loadingValuation) return <Skeleton className="h-40 w-full" aria-label="Cargando valorización" />;
+  if (productos?.some((p) => (getTotalStock(p) ?? 0) > 0 && !fifoValorPorProducto.has(p.id))) {
+    return <ReportErrorState title="Valorización no disponible" description="Los productos cambiaron desde la consulta de valorización. Vuelve a consultar." />;
+  }
 
   return (
     <StaggerContainer className="space-y-4">

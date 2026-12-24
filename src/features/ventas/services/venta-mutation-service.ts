@@ -18,6 +18,7 @@ import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/f
 import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { createVentaSchema } from '@/features/ventas/schemas';
+import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { resolvePrecioVenta, type PrecioVentaFuente } from '@/features/ventas/services/precio-venta-resolver';
 import { calculateUnitQuantityCost } from '@/lib/unit-quantity-cost';
@@ -654,42 +655,7 @@ export const VentaMutationService = {
         creditoOverrideUsado = resCredito.overrideUsado;
       }
 
-      let serie: any = null;
-      let numeroConsecutivo = 0;
-      let numeroFactura = '';
-
-      if (hasFacturacion && !esPedido) {
-        serie = await tx.serieFacturacion.findFirst({
-          where: { tenantId, esPorDefecto: true },
-        });
-
-        if (!serie) {
-          serie = await tx.serieFacturacion.findFirst({
-            where: { tenantId },
-            orderBy: { createdAt: 'asc' },
-          });
-        }
-
-        if (!serie) {
-          serie = await tx.serieFacturacion.create({
-            data: {
-              tenantId,
-              prefijo: 'FV',
-              descripcion: 'Facturas de Venta',
-              consecutivo: 1,
-              esPorDefecto: true,
-            },
-          });
-        }
-
-        const updatedSerie = await tx.serieFacturacion.update({
-          where: { serieId: serie.serieId },
-          data: { consecutivo: { increment: 1 } },
-        });
-
-        numeroConsecutivo = updatedSerie.consecutivo - 1;
-        numeroFactura = `${serie.prefijo}-${String(numeroConsecutivo).padStart(6, '0')}`;
-      }
+      const serie = hasFacturacion && !esPedido ? await resolverSerieYNumero(tx, tenantId) : null;
 
       // Fecha efectiva del devengo del costo de venta. En POS el costo se
       // devenga en la creacion (la mercaderia sale del inventario en ese
@@ -825,8 +791,8 @@ export const VentaMutationService = {
           data: {
             tenantId,
             serieId: serie.serieId,
-            numeroConsecutivo,
-            numeroFactura,
+            numeroConsecutivo: serie.numeroConsecutivo,
+            numeroFactura: serie.numeroFactura,
             tipoDocumento: 'FACTURA',
             ventaId: venta.ventaId,
             clienteId: parsed.clienteId,
