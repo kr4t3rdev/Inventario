@@ -34,10 +34,20 @@ describe('GastosRecurrentesPanel', () => {
     const user = userEvent.setup()
     render(<GastosRecurrentesPanel vendors={[]} />)
     await user.type(screen.getByRole('textbox', { name: 'Nombre de la plantilla' }), 'Alquiler')
-    await user.type(screen.getByRole('spinbutton', { name: 'Monto recurrente' }), '125.50')
+    await user.type(screen.getByRole('spinbutton', { name: 'Monto recurrente' }), '125')
     await user.click(screen.getByRole('button', { name: 'Crear plantilla' }))
 
-    await waitFor(() => expect(crear).toHaveBeenCalledWith(expect.objectContaining({ nombre: 'Alquiler', monto: 12550 })))
+    await waitFor(() => expect(crear).toHaveBeenCalledWith(expect.objectContaining({ nombre: 'Alquiler', monto: 12500 })))
+  })
+
+  it('muestra el diagnóstico de una plantilla bloqueada sin declarar que ya existía', async () => {
+    generar.mockResolvedValue({ success: true, data: { generados: 0, omitidos: 0, bloqueados: [
+      { gastoRecurrenteId: 'p1', nombre: 'Renta', periodo: '2026-12', codigo: 'PERIODO_CERRADO', motivo: 'Período cerrado' },
+    ] } })
+    const user = userEvent.setup()
+    render(<GastosRecurrentesPanel vendors={[]} />)
+    await user.click(screen.getByRole('button', { name: 'Generar pendientes' }))
+    expect(await screen.findByText(/Renta.*2026-12.*Período cerrado/)).toBeVisible()
   })
 
   it('ejecuta la generación pendiente desde el panel', async () => {

@@ -19,9 +19,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Loader2 } from "lucide-react"
-import { registrarPagoPrestamoAction } from "@/features/contabilidad/actions-prestamos-cash"
+import { registrarPagoPrestamoAction, getPrestamoCashPaymentQuoteAction } from "@/features/contabilidad/actions-prestamos-cash"
 import type { PrestamoCash } from "@/app/models/model"
-import { calcularSaldoPendientePrestamo } from "@/lib/utils/prestamo-cash"
+
+import { useCashPaymentQuote } from "../use-cash-payment-quote"
 
 const pagoSchema = z.object({
   monto: z.coerce.number<string | number>().positive("El monto debe ser mayor que 0"),
@@ -60,13 +61,8 @@ export function PagoPrestamoModal({
   const [isLoading, setIsLoading] = useState(false)
   const requestIntent = useRef<{ signature: string; key: string } | null>(null)
 
-  const saldoPendiente = useMemo(() => {
-    if (!prestamo?.cuentaPorCobrar) return Number(prestamo?.montoCapital ?? 0)
-    return calcularSaldoPendientePrestamo(
-      Number(prestamo.cuentaPorCobrar.montoDeuda),
-      Number(prestamo.cuentaPorCobrar.montoPagado)
-    )
-  }, [prestamo])
+  const { quote, failed } = useCashPaymentQuote(open, prestamo?.id, getPrestamoCashPaymentQuoteAction)
+  const saldoPendiente = quote?.amount ?? 0
 
   const form = useForm<PagoFormInput, unknown, PagoFormValues>({
     resolver: zodResolver(pagoSchema),
@@ -91,7 +87,7 @@ export function PagoPrestamoModal({
   const mostrarTasaCambio = cuentaSeleccionada && prestamo && cuentaSeleccionada.moneda !== prestamo.moneda
 
   useEffect(() => {
-    if (prestamo && open) {
+    if (prestamo && open && quote) {
       form.reset({
         monto: saldoPendiente,
         cuentaId: "",
@@ -100,10 +96,10 @@ export function PagoPrestamoModal({
         observaciones: "",
       })
     }
-  }, [prestamo, open, form, saldoPendiente])
+  }, [prestamo, open, form, saldoPendiente, quote])
 
   const handleSubmit = async (values: PagoFormValues) => {
-    if (!prestamo) return
+    if (!prestamo || !quote) return
 
     if (values.monto > saldoPendiente) {
       toast.error("El monto no puede exceder el saldo pendiente")
@@ -150,12 +146,14 @@ export function PagoPrestamoModal({
           <DialogTitle>Registrar Pago de Préstamo</DialogTitle>
           <DialogDescription>
             {prestamo
-              ? `Préstamo #${prestamo.idNumerico} • Cliente: ${prestamo.cliente?.nombre ?? "—"} • Saldo: ${prestamo.moneda} ${saldoPendiente.toFixed(2)}`
+              ? `Préstamo #${prestamo.idNumerico} • Cliente: ${prestamo.cliente?.nombre ?? "—"} • Saldo: ${prestamo.moneda} ${quote ? saldoPendiente.toFixed(4) : "—"}`
               : "Seleccione un préstamo."}
           </DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
+          {!quote && <p role="status">{failed ? "No se pudo verificar el saldo liquidable. Cierre y vuelva a abrir el diálogo." : "Calculando saldo liquidable…"}</p>}
+          {quote && <p className="text-xs text-muted-foreground">Liquidación al {quote.date.slice(0, 10)} (UTC), incluye intereses devengados.</p>}
           <form onSubmit={form.handleSubmit(handleSubmit, () => { toast.error('Completá los campos requeridos antes de continuar.') })} className="space-y-4">
             <FormField
               control={form.control}
@@ -164,16 +162,16 @@ export function PagoPrestamoModal({
                 <FormItem>
                   <FormLabel>Monto a pagar</FormLabel>
                   <FormControl>
-                    <Input type="number" step="0.0001" min="0" max={saldoPendiente} {...field} />
+                    <Input type="number" step="0.0001" min="0" max={quote?.amount} disabled={!quote} {...field} />
                   </FormControl>
                   <p className="text-xs text-muted-foreground">
-                    Saldo pendiente actual: {saldoPendiente.toFixed(2)} {prestamo?.moneda}
+                    Saldo pendiente actual: {quote ? saldoPendiente.toFixed(4) : "—"} {prestamo?.moneda}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Saldo restante tras este pago: {saldoRestanteLuegoDePago.toFixed(2)} {prestamo?.moneda}
+                    Saldo restante tras este pago: {quote ? saldoRestanteLuegoDePago.toFixed(4) : "—"} {prestamo?.moneda}
                   </p>
-                  {Number(montoIngresado) > saldoPendiente && (
-                    <p className="text-xs text-red-500">Excede el saldo pendiente ({saldoPendiente.toFixed(2)})</p>
+                  {quote && Number(montoIngresado) > saldoPendiente && (
+                    <p className="text-xs text-red-500">Excede el saldo pendiente ({saldoPendiente.toFixed(4)})</p>
                   )}
                   <FormMessage />
                 </FormItem>
@@ -271,7 +269,7 @@ export function PagoPrestamoModal({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={isLoading || Number(montoIngresado) > saldoPendiente}>
+              <Button type="submit" disabled={isLoading || !quote || Number(montoIngresado) > saldoPendiente}>
                 {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Registrar Pago
               </Button>

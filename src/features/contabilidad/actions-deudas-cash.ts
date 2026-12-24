@@ -13,6 +13,7 @@ import { withPeriodValidation } from '@/lib/services/with-period-validation'
 import { cloudinaryAssetSchema } from '@/lib/upload/cloudinary-asset'
 import { syncOwnerAssets } from '@/lib/upload/cloudinary-admin'
 import { calcularSaldoPendienteDeuda, calcularTotalDeudaConInteres, normalizarEstadoDeudaCash } from '@/lib/utils/deuda-cash'
+import { getCashPaymentQuote } from '@/features/contabilidad/services/cash-payment-quote'
 import type { AuthenticatedUser } from '@/lib/auth-middleware'
 import { AccountingCashOperationsService } from '@/features/contabilidad/services/accounting-cash-operations-service'
 import { AccountingCashOperationsMutationService } from '@/features/contabilidad/services/accounting-cash-operations-mutation-service'
@@ -84,6 +85,13 @@ export const getDeudaCashByIdAction = withAction(async (id: string, user: Authen
   requirePermission(user, 'financiero.contabilidad.acceder', 'consultar deudas cash');
   const tenantId = requireTenant(user)
   return AccountingCashOperationsService.getCashDebtById({ tenantId, id })
+})
+
+export const getDeudaCashPaymentQuoteAction = withAction(async (id: string, user: AuthenticatedUser) => {
+  requirePermission(user, 'financiero.contabilidad.acceder', 'consultar saldo liquidable');
+  requireFeature(user, 'deudas-cash', 'consultar saldo liquidable');
+  const row = await AccountingCashOperationsService.getCashDebtById({ tenantId: requireTenant(user), id });
+  return getCashPaymentQuote(row);
 })
 
 export const createDeudaCashAction = withAction(async (

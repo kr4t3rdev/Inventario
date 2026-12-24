@@ -44,6 +44,7 @@ export function GastosRecurrentesPanel({ vendors }: GastosRecurrentesPanelProps)
   const [elementos, setElementos] = useState<Array<{ elementoId: string; nombre: string }>>([])
   const [empleados, setEmpleados] = useState<Array<{ empleadoId: string; nombre: string; apellido: string }>>([])
   const [busy, setBusy] = useState(false)
+  const [bloqueados, setBloqueados] = useState<{ gastoRecurrenteId: string; nombre: string; periodo: string; motivo: string }[]>([])
 
   const cargar = useCallback(async () => {
     const result = await listarGastoRecurrentesAction({})
@@ -92,10 +93,12 @@ export function GastosRecurrentesPanel({ vendors }: GastosRecurrentesPanelProps)
 
   async function generar() {
     setBusy(true)
+    setBloqueados([])
     const result = await generarGastosRecurrentesAction({})
     setBusy(false)
     if (!result.success) return toast.error(result.error?.message || 'No se pudieron generar los gastos')
-    toast.success(`${result.data?.generados ?? 0} gastos generados; ${result.data?.omitidos ?? 0} ya existían`)
+    setBloqueados(result.data?.bloqueados ?? [])
+    toast.success(`${result.data?.generados ?? 0} gastos generados; ${result.data?.omitidos ?? 0} ya existían; ${result.data?.bloqueados?.length ?? 0} bloqueados`)
     await cargar()
   }
 
@@ -114,7 +117,7 @@ export function GastosRecurrentesPanel({ vendors }: GastosRecurrentesPanelProps)
       <CardContent className="space-y-5">
         <form onSubmit={crear} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6" aria-label="Nueva plantilla recurrente">
           <Input aria-label="Nombre de la plantilla" placeholder="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} required maxLength={120} />
-          <Input aria-label="Monto recurrente" type="number" min="0.01" step="0.01" placeholder="Monto" value={monto} onChange={(e) => setMonto(e.target.value)} required />
+          <Input aria-label="Monto recurrente" type="number" min="1" step="1" placeholder="Monto (CUP entero)" value={monto} onChange={(e) => setMonto(e.target.value)} required />
           <select aria-label="Frecuencia" className="h-10 rounded-md border bg-background px-3 text-sm" value={frecuencia} onChange={(e) => setFrecuencia(e.target.value)}>
             <option value="MENSUAL">Mensual</option><option value="BIMESTRAL">Bimestral</option><option value="TRIMESTRAL">Trimestral</option><option value="SEMESTRAL">Semestral</option><option value="ANUAL">Anual</option>
           </select>
@@ -133,6 +136,11 @@ export function GastosRecurrentesPanel({ vendors }: GastosRecurrentesPanelProps)
           </select>
           <Button type="submit" disabled={busy}>Crear plantilla</Button>
         </form>
+        {bloqueados.length > 0 && (
+          <ul className="text-sm text-destructive" aria-live="polite">
+            {bloqueados.map(b => <li key={b.gastoRecurrenteId}>{b.nombre} · {b.periodo}: {b.motivo}</li>)}
+          </ul>
+        )}
         {plantillas.length === 0 ? <p className="text-sm text-muted-foreground">Aún no hay plantillas recurrentes.</p> : (
           <ul className="divide-y">
             {plantillas.map((plantilla) => (

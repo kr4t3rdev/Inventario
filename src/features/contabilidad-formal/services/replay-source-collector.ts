@@ -27,6 +27,7 @@
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { FORMA_PAGO_ANTICIPO_PAGO } from '@/lib/constants/anticipos';
+import { readCashFxSettlement, verifyCashFxSettlement } from '../lib/cash-fx-settlement';
 import { resolveAppliedReconciliationAmount } from '@/features/contabilidad/domain/applied-reconciliation-amount';
 import { verifyAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider';
@@ -297,6 +298,7 @@ export async function recolectarCandidatos(
 				fxProvenanceSource: true,
 				fxCatalogRateId: true,
 				fxEvidenceVersion: true,
+				fxEvidenceJson: true,
 				fechaReconciliacion: true,
 				createdAt: true,
 				observaciones: true,
@@ -938,14 +940,26 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		const mismoMonto = desembolso && monto.equals(desembolso.monto);
 		const mismaMoneda = desembolso && moneda === desembolso.moneda.trim().toUpperCase();
 		const valor = desembolso?.montoConvertido;
-		const descripcionGuardada = desembolso?.observaciones;
-		const descripcionAmbigua = !descripcionGuardada || descripcionGuardada === deuda.textoPredeterminado;
+		const snapshot = desembolso?.fxEvidenceJson;
+		const medioGuardado = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+			? snapshot.cashDisbursementMedium : undefined;
+		// Desembolsos antiguos emitían BANCOS, incluso si la cuenta actual es EFECTIVO.
+		// Reconstruir ese hecho, no reclasificar historia usando configuración mutable.
+		const medioValido = medioGuardado === undefined || medioGuardado === 'CAJA' || medioGuardado === 'BANCOS';
+		const medioCobro = medioGuardado === 'CAJA' ? 'CAJA' : 'BANCOS';
+		const descripcionSnapshot = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+			? snapshot.cashDisbursementDescription : undefined;
+		const descripcionExplicita = typeof descripcionSnapshot === 'string' && descripcionSnapshot.trim().length > 0;
+		const descripcionGuardada = descripcionExplicita ? descripcionSnapshot : desembolso?.observaciones;
+		const descripcionAmbigua = descripcionSnapshot !== undefined ? !descripcionExplicita
+			: !descripcionGuardada || descripcionGuardada === deuda.textoPredeterminado;
 		const fxValido = funcional && funcional === monedaFuncional && desembolso &&
 			resolveAppliedReconciliationAmount(desembolso) !== null;
 		const causa = deuda.tenantId !== tenantId || deuda.deletedAt ? 'DEUDA_NO_VERIFICABLE' :
 			desembolsos.length > 1 ? 'IDENTIDAD_AMBIGUA' :
 			!desembolso || !monto.greaterThan(0) || !mismoMonto || !mismaMoneda ? 'DESEMBOLSO_NO_VERIFICABLE' :
 			!fxValido ? 'VALORACION_FUNCIONAL_NO_VERIFICABLE' :
+			!medioValido ? 'DESEMBOLSO_NO_VERIFICABLE' :
 			descripcionAmbigua ? 'DESCRIPCION_NO_VERIFICABLE' : undefined;
 		const fecha = desembolso?.fechaReconciliacion ?? deuda.fechaAlternativa;
 		candidatos.push({
@@ -956,7 +970,7 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 				origen: { tipo: deuda.tipoOrigen, id: deuda.id }, monto: deuda.montoCapital, moneda,
 				montoFuncional: valor ?? null, monedaFuncional: funcional,
 				tasaCambio: desembolso?.tasaCambio ?? null,
-				fxEvidenceFingerprint: desembolso?.fxEvidenceFingerprint ?? null, medioCobro: 'BANCOS',
+				fxEvidenceFingerprint: desembolso?.fxEvidenceFingerprint ?? null, medioCobro,
 				...(deuda.tipoOrigen === 'prestamo_cash' && desembolso
 					? { referencia: desembolso.idempotencyKey ?? desembolso.reconciliacionId } : {}),
 			},
@@ -991,6 +1005,7 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		if (!esDeuda && !esPrestamo) continue;
 		const origenTipo = esDeuda ? 'reconciliacion_gasto' : 'reconciliacion_venta';
 		const asignacion = pago.cashInterestAllocation;
+		const liquidacion = readCashFxSettlement(pago.fxEvidenceJson);
 		const obligacion = esDeuda
 			? deudasCash.find((item) => item.id === pago.deudaCashId)
 			: prestamosCash.find((item) => item.id === pago.prestamoCashId);
@@ -1021,13 +1036,15 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 				.equals(asignacion.paymentAmount) &&
 			asignacion.moratoryFunctional.plus(asignacion.ordinaryFunctional).plus(asignacion.principalFunctional)
 				.equals(asignacion.functionalAmount) && asientoValido &&
-			cashPaymentAllocationFingerprint(asignacion) === asignacion.eventFingerprint);
+			liquidacion !== null && (!liquidacion || verifyCashFxSettlement(liquidacion, esDeuda ? 'debt' : 'loan', asignacion)) &&
+			cashPaymentAllocationFingerprint(asignacion, liquidacion) === asignacion.eventFingerprint);
 		const evento = buildCashPaymentEvent({
 			obligation: esDeuda ? 'debt' : 'loan', reconciliationId: pago.reconciliacionId,
 			amount: pago.monto, currency: pago.moneda, functionalAmount: pago.montoConvertido ?? 0,
 			functionalCurrency: pago.functionalCurrency ?? '', exchangeRate: pago.tasaCambio,
-			fxEvidenceFingerprint: pago.fxEvidenceFingerprint, interest: asignacion?.ordinaryAllocated,
-			moratoryInterest: asignacion?.moratoryAllocated, treasuryAccountType: tipoCuenta,
+			fxEvidenceFingerprint: pago.fxEvidenceFingerprint, interest: liquidacion ? asignacion?.ordinaryFunctional : asignacion?.ordinaryAllocated,
+			moratoryInterest: liquidacion ? asignacion?.moratoryFunctional : asignacion?.moratoryAllocated,
+			differenceFx: liquidacion?.differenceFx, treasuryAccountType: tipoCuenta,
 			fecha: pago.fechaReconciliacion, reference: pago.idempotencyKey ?? pago.reconciliacionId,
 		});
 		candidatos.push({
