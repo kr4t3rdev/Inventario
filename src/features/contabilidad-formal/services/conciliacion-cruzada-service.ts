@@ -160,7 +160,7 @@ async function leerConciliacionEnSnapshot(
 		select: { rol: true, cuentaId: true },
 	});
 	const cuentasBancarias = await db.cuentaBancaria.findMany({
-		where: { tenantId, isActive: true },
+		where: { tenantId },
 		select: { saldo: true, moneda: true, cuentaContableInicialId: true },
 	});
 	const linkedIds = [...new Set(cuentasBancarias.flatMap(cuenta =>

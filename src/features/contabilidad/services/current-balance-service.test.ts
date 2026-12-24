@@ -43,6 +43,7 @@ describe('getCurrentBalance', () => {
       cantidad: 3,
       precioUnitario: 7,
       allocations: [{ cantidad: 1 }],
+      compraDocumento: { moneda: 'CUP' },
     }]);
     prismaMock.cuentaPorCobrar.findMany.mockResolvedValue([{
       id: 'ar-1',
@@ -394,6 +395,7 @@ describe('getCurrentBalance', () => {
       cantidad: 10,
       precioUnitario: 10,
       allocations: [],
+      compraDocumento: { moneda: 'CUP' },
     }]);
     prismaMock.cuentaPorCobrar.findMany.mockResolvedValue([]);
     prismaMock.cuentaPorPagar.findMany.mockResolvedValue([]);
@@ -429,5 +431,110 @@ describe('getCurrentBalance', () => {
         lineas: { some: { cuentaId: 'retained-earnings' } },
       }),
     }));
+  });
+
+  it('conserva saldo de cuentas desactivadas que mantienen fondos', async () => {
+    prismaMock.cuentaBancaria.findMany.mockImplementation(async ({ where }) => [
+      { cuentaId: 'active', saldo: 100, moneda: 'CUP', isActive: true },
+      { cuentaId: 'inactive', saldo: 40, moneda: 'CUP', isActive: false },
+    ].filter(row => where.isActive === undefined || where.isActive === row.isActive));
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: 0, currentResultYear: 2026 });
+    expect(result.assets.cashAndBanks).toBe(140);
+  });
+
+  it('conserva el saldo funcional documentado de CxC extranjera', async () => {
+    prismaMock.cuentaPorCobrar.findMany.mockResolvedValue([{
+      id: 'external-fx', montoDeuda: 10, montoPagado: 4, estado: 'PARCIAL',
+      monedaOriginal: 'USD', monedaFuncional: 'CUP', montoDeudaFuncional: 2500,
+      montoPagadoFuncional: 1000, prestamoCash: null,
+    }]);
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: 0, currentResultYear: 2026 });
+    expect(result.assets.receivables).toBe(1500);
+    expect(result.coverage.parts).not.toContainEqual(expect.objectContaining({ itemId: 'external-fx' }));
+  });
+
+  it('marca inventario extranjero remanente sin valoración, sin estimarlo ni sumar nominales', async () => {
+    prismaMock.stockUbicacion.findMany.mockResolvedValue([{ productoId: 'product-1', cantidad: 2, producto: { precioCosto: 20 } }]);
+    prismaMock.compraDocumentoItem.findMany.mockResolvedValue([
+      { compraDocumentoItemId: 'cup-layer', productoId: 'product-1', cantidad: 1, precioUnitario: 100, allocations: [], compraDocumento: { moneda: 'CUP' } },
+      { compraDocumentoItemId: 'usd-layer', productoId: 'product-1', cantidad: 1, precioUnitario: 10, allocations: [], compraDocumento: { moneda: 'USD' } },
+    ]);
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: 0, currentResultYear: 2026 });
+    expect(result.assets.inventory).toEqual({ historical: 100, estimated: 0, total: 100 });
+    expect(result.coverage.parts).toContainEqual(expect.objectContaining({ source: 'inventory', itemId: 'usd-layer', issue: 'MISSING_CONVERSION' }));
+  });
+
+  it('no incorpora una compra anulada al FIFO actual', async () => {
+    prismaMock.stockUbicacion.findMany.mockResolvedValue([{ productoId: 'product-1', cantidad: 1, producto: { precioCosto: 100 } }]);
+    prismaMock.compraDocumentoItem.findMany.mockImplementation(async ({ where }) => [
+      { compraDocumentoItemId: 'old', productoId: 'product-1', cantidad: 1, precioUnitario: 100, allocations: [], compraDocumento: { moneda: 'CUP', estado: 'RECIBIDA' } },
+      { compraDocumentoItemId: 'cancelled', productoId: 'product-1', cantidad: 1, precioUnitario: 300, allocations: [], compraDocumento: { moneda: 'CUP', estado: 'ANULADA' } },
+    ].filter(row => where.compraDocumento.estado?.not !== row.compraDocumento.estado));
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: 0, currentResultYear: 2026 });
+    expect(result.assets.inventory.historical).toBe(100);
+  });
+
+  it('traslada el resultado anual aprobado V3 y conserva la pérdida sin duplicar el resultado abierto', async () => {
+    const { hashFinancialSnapshotV3 } = await import('./financial-snapshot-v3-service');
+    const snapshotPayload = {
+      version: 3, tenantId: 'tenant-1', cutoffAt: '2026-01-01T05:00:00.000Z',
+      capturedAt: '2026-01-02T12:00:00.000Z', approvedAt: '2026-01-02T13:00:00.000Z',
+      range: { gte: '2025-01-01T05:00:00.000Z', lt: '2026-01-01T05:00:00.000Z' },
+      functionalCurrency: 'CUP', canonicalContractVersion: 'financial-report.v3',
+      balance: {}, result: { annual: { reconciledResult: -125 } }, cashFlow: {}, coverage: {},
+      provenance: { appliedFxEvidence: [], sourceFingerprints: {} },
+    };
+    const hash = hashFinancialSnapshotV3(snapshotPayload);
+    prismaMock.periodoContable.findMany.mockResolvedValue([{
+      periodoId: 'period-2025', fechaInicio: new Date(snapshotPayload.range.gte), fechaFin: new Date('2026-01-01T04:59:59.999Z'),
+      resumenJson: snapshotPayload, hashIntegridad: hash,
+      snapshotPeriodos: [{ version: 1, tenantId: 'tenant-1', schemaVersion: 3, status: 'APPROVED', approvedBy: 'user-1',
+        approvedAt: new Date(snapshotPayload.approvedAt), resumenJson: snapshotPayload, hashIntegridad: hash }],
+    }]);
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: -125, currentResultYear: 2025 });
+    expect(result.equity.retainedEarnings).toBe(-125);
+    expect(result.equity.currentResult).toBe(0);
+  });
+
+  it('no estima ni marca como pendiente capas extranjeras ya consumidas por FIFO', async () => {
+    prismaMock.stockUbicacion.findMany.mockResolvedValue([{ productoId: 'product-1', cantidad: 1, producto: { precioCosto: 100 } }]);
+    prismaMock.compraDocumentoItem.findMany.mockResolvedValue([
+      { compraDocumentoItemId: 'old-usd-layer', productoId: 'product-1', cantidad: 1, precioUnitario: 10, allocations: [], compraDocumento: { moneda: 'USD' } },
+      { compraDocumentoItemId: 'new-cup-layer', productoId: 'product-1', cantidad: 1, precioUnitario: 100, allocations: [], compraDocumento: { moneda: 'CUP' } },
+    ]);
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: 0, currentResultYear: 2026 });
+    expect(result.assets.inventory).toEqual({ historical: 100, estimated: 0, total: 100 });
+    expect(result.coverage.parts).not.toContainEqual(expect.objectContaining({ itemId: 'old-usd-layer' }));
+  });
+
+  it('no sustituye CxC extranjera con valoración funcional incompleta por nominal', async () => {
+    prismaMock.cuentaPorCobrar.findMany.mockResolvedValue([{
+      id: 'external-fx-partial', montoDeuda: 10, montoPagado: 4, estado: 'PARCIAL',
+      monedaOriginal: 'USD', monedaFuncional: 'CUP', montoDeudaFuncional: 2500,
+      montoPagadoFuncional: null, prestamoCash: null,
+    }]);
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: 0, currentResultYear: 2026 });
+    expect(result.assets.receivables).toBe(0);
+    expect(result.coverage.parts).toContainEqual(expect.objectContaining({ itemId: 'external-fx-partial', issue: 'INCONSISTENT_CONVERSION_EVIDENCE' }));
+  });
+
+  it('no usa cierre legacy ni inventa saldo si la evidencia aprobada V3 es inválida', async () => {
+    prismaMock.periodoContable.findMany.mockResolvedValue([{
+      periodoId: 'period-2025', fechaFin: new Date('2025-12-31T23:59:59Z'),
+      resumenJson: { version: 3 }, hashIntegridad: 'invalid-hash',
+      snapshotPeriodos: [{ version: 1, tenantId: 'tenant-1', schemaVersion: 3, status: 'APPROVED',
+        resumenJson: { version: 3 }, hashIntegridad: 'invalid-hash' }],
+    }]);
+    const { getCurrentBalance } = await import('./current-balance-service');
+    const result = await getCurrentBalance({ tenantId: 'tenant-1', asOf: new Date('2026-08-20T12:00:00Z'), currentResult: 0, currentResultYear: 2026 });
+    expect(result.equity.retainedEarnings).toBe(0);
+    expect(result.coverage.parts).toContainEqual(expect.objectContaining({ source: 'retainedEarnings', itemId: 'period-2025' }));
   });
 });

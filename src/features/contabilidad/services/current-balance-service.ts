@@ -13,6 +13,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import { getAccountingYear } from '@/lib/services/fecha-operacion-registry';
 import { hashFinancialSnapshot } from '@/features/contabilidad/services/historical-financial-report-service';
 import { FX_EVIDENCE_SOURCE_TYPES } from './fx-evidence-service';
+import { hashFinancialSnapshotV3, isFinancialSnapshotV3Payload } from './financial-snapshot-v3-service';
 
 interface CurrentBalanceParams {
   tenantId: string;
@@ -102,7 +103,7 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
      retainedEarningsRole,
   ] = await Promise.all([
     db.cuentaBancaria.findMany({
-      where: { tenantId: params.tenantId, isActive: true, saldo: { not: 0 } },
+      where: { tenantId: params.tenantId, saldo: { not: 0 } },
       select: { cuentaId: true, saldo: true, moneda: true },
     }),
     db.stockUbicacion.findMany({
@@ -116,7 +117,7 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
     db.compraDocumentoItem.findMany({
       where: {
         tenantId: params.tenantId,
-        compraDocumento: { deletedAt: null },
+        compraDocumento: { deletedAt: null, estado: { not: 'ANULADA' } },
       },
       orderBy: { createdAt: 'asc' },
       select: {
@@ -124,6 +125,7 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
         productoId: true,
         cantidad: true,
         precioUnitario: true,
+        compraDocumento: { select: { moneda: true } },
         allocations: { select: { cantidad: true } },
       },
     }),
@@ -136,6 +138,10 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
         id: true,
         montoDeuda: true,
         montoPagado: true,
+        monedaOriginal: true,
+        monedaFuncional: true,
+        montoDeudaFuncional: true,
+        montoPagadoFuncional: true,
         estado: true,
         prestamoCash: { select: { moneda: true } },
       },
@@ -234,6 +240,11 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
           take: 1,
           select: {
             version: true,
+            tenantId: true,
+            schemaVersion: true,
+            status: true,
+            approvedAt: true,
+            approvedBy: true,
             resumenJson: true,
             hashIntegridad: true,
           },
@@ -292,7 +303,7 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
       fallbackUnitCost: Number(location.producto.precioCosto ?? current?.fallbackUnitCost ?? 0),
     });
   }
-  const layersByProduct = new Map<string, Array<{ quantity: number; unitCost: number }>>();
+  const layersByProduct = new Map<string, Array<{ quantity: number; unitCost: number | null; sourceId: string }>>();
   for (const layer of purchaseLayers) {
     const allocated = layer.allocations.reduce(
       (total, allocation) => total + Number(allocation.cantidad),
@@ -301,7 +312,12 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
     const remaining = Math.max(0, Number(layer.cantidad) - allocated);
     if (remaining <= 0) continue;
     const layers = layersByProduct.get(layer.productoId) ?? [];
-    layers.push({ quantity: remaining, unitCost: Number(layer.precioUnitario) });
+    layers.push({
+      quantity: remaining,
+      unitCost: isFunctionalCurrency(layer.compraDocumento.moneda, functionalCurrency)
+        ? Number(layer.precioUnitario) : null,
+      sourceId: layer.compraDocumentoItemId,
+    });
     layersByProduct.set(layer.productoId, layers);
   }
   const inventory = Array.from(stockByProduct.entries()).map(([id, stock]) => ({
@@ -428,7 +444,23 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
     const payload = snapshot?.resumenJson;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
     const payloadRecord = payload as Record<string, unknown>;
-    if (
+    if (payloadRecord.version === 3 || snapshot.schemaVersion === 3) {
+      if (
+        snapshot.schemaVersion !== 3 || snapshot.status !== 'APPROVED' ||
+        snapshot.tenantId !== params.tenantId || !snapshot.approvedBy ||
+        !isFinancialSnapshotV3Payload(payload, params.tenantId) ||
+        payload.functionalCurrency !== functionalCurrency ||
+        !snapshot.approvedAt || snapshot.approvedAt.toISOString() !== payload.approvedAt ||
+        !snapshot.hashIntegridad || hashFinancialSnapshotV3(payload) !== snapshot.hashIntegridad ||
+        snapshot.hashIntegridad !== period.hashIntegridad ||
+        !isFinancialSnapshotV3Payload(period.resumenJson, params.tenantId) ||
+        hashFinancialSnapshotV3(period.resumenJson) !== period.hashIntegridad
+      ) {
+        unresolvedParts.push({ source: 'retainedEarnings', itemId: period.periodoId,
+          issue: 'INVALID_APPROVED_SNAPSHOT', affectedAmount: 0 });
+        return [];
+      }
+    } else if (
       payloadRecord.version !== 2 ||
       !snapshot.hashIntegridad ||
       hashFinancialSnapshot(payload) !== snapshot.hashIntegridad ||
@@ -437,8 +469,12 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
     ) return [];
     const annualResult = (payloadRecord as { result?: { annual?: { reconciledResult?: unknown } } })
       .result?.annual?.reconciledResult;
-    const result = Number(annualResult);
-    if (!Number.isFinite(result)) return [];
+    const result = typeof annualResult === 'number' ? annualResult : NaN;
+    if (!Number.isFinite(result)) {
+      unresolvedParts.push({ source: 'retainedEarnings', itemId: period.periodoId,
+        issue: 'INVALID_APPROVED_SNAPSHOT', affectedAmount: 0 });
+      return [];
+    }
     return [{
       id: period.periodoId,
       type: 'anual',
@@ -494,22 +530,23 @@ export async function getCurrentBalance(params: CurrentBalanceParams) {
 
   const receivableRows = receivables.flatMap((receivable) => {
     const balance = Number(receivable.montoDeuda) - Number(receivable.montoPagado);
-    if (
-      receivable.prestamoCash &&
-      !isFunctionalCurrency(receivable.prestamoCash.moneda, functionalCurrency)
-    ) {
+    const originalCurrency = receivable.monedaOriginal ?? receivable.prestamoCash?.moneda;
+    const hasFunctional = receivable.montoDeudaFuncional != null || receivable.montoPagadoFuncional != null;
+    const completeFunctional = receivable.montoDeudaFuncional != null && receivable.montoPagadoFuncional != null &&
+      receivable.monedaFuncional?.trim().toUpperCase() === functionalCurrency;
+    if ((hasFunctional || !isFunctionalCurrency(originalCurrency, functionalCurrency)) && !completeFunctional) {
       unresolvedParts.push({
         source: 'receivable',
         itemId: receivable.id,
-        issue: 'MISSING_CONVERSION',
+        issue: hasFunctional ? 'INCONSISTENT_CONVERSION_EVIDENCE' : 'MISSING_CONVERSION',
         affectedAmount: Math.max(0, balance),
       });
       return [];
     }
     return [{
       id: receivable.id,
-      debt: Number(receivable.montoDeuda),
-      paid: Number(receivable.montoPagado),
+      debt: Number(completeFunctional ? receivable.montoDeudaFuncional : receivable.montoDeuda),
+      paid: Number(completeFunctional ? receivable.montoPagadoFuncional : receivable.montoPagado),
       state: receivable.estado as ReceivableState,
     }];
   });
