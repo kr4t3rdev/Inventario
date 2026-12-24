@@ -67,6 +67,12 @@ export interface BankTransferCreateRequest {
      * @memberof BankTransferCreateRequest
      */
     monedaPrincipal?: string;
+    /**
+     * Clave estable por intención; reutilizar en cada reintento de la misma transferencia.
+     * @type {string}
+     * @memberof BankTransferCreateRequest
+     */
+    idempotencyKey: string;
 }
 
 /**
@@ -77,6 +83,7 @@ export function instanceOfBankTransferCreateRequest(value: object): value is Ban
     if (!('cuentaDestinoId' in value) || value['cuentaDestinoId'] === undefined) return false;
     if (!('montoOrigen' in value) || value['montoOrigen'] === undefined) return false;
     if (!('motivo' in value) || value['motivo'] === undefined) return false;
+    if (!('idempotencyKey' in value) || value['idempotencyKey'] === undefined) return false;
     return true;
 }
 
@@ -98,6 +105,7 @@ export function BankTransferCreateRequestFromJSONTyped(json: any, ignoreDiscrimi
         'descripcion': json['descripcion'] == null ? undefined : json['descripcion'],
         'tasaCambio': json['tasaCambio'] == null ? undefined : json['tasaCambio'],
         'monedaPrincipal': json['monedaPrincipal'] == null ? undefined : json['monedaPrincipal'],
+        'idempotencyKey': json['idempotencyKey'],
     };
 }
 
@@ -120,6 +128,7 @@ export function BankTransferCreateRequestToJSONTyped(value?: BankTransferCreateR
         'descripcion': value['descripcion'],
         'tasaCambio': value['tasaCambio'],
         'monedaPrincipal': value['monedaPrincipal'],
+        'idempotencyKey': value['idempotencyKey'],
     };
 }
 

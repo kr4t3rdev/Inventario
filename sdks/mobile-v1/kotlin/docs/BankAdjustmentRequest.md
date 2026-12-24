@@ -12,6 +12,8 @@
 | **moneda** | **kotlin.String** |  |  [optional] |
 | **tasaCambio** | [**java.math.BigDecimal**](java.math.BigDecimal.md) |  |  [optional] |
 | **fechaOperacion** | [**java.time.OffsetDateTime**](java.time.OffsetDateTime.md) |  |  [optional] |
+| **idempotencyKey** | **kotlin.String** |  |  [optional] |
+| **confirmarSaldoNegativo** | **kotlin.Boolean** | Confirmación expresa si el egreso resulta en saldo negativo. |  [optional] |
 
 
 <a id="Tipo"></a>

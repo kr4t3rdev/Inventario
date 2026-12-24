@@ -53,6 +53,7 @@ describe('mobile capital payment route', () => {
           monto: 75,
           cuentaBancariaId: 'cb-1',
           tipoPagoId: 'tp-1',
+          idempotencyKey: 'payment-key',
           observaciones: 'Cuota 1',
         }),
       },
@@ -69,6 +70,7 @@ describe('mobile capital payment route', () => {
         monto: 75,
         cuentaBancariaId: 'cb-1',
         tipoPagoId: 'tp-1',
+          idempotencyKey: 'payment-key',
         observaciones: 'Cuota 1',
       },
       user: mockUser,
@@ -90,6 +92,7 @@ describe('mobile capital payment route', () => {
           monto: 75,
           cuentaBancariaId: 'cb-1',
           tipoPagoId: 'tp-1',
+          idempotencyKey: 'payment-key',
         }),
       },
     );

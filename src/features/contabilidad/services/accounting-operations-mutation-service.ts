@@ -4,12 +4,14 @@ import { Prisma, type InyeccionCapital } from '@/generated/prisma/client';
 import { createHash } from 'node:crypto';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
-import { requireTenant } from '@/lib/services/tenant-scope';
+import { requireTenant, requirePermission, requireFeature } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import { canAccessAccountingItem } from '@/lib/plan-access';
 import {
 	emitirAjusteBancario,
 	emitirInyeccionCapital,
 } from '@/features/contabilidad-formal/services/capital-adjustment-posting-service';
+import { resolveTreasuryPostingEvidence } from '@/features/contabilidad-formal/lib/treasury-posting-evidence';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 import { guardAccountingWriteInTransaction } from './period-close-write-guard';
 
@@ -30,18 +32,20 @@ const createBankTransferSchema = z.object({
   descripcion: z.string().optional(),
   tasaCambio: z.number().positive().optional(),
   monedaPrincipal: z.string().optional(),
+  idempotencyKey: z.string().trim().min(1).max(64),
 });
 
 const createBankAdjustmentSchema = z.object({
   cuentaId: z.string().min(1, 'ID de cuenta es requerido'),
   tipo: z.enum(['ingreso', 'egreso']),
   monto: z.number().positive('El monto debe ser mayor a 0'),
-  moneda: z.string().min(1, 'Moneda es requerida').default('CUP'),
+  moneda: z.string().trim().min(1, 'Moneda es requerida').default('CUP').transform(value => value.toUpperCase()),
   descripcion: z.string().min(1, 'Descripción es obligatoria'),
   motivo: z.string().min(1, 'Motivo es obligatorio'),
   tasaCambio: z.number().positive().optional(),
   fechaOperacion: z.coerce.date().optional(),
   idempotencyKey: z.string().trim().min(1).max(64).optional(),
+  confirmarSaldoNegativo: z.boolean().optional(),
 });
 
 const optionalText = z.preprocess(
@@ -143,7 +147,7 @@ function matchesBankAdjustmentReplay(
   }
 
   // A legacy row without a fingerprint cannot prove an omitted-date request was exact.
-  if (parsed.fechaOperacion === undefined) return false;
+  if (parsed.fechaOperacion === undefined || parsed.confirmarSaldoNegativo) return false;
   return existing.tipo === parsed.tipo &&
     sameIdempotencyDecimal(existing.monto, parsed.monto) &&
     typeof existing.moneda === 'string' &&
@@ -176,6 +180,7 @@ function bankAdjustmentPayloadFingerprint(
     descripcion: parsed.descripcion,
     motivo: parsed.motivo,
     fechaOperacion: parsed.fechaOperacion ?? null,
+    ...(parsed.confirmarSaldoNegativo ? { confirmarSaldoNegativo: true } : {}),
   }), 'utf8').digest('hex');
 }
 
@@ -301,7 +306,44 @@ const registerCapitalPaymentSchema = z.object({
   cuentaBancariaId: z.string().min(1),
   tipoPagoId: z.string().min(1),
   observaciones: z.string().optional(),
+  idempotencyKey: z.string().trim().min(1).max(64),
 });
+
+function requireAdjustmentAccess(user: AuthenticatedUser): string {
+  const tenantId = requireTenant(user);
+  requireFeature(user, 'ajustes-bancarios', 'registrar ajustes bancarios');
+  requirePermission(user, 'financiero.bancos.gestionar', 'registrar ajustes bancarios');
+  return tenantId;
+}
+
+function requireCapitalAccess(user: AuthenticatedUser): string {
+  const tenantId = requireTenant(user);
+  requireFeature(user, 'inyeccion-capital', 'gestionar inyecciones de capital');
+  requirePermission(user, 'financiero.capital-inyecciones.gestionar', 'gestionar inyecciones de capital');
+  return tenantId;
+}
+
+function capitalPaymentFingerprint(parsed: z.infer<typeof registerCapitalPaymentSchema>): string {
+  return createHash('sha256').update(canonicalIdempotencyValue({
+    inyeccionId: parsed.inyeccionId, cuentaBancariaId: parsed.cuentaBancariaId,
+    monto: new Prisma.Decimal(parsed.monto), tipoPagoId: parsed.tipoPagoId,
+    observaciones: parsed.observaciones ?? null,
+  }), 'utf8').digest('hex');
+}
+
+function requireBankTransferAccess(user: AuthenticatedUser): string {
+  const tenantId = requireTenant(user);
+  requirePermission(user, 'financiero.bancos.gestionar', 'registrar transferencias bancarias');
+  if (user.role !== 'admin' && !canAccessAccountingItem(user, 'Transferencias Bancarias')) {
+    throw new ActionError('Tu plan no incluye transferencias bancarias', 'FEATURE_NOT_AVAILABLE');
+  }
+  return tenantId;
+}
+
+const transferAccounts = {
+  cuentaOrigen: { select: { nombreBanco: true, numeroCuenta: true, moneda: true } },
+  cuentaDestino: { select: { nombreBanco: true, numeroCuenta: true, moneda: true } },
+} as const;
 
 /**
  * @description Shared mutation service for accounting operations used by web and mobile adapters.
@@ -309,7 +351,7 @@ const registerCapitalPaymentSchema = z.object({
 export const AccountingOperationsMutationService = {
   async validateBankTransfer(input: z.infer<typeof validateBankTransferSchema>, user: AuthenticatedUser) {
     const parsed = validateBankTransferSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireBankTransferAccess(user);
 
     if (parsed.cuentaOrigenId === parsed.cuentaDestinoId) {
       throw new ActionError('La cuenta origen y destino deben ser diferentes', 'VALIDATION_ERROR');
@@ -371,7 +413,7 @@ export const AccountingOperationsMutationService = {
       );
     }
 
-    if (cuentaOrigen.moneda !== cuentaDestino.moneda) {
+    if (cuentaOrigen.moneda.trim().toUpperCase() !== cuentaDestino.moneda.trim().toUpperCase()) {
       advertencias.push('Esta transferencia requiere confirmación de tasa de cambio');
     }
 
@@ -386,14 +428,24 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = createBankTransferSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireBankTransferAccess(user);
+    const { idempotencyKey, ...payload } = parsed;
+    const payloadFingerprint = createHash('sha256').update(canonicalIdempotencyValue(payload)).digest('hex');
 
     if (parsed.cuentaOrigenId === parsed.cuentaDestinoId) {
       throw new ActionError('La cuenta origen y destino deben ser diferentes', 'VALIDATION_ERROR');
     }
 
-    const transferencia = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const { transferencia, replayed } = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       await acquireAccountingTenantLock(tx, tenantId);
+      const existing = await tx.transferenciaBancaria.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
+        include: transferAccounts,
+      });
+      if (existing) {
+        if (existing.payloadFingerprint !== payloadFingerprint) throw idempotencyConflict();
+        return { transferencia: existing, replayed: true };
+      }
       const fechaTransferencia = new Date();
       await guardAccountingWriteInTransaction({
         client: tx, tenantId, businessDate: fechaTransferencia, actorId: user.userId,
@@ -415,22 +467,28 @@ export const AccountingOperationsMutationService = {
       if (!cuentaDestino.isActive) {
         throw new ActionError('La cuenta destino no está activa', 'VALIDATION_ERROR');
       }
-      if (Number(cuentaOrigen.saldo) < parsed.montoOrigen) {
+      const montoOrigen = new Prisma.Decimal(parsed.montoOrigen);
+      if (new Prisma.Decimal(cuentaOrigen.saldo).lt(montoOrigen)) {
         throw new ActionError('Saldo insuficiente en la cuenta origen', 'VALIDATION_ERROR');
       }
-
-      let montoDestino = parsed.montoDestino || parsed.montoOrigen;
-      let tasaCambioFinal = parsed.tasaCambio;
-
-      if (cuentaOrigen.moneda !== cuentaDestino.moneda || cuentaDestino.moneda !== 'CUP') {
-        if (!parsed.tasaCambio) {
-          throw new ActionError(
-            'Tasa de cambio requerida para transferencias entre diferentes monedas',
-            'VALIDATION_ERROR',
-          );
-        }
-        montoDestino = parsed.montoOrigen * parsed.tasaCambio;
-        tasaCambioFinal = parsed.tasaCambio;
+      const sameCurrency = cuentaOrigen.moneda.trim().toUpperCase() === cuentaDestino.moneda.trim().toUpperCase();
+      const tasaCambio = parsed.tasaCambio === undefined ? undefined : new Prisma.Decimal(parsed.tasaCambio);
+      if (sameCurrency && tasaCambio && !tasaCambio.eq(1)) {
+        throw new ActionError('No se admite conversión entre cuentas de la misma moneda', 'VALIDATION_ERROR');
+      }
+      if (!sameCurrency && !tasaCambio) {
+        throw new ActionError('Tasa de cambio requerida para transferencias entre diferentes monedas', 'VALIDATION_ERROR');
+      }
+      const montoDestino = sameCurrency ? montoOrigen : montoOrigen.mul(tasaCambio!);
+      if (parsed.montoDestino !== undefined && !montoDestino.eq(new Prisma.Decimal(parsed.montoDestino))) {
+        throw new ActionError('El importe destino no coincide con la conversión de la transferencia', 'VALIDATION_ERROR');
+      }
+      const montoDestinoBanco = montoDestino.toNumber();
+      // El saldo legado es Float: rechazar cuando la conversión no se representa fielmente,
+      // en vez de guardar un importe Decimal distinto del aplicado al banco.
+      if (!Number.isFinite(montoDestinoBanco) || !montoDestino.gt(0) ||
+          !montoDestino.eq(new Prisma.Decimal(montoDestinoBanco))) {
+        throw new ActionError('Importe de destino no representable', 'VALIDATION_ERROR');
       }
 
       const lastTransferencia = await tx.transferenciaBancaria.findFirst({
@@ -452,37 +510,33 @@ export const AccountingOperationsMutationService = {
       });
       await tx.cuentaBancaria.update({
         where: { cuentaId: parsed.cuentaDestinoId, tenantId },
-        data: { saldo: { increment: montoDestino } },
+        data: { saldo: { increment: montoDestinoBanco } },
       });
 
-      return tx.transferenciaBancaria.create({
+      const created = await tx.transferenciaBancaria.create({
         data: {
           numeroComprobante,
           fechaTransferencia,
           cuentaOrigen: { connect: { cuentaId: parsed.cuentaOrigenId } },
           cuentaDestino: { connect: { cuentaId: parsed.cuentaDestinoId } },
           tenant: { connect: { tenantId } },
-          montoOrigen: parsed.montoOrigen,
+          montoOrigen,
           monedaOrigen: cuentaOrigen.moneda,
           montoDestino,
           monedaDestino: cuentaDestino.moneda,
-          tasaCambio: tasaCambioFinal,
+          tasaCambio,
+          idempotencyKey,
+          payloadFingerprint,
           motivo: parsed.motivo,
           descripcion: parsed.descripcion,
           comprobanteGenerado: true,
         },
-        include: {
-          cuentaOrigen: {
-            select: { nombreBanco: true, numeroCuenta: true, moneda: true },
-          },
-          cuentaDestino: {
-            select: { nombreBanco: true, numeroCuenta: true, moneda: true },
-          },
-        },
+        include: transferAccounts,
       });
+      return { transferencia: created, replayed: false };
     });
 
-    await AuditLogService.log({
+    if (!replayed) await AuditLogService.log({
       accion: 'CREATE',
       entidad: 'TRANSFERENCIA',
       entidadId: transferencia.transferenciaId,
@@ -499,9 +553,10 @@ export const AccountingOperationsMutationService = {
       },
     });
 
+    const { idempotencyKey: _key, payloadFingerprint: _fingerprint, ...publicTransfer } = transferencia;
     return {
       transferencia: {
-        ...transferencia,
+        ...publicTransfer,
         montoOrigen: Number(transferencia.montoOrigen),
         montoDestino: Number(transferencia.montoDestino),
         tasaCambio: transferencia.tasaCambio ? Number(transferencia.tasaCambio) : null,
@@ -518,7 +573,7 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = createBankAdjustmentSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireAdjustmentAccess(user);
     const idempotencyKey = parsed.idempotencyKey?.trim() || null;
     const payloadFingerprint = idempotencyKey
       ? bankAdjustmentPayloadFingerprint(parsed)
@@ -554,6 +609,7 @@ export const AccountingOperationsMutationService = {
         }
       }
 
+      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaOperacion, actorId: user.userId });
       const cuenta = await tx.cuentaBancaria.findFirst({
         where: { cuentaId: parsed.cuentaId, tenantId },
       });
@@ -569,7 +625,12 @@ export const AccountingOperationsMutationService = {
 
       const saldoAnterior = new Prisma.Decimal(cuenta.saldo);
       const nuevoSaldo = saldoAnterior.add(montoAjuste);
-      const monedaCUP = parsed.moneda.toUpperCase() === 'CUP';
+      if (nuevoSaldo.lt(0) && parsed.tipo === 'egreso' && !parsed.confirmarSaldoNegativo) {
+        throw new ActionError('El egreso dejará el saldo negativo; requiere confirmación explícita', 'CONFIRMACION_SALDO_NEGATIVO_REQUERIDA');
+      }
+      const valuation = await resolveTreasuryPostingEvidence(tx, {
+        tenantId, account: cuenta, currency: parsed.moneda, amount: new Prisma.Decimal(parsed.monto), rate: parsed.tasaCambio,
+      });
       const ajuste = await tx.ajusteBancario.create({
         data: {
           cuentaBancaria: { connect: { cuentaId: parsed.cuentaId } },
@@ -578,12 +639,9 @@ export const AccountingOperationsMutationService = {
           tipo: parsed.tipo,
           monto: new Prisma.Decimal(parsed.monto),
           moneda: parsed.moneda,
-          tasaCambio: monedaCUP ? new Prisma.Decimal(1) : parsed.tasaCambio,
-          montoConvertido: monedaCUP
-            ? new Prisma.Decimal(parsed.monto)
-            : parsed.tasaCambio
-              ? new Prisma.Decimal(parsed.monto).mul(parsed.tasaCambio)
-              : null,
+          tasaCambio: valuation.tasaCambio,
+          montoConvertido: valuation.montoConvertido,
+          formalPostingEvidence: valuation.evidence,
           descripcion: parsed.descripcion,
           motivo: parsed.motivo,
           realizadoPor: user.userId,
@@ -610,10 +668,13 @@ export const AccountingOperationsMutationService = {
         {
           ajusteId: ajuste.ajusteId,
           fecha: fechaOperacion,
-          monto: parsed.monto,
-          moneda: parsed.moneda,
-          tasaCambio: parsed.tasaCambio,
-          descripcion: parsed.descripcion,
+          monto: ajuste.monto,
+          moneda: ajuste.moneda,
+          tasaCambio: ajuste.tasaCambio,
+          montoConvertido: ajuste.montoConvertido,
+          cuentaId: ajuste.cuentaId,
+          treasuryEvidence: valuation.evidence,
+          descripcion: ajuste.descripcion,
           referencia: idempotencyKey,
           tipo: parsed.tipo,
         },
@@ -632,6 +693,7 @@ export const AccountingOperationsMutationService = {
           motivo: parsed.motivo,
           saldoAnterior: saldoAnterior.toNumber(),
           saldoNuevo: nuevoSaldo.toNumber(),
+          confirmarSaldoNegativo: parsed.confirmarSaldoNegativo === true,
         },
       }, tx);
 
@@ -662,7 +724,7 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = createBankAdjustmentSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireAdjustmentAccess(user);
     const idempotencyKey = parsed.idempotencyKey?.trim();
     if (!idempotencyKey) return null;
 
@@ -701,9 +763,10 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = createCapitalInjectionSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireCapitalAccess(user);
     const payloadFingerprint = capitalInjectionPayloadFingerprint(parsed);
     const idempotencyKey = parsed.idempotencyKey;
+    const fechaOperacion = parsed.fechaOperacion ?? new Date();
 
     const inyeccion = await prisma.$transaction(async (tx: any) => {
       await acquireAccountingTenantLock(tx, tenantId);
@@ -720,6 +783,7 @@ export const AccountingOperationsMutationService = {
         return existing;
       }
 
+      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaOperacion, actorId: user.userId });
       const cuenta = await tx.cuentaBancaria.findFirst({
         where: { cuentaId: parsed.cuentaId, tenantId },
         select: {
@@ -727,6 +791,8 @@ export const AccountingOperationsMutationService = {
           saldo: true,
           moneda: true,
           isActive: true,
+          tipoCuenta: true,
+          cuentaContableInicialId: true,
         },
       });
 
@@ -756,12 +822,9 @@ export const AccountingOperationsMutationService = {
       // La valoracion persistida es la evidencia que necesita el replay
       // historico: sin ella una inyeccion en moneda extranjera no se puede
       // reconstruir con fidelidad.
-      const monedaCUP = parsed.moneda.toUpperCase() === 'CUP';
-      const tasaCambioPersistida = monedaCUP
-        ? new Prisma.Decimal(1)
-        : parsed.tasaCambio
-          ? new Prisma.Decimal(parsed.tasaCambio)
-          : null;
+      const valuation = await resolveTreasuryPostingEvidence(tx, {
+        tenantId, account: cuenta, currency: parsed.moneda, amount: montoRecibido, rate: parsed.tasaCambio,
+      });
 
       const created = await tx.inyeccionCapital.create({
         data: {
@@ -770,12 +833,9 @@ export const AccountingOperationsMutationService = {
           payloadFingerprint,
           montoRecibido,
           moneda: parsed.moneda,
-          tasaCambio: tasaCambioPersistida,
-          montoConvertido: monedaCUP
-            ? montoRecibido
-            : tasaCambioPersistida
-              ? montoRecibido.mul(tasaCambioPersistida)
-              : null,
+          tasaCambio: valuation.tasaCambio,
+          montoConvertido: valuation.montoConvertido,
+          formalPostingEvidence: valuation.evidence,
           tipo: parsed.tipo,
           cuentaId: parsed.cuentaId,
           descripcion: parsed.descripcion,
@@ -787,7 +847,7 @@ export const AccountingOperationsMutationService = {
           saldoPendiente: montoTotalDeuda,
           plazoMeses: isDebt ? parsed.plazoMeses : null,
           fechaInicioPago: isDebt ? parsed.fechaInicioPago : null,
-          fechaRegistro: parsed.fechaOperacion ?? new Date(),
+          fechaRegistro: fechaOperacion,
           estado: isDebt ? 'ACTIVA' : null,
         },
       });
@@ -806,10 +866,13 @@ export const AccountingOperationsMutationService = {
         {
           inyeccionId: created.id,
           fecha: created.fechaRegistro,
-          monto: parsed.montoRecibido,
-          moneda: parsed.moneda,
-          tasaCambio: parsed.tasaCambio,
-          descripcion: parsed.descripcion,
+          monto: created.montoRecibido,
+          moneda: created.moneda,
+          tasaCambio: created.tasaCambio,
+          montoConvertido: created.montoConvertido,
+          cuentaId: created.cuentaId,
+          treasuryEvidence: valuation.evidence,
+          descripcion: created.descripcion,
           referencia: idempotencyKey,
           tipo: parsed.tipo,
         },
@@ -859,7 +922,7 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = createCapitalInjectionSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireCapitalAccess(user);
     const fingerprint = capitalInjectionPayloadFingerprint(parsed);
     const existing = await prisma.inyeccionCapital.findUnique({
       where: {
@@ -883,15 +946,25 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = registerCapitalPaymentSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireCapitalAccess(user);
+    const payloadFingerprint = capitalPaymentFingerprint(parsed);
+    const fechaPago = new Date();
 
     const pago = await prisma.$transaction(async (tx: any) => {
       await acquireAccountingTenantLock(tx, tenantId);
+      const existing = await tx.pagoDeuda.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: parsed.idempotencyKey } },
+      });
+      if (existing) {
+        if (existing.payloadFingerprint !== payloadFingerprint) throw idempotencyConflict();
+        return existing;
+      }
+      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaPago, actorId: user.userId });
 
       // InyeccionCapital tiene tenantId propio (AS-05 ola 3); se busca también por cuenta bancaria como defensa.
       const inyeccion = await tx.inyeccionCapital.findFirst({
         where: { id: parsed.inyeccionId, cuentaBancaria: { tenantId } },
-        select: { id: true, tipo: true, saldoPendiente: true, pagos: { select: { id: true } } },
+        select: { id: true, tipo: true, moneda: true, saldoPendiente: true, pagos: { select: { id: true } } },
       });
 
       if (!inyeccion) {
@@ -913,7 +986,7 @@ export const AccountingOperationsMutationService = {
 
       const cuenta = await tx.cuentaBancaria.findFirst({
         where: { cuentaId: parsed.cuentaBancariaId, tenantId },
-        select: { cuentaId: true, isActive: true },
+        select: { cuentaId: true, isActive: true, moneda: true },
       });
       if (!cuenta) {
         throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
@@ -922,8 +995,12 @@ export const AccountingOperationsMutationService = {
         throw new ActionError('La cuenta bancaria está inactiva', 'VALIDATION_ERROR');
       }
 
-      const saldoPendiente = Number(inyeccion.saldoPendiente ?? 0);
-      if (parsed.monto > saldoPendiente) {
+      if (cuenta.moneda.trim().toUpperCase() !== inyeccion.moneda.trim().toUpperCase()) {
+        throw new ActionError('La cuenta del pago debe tener la misma moneda que la deuda', 'VALIDATION_ERROR');
+      }
+      const saldoPendiente = new Prisma.Decimal(inyeccion.saldoPendiente ?? 0);
+      const monto = new Prisma.Decimal(parsed.monto);
+      if (monto.gt(saldoPendiente)) {
         throw new ActionError('El pago excede el saldo pendiente de la deuda', 'VALIDATION_ERROR');
       }
 
@@ -933,7 +1010,10 @@ export const AccountingOperationsMutationService = {
         data: {
           tenantId,
           inyeccionId: parsed.inyeccionId,
-          montoPagado: parsed.monto,
+          idempotencyKey: parsed.idempotencyKey,
+          payloadFingerprint,
+          fechaPago,
+          montoPagado: monto,
           cuentaId: parsed.cuentaBancariaId,
           numeroCuota: inyeccion.pagos.length + 1,
           observaciones: parsed.observaciones,
@@ -942,14 +1022,14 @@ export const AccountingOperationsMutationService = {
 
       await tx.cuentaBancaria.update({
         where: { cuentaId: parsed.cuentaBancariaId },
-        data: { saldo: { decrement: parsed.monto } },
+        data: { saldo: { decrement: monto } },
       });
 
       await tx.inyeccionCapital.update({
         where: { id: parsed.inyeccionId },
         data: {
-          saldoPendiente: { decrement: parsed.monto },
-          ...(parsed.monto >= saldoPendiente ? { estado: 'PAGADA' as const } : {}),
+          saldoPendiente: { decrement: monto },
+          ...(monto.gte(saldoPendiente) ? { estado: 'PAGADA' as const } : {}),
         },
       });
 

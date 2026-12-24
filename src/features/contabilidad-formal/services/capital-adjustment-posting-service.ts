@@ -20,6 +20,9 @@
  * @module src/features/contabilidad-formal/services/capital-adjustment-posting-service
  */
 import { buildFunctionalValuation } from '../lib/functional-valuation';
+import type { TreasuryPostingEvidence } from '../lib/treasury-posting-evidence';
+import { Prisma } from '@/generated/prisma/client';
+import { ActionError } from '@/lib/server-actions';
 import {
 	postEvento,
 	type ContextoPosting,
@@ -56,6 +59,10 @@ export interface AjusteBancarioPostingParams {
 	moneda: string;
 	/** Tasa aplicada por el writer operativo, si la moneda no es funcional. */
 	tasaCambio?: DecimalInput | null;
+  /** Evidence snapshot for new writers, never inferred for legacy rows. */
+  treasuryEvidence?: TreasuryPostingEvidence | null;
+  cuentaId?: string;
+  montoConvertido?: DecimalInput | null;
 	/** Descripcion persistida del ajuste. */
 	descripcion: string;
 	/** Referencia operativa (clave de idempotencia) del ajuste. */
@@ -76,12 +83,32 @@ export interface InyeccionCapitalPostingParams {
 	moneda: string;
 	/** Tasa aplicada por el writer operativo, si la moneda no es funcional. */
 	tasaCambio?: DecimalInput | null;
+  /** Evidence snapshot for new writers, never inferred for legacy rows. */
+  treasuryEvidence?: TreasuryPostingEvidence | null;
+  cuentaId?: string;
+  montoConvertido?: DecimalInput | null;
 	/** Descripcion persistida de la inyeccion. */
 	descripcion?: string | null;
 	/** Referencia operativa (clave de idempotencia) de la inyeccion. */
 	referencia?: string | null;
 	/** Naturaleza de la inyeccion: capital propio o deuda externa. */
 	tipo: TipoInyeccionCapital;
+}
+
+function treasuryFromSnapshot(params: Pick<AjusteBancarioPostingParams, 'monto' | 'montoConvertido' | 'treasuryEvidence' | 'cuentaId'>, functionalCurrency: string | null, valuation: ReturnType<typeof buildFunctionalValuation>) {
+  const snapshot = params.treasuryEvidence;
+  if (!snapshot) return { medioCobro: 'BANCOS' as const };
+  const calculated = valuation.sameCurrency ? params.monto : valuation.montoConvertido;
+  if (snapshot.functionalCurrency !== functionalCurrency || calculated == null ||
+      params.montoConvertido == null || !new Prisma.Decimal(calculated).eq(params.montoConvertido) ||
+      (snapshot.medium === 'BANCOS' && snapshot.linkedLedgerId && !params.cuentaId)) {
+    throw new ActionError('La evidencia de tesorería no coincide con la valoración persistida', 'VALORACION_NO_VERIFICABLE');
+  }
+  return {
+    medioCobro: snapshot.medium,
+    ...(snapshot.linkedLedgerId ? { cuentaContableVinculadaId: snapshot.linkedLedgerId } : {}),
+    ...(snapshot.medium === 'BANCOS' && snapshot.linkedLedgerId ? { cuentaBancariaId: params.cuentaId } : {}),
+  };
 }
 
 /**
@@ -123,7 +150,7 @@ export function construirEventoAjusteBancario(
 		monedaFuncional: functionalCurrency,
 		tasaCambio: valoracion.tasaCambio,
 		fxEvidenceFingerprint: valoracion.fxEvidenceFingerprint,
-		medioCobro: 'BANCOS',
+		...treasuryFromSnapshot(params, functionalCurrency, valoracion),
 		...(params.referencia ? { referencia: params.referencia } : {}),
 	};
 }
@@ -167,7 +194,7 @@ export function construirEventoInyeccionCapital(
 		monedaFuncional: functionalCurrency,
 		tasaCambio: valoracion.tasaCambio,
 		fxEvidenceFingerprint: valoracion.fxEvidenceFingerprint,
-		medioCobro: 'BANCOS',
+		...treasuryFromSnapshot(params, functionalCurrency, valoracion),
 		...(params.referencia ? { referencia: params.referencia } : {}),
 	};
 }

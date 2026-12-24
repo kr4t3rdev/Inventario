@@ -84,7 +84,7 @@ void main() {
     //
     // Registra un ingreso o egreso manual y actualiza el saldo de la cuenta bancaria seleccionada.
     //
-    //Future<PostAccountingBankAdjustmentsResponse> mobilePostAccountingBankAdjustments(BankAdjustmentRequest bankAdjustmentRequest, { String cuentaId, String tipo, DateTime fechaInicio, DateTime fechaFin, int page, int limit }) async
+    //Future<PostAccountingBankAdjustmentsResponse> mobilePostAccountingBankAdjustments(BankAdjustmentRequest bankAdjustmentRequest, { String cuentaId, String tipo, DateTime fechaInicio, DateTime fechaFin, int page, int limit, String idempotencyKey }) async
     test('test mobilePostAccountingBankAdjustments', () async {
       // TODO
     });

@@ -101,6 +101,7 @@ model InyeccionCapital {
   tenantId           String?
   idempotencyKey     String?
   payloadFingerprint String?
+  formalPostingEvidence Json?
   tipo               TipoInyeccion
   montoRecibido      Decimal
   moneda             String         @default("CUP")
@@ -134,6 +135,8 @@ model InyeccionCapital {
 model PagoDeuda {
   id             String           @id @default(cuid())
   tenantId       String?
+  idempotencyKey String?
+  payloadFingerprint String?
   inyeccionId    String
   montoPagado    Decimal
   fechaPago      DateTime         @default(now())
@@ -147,6 +150,7 @@ model PagoDeuda {
   inyeccion      InyeccionCapital @relation(fields: [inyeccionId], references: [id], onDelete: Cascade)
 
   @@index([cuentaId, fechaPago])
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId])
 }
 
@@ -2771,6 +2775,7 @@ model AjusteBancario {
   tenantId        String
   idempotencyKey  String?
   payloadFingerprint String?
+  formalPostingEvidence Json?
   cuentaId        String
   tipo            String
   monto           Decimal
@@ -2796,6 +2801,8 @@ model TransferenciaBancaria {
   transferenciaId     String         @id @default(cuid())
   tenantId            String
   numeroComprobante   String
+  idempotencyKey      String?        @db.VarChar(64)
+  payloadFingerprint  String?        @db.VarChar(64)
   cuentaOrigenId      String
   cuentaDestinoId     String
   montoOrigen         Decimal
@@ -2816,6 +2823,7 @@ model TransferenciaBancaria {
   tenant              Tenant         @relation(fields: [tenantId], references: [tenantId])
 
   @@unique([tenantId, numeroComprobante])
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId])
   @@index([tenantId, fechaTransferencia])
   @@index([tenantId, cuentaOrigenId, fechaTransferencia])

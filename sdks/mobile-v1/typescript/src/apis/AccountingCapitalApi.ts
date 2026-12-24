@@ -49,6 +49,7 @@ export interface MobilePostAccountingCapitalInjectionsRequest {
 export interface MobilePostAccountingCapitalInjectionsByIdPaymentsRequest {
     id: string;
     capitalPaymentRequest: CapitalPaymentRequest;
+    idempotencyKey?: string;
 }
 
 /**
@@ -92,10 +93,11 @@ export interface AccountingCapitalApiInterface {
     mobilePostAccountingCapitalInjections(requestParameters: MobilePostAccountingCapitalInjectionsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostAccountingCapitalInjectionsResponse>;
 
     /**
-     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
      * @summary Registrar pago de inyecciones de capital
      * @param {string} id Identificador único del recurso.
      * @param {CapitalPaymentRequest} capitalPaymentRequest 
+     * @param {string} [idempotencyKey] Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
      * @param {*} [options] Override http request option.
      * @throws {RequiredError}
      * @memberof AccountingCapitalApiInterface
@@ -103,7 +105,7 @@ export interface AccountingCapitalApiInterface {
     mobilePostAccountingCapitalInjectionsByIdPaymentsRaw(requestParameters: MobilePostAccountingCapitalInjectionsByIdPaymentsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostAccountingCapitalInjectionsIdPaymentsResponse>>;
 
     /**
-     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
      * Registrar pago de inyecciones de capital
      */
     mobilePostAccountingCapitalInjectionsByIdPayments(requestParameters: MobilePostAccountingCapitalInjectionsByIdPaymentsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostAccountingCapitalInjectionsIdPaymentsResponse>;
@@ -212,7 +214,7 @@ export class AccountingCapitalApi extends runtime.BaseAPI implements AccountingC
     }
 
     /**
-     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
      * Registrar pago de inyecciones de capital
      */
     async mobilePostAccountingCapitalInjectionsByIdPaymentsRaw(requestParameters: MobilePostAccountingCapitalInjectionsByIdPaymentsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostAccountingCapitalInjectionsIdPaymentsResponse>> {
@@ -235,6 +237,10 @@ export class AccountingCapitalApi extends runtime.BaseAPI implements AccountingC
         const headerParameters: runtime.HTTPHeaders = {};
 
         headerParameters['Content-Type'] = 'application/json';
+
+        if (requestParameters['idempotencyKey'] != null) {
+            headerParameters['Idempotency-Key'] = String(requestParameters['idempotencyKey']);
+        }
 
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
@@ -260,7 +266,7 @@ export class AccountingCapitalApi extends runtime.BaseAPI implements AccountingC
     }
 
     /**
-     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
      * Registrar pago de inyecciones de capital
      */
     async mobilePostAccountingCapitalInjectionsByIdPayments(requestParameters: MobilePostAccountingCapitalInjectionsByIdPaymentsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostAccountingCapitalInjectionsIdPaymentsResponse> {

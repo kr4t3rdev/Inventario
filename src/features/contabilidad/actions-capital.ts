@@ -24,6 +24,7 @@ const pagoSchema = z.object({
   cuentaBancariaId: z.string().min(1),
   tipoPagoId: z.string().min(1),
   observaciones: z.string().optional(),
+  idempotencyKey: z.string().trim().min(1).max(64),
 });
 
 export const getInyeccionesCapitalAction = withAction(async (_input: { tipo?: string } = {}, user: AuthenticatedUser) => {
@@ -71,9 +72,7 @@ export const createInyeccionCapitalAction = withAction(async (
   }
 });
 
-export const registrarPagoCapitalAction = withAction(withPeriodValidation(
-  () => new Date(),
-  async (input: z.infer<typeof pagoSchema>, user: AuthenticatedUser) => {
+export const registrarPagoCapitalAction = withAction(async (input: z.infer<typeof pagoSchema>, user: AuthenticatedUser) => {
   requireFeature(user, 'inyeccion-capital', 'registrar pagos de deuda');
   const pago = await AccountingOperationsMutationService.registerCapitalPayment({
     input,
@@ -81,4 +80,4 @@ export const registrarPagoCapitalAction = withAction(withPeriodValidation(
   });
   revalidatePath('/busy/contabilidad/capital');
   return pago;
-}));
+});

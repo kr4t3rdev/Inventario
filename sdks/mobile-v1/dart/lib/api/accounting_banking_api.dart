@@ -560,7 +560,10 @@ class AccountingBankingApi {
   ///
   /// * [int] limit:
   ///   Cantidad máxima de elementos por página.
-  Future<Response> mobilePostAccountingBankAdjustmentsWithHttpInfo(BankAdjustmentRequest bankAdjustmentRequest, { String? cuentaId, String? tipo, DateTime? fechaInicio, DateTime? fechaFin, int? page, int? limit, }) async {
+  ///
+  /// * [String] idempotencyKey:
+  ///   Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
+  Future<Response> mobilePostAccountingBankAdjustmentsWithHttpInfo(BankAdjustmentRequest bankAdjustmentRequest, { String? cuentaId, String? tipo, DateTime? fechaInicio, DateTime? fechaFin, int? page, int? limit, String? idempotencyKey, }) async {
     // ignore: prefer_const_declarations
     final path = r'/accounting/bank-adjustments';
 
@@ -588,6 +591,10 @@ class AccountingBankingApi {
     }
     if (limit != null) {
       queryParams.addAll(_queryParams('', 'limit', limit));
+    }
+
+    if (idempotencyKey != null) {
+      headerParams[r'Idempotency-Key'] = parameterToString(idempotencyKey);
     }
 
     const contentTypes = <String>['application/json'];
@@ -629,8 +636,11 @@ class AccountingBankingApi {
   ///
   /// * [int] limit:
   ///   Cantidad máxima de elementos por página.
-  Future<PostAccountingBankAdjustmentsResponse?> mobilePostAccountingBankAdjustments(BankAdjustmentRequest bankAdjustmentRequest, { String? cuentaId, String? tipo, DateTime? fechaInicio, DateTime? fechaFin, int? page, int? limit, }) async {
-    final response = await mobilePostAccountingBankAdjustmentsWithHttpInfo(bankAdjustmentRequest,  cuentaId: cuentaId, tipo: tipo, fechaInicio: fechaInicio, fechaFin: fechaFin, page: page, limit: limit, );
+  ///
+  /// * [String] idempotencyKey:
+  ///   Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
+  Future<PostAccountingBankAdjustmentsResponse?> mobilePostAccountingBankAdjustments(BankAdjustmentRequest bankAdjustmentRequest, { String? cuentaId, String? tipo, DateTime? fechaInicio, DateTime? fechaFin, int? page, int? limit, String? idempotencyKey, }) async {
+    final response = await mobilePostAccountingBankAdjustmentsWithHttpInfo(bankAdjustmentRequest,  cuentaId: cuentaId, tipo: tipo, fechaInicio: fechaInicio, fechaFin: fechaFin, page: page, limit: limit, idempotencyKey: idempotencyKey, );
     if (response.statusCode >= HttpStatus.badRequest) {
       throw ApiException(response.statusCode, await _decodeBodyBytes(response));
     }

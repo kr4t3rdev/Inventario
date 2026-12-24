@@ -109,11 +109,11 @@ Configure bearerAuth:
 
 <a id="mobilePostAccountingCapitalInjectionsByIdPayments"></a>
 # **mobilePostAccountingCapitalInjectionsByIdPayments**
-> PostAccountingCapitalInjectionsIdPaymentsResponse mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest)
+> PostAccountingCapitalInjectionsIdPaymentsResponse mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest, idempotencyKey)
 
 Registrar pago de inyecciones de capital
 
-Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
 
 ### Example
 ```kotlin
@@ -124,8 +124,9 @@ Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
 val apiInstance = AccountingCapitalApi()
 val id : kotlin.String = id_example // kotlin.String | Identificador único del recurso.
 val capitalPaymentRequest : CapitalPaymentRequest =  // CapitalPaymentRequest | 
+val idempotencyKey : kotlin.String = idempotencyKey_example // kotlin.String | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
 try {
-    val result : PostAccountingCapitalInjectionsIdPaymentsResponse = apiInstance.mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest)
+    val result : PostAccountingCapitalInjectionsIdPaymentsResponse = apiInstance.mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest, idempotencyKey)
     println(result)
 } catch (e: ClientException) {
     println("4xx response calling AccountingCapitalApi#mobilePostAccountingCapitalInjectionsByIdPayments")
@@ -138,9 +139,10 @@ try {
 
 ### Parameters
 | **id** | **kotlin.String**| Identificador único del recurso. | |
+| **capitalPaymentRequest** | [**CapitalPaymentRequest**](CapitalPaymentRequest.md)|  | |
 | Name | Type | Description  | Notes |
 | ------------- | ------------- | ------------- | ------------- |
-| **capitalPaymentRequest** | [**CapitalPaymentRequest**](CapitalPaymentRequest.md)|  | |
+| **idempotencyKey** | **kotlin.String**| Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [optional] |
 
 ### Return type
 

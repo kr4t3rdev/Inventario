@@ -29,6 +29,8 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * @param moneda 
  * @param tasaCambio 
  * @param fechaOperacion 
+ * @param idempotencyKey 
+ * @param confirmarSaldoNegativo Confirmación expresa si el egreso resulta en saldo negativo.
  */
 
 
@@ -56,7 +58,14 @@ data class BankAdjustmentRequest (
     val tasaCambio: java.math.BigDecimal? = null,
 
     @get:JsonProperty("fechaOperacion")
-    val fechaOperacion: java.time.OffsetDateTime? = null
+    val fechaOperacion: java.time.OffsetDateTime? = null,
+
+    @get:JsonProperty("idempotencyKey")
+    val idempotencyKey: kotlin.String? = null,
+
+    /* Confirmación expresa si el egreso resulta en saldo negativo. */
+    @get:JsonProperty("confirmarSaldoNegativo")
+    val confirmarSaldoNegativo: kotlin.Boolean? = null
 
 ) {
 

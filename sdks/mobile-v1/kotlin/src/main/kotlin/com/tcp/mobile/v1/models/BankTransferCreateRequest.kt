@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * @param cuentaDestinoId 
  * @param montoOrigen 
  * @param motivo 
+ * @param idempotencyKey Clave estable por intención; reutilizar en cada reintento de la misma transferencia.
  * @param montoDestino 
  * @param descripcion 
  * @param tasaCambio 
@@ -45,6 +46,10 @@ data class BankTransferCreateRequest (
 
     @get:JsonProperty("motivo")
     val motivo: kotlin.String,
+
+    /* Clave estable por intención; reutilizar en cada reintento de la misma transferencia. */
+    @get:JsonProperty("idempotencyKey")
+    val idempotencyKey: kotlin.String,
 
     @get:JsonProperty("montoDestino")
     val montoDestino: java.math.BigDecimal? = null,

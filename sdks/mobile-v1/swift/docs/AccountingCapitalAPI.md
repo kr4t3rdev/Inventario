@@ -113,12 +113,12 @@ Name | Type | Description  | Notes
 
 # **mobilePostAccountingCapitalInjectionsByIdPayments**
 ```swift
-    open class func mobilePostAccountingCapitalInjectionsByIdPayments(id: String, capitalPaymentRequest: CapitalPaymentRequest, completion: @escaping (_ data: PostAccountingCapitalInjectionsIdPaymentsResponse?, _ error: Error?) -> Void)
+    open class func mobilePostAccountingCapitalInjectionsByIdPayments(id: String, capitalPaymentRequest: CapitalPaymentRequest, idempotencyKey: String? = nil, completion: @escaping (_ data: PostAccountingCapitalInjectionsIdPaymentsResponse?, _ error: Error?) -> Void)
 ```
 
 Registrar pago de inyecciones de capital
 
-Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
 
 ### Example
 ```swift
@@ -126,10 +126,11 @@ Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
 import TCPMobileV1SDK
 
 let id = "id_example" // String | Identificador único del recurso.
-let capitalPaymentRequest = CapitalPaymentRequest(monto: 123, cuentaBancariaId: "cuentaBancariaId_example", tipoPagoId: "tipoPagoId_example", observaciones: "observaciones_example") // CapitalPaymentRequest | 
+let capitalPaymentRequest = CapitalPaymentRequest(monto: 123, cuentaBancariaId: "cuentaBancariaId_example", tipoPagoId: "tipoPagoId_example", observaciones: "observaciones_example", idempotencyKey: "idempotencyKey_example") // CapitalPaymentRequest | 
+let idempotencyKey = "idempotencyKey_example" // String | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
 
 // Registrar pago de inyecciones de capital
-AccountingCapitalAPI.mobilePostAccountingCapitalInjectionsByIdPayments(id: id, capitalPaymentRequest: capitalPaymentRequest) { (response, error) in
+AccountingCapitalAPI.mobilePostAccountingCapitalInjectionsByIdPayments(id: id, capitalPaymentRequest: capitalPaymentRequest, idempotencyKey: idempotencyKey) { (response, error) in
     guard error == nil else {
         print(error)
         return
@@ -147,6 +148,7 @@ Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
  **id** | **String** | Identificador único del recurso. | 
  **capitalPaymentRequest** | [**CapitalPaymentRequest**](CapitalPaymentRequest.md) |  | 
+ **idempotencyKey** | **String** | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [optional] 
 
 ### Return type
 

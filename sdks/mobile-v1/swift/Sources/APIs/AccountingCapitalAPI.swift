@@ -103,25 +103,27 @@ open class AccountingCapitalAPI {
      
      - parameter id: (path) Identificador único del recurso. 
      - parameter capitalPaymentRequest: (body)  
+     - parameter idempotencyKey: (header) Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      - returns: PostAccountingCapitalInjectionsIdPaymentsResponse
      */
     @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
-    open class func mobilePostAccountingCapitalInjectionsByIdPayments(id: String, capitalPaymentRequest: CapitalPaymentRequest) async throws -> PostAccountingCapitalInjectionsIdPaymentsResponse {
-        return try await mobilePostAccountingCapitalInjectionsByIdPaymentsWithRequestBuilder(id: id, capitalPaymentRequest: capitalPaymentRequest).execute().body
+    open class func mobilePostAccountingCapitalInjectionsByIdPayments(id: String, capitalPaymentRequest: CapitalPaymentRequest, idempotencyKey: String? = nil) async throws -> PostAccountingCapitalInjectionsIdPaymentsResponse {
+        return try await mobilePostAccountingCapitalInjectionsByIdPaymentsWithRequestBuilder(id: id, capitalPaymentRequest: capitalPaymentRequest, idempotencyKey: idempotencyKey).execute().body
     }
 
     /**
      Registrar pago de inyecciones de capital
      - POST /accounting/capital-injections/{id}/payments
-     - Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+     - Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
      - Bearer Token:
        - type: http
        - name: bearerAuth
      - parameter id: (path) Identificador único del recurso. 
      - parameter capitalPaymentRequest: (body)  
+     - parameter idempotencyKey: (header) Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      - returns: RequestBuilder<PostAccountingCapitalInjectionsIdPaymentsResponse> 
      */
-    open class func mobilePostAccountingCapitalInjectionsByIdPaymentsWithRequestBuilder(id: String, capitalPaymentRequest: CapitalPaymentRequest) -> RequestBuilder<PostAccountingCapitalInjectionsIdPaymentsResponse> {
+    open class func mobilePostAccountingCapitalInjectionsByIdPaymentsWithRequestBuilder(id: String, capitalPaymentRequest: CapitalPaymentRequest, idempotencyKey: String? = nil) -> RequestBuilder<PostAccountingCapitalInjectionsIdPaymentsResponse> {
         var localVariablePath = "/accounting/capital-injections/{id}/payments"
         let idPreEscape = "\(APIHelper.mapValueToPathItem(id))"
         let idPostEscape = idPreEscape.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
@@ -133,6 +135,7 @@ open class AccountingCapitalAPI {
 
         let localVariableNillableHeaders: [String: Any?] = [
             "Content-Type": "application/json",
+            "Idempotency-Key": idempotencyKey?.encodeToJSON(),
         ]
 
         let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)

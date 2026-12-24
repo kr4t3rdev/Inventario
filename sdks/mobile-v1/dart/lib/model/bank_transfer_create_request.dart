@@ -21,6 +21,7 @@ class BankTransferCreateRequest {
     this.descripcion,
     this.tasaCambio,
     this.monedaPrincipal,
+    required this.idempotencyKey,
   });
 
   String cuentaOrigenId;
@@ -63,6 +64,9 @@ class BankTransferCreateRequest {
   ///
   String? monedaPrincipal;
 
+  /// Clave estable por intención; reutilizar en cada reintento de la misma transferencia.
+  String idempotencyKey;
+
   @override
   bool operator ==(Object other) => identical(this, other) || other is BankTransferCreateRequest &&
     other.cuentaOrigenId == cuentaOrigenId &&
@@ -72,7 +76,8 @@ class BankTransferCreateRequest {
     other.motivo == motivo &&
     other.descripcion == descripcion &&
     other.tasaCambio == tasaCambio &&
-    other.monedaPrincipal == monedaPrincipal;
+    other.monedaPrincipal == monedaPrincipal &&
+    other.idempotencyKey == idempotencyKey;
 
   @override
   int get hashCode =>
@@ -84,10 +89,11 @@ class BankTransferCreateRequest {
     (motivo.hashCode) +
     (descripcion == null ? 0 : descripcion!.hashCode) +
     (tasaCambio == null ? 0 : tasaCambio!.hashCode) +
-    (monedaPrincipal == null ? 0 : monedaPrincipal!.hashCode);
+    (monedaPrincipal == null ? 0 : monedaPrincipal!.hashCode) +
+    (idempotencyKey.hashCode);
 
   @override
-  String toString() => 'BankTransferCreateRequest[cuentaOrigenId=$cuentaOrigenId, cuentaDestinoId=$cuentaDestinoId, montoOrigen=$montoOrigen, montoDestino=$montoDestino, motivo=$motivo, descripcion=$descripcion, tasaCambio=$tasaCambio, monedaPrincipal=$monedaPrincipal]';
+  String toString() => 'BankTransferCreateRequest[cuentaOrigenId=$cuentaOrigenId, cuentaDestinoId=$cuentaDestinoId, montoOrigen=$montoOrigen, montoDestino=$montoDestino, motivo=$motivo, descripcion=$descripcion, tasaCambio=$tasaCambio, monedaPrincipal=$monedaPrincipal, idempotencyKey=$idempotencyKey]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
@@ -115,6 +121,7 @@ class BankTransferCreateRequest {
     } else {
       json[r'monedaPrincipal'] = null;
     }
+      json[r'idempotencyKey'] = this.idempotencyKey;
     return json;
   }
 
@@ -145,6 +152,7 @@ class BankTransferCreateRequest {
         descripcion: mapValueOfType<String>(json, r'descripcion'),
         tasaCambio: num.parse('${json[r'tasaCambio']}'),
         monedaPrincipal: mapValueOfType<String>(json, r'monedaPrincipal'),
+        idempotencyKey: mapValueOfType<String>(json, r'idempotencyKey')!,
       );
     }
     return null;
@@ -196,6 +204,7 @@ class BankTransferCreateRequest {
     'cuentaDestinoId',
     'montoOrigen',
     'motivo',
+    'idempotencyKey',
   };
 }
 

@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import { AccountingOperationsReadService } from '@/features/contabilidad/services/accounting-operations-read-service';
-import { requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature } from '@/lib/services/tenant-scope';
 import { AccountingOperationsMutationService } from '@/features/contabilidad/services/accounting-operations-mutation-service';
-import { extraerFechaDeBody, validarEscrituraPeriodo } from '@/lib/services/validate-period-write';
+import { validarEscrituraPeriodo } from '@/lib/services/validate-period-write';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +20,7 @@ function mapActionErrorStatus(code: string): number {
     case 'CUENTA_NO_ENCONTRADA':
       return 404;
     case 'FORBIDDEN':
+    case 'FEATURE_NOT_AVAILABLE':
     case 'TENANT_REQUIRED':
       return 403;
     case 'VALIDATION_ERROR':
@@ -44,6 +45,7 @@ export async function GET(request: Request) {
   }
 
   try {
+    requireFeature(authResult.user, 'ajustes-bancarios', 'consultar ajustes bancarios');
     const { searchParams } = new URL(request.url);
     const result = await AccountingOperationsReadService.getBankAdjustments({
       tenantId,
@@ -61,6 +63,7 @@ export async function GET(request: Request) {
       pagination: result.pagination,
     });
   } catch (error) {
+    if (error instanceof ActionError) return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);
     console.error('Error en mobile accounting bank adjustments route:', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }
@@ -74,7 +77,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const idempotencyKey = body.idempotencyKey ?? request.headers.get('Idempotency-Key') ?? undefined;
+    const headerKey = request.headers.get('Idempotency-Key') ?? undefined;
+    if (body?.idempotencyKey != null && headerKey && body.idempotencyKey !== headerKey) {
+      return errorResponse('Claves de idempotencia contradictorias', 400, 'VALIDATION_ERROR');
+    }
+    const idempotencyKey = body?.idempotencyKey ?? headerKey;
     const input = idempotencyKey ? { ...body, idempotencyKey } : body;
     const existingReplay = await AccountingOperationsMutationService.findBankAdjustmentReplay({
       input,
@@ -82,7 +89,7 @@ export async function POST(request: Request) {
     });
     if (existingReplay) return successResponse(existingReplay);
 
-    const fechaOperacion = extraerFechaDeBody(input) ?? new Date();
+    const fechaOperacion = input.fechaOperacion == null ? new Date() : z.coerce.date().parse(input.fechaOperacion);
     const validacionPeriodo = await validarEscrituraPeriodo({
       fecha: fechaOperacion,
       tenantId: authResult.user.tenantId ?? '',
