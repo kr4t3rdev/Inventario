@@ -21,7 +21,7 @@ export interface CalculateCurrentBalanceInput {
   inventory: Array<{
     id: string;
     quantity: number;
-    historicalLayers: Array<{ quantity: number; unitCost: number }>;
+    historicalLayers: Array<{ quantity: number; unitCost: number | null; sourceId?: string }>;
     fallbackUnitCost: number;
   }>;
   receivables: Array<{
@@ -147,6 +147,7 @@ export function calculateCurrentBalance(
 ): CurrentBalanceResult {
   const incidents: BalanceIncident[] = [];
   const estimates: CurrentBalanceResult['estimates'] = [];
+  const unresolvedParts = [...input.unresolvedParts];
   const asOf = new Date(input.asOf);
   const asOfTime = asOf.getTime();
   const cashAndBanks = sumValidAmounts(input.bankBalances, incidents);
@@ -163,13 +164,12 @@ export function calculateCurrentBalance(
       continue;
     }
     let remainingQuantity = item.quantity;
-    const validLayers: Array<{ quantity: number; unitCost: number }> = [];
+    const validLayers: typeof item.historicalLayers = [];
     for (const layer of item.historicalLayers) {
       if (
         !Number.isFinite(layer.quantity) ||
-        !Number.isFinite(layer.unitCost) ||
         layer.quantity <= 0 ||
-        layer.unitCost < 0
+        (layer.unitCost !== null && (!Number.isFinite(layer.unitCost) || layer.unitCost < 0))
       ) {
         incidents.push({ code: 'INVALID_AMOUNT', itemId: item.id, affectedAmount: 0 });
         continue;
@@ -186,7 +186,13 @@ export function calculateCurrentBalance(
       quantityToDiscard -= discardedQuantity;
       const layerRemaining = layer.quantity - discardedQuantity;
       const usedQuantity = Math.min(remainingQuantity, layerRemaining);
-      inventoryHistorical += usedQuantity * layer.unitCost;
+      if (layer.unitCost === null && usedQuantity > 0) {
+        // La capa consume unidades físicas, pero sin costo funcional no aporta un importe.
+        unresolvedParts.push({ source: 'inventory', itemId: layer.sourceId ?? item.id,
+          issue: 'MISSING_CONVERSION', affectedAmount: 0 });
+      } else if (layer.unitCost !== null) {
+        inventoryHistorical += usedQuantity * layer.unitCost;
+      }
       remainingQuantity -= usedQuantity;
     }
     if (remainingQuantity > 0) {
@@ -313,13 +319,13 @@ export function calculateCurrentBalance(
   const liabilitiesAndEquity = liabilitiesTotal + equityTotal;
   const difference = assetsTotal - liabilitiesAndEquity;
   const coverage = {
-    complete: input.unresolvedParts.length === 0 && incidents.length === 0,
-    unresolvedCount: input.unresolvedParts.length,
-    unresolvedAmount: input.unresolvedParts.reduce(
+    complete: unresolvedParts.length === 0 && incidents.length === 0,
+    unresolvedCount: unresolvedParts.length,
+    unresolvedAmount: unresolvedParts.reduce(
       (total, part) => total + Math.max(0, part.affectedAmount),
       0,
     ),
-    parts: input.unresolvedParts,
+    parts: unresolvedParts,
   };
   const equationStatus: BalanceEquationStatus = !coverage.complete
     ? 'INCOMPLETO'

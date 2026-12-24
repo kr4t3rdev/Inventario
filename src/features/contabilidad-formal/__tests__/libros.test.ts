@@ -630,7 +630,7 @@ describe('obtenerConciliacionCruzada', () => {
 		expect(tesoreria.estado).toBe('NO_EVALUABLE');
 		expect(tesoreria.nota).toMatch(/moneda distinta de la funcional/i);
 		expect(prismaMock.cuentaBancaria.findMany).toHaveBeenCalledWith({
-			where: { tenantId: TENANT, isActive: true },
+			where: { tenantId: TENANT },
 			select: { saldo: true, moneda: true, cuentaContableInicialId: true },
 		});
 	});
