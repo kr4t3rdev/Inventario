@@ -1,7 +1,7 @@
 import { Prisma } from '@/generated/prisma/client';
 
-import { allocateCashPaymentWithAnnualAndMoratoryInterest } from './cash-moratory-accrual';
-import { CashInterestAccrualError } from './cash-interest-accrual';
+import { allocateCashPaymentWithAnnualAndMoratoryInterest, calculateMoratoryInterestAccrual } from './cash-moratory-accrual';
+import { CashInterestAccrualError, calculateOrdinaryInterestAccrual } from './cash-interest-accrual';
 
 const DAY_MS = 86_400_000;
 
@@ -35,9 +35,7 @@ export interface CashObligationPaymentAllocationInput {
  * @param {CashObligationPaymentAllocationInput} input - Snapshot persistido y fecha del pago.
  * @returns {object} Asignación, devengos, días y saldo inmutable posterior al pago.
  */
-export function calculateCashObligationPaymentAllocation(
-	input: CashObligationPaymentAllocationInput,
-) {
+function resolveAccrual(input: Omit<CashObligationPaymentAllocationInput, 'paymentAmount'>) {
 	const snapshot = input.obligation;
 	if (
 		snapshot.policyVersion !== 1
@@ -80,6 +78,21 @@ export function calculateCashObligationPaymentAllocation(
 		? 0
 		: daysBetween(moratoryStartDate, paymentDate);
 	const principalRemaining = decimal(snapshot.principalRemaining, 'principalRemaining');
+	return { snapshot, grantDate, maturityDate, paymentDate, ordinaryElapsedDays, moratoryElapsedDays, principalRemaining };
+}
+
+/** Calcula el importe liquidable al día UTC, sin escrituras, con el mismo devengo del pago. */
+export function quoteCashObligationOutstanding(input: Omit<CashObligationPaymentAllocationInput, 'paymentAmount'>) {
+	const { snapshot, paymentDate, ordinaryElapsedDays, moratoryElapsedDays, principalRemaining } = resolveAccrual(input);
+	const ordinary = calculateOrdinaryInterestAccrual({ principalRemaining,
+		annualRatePercent: snapshot.ordinaryAnnualRate, elapsedDays: ordinaryElapsedDays, ordinaryInterestUnpaid: snapshot.ordinaryCarry });
+	const moratory = calculateMoratoryInterestAccrual({ overduePrincipal: moratoryElapsedDays > 0 ? principalRemaining : new Prisma.Decimal(0),
+		annualRatePercent: snapshot.moratoryAnnualRate, elapsedDays: moratoryElapsedDays, moratoryInterestUnpaid: snapshot.moratoryCarry });
+	return { amount: principalRemaining.plus(ordinary.ordinaryInterestForPosting).plus(moratory.moratoryInterestForPosting), date: paymentDate };
+}
+
+export function calculateCashObligationPaymentAllocation(input: CashObligationPaymentAllocationInput) {
+	const { snapshot, grantDate, maturityDate, paymentDate, ordinaryElapsedDays, moratoryElapsedDays, principalRemaining } = resolveAccrual(input);
 	const result = allocateCashPaymentWithAnnualAndMoratoryInterest({
 		paymentAmount: input.paymentAmount,
 		principalRemaining,

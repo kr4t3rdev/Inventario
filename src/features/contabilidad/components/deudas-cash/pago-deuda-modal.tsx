@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { z } from "zod"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -19,8 +19,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Loader2 } from "lucide-react"
-import { registrarPagoDeudaAction } from "@/features/contabilidad/actions-deudas-cash"
+import { registrarPagoDeudaAction, getDeudaCashPaymentQuoteAction } from "@/features/contabilidad/actions-deudas-cash"
 import type { DeudaCash } from "@/app/models/model"
+
+import { useCashPaymentQuote } from "../use-cash-payment-quote"
 
 const pagoSchema = z.object({
   monto: z.coerce.number<string | number>().positive("El monto debe ser mayor que 0"),
@@ -59,10 +61,8 @@ export function PagoDeudaModal({
   const [isLoading, setIsLoading] = useState(false)
   const requestIntent = useRef<{ signature: string; key: string } | null>(null)
 
-  const saldoPendiente = useMemo(() => {
-    if (!deuda?.cuentaPorPagar) return Number(deuda?.montoCapital ?? 0)
-    return Number(deuda.cuentaPorPagar.saldoPendiente)
-  }, [deuda])
+  const { quote, failed } = useCashPaymentQuote(open, deuda?.id, getDeudaCashPaymentQuoteAction)
+  const saldoPendiente = quote?.amount ?? 0
 
   const form = useForm<PagoFormInput, unknown, PagoFormValues>({
     resolver: zodResolver(pagoSchema),
@@ -79,7 +79,7 @@ export function PagoDeudaModal({
   const montoConvertido = montoIngresado && tasaCambio ? Number(montoIngresado) * Number(tasaCambio) : null
 
   useEffect(() => {
-    if (deuda && open) {
+    if (deuda && open && quote) {
       form.reset({
         monto: saldoPendiente,
         cuentaId: "",
@@ -88,10 +88,10 @@ export function PagoDeudaModal({
         observaciones: "",
       })
     }
-  }, [deuda, open, form, saldoPendiente])
+  }, [deuda, open, form, saldoPendiente, quote])
 
   const handleSubmit = async (values: PagoFormValues) => {
-    if (!deuda) return
+    if (!deuda || !quote) return
 
     if (values.monto > saldoPendiente) {
       toast.error("El monto no puede exceder el saldo pendiente")
@@ -138,12 +138,14 @@ export function PagoDeudaModal({
           <DialogTitle>Registrar Pago de Deuda</DialogTitle>
           <DialogDescription>
             {deuda
-              ? `Deuda #${deuda.idNumerico} • Proveedor: ${deuda.proveedor?.nombre ?? "—"} • Saldo: ${deuda.moneda} ${saldoPendiente.toFixed(2)}`
+              ? `Deuda #${deuda.idNumerico} • Proveedor: ${deuda.proveedor?.nombre ?? "—"} • Saldo: ${deuda.moneda} ${quote ? saldoPendiente.toFixed(4) : "—"}`
               : "Seleccione una deuda."}
           </DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
+          {!quote && <p role="status">{failed ? "No se pudo verificar el saldo liquidable. Cierre y vuelva a abrir el diálogo." : "Calculando saldo liquidable…"}</p>}
+          {quote && <p className="text-xs text-muted-foreground">Liquidación al {quote.date.slice(0, 10)} (UTC), incluye intereses devengados.</p>}
           <form onSubmit={form.handleSubmit(handleSubmit, () => { toast.error('Completá los campos requeridos antes de continuar.') })} className="space-y-4">
             <FormField
               control={form.control}
@@ -152,10 +154,10 @@ export function PagoDeudaModal({
                 <FormItem>
                   <FormLabel>Monto a pagar</FormLabel>
                   <FormControl>
-                    <Input type="number" step="0.0001" min="0" max={saldoPendiente} {...field} />
+                    <Input type="number" step="0.0001" min="0" max={quote?.amount} disabled={!quote} {...field} />
                   </FormControl>
-                  {Number(montoIngresado) > saldoPendiente && (
-                    <p className="text-xs text-red-500">Excede el saldo pendiente ({saldoPendiente.toFixed(2)})</p>
+                  {quote && Number(montoIngresado) > saldoPendiente && (
+                    <p className="text-xs text-red-500">Excede el saldo pendiente ({saldoPendiente.toFixed(4)})</p>
                   )}
                   <FormMessage />
                 </FormItem>
@@ -249,7 +251,7 @@ export function PagoDeudaModal({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={isLoading || Number(montoIngresado) > saldoPendiente}>
+              <Button type="submit" disabled={isLoading || !quote || Number(montoIngresado) > saldoPendiente}>
                 {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Registrar Pago
               </Button>

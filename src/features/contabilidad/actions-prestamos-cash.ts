@@ -15,6 +15,7 @@ import {
   runCashCreateWithReplay,
 } from '@/lib/services/cash-create-idempotency'
 import { calcularSaldoPendientePrestamo, normalizarEstadoPrestamoCash } from '@/lib/utils/prestamo-cash'
+import { getCashPaymentQuote } from '@/features/contabilidad/services/cash-payment-quote'
 import type { AuthenticatedUser } from '@/lib/auth-middleware'
 import { AccountingCashOperationsService } from '@/features/contabilidad/services/accounting-cash-operations-service'
 import { AccountingCashOperationsMutationService } from '@/features/contabilidad/services/accounting-cash-operations-mutation-service'
@@ -80,6 +81,16 @@ export const getPrestamoCashByIdAction = withAction(async (id: string, user: Aut
   requirePermission(user, 'financiero.contabilidad.acceder', 'consultar préstamos cash');
   const tenantId = requireTenant(user)
   return AccountingCashOperationsService.getCashLoanById({ tenantId, id })
+})
+
+export const getPrestamoCashPaymentQuoteAction = withAction(async (id: string, user: AuthenticatedUser) => {
+  requirePermission(user, 'financiero.contabilidad.acceder', 'consultar saldo liquidable');
+  requireFeature(user, 'prestamos-cash', 'consultar saldo liquidable');
+  const row = await AccountingCashOperationsService.getCashLoanById({ tenantId: requireTenant(user), id });
+  if (row.cuentaPorCobrar?.estado === 'ANULADA' || row.cuentaPorCobrar?.inicializacionId) {
+    throw new ActionError('El préstamo no admite cobro directo', 'VALIDATION_ERROR');
+  }
+  return getCashPaymentQuote(row);
 })
 
 export const getPrestamoCashHistorialAction = withAction(async (id: string, user: AuthenticatedUser) => {
