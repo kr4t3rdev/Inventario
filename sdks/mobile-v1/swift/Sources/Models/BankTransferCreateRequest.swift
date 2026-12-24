@@ -15,6 +15,7 @@ public struct BankTransferCreateRequest: Codable, JSONEncodable, Hashable {
     public static let cuentaOrigenIdRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
     public static let cuentaDestinoIdRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
     public static let motivoRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
+    public static let idempotencyKeyRule = StringRule(minLength: 1, maxLength: 64, pattern: nil)
     public var cuentaOrigenId: String
     public var cuentaDestinoId: String
     public var montoOrigen: Double
@@ -23,8 +24,10 @@ public struct BankTransferCreateRequest: Codable, JSONEncodable, Hashable {
     public var descripcion: String?
     public var tasaCambio: Double?
     public var monedaPrincipal: String?
+    /** Clave estable por intención; reutilizar en cada reintento de la misma transferencia. */
+    public var idempotencyKey: String
 
-    public init(cuentaOrigenId: String, cuentaDestinoId: String, montoOrigen: Double, montoDestino: Double? = nil, motivo: String, descripcion: String? = nil, tasaCambio: Double? = nil, monedaPrincipal: String? = nil) {
+    public init(cuentaOrigenId: String, cuentaDestinoId: String, montoOrigen: Double, montoDestino: Double? = nil, motivo: String, descripcion: String? = nil, tasaCambio: Double? = nil, monedaPrincipal: String? = nil, idempotencyKey: String) {
         self.cuentaOrigenId = cuentaOrigenId
         self.cuentaDestinoId = cuentaDestinoId
         self.montoOrigen = montoOrigen
@@ -33,6 +36,7 @@ public struct BankTransferCreateRequest: Codable, JSONEncodable, Hashable {
         self.descripcion = descripcion
         self.tasaCambio = tasaCambio
         self.monedaPrincipal = monedaPrincipal
+        self.idempotencyKey = idempotencyKey
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -44,6 +48,7 @@ public struct BankTransferCreateRequest: Codable, JSONEncodable, Hashable {
         case descripcion
         case tasaCambio
         case monedaPrincipal
+        case idempotencyKey
     }
 
     // Encodable protocol methods
@@ -58,6 +63,7 @@ public struct BankTransferCreateRequest: Codable, JSONEncodable, Hashable {
         try container.encodeIfPresent(descripcion, forKey: .descripcion)
         try container.encodeIfPresent(tasaCambio, forKey: .tasaCambio)
         try container.encodeIfPresent(monedaPrincipal, forKey: .monedaPrincipal)
+        try container.encode(idempotencyKey, forKey: .idempotencyKey)
     }
 }
 

@@ -116,7 +116,6 @@ describe('mobile v1 financial contract parity', () => {
     const contract = await loadContract();
 
     for (const name of [
-      'BankAdjustmentRequest',
       'CapitalInjectionCreateRequest',
       'CashLoanCreateRequest',
       'CashDebtCreateRequest',
@@ -125,6 +124,22 @@ describe('mobile v1 financial contract parity', () => {
     ]) {
       const schema = contract.components.schemas[name];
       expect(Object.keys(schema.properties), name).not.toContain('idempotencyKey');
+    }
+
+    const adjustment = contract.components.schemas.BankAdjustmentRequest;
+    const transfer = contract.components.schemas.BankTransferCreateRequest;
+    const key = { type: 'string', minLength: 1, maxLength: 64 };
+    expect(adjustment.properties.idempotencyKey).toEqual(key);
+    expect(adjustment.properties.confirmarSaldoNegativo.type).toBe('boolean');
+    expect(adjustment.required).not.toContain('idempotencyKey');
+    expect(transfer.properties.idempotencyKey).toMatchObject(key);
+    expect(transfer.required).toContain('idempotencyKey');
+    for (const route of ['/accounting/bank-adjustments']) {
+      const post = contract.paths[route].post;
+      expect(post.parameters).toContainEqual(expect.objectContaining({
+        name: 'Idempotency-Key', in: 'header', required: false, schema: key,
+      }));
+      expect(Object.keys(post.responses)).toEqual(expect.arrayContaining(['403', '409']));
     }
 
     const anticipos = contract.components.schemas

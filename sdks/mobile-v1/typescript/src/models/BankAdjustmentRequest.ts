@@ -67,6 +67,18 @@ export interface BankAdjustmentRequest {
      * @memberof BankAdjustmentRequest
      */
     fechaOperacion?: Date;
+    /**
+     * 
+     * @type {string}
+     * @memberof BankAdjustmentRequest
+     */
+    idempotencyKey?: string;
+    /**
+     * Confirmación expresa si el egreso resulta en saldo negativo.
+     * @type {boolean}
+     * @memberof BankAdjustmentRequest
+     */
+    confirmarSaldoNegativo?: boolean;
 }
 
 
@@ -110,6 +122,8 @@ export function BankAdjustmentRequestFromJSONTyped(json: any, ignoreDiscriminato
         'motivo': json['motivo'],
         'tasaCambio': json['tasaCambio'] == null ? undefined : json['tasaCambio'],
         'fechaOperacion': json['fechaOperacion'] == null ? undefined : (new Date(json['fechaOperacion'])),
+        'idempotencyKey': json['idempotencyKey'] == null ? undefined : json['idempotencyKey'],
+        'confirmarSaldoNegativo': json['confirmarSaldoNegativo'] == null ? undefined : json['confirmarSaldoNegativo'],
     };
 }
 
@@ -132,6 +146,8 @@ export function BankAdjustmentRequestToJSONTyped(value?: BankAdjustmentRequest |
         'motivo': value['motivo'],
         'tasaCambio': value['tasaCambio'],
         'fechaOperacion': value['fechaOperacion'] == null ? value['fechaOperacion'] : value['fechaOperacion'].toISOString(),
+        'idempotencyKey': value['idempotencyKey'],
+        'confirmarSaldoNegativo': value['confirmarSaldoNegativo'],
     };
 }
 

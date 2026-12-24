@@ -1591,6 +1591,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Acceso denegado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "description": "Lista ingresos y egresos manuales registrados sobre cuentas bancarias. Permite precisar la consulta mediante cuenta bancaria, tipo, fecha inicial, fecha final, página, límite por página."
@@ -1670,6 +1680,17 @@
               "minimum": 1
             },
             "description": "Cantidad máxima de elementos por página."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos."
           }
         ],
         "requestBody": {
@@ -1715,6 +1736,26 @@
           },
           "500": {
             "description": "Error interno",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Acceso denegado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de operación",
             "content": {
               "application/json": {
                 "schema": {
@@ -1899,6 +1940,26 @@
               }
             }
           },
+          "403": {
+            "description": "Plan o permiso de gestión bancaria insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de idempotencia: clave reutilizada con otra solicitud",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Error interno",
             "content": {
@@ -1948,6 +2009,26 @@
           },
           "401": {
             "description": "No autenticado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Plan o permiso de gestión bancaria insuficiente",
             "content": {
               "application/json": {
                 "schema": {
@@ -18074,6 +18155,15 @@
           "fechaOperacion": {
             "type": "string",
             "format": "date-time"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "confirmarSaldoNegativo": {
+            "type": "boolean",
+            "description": "Confirmación expresa si el egreso resulta en saldo negativo."
           }
         },
         "required": [
@@ -18144,13 +18234,20 @@
           },
           "monedaPrincipal": {
             "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Clave estable por intención; reutilizar en cada reintento de la misma transferencia."
           }
         },
         "required": [
           "cuentaOrigenId",
           "cuentaDestinoId",
           "montoOrigen",
-          "motivo"
+          "motivo",
+          "idempotencyKey"
         ]
       },
       "CapitalInjectionCreateRequest": {

@@ -20,6 +20,7 @@ public struct BankAdjustmentRequest: Codable, JSONEncodable, Hashable {
     public static let monedaRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
     public static let descripcionRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
     public static let motivoRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
+    public static let idempotencyKeyRule = StringRule(minLength: 1, maxLength: 64, pattern: nil)
     public var cuentaId: String
     public var tipo: Tipo
     public var monto: Double
@@ -28,8 +29,11 @@ public struct BankAdjustmentRequest: Codable, JSONEncodable, Hashable {
     public var motivo: String
     public var tasaCambio: Double?
     public var fechaOperacion: Date?
+    public var idempotencyKey: String?
+    /** Confirmación expresa si el egreso resulta en saldo negativo. */
+    public var confirmarSaldoNegativo: Bool?
 
-    public init(cuentaId: String, tipo: Tipo, monto: Double, moneda: String? = "CUP", descripcion: String, motivo: String, tasaCambio: Double? = nil, fechaOperacion: Date? = nil) {
+    public init(cuentaId: String, tipo: Tipo, monto: Double, moneda: String? = "CUP", descripcion: String, motivo: String, tasaCambio: Double? = nil, fechaOperacion: Date? = nil, idempotencyKey: String? = nil, confirmarSaldoNegativo: Bool? = nil) {
         self.cuentaId = cuentaId
         self.tipo = tipo
         self.monto = monto
@@ -38,6 +42,8 @@ public struct BankAdjustmentRequest: Codable, JSONEncodable, Hashable {
         self.motivo = motivo
         self.tasaCambio = tasaCambio
         self.fechaOperacion = fechaOperacion
+        self.idempotencyKey = idempotencyKey
+        self.confirmarSaldoNegativo = confirmarSaldoNegativo
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -49,6 +55,8 @@ public struct BankAdjustmentRequest: Codable, JSONEncodable, Hashable {
         case motivo
         case tasaCambio
         case fechaOperacion
+        case idempotencyKey
+        case confirmarSaldoNegativo
     }
 
     // Encodable protocol methods
@@ -63,6 +71,8 @@ public struct BankAdjustmentRequest: Codable, JSONEncodable, Hashable {
         try container.encode(motivo, forKey: .motivo)
         try container.encodeIfPresent(tasaCambio, forKey: .tasaCambio)
         try container.encodeIfPresent(fechaOperacion, forKey: .fechaOperacion)
+        try container.encodeIfPresent(idempotencyKey, forKey: .idempotencyKey)
+        try container.encodeIfPresent(confirmarSaldoNegativo, forKey: .confirmarSaldoNegativo)
     }
 }
 
