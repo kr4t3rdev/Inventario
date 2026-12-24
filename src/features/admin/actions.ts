@@ -1255,7 +1255,7 @@ export const cleanupExpiredDemoLicenciasAction = withAction(
 
 		const parsed = cleanupExpiredDemoLicenciasSchema.parse(input ?? {});
 		const now = new Date();
-		const expiredDemoLicenses = await prisma.tenantLicense.findMany({
+		let expiredDemoLicenses = await prisma.tenantLicense.findMany({
 			where: {
 				isDemo: true,
 				activa: true,
@@ -1269,13 +1269,15 @@ export const cleanupExpiredDemoLicenciasAction = withAction(
 		});
 
 		if (!parsed.dryRun && expiredDemoLicenses.length > 0) {
-			await prisma.tenantLicense.updateMany({
+			expiredDemoLicenses = await prisma.tenantLicense.updateManyAndReturn({
 				where: {
+					isDemo: true, activa: true, expiracion: { lt: now },
 					tenantLicenseId: {
 						in: expiredDemoLicenses.map((license) => license.tenantLicenseId),
 					},
 				},
 				data: { activa: false },
+				select: { tenantLicenseId: true, tenantId: true, expiracion: true },
 			});
 			revalidatePath("/admin/licencias");
 		}
@@ -1294,46 +1296,51 @@ export const convertDemoToPaidPlanAction = withAction(
 			throw new ActionError("Acceso restringido", "FORBIDDEN");
 
 		const parsed = convertDemoToPaidPlanSchema.parse(input);
-		const [license, plan] = await Promise.all([
-			prisma.tenantLicense.findUnique({
-				where: { tenantLicenseId: parsed.tenantLicenseId },
-			}),
-			prisma.plan.findUnique({ where: { planId: parsed.planId } }),
-		]);
+		const identity = await prisma.tenantLicense.findUnique({ where: { tenantLicenseId: parsed.tenantLicenseId }, select: { tenantId: true } });
+		if (!identity) throw new ActionError("Licencia demo no encontrada", "NOT_FOUND");
+		const { license, plan, expiracion, updatedLicense } = await prisma.$transaction(async tx => {
+			await acquireAccountingTenantLock(tx, identity.tenantId);
+			const [license, plan] = await Promise.all([
+				tx.tenantLicense.findUnique({
+					where: { tenantLicenseId: parsed.tenantLicenseId },
+				}),
+				tx.plan.findUnique({ where: { planId: parsed.planId } }),
+			]);
 
-		if (!license)
-			throw new ActionError("Licencia demo no encontrada", "NOT_FOUND");
-		if (!license.isDemo)
-			throw new ActionError("La licencia ya no es demo", "INVALID_STATE");
-		if (!plan)
-			throw new ActionError("Plan no encontrado", "PLAN_NOT_FOUND");
+			if (!license)
+				throw new ActionError("Licencia demo no encontrada", "NOT_FOUND");
+			if (!license.isDemo)
+				throw new ActionError("La licencia ya no es demo", "INVALID_STATE");
+			if (!plan)
+				throw new ActionError("Plan no encontrado", "PLAN_NOT_FOUND");
 
-		const now = new Date();
-		const durationDays = resolveLicenseDurationDays(
-			plan.duracionDias,
-			parsed.durationDays,
-		)!;
-		const expiracion = addDays(now, durationDays);
-		const referred = await isTenantReferred(license.tenantId);
+			const now = new Date();
+			const durationDays = resolveLicenseDurationDays(
+				plan.duracionDias,
+				parsed.durationDays,
+			)!;
+			const expiracion = addDays(now, durationDays);
+			const referred = await isTenantReferred(license.tenantId, tx);
 
-		const updatedLicense = await prisma.tenantLicense.update({
-			where: { tenantLicenseId: parsed.tenantLicenseId },
-			data: {
-				planId: plan.planId,
-				isDemo: false,
-				activa: true,
-				inicio: now,
-				expiracion,
-				maxUsuarios: plan.maxUsuarios,
-				maxAlmacenes: plan.maxAlmacenes,
-				maxProductos: plan.maxProductos,
-				maxClientes: plan.maxClientes,
-				features: Prisma.JsonNull,
-				featureOverrides: {},
-				...resolveLicensePricing(Number(plan.precio), referred, Number(plan.referralDiscountUsd)),
-			},
+			const updatedLicense = await tx.tenantLicense.update({
+				where: { tenantLicenseId: parsed.tenantLicenseId, isDemo: true },
+				data: {
+					planId: plan.planId,
+					isDemo: false,
+					activa: true,
+					inicio: now,
+					expiracion,
+					maxUsuarios: plan.maxUsuarios,
+					maxAlmacenes: plan.maxAlmacenes,
+					maxProductos: plan.maxProductos,
+					maxClientes: plan.maxClientes,
+					features: Prisma.JsonNull,
+					featureOverrides: {},
+					...resolveLicensePricing(Number(plan.precio), referred, Number(plan.referralDiscountUsd)),
+				},
+			});
+			return { license, plan, expiracion, updatedLicense };
 		});
-
 		revalidatePath("/admin/licencias");
 
 		return {
@@ -1690,9 +1697,9 @@ export const getAuditLogsAction = withAction(
 	async (input: { limit?: number }, user: AuthenticatedUser) => {
 		if (user.role !== "admin")
 			throw new ActionError("Acceso restringido", "FORBIDDEN");
-		
+
 		const limit = input?.limit || 100;
-		
+
 		const logs = await prisma.auditLog.findMany({
 			orderBy: { createdAt: "desc" },
 			take: limit,
@@ -1704,7 +1711,7 @@ export const getAuditLogsAction = withAction(
 			where: { userId: { in: userIds } },
 			select: { userId: true, name: true, email: true },
 		});
-		
+
 		const userMap = new Map(users.map(u => [u.userId, u]));
 
 		return logs.map((log) => {
@@ -1778,12 +1785,12 @@ export const getAdminSubscriptionRevenueAction = withAction(
 
 		// Distribución de ingresos por plan
 		const revenueByPlanMap = new Map<string, { planId: string; nombre: string; tenants: number; mrr: number; precio: number }>();
-		
+
 		activeLicenses.forEach((license) => {
 			if (!license.plan) return;
 			const planId = license.planId!;
 			const monthlyPrice = Number(license.plan.precio) / (license.plan.duracionDias / 30);
-			
+
 			if (revenueByPlanMap.has(planId)) {
 				const existing = revenueByPlanMap.get(planId)!;
 				existing.tenants += 1;
@@ -1804,11 +1811,11 @@ export const getAdminSubscriptionRevenueAction = withAction(
 		// Calcular Churn Rate (últimos 30 días)
 		const thirtyDaysAgo = new Date();
 		thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-		
+
 		const canceledLast30Days = inactiveLicenses.filter(
 			(l) => l.updatedAt >= thirtyDaysAgo
 		).length;
-		
+
 		const totalLicensesLast30Days = activeLicenses.length + canceledLast30Days;
 		const churnRate = totalLicensesLast30Days > 0
 			? (canceledLast30Days / totalLicensesLast30Days) * 100
@@ -1824,7 +1831,7 @@ export const getAdminSubscriptionRevenueAction = withAction(
 				return sum + duration;
 			}, 0) / activeLicenses.length
 			: 30;
-		
+
 		const avgLifetimeMonths = avgLicenseDurationDays / 30;
 		const ltv = churnRate > 0
 			? (avgMonthlyPrice / churnRate) * 100
@@ -1832,41 +1839,41 @@ export const getAdminSubscriptionRevenueAction = withAction(
 
 		// Histórico de pagos (creación/renovación de licencias)
 		const licenseHistory: Array<{ mes: string; nuevasLicencias: number; renovaciones: number; ingresos: number; mrr: number; licenciasActivas: number }> = [];
-		
+
 		// Calcular meses entre startDate y endDate
 		const monthsDiff = (endDate.getFullYear() - startDate.getFullYear()) * 12 + (endDate.getMonth() - startDate.getMonth()) + 1;
 		const numMonths = Math.min(Math.max(monthsDiff, 1), 24); // Máximo 24 meses
-		
+
 		for (let i = 0; i < numMonths; i++) {
 			const monthStart = new Date(endDate.getFullYear(), endDate.getMonth() - (numMonths - 1 - i), 1);
 			const monthEnd = new Date(endDate.getFullYear(), endDate.getMonth() - (numMonths - 1 - i) + 1, 0, 23, 59, 59);
-			
+
 			const newLicenses = allLicenses.filter(
 				(l) => l.createdAt >= monthStart && l.createdAt <= monthEnd
 			);
-			
+
 			const renewals = allLicenses.filter(
 				(l) => l.updatedAt >= monthStart && l.updatedAt <= monthEnd && l.createdAt < monthStart
 			);
-			
+
 			const revenue = [
 				...newLicenses,
 				...renewals,
 			]
 				.filter((l) => l.plan)
 				.reduce((sum, l) => sum + Number(l.plan!.precio), 0);
-			
+
 			// Calcular MRR al final de ese mes (licencias activas en ese momento)
 			const activeAtMonthEnd = allLicenses.filter(
 				(l) => l.inicio <= monthEnd && l.expiracion >= monthEnd && l.activa
 			);
-			
+
 			const mrrAtMonthEnd = activeAtMonthEnd.reduce((sum, l) => {
 				if (!l.plan) return sum;
 				const monthlyPrice = Number(l.plan.precio) / (l.plan.duracionDias / 30);
 				return sum + monthlyPrice;
 			}, 0);
-			
+
 			licenseHistory.push({
 				mes: monthStart.toISOString().slice(0, 7), // YYYY-MM
 				nuevasLicencias: newLicenses.length,
@@ -1896,7 +1903,7 @@ export const getAdminSubscriptionRevenueAction = withAction(
 		// Comparación mes a mes
 		const currentMonth = licenseHistory[licenseHistory.length - 1];
 		const previousMonth = licenseHistory[licenseHistory.length - 2];
-		
+
 		const comparison = previousMonth && currentMonth ? {
 			mrrChange: currentMonth.mrr - previousMonth.mrr,
 			mrrChangePercent: previousMonth.mrr > 0 

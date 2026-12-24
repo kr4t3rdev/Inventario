@@ -66,6 +66,7 @@ export async function GET(request: Request): Promise<NextResponse> {
 
   const result = await prisma.tenantLicense.updateMany({
     where: {
+      isDemo: true, activa: true, expiracion: { lt: now },
       tenantLicenseId: {
         in: expiredDemoLicenses.map((license) => license.tenantLicenseId),
       },

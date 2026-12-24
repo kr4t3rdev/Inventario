@@ -16,6 +16,8 @@ import { hasPermission } from "@/lib/services/tenant-scope";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import { prismaPlatform as prisma } from "@/lib/db/platform-prisma";
 import { addDays } from "@/lib/date-utils";
+import { acquireAccountingTenantLock } from "@/features/contabilidad/services/accounting-tenant-lock-service";
+import { isTenantReferred, resolveLicensePricing } from "@/lib/services/plan-pricing";
 function resolveLicenseDurationDays(planDurationDays: number | null | undefined, overrideDays: number | null | undefined) {
   const resolved = overrideDays ?? planDurationDays;
   if (resolved == null) return undefined;
@@ -23,9 +25,6 @@ function resolveLicenseDurationDays(planDurationDays: number | null | undefined,
     throw new ActionError("La duracion de la licencia debe ser mayor que cero", "VALIDATION_ERROR");
   }
   return resolved;
-}
-function resolveLicensePricing(price: number, _isDemo: boolean) {
-  return { listPriceUsd: price, finalPriceUsd: price };
 }
 import { AuditLogService } from "@/lib/services/audit-log-service";
 import { normalizeUserRole } from "@/lib/auth/roles";
@@ -1561,7 +1560,10 @@ export async function renewAdminLicense(
   assertPlatformAdmin(user);
   const parsed = adminRenewLicenciaSchema.parse(input ?? {});
 
+  const identity = await prisma.tenantLicense.findUnique({ where: { tenantLicenseId: parsed.tenantLicenseId }, select: { tenantId: true } });
+  if (!identity) throw new ActionError("Licencia no encontrada", "NOT_FOUND");
   const outcome = await prisma.$transaction(async (tx) => {
+    await acquireAccountingTenantLock(tx, identity.tenantId);
     const [license, newPlan] = await Promise.all([
       tx.tenantLicense.findUnique({
         where: { tenantLicenseId: parsed.tenantLicenseId },
@@ -1611,11 +1613,11 @@ export async function renewAdminLicense(
         maxAlmacenes: targetPlan.maxAlmacenes,
         maxProductos: targetPlan.maxProductos,
         maxClientes: targetPlan.maxClientes,
-        features: samePlan
+        features: samePlan && license.features !== null
           ? (license.features as Prisma.InputJsonValue)
           : Prisma.JsonNull,
         featureOverrides: samePlan ? (license.featureOverrides ?? {}) : {},
-        ...resolveLicensePricing(Number(targetPlan.precio), false),
+        ...resolveLicensePricing(Number(targetPlan.precio), await isTenantReferred(license.tenantId, tx), Number(targetPlan.referralDiscountUsd)),
       },
     });
 
@@ -2188,6 +2190,7 @@ export async function assignAdminTenantLicense(
     : addDays(inicio, durationDays);
 
   const license = await prisma.$transaction(async (tx) => {
+    await acquireAccountingTenantLock(tx, parsed.tenantId);
     await tx.tenantLicense.updateMany({
       where: { tenantId: parsed.tenantId, activa: true },
       data: { activa: false },
@@ -2204,7 +2207,7 @@ export async function assignAdminTenantLicense(
         maxAlmacenes: plan.maxAlmacenes,
         maxProductos: plan.maxProductos,
         maxClientes: plan.maxClientes,
-        ...resolveLicensePricing(Number(plan.precio), false),
+        ...resolveLicensePricing(Number(plan.precio), await isTenantReferred(parsed.tenantId, tx), Number(plan.referralDiscountUsd)),
       },
       include: { plan: true },
     });
@@ -2248,63 +2251,69 @@ export async function updateAdminTenantLicense(
   assertPlatformAdmin(user);
   const parsed = adminUpdateTenantLicenseSchema.parse(input ?? {});
 
-  const license = await prisma.tenantLicense.findUnique({
-    where: { tenantLicenseId: parsed.tenantLicenseId },
-    select: { tenantLicenseId: true, planId: true },
-  });
-  if (!license) throw new ActionError("Licencia no encontrada", "NOT_FOUND");
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const data: Record<string, any> = {};
-  if (parsed.expiracion !== undefined)
-    data.expiracion = new Date(parsed.expiracion);
-  if (parsed.activa !== undefined) data.activa = parsed.activa;
-  if (parsed.isAdminTest !== undefined) data.isAdminTest = parsed.isAdminTest;
-  if (parsed.maxUsuarios !== undefined) data.maxUsuarios = parsed.maxUsuarios;
-  if (parsed.maxAlmacenes !== undefined) data.maxAlmacenes = parsed.maxAlmacenes;
-  if (parsed.maxProductos !== undefined)
-    data.maxProductos = parsed.maxProductos;
-  if (parsed.maxClientes !== undefined) data.maxClientes = parsed.maxClientes;
-
-  let planChanged = false;
-  if (parsed.planId !== undefined && parsed.planId !== license.planId) {
-    const plan = await prisma.plan.findUnique({
-      where: { planId: parsed.planId },
+  const identity = await prisma.tenantLicense.findUnique({ where: { tenantLicenseId: parsed.tenantLicenseId }, select: { tenantId: true } });
+  if (!identity) throw new ActionError("Licencia no encontrada", "NOT_FOUND");
+  const updated = await prisma.$transaction(async tx => {
+    await acquireAccountingTenantLock(tx, identity.tenantId);
+    const license = await tx.tenantLicense.findUnique({
+      where: { tenantLicenseId: parsed.tenantLicenseId },
+      select: { tenantLicenseId: true, planId: true },
     });
-    if (!plan) throw new ActionError("Plan no encontrado", "NOT_FOUND");
-    data.planId = plan.planId;
-    // Al modificar el plan se sincronizan límites y precios del plan,
-    // salvo que se hayan indicado límites explícitos.
-    if (parsed.maxUsuarios === undefined) data.maxUsuarios = plan.maxUsuarios;
-    if (parsed.maxAlmacenes === undefined)
-      data.maxAlmacenes = plan.maxAlmacenes;
-    if (parsed.maxProductos === undefined)
-      data.maxProductos = plan.maxProductos;
-    if (parsed.maxClientes === undefined) data.maxClientes = plan.maxClientes;
-    Object.assign(data, resolveLicensePricing(Number(plan.precio), false));
-    planChanged = true;
-  }
+    if (!license) throw new ActionError("Licencia no encontrada", "NOT_FOUND");
 
-  if (Object.keys(data).length === 0) {
-    throw new ActionError("Sin cambios para aplicar", "VALIDATION");
-  }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: Record<string, any> = {};
+    if (parsed.expiracion !== undefined)
+      data.expiracion = new Date(parsed.expiracion);
+    if (parsed.activa !== undefined) data.activa = parsed.activa;
+    if (parsed.isAdminTest !== undefined) data.isAdminTest = parsed.isAdminTest;
+    if (parsed.maxUsuarios !== undefined) data.maxUsuarios = parsed.maxUsuarios;
+    if (parsed.maxAlmacenes !== undefined) data.maxAlmacenes = parsed.maxAlmacenes;
+    if (parsed.maxProductos !== undefined)
+      data.maxProductos = parsed.maxProductos;
+    if (parsed.maxClientes !== undefined) data.maxClientes = parsed.maxClientes;
 
-  const updated = await prisma.tenantLicense.update({
-    where: { tenantLicenseId: parsed.tenantLicenseId },
-    data,
-    include: { plan: true },
-  });
+    let planChanged = false;
+    if (parsed.planId !== undefined && parsed.planId !== license.planId) {
+      const plan = await tx.plan.findUnique({
+        where: { planId: parsed.planId },
+      });
+      if (!plan) throw new ActionError("Plan no encontrado", "NOT_FOUND");
+      data.planId = plan.planId;
+      // Al modificar el plan se sincronizan límites y precios del plan,
+      // salvo que se hayan indicado límites explícitos.
+      if (parsed.maxUsuarios === undefined) data.maxUsuarios = plan.maxUsuarios;
+      if (parsed.maxAlmacenes === undefined)
+        data.maxAlmacenes = plan.maxAlmacenes;
+      if (parsed.maxProductos === undefined)
+        data.maxProductos = plan.maxProductos;
+      if (parsed.maxClientes === undefined) data.maxClientes = plan.maxClientes;
+      Object.assign(data, resolveLicensePricing(Number(plan.precio), await isTenantReferred(identity.tenantId, tx), Number(plan.referralDiscountUsd)));
+      planChanged = true;
+    }
 
-  await AuditLogService.logStrict({
-    accion: "UPDATE",
-    entidad: "TENANT_LICENSE",
-    entidadId: updated.tenantLicenseId,
-    usuarioId: user.userId,
-    detalles: {
-      changes: Object.keys(data),
-      planChanged,
-      via: "mobile-admin",
-    },
+    if (Object.keys(data).length === 0) {
+      throw new ActionError("Sin cambios para aplicar", "VALIDATION");
+    }
+
+    const updated = await tx.tenantLicense.update({
+      where: { tenantLicenseId: parsed.tenantLicenseId },
+      data,
+      include: { plan: true },
+    });
+
+    await AuditLogService.logStrict({
+      accion: "UPDATE",
+      entidad: "TENANT_LICENSE",
+      entidadId: updated.tenantLicenseId,
+      usuarioId: user.userId,
+      detalles: {
+        changes: Object.keys(data),
+        planChanged,
+        via: "mobile-admin",
+      },
+    }, tx);
+    return updated;
   });
 
   revalidatePath("/admin");
