@@ -29,10 +29,10 @@ describe('resolverSerieYNumero (C-6)', () => {
 
     expect(tx.serieFacturacion.findFirst).toHaveBeenNthCalledWith(
       1,
-      { where: { tenantId: 'tenant-1', esPorDefecto: true } },
+      { where: { tenantId: 'tenant-1', esPorDefecto: true, activa: true } },
     );
     expect(tx.serieFacturacion.update).toHaveBeenCalledWith({
-      where: { serieId: 'serie-1' },
+      where: { serieId: 'serie-1', tenantId: 'tenant-1', activa: true },
       data: { consecutivo: { increment: 1 } },
     });
     expect(r).toEqual({ serieId: 'serie-1', numeroConsecutivo: 8, numeroFactura: 'FV-000008' });
@@ -50,9 +50,17 @@ describe('resolverSerieYNumero (C-6)', () => {
 
     expect(tx.serieFacturacion.findFirst).toHaveBeenNthCalledWith(
       2,
-      { where: { tenantId: 'tenant-1' }, orderBy: { createdAt: 'asc' } },
+      { where: { tenantId: 'tenant-1', activa: true }, orderBy: { createdAt: 'asc' } },
     );
     expect(r.numeroFactura).toBe('SRV-000003');
+  });
+
+  it('no recrea ni reactiva series históricas cuando todas están archivadas', async () => {
+    const tx = crearTx(null);
+    tx.serieFacturacion.findFirst.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ serieId: 'archivada' });
+    await expect(resolverSerieYNumero(tx as never, 'tenant-1')).rejects.toMatchObject({ code: 'SERIE_ACTIVA_REQUERIDA' });
+    expect(tx.serieFacturacion.create).not.toHaveBeenCalled();
+    expect(tx.serieFacturacion.update).not.toHaveBeenCalled();
   });
 
   it('crea la serie FV cuando el tenant no tiene ninguna', async () => {

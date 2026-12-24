@@ -90,6 +90,8 @@ async function resolveSerieFacturacion(
   }
 
   if (!serie) {
+    const historical = await tx.serieFacturacion.findFirst({ where: { tenantId }, select: { serieId: true } });
+    if (historical) throw new ActionError('No hay series de facturación activas; revise la configuración.', 'SERIE_ACTIVA_REQUERIDA');
     serie = await tx.serieFacturacion.create({
       data: {
         tenantId,
@@ -133,7 +135,7 @@ export async function facturarOfertaWorkflow(
   const serie = await resolveSerieFacturacion(tx, params.tenantId, params.serieId);
 
   const updatedSerie = await tx.serieFacturacion.update({
-    where: { serieId: serie.serieId },
+    where: { serieId: serie.serieId, tenantId: params.tenantId, activa: true },
     data: { consecutivo: { increment: 1 } },
     select: { consecutivo: true },
   });

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { withAuthGet, withAuthPost } from '@/lib/auth-middleware'
+import { ActionError } from '@/lib/server-actions'
+import { createSeriesForTenant } from '@/features/series-facturacion/services/series-mutation-service'
 
 interface SerieInput {
   prefijo: string
@@ -60,34 +62,11 @@ export const POST = withAuthPost(async (request: NextRequest, _context: any, use
       return NextResponse.json({ error: 'prefijo y descripcion son requeridos' }, { status: 400 })
     }
 
-    // Verificar duplicado
-    const exists = await prisma.serieFacturacion.findFirst({
-      where: { prefijo: body.prefijo, tenantId },
-    })
-    if (exists) {
-      return NextResponse.json({ error: `Ya existe una serie con el prefijo '${body.prefijo}'` }, { status: 409 })
-    }
-
-    // Si es por defecto, desmarcar otras
-    if (body.esPorDefecto) {
-      await prisma.serieFacturacion.updateMany({
-        where: { esPorDefecto: true, tenantId },
-        data: { esPorDefecto: false },
-      })
-    }
-
-    const serie = await prisma.serieFacturacion.create({
-      data: {
-        prefijo: body.prefijo,
-        descripcion: body.descripcion,
-        activa: body.activa ?? true,
-        esPorDefecto: body.esPorDefecto ?? false,
-        tenantId,
-      },
-    })
+    const serie = await createSeriesForTenant(tenantId, body)
 
     return NextResponse.json(serie, { status: 201 })
   } catch (error) {
+    if (error instanceof ActionError && error.code === 'DUPLICATE') return NextResponse.json({ error: error.message }, { status: 409 })
     console.error('Error al crear serie de facturación:', error)
     return NextResponse.json({ error: 'Error al crear serie' }, { status: 500 })
   }
