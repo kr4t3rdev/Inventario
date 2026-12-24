@@ -660,6 +660,7 @@ class AccountingBankingApi(basePath: kotlin.String = defaultBasePath, client: Ca
      * @param fechaFin Fin inclusivo del período consultado. (optional)
      * @param page Página solicitada, comenzando en 1. (optional)
      * @param limit Cantidad máxima de elementos por página. (optional)
+     * @param idempotencyKey Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      * @return PostAccountingBankAdjustmentsResponse
      * @throws IllegalStateException If the request is not correctly configured
      * @throws IOException Rethrows the OkHttp execute method exception
@@ -669,8 +670,8 @@ class AccountingBankingApi(basePath: kotlin.String = defaultBasePath, client: Ca
      */
     @Suppress("UNCHECKED_CAST")
     @Throws(IllegalStateException::class, IOException::class, UnsupportedOperationException::class, ClientException::class, ServerException::class)
-    fun mobilePostAccountingBankAdjustments(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: kotlin.String? = null, tipo: kotlin.String? = null, fechaInicio: java.time.OffsetDateTime? = null, fechaFin: java.time.OffsetDateTime? = null, page: kotlin.Int? = null, limit: kotlin.Int? = null) : PostAccountingBankAdjustmentsResponse {
-        val localVarResponse = mobilePostAccountingBankAdjustmentsWithHttpInfo(bankAdjustmentRequest = bankAdjustmentRequest, cuentaId = cuentaId, tipo = tipo, fechaInicio = fechaInicio, fechaFin = fechaFin, page = page, limit = limit)
+    fun mobilePostAccountingBankAdjustments(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: kotlin.String? = null, tipo: kotlin.String? = null, fechaInicio: java.time.OffsetDateTime? = null, fechaFin: java.time.OffsetDateTime? = null, page: kotlin.Int? = null, limit: kotlin.Int? = null, idempotencyKey: kotlin.String? = null) : PostAccountingBankAdjustmentsResponse {
+        val localVarResponse = mobilePostAccountingBankAdjustmentsWithHttpInfo(bankAdjustmentRequest = bankAdjustmentRequest, cuentaId = cuentaId, tipo = tipo, fechaInicio = fechaInicio, fechaFin = fechaFin, page = page, limit = limit, idempotencyKey = idempotencyKey)
 
         return when (localVarResponse.responseType) {
             ResponseType.Success -> (localVarResponse as Success<*>).data as PostAccountingBankAdjustmentsResponse
@@ -698,14 +699,15 @@ class AccountingBankingApi(basePath: kotlin.String = defaultBasePath, client: Ca
      * @param fechaFin Fin inclusivo del período consultado. (optional)
      * @param page Página solicitada, comenzando en 1. (optional)
      * @param limit Cantidad máxima de elementos por página. (optional)
+     * @param idempotencyKey Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      * @return ApiResponse<PostAccountingBankAdjustmentsResponse?>
      * @throws IllegalStateException If the request is not correctly configured
      * @throws IOException Rethrows the OkHttp execute method exception
      */
     @Suppress("UNCHECKED_CAST")
     @Throws(IllegalStateException::class, IOException::class)
-    fun mobilePostAccountingBankAdjustmentsWithHttpInfo(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: kotlin.String?, tipo: kotlin.String?, fechaInicio: java.time.OffsetDateTime?, fechaFin: java.time.OffsetDateTime?, page: kotlin.Int?, limit: kotlin.Int?) : ApiResponse<PostAccountingBankAdjustmentsResponse?> {
-        val localVariableConfig = mobilePostAccountingBankAdjustmentsRequestConfig(bankAdjustmentRequest = bankAdjustmentRequest, cuentaId = cuentaId, tipo = tipo, fechaInicio = fechaInicio, fechaFin = fechaFin, page = page, limit = limit)
+    fun mobilePostAccountingBankAdjustmentsWithHttpInfo(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: kotlin.String?, tipo: kotlin.String?, fechaInicio: java.time.OffsetDateTime?, fechaFin: java.time.OffsetDateTime?, page: kotlin.Int?, limit: kotlin.Int?, idempotencyKey: kotlin.String?) : ApiResponse<PostAccountingBankAdjustmentsResponse?> {
+        val localVariableConfig = mobilePostAccountingBankAdjustmentsRequestConfig(bankAdjustmentRequest = bankAdjustmentRequest, cuentaId = cuentaId, tipo = tipo, fechaInicio = fechaInicio, fechaFin = fechaFin, page = page, limit = limit, idempotencyKey = idempotencyKey)
 
         return request<BankAdjustmentRequest, PostAccountingBankAdjustmentsResponse>(
             localVariableConfig
@@ -722,9 +724,10 @@ class AccountingBankingApi(basePath: kotlin.String = defaultBasePath, client: Ca
      * @param fechaFin Fin inclusivo del período consultado. (optional)
      * @param page Página solicitada, comenzando en 1. (optional)
      * @param limit Cantidad máxima de elementos por página. (optional)
+     * @param idempotencyKey Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      * @return RequestConfig
      */
-    fun mobilePostAccountingBankAdjustmentsRequestConfig(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: kotlin.String?, tipo: kotlin.String?, fechaInicio: java.time.OffsetDateTime?, fechaFin: java.time.OffsetDateTime?, page: kotlin.Int?, limit: kotlin.Int?) : RequestConfig<BankAdjustmentRequest> {
+    fun mobilePostAccountingBankAdjustmentsRequestConfig(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: kotlin.String?, tipo: kotlin.String?, fechaInicio: java.time.OffsetDateTime?, fechaFin: java.time.OffsetDateTime?, page: kotlin.Int?, limit: kotlin.Int?, idempotencyKey: kotlin.String?) : RequestConfig<BankAdjustmentRequest> {
         val localVariableBody = bankAdjustmentRequest
         val localVariableQuery: MultiValueMap = mutableMapOf<kotlin.String, kotlin.collections.List<kotlin.String>>()
             .apply {
@@ -748,6 +751,7 @@ class AccountingBankingApi(basePath: kotlin.String = defaultBasePath, client: Ca
                 }
             }
         val localVariableHeaders: MutableMap<String, String> = mutableMapOf()
+        idempotencyKey?.apply { localVariableHeaders["Idempotency-Key"] = this.toString() }
         localVariableHeaders["Content-Type"] = "application/json"
         localVariableHeaders["Accept"] = "application/json"
 

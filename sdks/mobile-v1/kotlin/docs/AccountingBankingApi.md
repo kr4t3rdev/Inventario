@@ -375,7 +375,7 @@ Configure bearerAuth:
 
 <a id="mobilePostAccountingBankAdjustments"></a>
 # **mobilePostAccountingBankAdjustments**
-> PostAccountingBankAdjustmentsResponse mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit)
+> PostAccountingBankAdjustmentsResponse mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit, idempotencyKey)
 
 Registrar ajustes bancarios
 
@@ -395,8 +395,9 @@ val fechaInicio : java.time.OffsetDateTime = 2013-10-20T19:20:30+01:00 // java.t
 val fechaFin : java.time.OffsetDateTime = 2013-10-20T19:20:30+01:00 // java.time.OffsetDateTime | Fin inclusivo del período consultado.
 val page : kotlin.Int = 56 // kotlin.Int | Página solicitada, comenzando en 1.
 val limit : kotlin.Int = 56 // kotlin.Int | Cantidad máxima de elementos por página.
+val idempotencyKey : kotlin.String = idempotencyKey_example // kotlin.String | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
 try {
-    val result : PostAccountingBankAdjustmentsResponse = apiInstance.mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit)
+    val result : PostAccountingBankAdjustmentsResponse = apiInstance.mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit, idempotencyKey)
     println(result)
 } catch (e: ClientException) {
     println("4xx response calling AccountingBankingApi#mobilePostAccountingBankAdjustments")
@@ -414,9 +415,10 @@ try {
 | **fechaInicio** | **java.time.OffsetDateTime**| Inicio inclusivo del período consultado. | [optional] |
 | **fechaFin** | **java.time.OffsetDateTime**| Fin inclusivo del período consultado. | [optional] |
 | **page** | **kotlin.Int**| Página solicitada, comenzando en 1. | [optional] |
+| **limit** | **kotlin.Int**| Cantidad máxima de elementos por página. | [optional] |
 | Name | Type | Description  | Notes |
 | ------------- | ------------- | ------------- | ------------- |
-| **limit** | **kotlin.Int**| Cantidad máxima de elementos por página. | [optional] |
+| **idempotencyKey** | **kotlin.String**| Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [optional] |
 
 ### Return type
 

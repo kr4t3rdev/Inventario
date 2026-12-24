@@ -73,5 +73,17 @@ class BankAdjustmentRequestTest : ShouldSpec() {
             //modelInstance.fechaOperacion shouldBe ("TODO")
         }
 
+        // to test the property `idempotencyKey`
+        should("test idempotencyKey") {
+            // uncomment below to test the property
+            //modelInstance.idempotencyKey shouldBe ("TODO")
+        }
+
+        // to test the property `confirmarSaldoNegativo` - Confirmación expresa si el egreso resulta en saldo negativo.
+        should("test confirmarSaldoNegativo") {
+            // uncomment below to test the property
+            //modelInstance.confirmarSaldoNegativo shouldBe ("TODO")
+        }
+
     }
 }

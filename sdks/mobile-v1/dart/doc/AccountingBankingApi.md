@@ -385,7 +385,7 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **mobilePostAccountingBankAdjustments**
-> PostAccountingBankAdjustmentsResponse mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit)
+> PostAccountingBankAdjustmentsResponse mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit, idempotencyKey)
 
 Registrar ajustes bancarios
 
@@ -409,9 +409,10 @@ final fechaInicio = 2013-10-20T19:20:30+01:00; // DateTime | Inicio inclusivo de
 final fechaFin = 2013-10-20T19:20:30+01:00; // DateTime | Fin inclusivo del período consultado.
 final page = 56; // int | Página solicitada, comenzando en 1.
 final limit = 56; // int | Cantidad máxima de elementos por página.
+final idempotencyKey = idempotencyKey_example; // String | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
 
 try {
-    final result = api_instance.mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit);
+    final result = api_instance.mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit, idempotencyKey);
     print(result);
 } catch (e) {
     print('Exception when calling AccountingBankingApi->mobilePostAccountingBankAdjustments: $e\n');
@@ -429,6 +430,7 @@ Name | Type | Description  | Notes
  **fechaFin** | **DateTime**| Fin inclusivo del período consultado. | [optional] 
  **page** | **int**| Página solicitada, comenzando en 1. | [optional] 
  **limit** | **int**| Cantidad máxima de elementos por página. | [optional] 
+ **idempotencyKey** | **String**| Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [optional] 
 
 ### Return type
 

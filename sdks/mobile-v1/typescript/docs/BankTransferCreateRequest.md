@@ -14,6 +14,7 @@ Name | Type
 `descripcion` | string
 `tasaCambio` | number
 `monedaPrincipal` | string
+`idempotencyKey` | string
 
 ## Example
 
@@ -30,6 +31,7 @@ const example = {
   "descripcion": null,
   "tasaCambio": null,
   "monedaPrincipal": null,
+  "idempotencyKey": null,
 } satisfies BankTransferCreateRequest
 
 console.log(example)

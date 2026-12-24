@@ -14,6 +14,8 @@ Name | Type
 `motivo` | string
 `tasaCambio` | number
 `fechaOperacion` | Date
+`idempotencyKey` | string
+`confirmarSaldoNegativo` | boolean
 
 ## Example
 
@@ -30,6 +32,8 @@ const example = {
   "motivo": null,
   "tasaCambio": null,
   "fechaOperacion": null,
+  "idempotencyKey": null,
+  "confirmarSaldoNegativo": null,
 } satisfies BankAdjustmentRequest
 
 console.log(example)

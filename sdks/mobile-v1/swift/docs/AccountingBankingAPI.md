@@ -388,7 +388,7 @@ Name | Type | Description  | Notes
 
 # **mobilePostAccountingBankAdjustments**
 ```swift
-    open class func mobilePostAccountingBankAdjustments(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: String? = nil, tipo: String? = nil, fechaInicio: Date? = nil, fechaFin: Date? = nil, page: Int? = nil, limit: Int? = nil, completion: @escaping (_ data: PostAccountingBankAdjustmentsResponse?, _ error: Error?) -> Void)
+    open class func mobilePostAccountingBankAdjustments(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: String? = nil, tipo: String? = nil, fechaInicio: Date? = nil, fechaFin: Date? = nil, page: Int? = nil, limit: Int? = nil, idempotencyKey: String? = nil, completion: @escaping (_ data: PostAccountingBankAdjustmentsResponse?, _ error: Error?) -> Void)
 ```
 
 Registrar ajustes bancarios
@@ -400,16 +400,17 @@ Registra un ingreso o egreso manual y actualiza el saldo de la cuenta bancaria s
 // The following code samples are still beta. For any issue, please report via http://github.com/OpenAPITools/openapi-generator/issues/new
 import TCPMobileV1SDK
 
-let bankAdjustmentRequest = BankAdjustmentRequest(cuentaId: "cuentaId_example", tipo: "tipo_example", monto: 123, moneda: "moneda_example", descripcion: "descripcion_example", motivo: "motivo_example", tasaCambio: 123, fechaOperacion: Date()) // BankAdjustmentRequest | 
+let bankAdjustmentRequest = BankAdjustmentRequest(cuentaId: "cuentaId_example", tipo: "tipo_example", monto: 123, moneda: "moneda_example", descripcion: "descripcion_example", motivo: "motivo_example", tasaCambio: 123, fechaOperacion: Date(), idempotencyKey: "idempotencyKey_example", confirmarSaldoNegativo: false) // BankAdjustmentRequest | 
 let cuentaId = "cuentaId_example" // String | Identificador de la cuenta bancaria. (optional)
 let tipo = "tipo_example" // String | Tipo de registro solicitado. (optional)
 let fechaInicio = Date() // Date | Inicio inclusivo del período consultado. (optional)
 let fechaFin = Date() // Date | Fin inclusivo del período consultado. (optional)
 let page = 987 // Int | Página solicitada, comenzando en 1. (optional)
 let limit = 987 // Int | Cantidad máxima de elementos por página. (optional)
+let idempotencyKey = "idempotencyKey_example" // String | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
 
 // Registrar ajustes bancarios
-AccountingBankingAPI.mobilePostAccountingBankAdjustments(bankAdjustmentRequest: bankAdjustmentRequest, cuentaId: cuentaId, tipo: tipo, fechaInicio: fechaInicio, fechaFin: fechaFin, page: page, limit: limit) { (response, error) in
+AccountingBankingAPI.mobilePostAccountingBankAdjustments(bankAdjustmentRequest: bankAdjustmentRequest, cuentaId: cuentaId, tipo: tipo, fechaInicio: fechaInicio, fechaFin: fechaFin, page: page, limit: limit, idempotencyKey: idempotencyKey) { (response, error) in
     guard error == nil else {
         print(error)
         return
@@ -432,6 +433,7 @@ Name | Type | Description  | Notes
  **fechaFin** | **Date** | Fin inclusivo del período consultado. | [optional] 
  **page** | **Int** | Página solicitada, comenzando en 1. | [optional] 
  **limit** | **Int** | Cantidad máxima de elementos por página. | [optional] 
+ **idempotencyKey** | **String** | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [optional] 
 
 ### Return type
 
@@ -462,7 +464,7 @@ Transfiere fondos entre dos cuentas, aplicando conversión cuando las monedas so
 // The following code samples are still beta. For any issue, please report via http://github.com/OpenAPITools/openapi-generator/issues/new
 import TCPMobileV1SDK
 
-let bankTransferCreateRequest = BankTransferCreateRequest(cuentaOrigenId: "cuentaOrigenId_example", cuentaDestinoId: "cuentaDestinoId_example", montoOrigen: 123, montoDestino: 123, motivo: "motivo_example", descripcion: "descripcion_example", tasaCambio: 123, monedaPrincipal: "monedaPrincipal_example") // BankTransferCreateRequest | 
+let bankTransferCreateRequest = BankTransferCreateRequest(cuentaOrigenId: "cuentaOrigenId_example", cuentaDestinoId: "cuentaDestinoId_example", montoOrigen: 123, montoDestino: 123, motivo: "motivo_example", descripcion: "descripcion_example", tasaCambio: 123, monedaPrincipal: "monedaPrincipal_example", idempotencyKey: "idempotencyKey_example") // BankTransferCreateRequest | 
 let fechaInicio = Date() // Date | Inicio inclusivo del período consultado. (optional)
 let fechaFin = Date() // Date | Fin inclusivo del período consultado. (optional)
 let cuentaId = "cuentaId_example" // String | Identificador de la cuenta bancaria. (optional)

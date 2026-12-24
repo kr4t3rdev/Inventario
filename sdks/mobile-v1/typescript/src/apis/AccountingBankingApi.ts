@@ -102,6 +102,7 @@ export interface MobilePostAccountingBankAdjustmentsRequest {
     fechaFin?: Date | null;
     page?: number;
     limit?: number;
+    idempotencyKey?: string;
 }
 
 export interface MobilePostAccountingBankTransfersRequest {
@@ -255,6 +256,7 @@ export interface AccountingBankingApiInterface {
      * @param {Date} [fechaFin] Fin inclusivo del período consultado.
      * @param {number} [page] Página solicitada, comenzando en 1.
      * @param {number} [limit] Cantidad máxima de elementos por página.
+     * @param {string} [idempotencyKey] Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
      * @param {*} [options] Override http request option.
      * @throws {RequiredError}
      * @memberof AccountingBankingApiInterface
@@ -711,6 +713,10 @@ export class AccountingBankingApi extends runtime.BaseAPI implements AccountingB
         const headerParameters: runtime.HTTPHeaders = {};
 
         headerParameters['Content-Type'] = 'application/json';
+
+        if (requestParameters['idempotencyKey'] != null) {
+            headerParameters['Idempotency-Key'] = String(requestParameters['idempotencyKey']);
+        }
 
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
