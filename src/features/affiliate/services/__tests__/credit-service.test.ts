@@ -17,6 +17,12 @@ describe('credit-service', () => {
     });
   });
 
+  it('preserves base and applies referral discount before available credit', () => {
+    expect(buildAffiliateCreditSnapshot({ listPriceUsd: 75, referralDiscountUsd: 10, availableCreditUsd: 90 })).toEqual({
+      listPriceUsd: 75, availableCreditUsd: 90, creditAppliedUsd: 65, finalPriceUsd: 0, carryOverCreditUsd: 25, creditSnapshotUsd: 90,
+    });
+  });
+
   it('carries over credit that exceeds the plan price', () => {
     expect(applyCreditToPrice({ listPriceUsd: 35, availableCreditUsd: 50 })).toEqual({
       listPriceUsd: 35,

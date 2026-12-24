@@ -154,7 +154,7 @@ export function AffiliateDashboardPage() {
           <CardHeader><CardTitle className="text-sm">Comisión actual</CardTitle></CardHeader>
           <CardContent>
             <div className="text-3xl font-bold">{Math.round(summary.currentRate * 100)}%</div>
-            <p className="text-xs text-muted-foreground">Crédito acumulado: USD {summary.creditAvailableUsd.toFixed(2)}</p>
+            <p className="text-xs text-muted-foreground">{summary.creditReconciliationRequired ? 'Historial por conciliar' : 'Crédito acumulado'}: USD {summary.creditAvailableUsd.toFixed(2)}</p>
           </CardContent>
         </Card>
         <Card>
@@ -168,16 +168,18 @@ export function AffiliateDashboardPage() {
         </Card>
       </div>
 
+      {summary.creditReconciliationRequired && <p role="status" className="text-sm text-muted-foreground">El saldo de crédito no coincide con su historial. La estimación requiere conciliación antes de continuar.</p>}
       {summary.nextLicensePreview && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <TicketPercent className="h-4 w-4" /> Próxima licencia estimada
+              <TicketPercent className="h-4 w-4" /> Estimación de licencia vigente
             </CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-4 text-sm">
+          <CardContent className="grid gap-4 md:grid-cols-5 text-sm">
             <div><p className="text-muted-foreground">Precio base</p><p className="font-semibold">USD {summary.nextLicensePreview.listPriceUsd.toFixed(2)}</p></div>
-            <div><p className="text-muted-foreground">Crédito</p><p className="font-semibold">USD {summary.nextLicensePreview.creditAppliedUsd.toFixed(2)}</p></div>
+            <div><p className="text-muted-foreground">Descuento referido</p><p className="font-semibold">USD {Math.max(0, summary.nextLicensePreview.listPriceUsd - summary.nextLicensePreview.creditAppliedUsd - summary.nextLicensePreview.finalPriceUsd).toFixed(2)}</p></div>
+            <div><p className="text-muted-foreground">Crédito estimado</p><p className="font-semibold">USD {summary.nextLicensePreview.creditAppliedUsd.toFixed(2)}</p></div>
             <div><p className="text-muted-foreground">Total final</p><p className="font-semibold">USD {summary.nextLicensePreview.finalPriceUsd.toFixed(2)}</p></div>
             <div><p className="text-muted-foreground">Saldo arrastrado</p><p className="font-semibold">USD {summary.nextLicensePreview.carryOverCreditUsd.toFixed(2)}</p></div>
           </CardContent>

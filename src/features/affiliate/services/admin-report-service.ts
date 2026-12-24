@@ -16,7 +16,9 @@ export function buildAffiliateAdminSummaryRow(input: {
   lastAppliedCreditUsd: number;
   planName: string | null;
   currentLicenseId: string | null;
-  listPriceUsd: number;
+  listPriceUsd: number | null;
+  referralDiscountUsd?: number;
+  creditReconciliationRequired?: boolean;
   availableLedgerRows: Array<{ commissionAmount: number; status: string }>;
   pendingPerkSlots: number;
   assignedPerksCount: number;
@@ -24,9 +26,10 @@ export function buildAffiliateAdminSummaryRow(input: {
 }): AffiliateAdminSummaryRow {
   const progress = calculateAffiliateTierProgress(input.confirmedSalesCount);
   const availableCreditUsd = sumAvailableAffiliateCredit(input.availableLedgerRows);
-  const creditPreview = buildAffiliateCreditSnapshot({
+  const creditPreview = input.listPriceUsd === null || input.creditReconciliationRequired ? null : buildAffiliateCreditSnapshot({
     listPriceUsd: input.listPriceUsd,
     availableCreditUsd,
+    referralDiscountUsd: input.referralDiscountUsd,
   });
 
   return {
@@ -38,11 +41,12 @@ export function buildAffiliateAdminSummaryRow(input: {
     currentTier: progress.currentTier.id,
     currentRate: progress.currentRate,
     availableCreditUsd,
+    creditReconciliationRequired: input.creditReconciliationRequired,
     lastAppliedCreditUsd: input.lastAppliedCreditUsd,
     planName: input.planName,
     currentLicenseId: input.currentLicenseId,
-    listPriceUsd: creditPreview.listPriceUsd,
-    finalPriceUsd: creditPreview.finalPriceUsd,
+    listPriceUsd: input.listPriceUsd,
+    finalPriceUsd: creditPreview?.finalPriceUsd ?? null,
     pendingPerkSlots: input.pendingPerkSlots,
     assignedPerksCount: input.assignedPerksCount,
     nextPendingPerkGrantId: input.nextPendingPerkGrantId,

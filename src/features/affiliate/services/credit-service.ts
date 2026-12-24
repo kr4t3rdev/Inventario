@@ -9,6 +9,7 @@ import { roundCurrency } from './commission-service';
 export function applyCreditToPrice(input: {
   listPriceUsd: number;
   availableCreditUsd: number;
+  referralDiscountUsd?: number;
 }): {
   listPriceUsd: number;
   availableCreditUsd: number;
@@ -18,8 +19,9 @@ export function applyCreditToPrice(input: {
 } {
   const listPriceUsd = roundCurrency(Math.max(0, input.listPriceUsd));
   const availableCreditUsd = roundCurrency(Math.max(0, input.availableCreditUsd));
-  const creditAppliedUsd = roundCurrency(Math.min(listPriceUsd, availableCreditUsd));
-  const finalPriceUsd = roundCurrency(Math.max(0, listPriceUsd - creditAppliedUsd));
+  const discountedPriceUsd = roundCurrency(Math.max(0, listPriceUsd - Math.max(0, input.referralDiscountUsd ?? 0)));
+  const creditAppliedUsd = roundCurrency(Math.min(discountedPriceUsd, availableCreditUsd));
+  const finalPriceUsd = roundCurrency(Math.max(0, discountedPriceUsd - creditAppliedUsd));
   const carryOverCreditUsd = roundCurrency(
     Math.max(0, availableCreditUsd - creditAppliedUsd),
   );
@@ -41,6 +43,7 @@ export function applyCreditToPrice(input: {
 export function buildAffiliateCreditSnapshot(input: {
   listPriceUsd: number;
   availableCreditUsd: number;
+  referralDiscountUsd?: number;
 }): AffiliateCreditSnapshot {
   const result = applyCreditToPrice(input);
 

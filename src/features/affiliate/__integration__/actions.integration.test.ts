@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma as PrismaNamespace } from '@/generated/prisma/client';
+import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }));
 
-import { prisma } from '@/lib/prisma';
+import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import {
@@ -28,6 +29,8 @@ let referrerTenantId = '';
 let referredTenantId = '';
 let referredLicenseId = '';
 let referrerLicenseId = '';
+let fixturePlanId = '';
+let disposableIdentityVerified = false;
 
 async function createUser(input: { email: string; name: string; role: string }) {
   return prisma.user.create({
@@ -43,7 +46,18 @@ async function createUser(input: { email: string; name: string; role: string }) 
 
 describeRailwayIntegration('affiliate actions integration', () => {
   beforeAll(async () => {
-    const plan = await prisma.plan.findFirstOrThrow({ where: { nombre: 'Profesional' } });
+    assertDisposableDatabase(process.env);
+    const [identity] = await prisma.$queryRaw<Array<{ databaseName: string; roleName: string; serverPort: number }>>`SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
+    assertDisposableDatabaseIdentity(identity, process.env);
+    disposableIdentityVerified = true;
+    // Use a private synthetic fixture with the canonical Profesional price and limits,
+    // independent of optional seed data and without changing real catalog rows.
+    const plan = await prisma.plan.create({ data: {
+      nombre: `Profesional fixture ${suffix}`, precio: 60, referralDiscountUsd: 10, duracionDias: 30,
+      maxUsuarios: 5, maxAlmacenes: 5, maxProductos: 5000, maxClientes: 0,
+      maxPuntosVenta: 5, maxFacturasMes: 0, maxContratos: 50, incluyeBackups: true,
+    } });
+    fixturePlanId = plan.planId;
     const [adminDb, referrerDb, referredDb] = await Promise.all([
       createUser({ email: `admin-${suffix}@test.local`, name: 'Admin IT', role: 'admin' }),
       createUser({ email: `referrer-${suffix}@test.local`, name: 'Referrer IT', role: 'regularUser' }),
@@ -126,7 +140,7 @@ describeRailwayIntegration('affiliate actions integration', () => {
       tenantId: referrerTenantId,
       tenantRole: 'manager',
       planFeatures: {},
-      planName: 'Profesional',
+      planName: plan.nombre,
     };
     referredUser = {
       userId: referredDb.userId,
@@ -137,7 +151,7 @@ describeRailwayIntegration('affiliate actions integration', () => {
       tenantId: referredTenantId,
       tenantRole: 'manager',
       planFeatures: {},
-      planName: 'Profesional',
+      planName: plan.nombre,
     };
   }, 120000);
 
@@ -146,6 +160,7 @@ describeRailwayIntegration('affiliate actions integration', () => {
   });
 
   afterAll(async () => {
+    if (!disposableIdentityVerified) return;
     await prisma.affiliateCommissionLedger.deleteMany({ where: { OR: [{ referrerTenantId }, { referral: { referredTenantId } }] } });
     await prisma.affiliatePerkGrant.deleteMany({ where: { tenantId: referrerTenantId } });
     await prisma.affiliateCreditBalance.deleteMany({ where: { tenantId: referrerTenantId } });
@@ -156,6 +171,7 @@ describeRailwayIntegration('affiliate actions integration', () => {
     await prisma.tenantMembership.deleteMany({ where: { tenantId: { in: [referrerTenantId, referredTenantId] } } });
     await prisma.tenant.deleteMany({ where: { tenantId: { in: [referrerTenantId, referredTenantId] } } });
     await prisma.user.deleteMany({ where: { email: { in: [`admin-${suffix}@test.local`, `referrer-${suffix}@test.local`, `referred-${suffix}@test.local`] } } });
+    if (fixturePlanId) await prisma.plan.deleteMany({ where: { planId: fixturePlanId } });
   }, 120000);
 
   it('executes the referral flow against the real database', async () => {
