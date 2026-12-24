@@ -14,6 +14,7 @@ import type { EmpleadoInput, EmpleadoUpdateInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import { Prisma } from '@/generated/prisma/client';
 import { z } from "zod";
+import { createOrGetPayroll } from "./payroll-generation";
 import {
 	calcularMontoHorasExtras,
 	calculatePayrollFormulas,
@@ -665,6 +666,7 @@ export const calculateNominaAction = withAction(
 		const [year, month] = periodo.split("-").map(Number);
 		const startDate = new Date(year, month - 1, 1);
 		const endDate = new Date(year, month, 0);
+		const nextPeriodStart = new Date(year, month, 1);
 
 		if (forceRecalculate) {
 			const replacementEmployees = await prisma.empleado.findMany({
@@ -684,22 +686,13 @@ export const calculateNominaAction = withAction(
 			await getPayrollConfig(periodo);
 		}
 
-		const existingPayrolls = await prisma.pagosalario.findMany({
-			where: { tenantId, periodo },
-			include: nominaInclude,
-		});
-		if (existingPayrolls.length > 0) {
-			if (forceRecalculate) {
-				throw new ActionError(
-					"La nómina existente debe eliminarse mediante el flujo de reversión antes de recalcular",
-					"FINANCIAL_REVERSAL_REQUIRED",
-				);
-			}
-			return {
-				payrolls: existingPayrolls,
-				message: `Ya existe nómina calculada para este período con ${existingPayrolls.length} empleados`,
-				existing: true,
-			};
+		if (forceRecalculate && await prisma.pagosalario.count({ where: {
+			tenantId, periodo, ...(employeeIds?.length ? { empleadoId: { in: employeeIds } } : {}),
+		} })) {
+			throw new ActionError(
+				"La nómina existente debe eliminarse mediante el flujo de reversión antes de recalcular",
+				"FINANCIAL_REVERSAL_REQUIRED",
+			);
 		}
 
 		const empleados = await prisma.empleado.findMany({
@@ -729,6 +722,7 @@ export const calculateNominaAction = withAction(
 		const vacationService = new VacationAccrualService();
 		const payrollRecords: Array<Record<string, unknown>> = [];
 		const vacationResults: Array<Record<string, unknown>> = [];
+		let allExisting = true;
 
 		for (const empleado of empleados) {
 			try {
@@ -737,7 +731,7 @@ export const calculateNominaAction = withAction(
 						employeeId: empleado.empleadoId,
 						date: {
 							gte: startDate,
-							lte: endDate,
+							lt: nextPeriodStart,
 						},
 					},
 				});
@@ -778,8 +772,7 @@ export const calculateNominaAction = withAction(
 				const tarifaHoraExtraEfectiva =
 					nominaConfig?.tarifaHoraExtra ?? OVERTIME_RATE_MULTIPLIER;
 
-				const payroll = await prisma.pagosalario.create({
-					data: {
+				const { payrolls, created } = await createOrGetPayroll({
 						empleadoId: empleado.empleadoId,
 						// Bruto del período (base imponible); las deducciones van aparte,
 						// en su campo, para no descontarlas dos veces al total.
@@ -799,11 +792,11 @@ export const calculateNominaAction = withAction(
 							(horasExtrasHoras > 0
 								? `. Horas extras: ${horasExtrasHoras} h × ${tarifaHoraExtraEfectiva} = $${montoHorasExtras}`
 								: ""),
-					},
-					include: nominaInclude,
-				});
+				}, forceRecalculate);
 
-				payrollRecords.push(payroll);
+				payrollRecords.push(...payrolls);
+				if (!created) continue;
+				allExisting = false;
 
 				if (includeVacationAccrual) {
 					try {
@@ -831,6 +824,7 @@ export const calculateNominaAction = withAction(
 					}
 				}
 			} catch (error) {
+				allExisting = false;
 				payrollRecords.push({
 					empleadoId: empleado.empleadoId,
 					empleado: `${empleado.nombre} ${empleado.apellido}`,
@@ -841,6 +835,11 @@ export const calculateNominaAction = withAction(
 			}
 		}
 
+		if (allExisting) return {
+			payrolls: payrollRecords,
+			message: `Ya existe nómina calculada para este período con ${payrollRecords.length} registros`,
+			existing: true,
+		};
 		return {
 			payrolls: payrollRecords,
 			vacationAccruals: vacationResults.length > 0 ? vacationResults : undefined,
