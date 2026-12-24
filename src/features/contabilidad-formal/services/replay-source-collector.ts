@@ -37,6 +37,7 @@ import {
 	type ReplayCollectorQueryId,
 } from './replay-source-manifest';
 import { buildFunctionalValuation } from '../lib/functional-valuation';
+import { purchasePayableFxSelect, purchaseReturnRate, verifiedPurchaseRecognitionRate, valuePurchaseRecognition } from '../lib/purchase-fx-evidence';
 import { buildAnticipoEvent } from '../lib/advance-event-builder';
 import { buildCashPaymentEvent } from '../lib/cash-payment-event-builder';
 import { cashPaymentAllocationFingerprint } from '../lib/cash-payment-allocation-fingerprint';
@@ -416,6 +417,7 @@ export async function recolectarCandidatos(
 				moneda: true,
 				formaPago: true,
 				deletedAt: true,
+				cuentaPorPagar: { select: purchasePayableFxSelect },
 			},
 		}),
 		client.compraServicio.findMany({
@@ -486,7 +488,7 @@ export async function recolectarCandidatos(
 				createdAt: true,
 				completadaAt: true,
 				compraDocumento: {
-					select: { cuentaPorPagar: { select: { tasaCambio: true } } },
+					select: { total: true, moneda: true, fechaCompra: true, cuentaPorPagar: { select: purchasePayableFxSelect } },
 				},
 			},
 		}),
@@ -1471,19 +1473,14 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		if (!FORMAS_PAGO_CON_RECONOCIMIENTO.has(compra.formaPago)) continue;
 		const moneda = (compra.moneda ?? 'CUP').trim().toUpperCase();
 		const monto = Math.abs(Number(compra.total));
-		const valoracion = buildFunctionalValuation({
-			monto,
-			moneda,
-			functionalCurrency: monedaFuncional,
-			tasaCambio: undefined,
-			fechaOperacion: compra.fechaCompra,
-			source: 'purchase-posting-service',
-		});
+		const origin = { monto, moneda, fecha: compra.fechaCompra };
+		const tasa = verifiedPurchaseRecognitionRate(origin, monedaFuncional, compra.cuentaPorPagar);
+		const valoracion = valuePurchaseRecognition({ ...origin, tasaCambio: tasa }, monedaFuncional);
 		const omision = compra.deletedAt
 			? CAUSA_ANULADO
-			: moneda !== monedaFuncional
+			: moneda !== monedaFuncional && tasa === null
 				? CAUSA_TASA_NO_PERSISTIDA
-				: valoracion.sameCurrency
+				: valoracion.sameCurrency || valoracion.montoConvertido !== null
 					? undefined
 					: CAUSA_VALORACION_NO_VERIFICABLE;
 		candidatos.push({
@@ -1729,7 +1726,10 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		const fechaEfectiva = devolucion.completadaAt ?? devolucion.createdAt;
 		// Sin CxP (compra al contado) la tasa es undefined: se normaliza a null
 		// para no convertirla en NaN ni clasificar mal la causa de omisión.
-		const tasaCambio = devolucion.compraDocumento?.cuentaPorPagar?.tasaCambio ?? null;
+		const origin = devolucion.compraDocumento;
+		const tasaCambio = origin ? purchaseReturnRate({
+			monto: origin.total, moneda: origin.moneda, fecha: origin.fechaCompra,
+		}, monedaFuncional, origin.cuentaPorPagar) : null;
 		const evento = construirEventoDevolucionCompra({
 			devolucionId: devolucion.devolucionId,
 			fecha: fechaEfectiva,

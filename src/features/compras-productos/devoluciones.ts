@@ -12,6 +12,7 @@ import { getStockTotalProducto } from '@/lib/services/stock-ubicacion-queries';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { Prisma } from '@/generated/prisma/client';
+import { purchaseReturnRate } from '@/features/contabilidad-formal/lib/purchase-fx-evidence';
 import { emitirDevolucionCompra } from '@/features/contabilidad-formal/services/supplier-return-posting-service';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
 import type { PostingTx } from '@/features/contabilidad-formal/services/posting-engine';
@@ -337,6 +338,13 @@ export const completarDevolucionCompraAction = withAction(
 				include: { items: true },
 			});
 
+			const policy = await tx.tenantAccountingPolicy.findUnique({
+				where: { tenantId }, select: { functionalCurrencyCode: true },
+			});
+			const origin = devolucion.compraDocumento;
+			const tasaCambio = origin ? purchaseReturnRate({
+				monto: origin.total, moneda: origin.moneda, fecha: origin.fechaCompra,
+			}, policy?.functionalCurrencyCode?.trim().toUpperCase() || null, origin.cuentaPorPagar) : null;
 			await emitirDevolucionCompra(tx as unknown as PostingTx, { tenantId, userId: user.userId }, {
 				devolucionId,
 				fecha: completada.completadaAt ?? new Date(),
@@ -347,9 +355,7 @@ export const completarDevolucionCompraAction = withAction(
 					: Number(completada.montoImputadoFuncional),
 				saldoAFavor: completada.saldoAFavor,
 				moneda: completada.moneda,
-				tasaCambio: devolucion.compraDocumento?.cuentaPorPagar?.tasaCambio == null
-					? null
-					: Number(devolucion.compraDocumento.cuentaPorPagar.tasaCambio),
+				tasaCambio,
 			});
 			return completada;
 		});
