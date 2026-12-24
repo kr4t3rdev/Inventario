@@ -9,8 +9,8 @@
  * El asiento se construye programáticamente (las plantillas del plan no
  * cubren `CIERRE_PERIODO`) y se identifica con el origen
  * `cierre_periodo:<periodoId>`, de modo que la generación es idempotente: un
- * segundo cierre del mismo período devuelve el asiento existente en lugar de
- * duplicarlo.
+ * reintento del mismo ciclo devuelve el asiento existente; un nuevo ciclo
+ * contabiliza solamente el saldo pendiente, conservando el asiento anterior.
  *
  * El servicio respeta el modo global `CONTABILIDAD_FORMAL_MODE`: con la capa
  * apagada (`off`, el valor por defecto) o en observación (`shadow`) no escribe
@@ -27,6 +27,8 @@ import {
 	insertarAsientoConNumeracion,
 	type LineaAsientoResuelta,
 } from '@/features/contabilidad-formal/services/posting-engine';
+import { historicalPostedStatus } from './historical-posted-status';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tenant';
 
 /** Tipos de cuenta que constituyen el resultado del período. */
@@ -112,7 +114,7 @@ function saldoNeto(
  * @description Genera el asiento de cierre de un período aprobado: vacía las
  * cuentas de resultado del período contra la cuenta de resultado del período.
  *
- * Idempotente por origen `cierre_periodo:<periodoId>`. Con la capa formal
+ * Idempotente por origen de período y ciclo auditado de reapertura. Con la capa formal
  * apagada o en modo `shadow` no hace nada. En modo `enforce` falla cerrado
  * cuando el cierre no puede construirse.
  *
@@ -129,18 +131,7 @@ export async function generarAsientoCierre(
 		return { estado: 'OMITIDO', motivo: 'MODO_NO_ENFORCE' };
 	}
 
-	const existente = await tx.asiento.findFirst({
-		where: {
-			tenantId: params.tenantId,
-			origenTipo: ORIGEN_CIERRE,
-			origenId: params.periodoId,
-		},
-		select: { asientoId: true },
-	});
-	if (existente) {
-		return { estado: 'YA_EXISTENTE', asientoId: existente.asientoId };
-	}
-
+	await acquireAccountingTenantLock(tx, params.tenantId);
 	const periodo = await tx.periodoContable.findUnique({
 		where: { periodoId: params.periodoId },
 		select: {
@@ -149,6 +140,7 @@ export async function generarAsientoCierre(
 			estado: true,
 			fechaInicio: true,
 			fechaFin: true,
+			fechaReapertura: true,
 		},
 	});
 	if (!periodo || periodo.tenantId !== params.tenantId) {
@@ -160,6 +152,21 @@ export async function generarAsientoCierre(
 			'TRANSICION_INVALIDA',
 		);
 	}
+
+	// Cada reapertura registra una fila de auditoría en la misma transacción.
+	// El contador es monotónico y no depende de timestamps ni del número de asientos.
+	const ciclo = periodo.fechaReapertura
+		? await tx.auditoriaPeriodo.count({ where: { tenantId: params.tenantId, periodoId: params.periodoId, evento: 'REAPERTURA' } })
+		: 0;
+	if (periodo.fechaReapertura && ciclo === 0) {
+		throw new ActionError('No existe evidencia de la reapertura contable', 'CIERRE_FORMAL_REAPERTURA_NO_VERIFICABLE');
+	}
+	const origenId = ciclo === 0 ? params.periodoId : `${params.periodoId}:reapertura:${ciclo}`;
+	const existente = await tx.asiento.findFirst({
+		where: { tenantId: params.tenantId, origenTipo: ORIGEN_CIERRE, origenId },
+		select: { asientoId: true },
+	});
+	if (existente) return { estado: 'YA_EXISTENTE', asientoId: existente.asientoId };
 
 	const roles = await tx.cuentaRolTenant.findMany({
 		where: { tenantId: params.tenantId, rol: ROL_RESULTADO_PERIODO },
@@ -179,7 +186,7 @@ export async function generarAsientoCierre(
 			asiento: {
 				tenantId: params.tenantId,
 				periodoId: params.periodoId,
-				estado: 'CONTABILIZADO',
+				OR: historicalPostedStatus,
 			},
 			cuenta: { tipo: { in: [...TIPOS_RESULTADO] } },
 		},
@@ -283,7 +290,7 @@ export async function generarAsientoCierre(
 			fecha: fechaContable,
 			descripcion: 'Cierre del período',
 			origenTipo: ORIGEN_CIERRE,
-			origenId: params.periodoId,
+			origenId,
 			lineas,
 			createdBy: params.actorId,
 		},

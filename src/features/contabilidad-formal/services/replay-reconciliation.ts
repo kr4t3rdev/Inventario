@@ -9,7 +9,7 @@
  * @module src/features/contabilidad-formal/services/replay-reconciliation
  */
 import { Prisma } from '@/generated/prisma/client';
-import type { ReplayPreflightDigestSnapshot } from './replay-preflight-digest';
+import type { ReplayPreflightDigestSnapshot, ReplayPreflightSourceSnapshot } from './replay-preflight-digest';
 
 /** Evidencia del libro inspeccionada dentro de la transaccion del replay. */
 export interface ReplayLedgerEvidence {
@@ -22,6 +22,8 @@ export interface ReplayLedgerEvidence {
 	fecha: Date;
 	descripcion: string;
 	lineas: Array<{
+		cuentaId?: string;
+		cuenta?: { roles: Array<{ rol: string }> };
 		debe: Prisma.Decimal;
 		haber: Prisma.Decimal;
 		monedaOriginal: string;
@@ -29,6 +31,31 @@ export interface ReplayLedgerEvidence {
 		tasaCambio: Prisma.Decimal | null;
 		fxEvidenceFingerprint: string | null;
 	}>;
+}
+
+/** Comprueba las dos líneas completas de un devengo/reverso FIFO funcional. */
+function matchesFifoPair(
+	lines: ReplayLedgerEvidence['lineas'], cost: Prisma.Decimal, currency: string | null,
+	debitRole: string, creditRole: string,
+): boolean {
+	if (lines.length !== 2 || !currency || !cost.isFinite() || !cost.gt(0)) return false;
+	const matches = (line: ReplayLedgerEvidence['lineas'][number], role: string, debit: boolean): boolean =>
+		Boolean(line.cuentaId && line.cuenta?.roles.some((mapped) => mapped.rol === role)) &&
+		line.monedaOriginal === currency && line.montoOriginal.eq(cost) &&
+		line.tasaCambio === null && line.fxEvidenceFingerprint === null &&
+		(debit ? line.debe.eq(cost) && line.haber.eq(0) : line.haber.eq(cost) && line.debe.eq(0));
+	const debit = lines.find((line) => matches(line, debitRole, true));
+	const credit = lines.find((line) => matches(line, creditRole, false));
+	return Boolean(debit && credit && debit.cuentaId !== credit.cuentaId);
+}
+
+/** Evalúa la descripción persistida; únicamente reconoce las dos variantes conocidas del costo de venta. */
+function matchesDescription(source: ReplayPreflightSourceSnapshot, row: ReplayLedgerEvidence): boolean {
+	if (row.descripcion === source.semantics.descripcion) return true;
+	return source.classification === 'YA_POSTEADO' && source.identity.sourceType === 'venta_costo' &&
+		source.semantics.tipo === 'COSTO_VENTA_DEVENGADO' &&
+		source.semantics.descripcion === `Costo FIFO histórico de venta ${source.identity.sourceId}` &&
+		row.descripcion === `Costo de venta devengado ${source.identity.sourceId}`;
 }
 
 /** Diferencia forense entre la fuente aprobada y el asiento persistido. */
@@ -80,7 +107,7 @@ export function reconcileReplaySnapshot(
 			row.periodoId !== snapshot.period.periodId ||
 			row.estado !== 'CONTABILIZADO' ||
 			row.fecha.getTime() !== new Date(source.semantics.fecha).getTime() ||
-			row.descripcion !== source.semantics.descripcion
+			!matchesDescription(source, row)
 		) {
 			add('ENTRY_SCOPE_OR_SEMANTICS_MISMATCH');
 		}
@@ -104,13 +131,28 @@ export function reconcileReplaySnapshot(
 			: new Prisma.Decimal(value.functionalAmount).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
 		const original = value.originalAmount === null ? null : new Prisma.Decimal(value.originalAmount);
 		const rate = value.fxRate === null ? null : new Prisma.Decimal(value.fxRate);
-		const matchesValuation = original && functional && row.lineas.some((line) =>
-			line.monedaOriginal === value.originalCurrency &&
-			line.montoOriginal.eq(original) &&
-			(rate === null ? line.tasaCambio === null : line.tasaCambio?.eq(rate)) &&
-			line.fxEvidenceFingerprint === value.fxEvidenceFingerprint &&
-			(line.debe.eq(functional) || line.haber.eq(functional)));
-		if (!matchesValuation) {
+		const sourceIsCost = sourceType === 'venta_costo' && source.semantics.tipo === 'COSTO_VENTA_DEVENGADO';
+		const insufficientHistoricalCost = sourceIsCost && source.classification === 'YA_POSTEADO' &&
+			source.omissionCause === 'DEVOLUCION_FIFO_NO_RECONSTRUIBLE' && functional === null;
+		const costOnlyReturn = sourceType === 'devolucion_venta' && source.semantics.tipo === 'DEVOLUCION_VENTA' &&
+			original?.eq(0) && functional?.eq(0) && source.semantics.auxiliares.costoFifo !== null;
+		const matchesValuation = costOnlyReturn
+			? matchesFifoPair(row.lineas, new Prisma.Decimal(source.semantics.auxiliares.costoFifo!).toDecimalPlaces(4,
+				Prisma.Decimal.ROUND_HALF_UP), value.functionalCurrency, 'INVENTARIOS', 'COSTO_VENTAS')
+			: sourceIsCost
+				? functional !== null && original !== null && original.eq(functional) &&
+					value.originalCurrency === value.functionalCurrency && rate === null &&
+					value.fxEvidenceFingerprint === null &&
+					matchesFifoPair(row.lineas, functional, value.functionalCurrency, 'COSTO_VENTAS', 'INVENTARIOS')
+				: original && functional && row.lineas.some((line) =>
+					line.monedaOriginal === value.originalCurrency &&
+					line.montoOriginal.eq(original) &&
+					(rate === null ? line.tasaCambio === null : line.tasaCambio?.eq(rate)) &&
+					line.fxEvidenceFingerprint === value.fxEvidenceFingerprint &&
+					(line.debe.eq(functional) || line.haber.eq(functional)));
+		if (insufficientHistoricalCost) {
+			add('SOURCE_VALUATION_UNVERIFIABLE');
+		} else if (!matchesValuation) {
 			add('SOURCE_VALUATION_MISMATCH');
 		}
 		if (before === differences.length) matchedCount += 1;

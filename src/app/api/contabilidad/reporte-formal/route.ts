@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { type AuthenticatedUser, withAuthGet } from '@/lib/auth-middleware';
-import { requireFeature } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission } from '@/lib/services/tenant-scope';
 import { getFormalFinancialReport } from '@/features/contabilidad-formal/services/formal-financial-report-service';
 import { formalReportToCsv } from '@/features/contabilidad-formal/services/formal-report-csv';
 
@@ -36,6 +36,12 @@ export const GET = withAuthGet(
 				{ error: 'Tu plan actual no incluye el reporte contable formal', code: 'FEATURE_NOT_AVAILABLE' },
 				{ status: 403 },
 			);
+		}
+
+		try {
+			requirePermission(user, 'financiero.contabilidad.acceder', 'exportar el reporte contable formal');
+		} catch {
+			return NextResponse.json({ error: 'No tienes permisos para exportar el reporte contable formal', code: 'FORBIDDEN' }, { status: 403 });
 		}
 
 		const periodoId = request.nextUrl.searchParams.get('periodoId')?.trim();

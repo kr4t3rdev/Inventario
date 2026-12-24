@@ -10,6 +10,7 @@
 import { Prisma } from '@/generated/prisma/client';
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { prisma } from '@/lib/prisma';
+import { historicalPostedStatus } from './historical-posted-status';
 
 export type ClaveRubro = 'TESORERIA' | 'CXC' | 'CXP';
 
@@ -33,8 +34,8 @@ export interface ResultadoConciliacion {
 
 const ROLES_POR_RUBRO: Record<ClaveRubro, string[]> = {
 	TESORERIA: ['CAJA_PRINCIPAL', 'BANCOS'],
-	CXC: ['CXC_CLIENTES'],
-	CXP: ['CXP_PROVEEDORES'],
+	CXC: ['CXC_CLIENTES', 'PRESTAMOS_OTORGADOS'],
+	CXP: ['CXP_PROVEEDORES', 'DEUDAS_RECIBIDAS'],
 };
 
 const NOMBRES_RUBRO: Record<ClaveRubro, string> = {
@@ -97,7 +98,7 @@ async function saldoLibros(
 	if (cuentaIds.length === 0) return new Prisma.Decimal(CERO);
 	const agregados = await db.asientoLinea.groupBy({
 		by: ['cuentaId'],
-		where: { cuentaId: { in: cuentaIds }, asiento: { tenantId, estado: 'CONTABILIZADO' } },
+		where: { cuentaId: { in: cuentaIds }, asiento: { tenantId, OR: historicalPostedStatus } },
 		_sum: { debe: true, haber: true },
 	});
 	const cuentas = await db.cuentaContable.findMany({

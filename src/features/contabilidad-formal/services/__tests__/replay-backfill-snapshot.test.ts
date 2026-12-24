@@ -79,6 +79,17 @@ describe('snapshotPeriodo', () => {
 		expect(snapshot.sources[0]?.omissionCause).toBeNull();
 	});
 
+	it('retiene la causa cuando el costo previo no se puede reconstruir tras una devolución', async () => {
+		db.asiento.findMany.mockResolvedValue([{ origenTipo: 'venta_costo', origenId: 'venta-1' }]);
+		recolectarCandidatos.mockResolvedValue([{ ...CANDIDATO, causaOmision: 'DEVOLUCION_FIFO_NO_RECONSTRUIBLE',
+			evento: { ...CANDIDATO.evento, monto: 0, montoFuncional: null } }]);
+		const snapshot = await snapshotPeriodo(db as never, 'tenant-a', 'periodo-1');
+		expect(snapshot.sources[0]).toMatchObject({
+			classification: 'YA_POSTEADO', omissionCause: 'DEVOLUCION_FIFO_NO_RECONSTRUIBLE',
+			valuation: { functionalAmount: null },
+		});
+	});
+
 	it('reconstruye el snapshot con el contexto compartido sin volver a recolectar', async () => {
 		const contexto = {
 			obtener: vi.fn().mockResolvedValue({

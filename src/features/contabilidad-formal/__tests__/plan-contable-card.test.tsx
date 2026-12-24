@@ -21,6 +21,7 @@ const authState = vi.hoisted(() => ({
 		userId: 'u1',
 		role: 'user' as string,
 		planFeatures: { 'contabilidad-formal': true } as Record<string, boolean>,
+		permissions: ['financiero.contabilidad.acceder'] as string[],
 	},
 }));
 
@@ -44,6 +45,7 @@ describe('PlanContableCard', () => {
 			userId: 'u1',
 			role: 'user',
 			planFeatures: { 'contabilidad-formal': true },
+			permissions: ['financiero.contabilidad.acceder'],
 		};
 		estadoMock.mockResolvedValue({
 			success: true,
@@ -56,7 +58,14 @@ describe('PlanContableCard', () => {
 	});
 
 	it('no se renderiza cuando el tenant no tiene el flag', async () => {
-		authState.user = { userId: 'u1', role: 'user', planFeatures: {} };
+		authState.user = { userId: 'u1', role: 'user', planFeatures: {}, permissions: ['financiero.contabilidad.acceder'] };
+		const { container } = render(<PlanContableCard />);
+		await waitFor(() => expect(estadoMock).not.toHaveBeenCalled());
+		expect(container.firstChild).toBeNull();
+	});
+
+	it('no muestra el control para el usuario sin acceso contable', async () => {
+		authState.user.permissions = [];
 		const { container } = render(<PlanContableCard />);
 		await waitFor(() => expect(estadoMock).not.toHaveBeenCalled());
 		expect(container.firstChild).toBeNull();

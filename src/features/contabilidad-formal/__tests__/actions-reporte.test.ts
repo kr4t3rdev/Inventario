@@ -134,3 +134,12 @@ describe('accion del reporte contable formal', () => {
 		expect(periodosMock).not.toHaveBeenCalled();
 	});
 });
+
+it('R25 exige permiso para reporte y lista antes de leer', async () => {
+ vi.clearAllMocks();
+ vi.mocked(getCurrentUser).mockResolvedValue({ ...contador, permissions: new Set<string>() });
+ expect((await getFormalFinancialReportAction({ periodoId: 'periodo-1' })).success).toBe(false);
+ expect((await listarPeriodosFormalesAction()).success).toBe(false);
+ expect(reporteMock).not.toHaveBeenCalled();
+ expect(periodosMock).not.toHaveBeenCalled();
+});

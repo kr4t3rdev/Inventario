@@ -15,7 +15,7 @@ import { revalidatePath } from 'next/cache';
 
 import { withAction } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import {
 	seedPlanContable,
@@ -64,6 +64,7 @@ export const inicializarPlanContableAction = withAction(
 	async (_input: void, user: AuthenticatedUser): Promise<ResultadoInicializarPlan> => {
 		const tenantId = requireTenant(user);
 		requireFeature(user, FEATURE_CONTABILIDAD_FORMAL, 'inicializar el plan de cuentas');
+		requirePermission(user, 'financiero.contabilidad.acceder', 'inicializar el plan de cuentas');
 
 		// Las plantillas son globales (datos de plataforma): se siembran fuera de
 		// la transaccion del tenant para no bloquear las claves globales.

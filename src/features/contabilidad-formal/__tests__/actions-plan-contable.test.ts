@@ -14,6 +14,7 @@ const usuarioSinFeature = {
 	name: 'Manager',
 	email: 'm@example.com',
 	planFeatures: { 'contabilidad-formal': false },
+	permissions: new Set(['financiero.contabilidad.acceder']),
 };
 
 const usuarioConFeature = {
@@ -85,6 +86,16 @@ describe('inicializarPlanContableAction', () => {
 		expect(seedPlanMock).toHaveBeenCalledWith(prismaMock, 'tenant-1');
 		expect(seedPlantillasMock).toHaveBeenCalledWith(prismaMock);
 		expect(respuesta.data).toMatchObject({ diarios: 7, cuentas: 35, roles: 25, plantillas: 30 });
+	});
+
+	it('deniega un usuario sin acceso contable antes de cualquier escritura global o local', async () => {
+		usuarioActual = { ...usuarioConFeature, tenantRole: 'dependiente', permissions: new Set<string>() };
+		const { inicializarPlanContableAction } = await import('@/features/contabilidad-formal/actions-plan-contable');
+		const respuesta = await inicializarPlanContableAction(undefined);
+		expect(respuesta).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+		expect(prismaMock.$transaction).not.toHaveBeenCalled();
+		expect(seedPlantillasMock).not.toHaveBeenCalled();
+		expect(seedPlanMock).not.toHaveBeenCalled();
 	});
 
 	it('rechaza sin tenant en contexto', async () => {
