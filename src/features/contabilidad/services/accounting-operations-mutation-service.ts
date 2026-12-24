@@ -4,8 +4,9 @@ import { Prisma, type InyeccionCapital } from '@/generated/prisma/client';
 import { createHash } from 'node:crypto';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
-import { requireTenant } from '@/lib/services/tenant-scope';
+import { requireTenant, requirePermission } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import { canAccessAccountingItem } from '@/lib/plan-access';
 import {
 	emitirAjusteBancario,
 	emitirInyeccionCapital,
@@ -30,6 +31,7 @@ const createBankTransferSchema = z.object({
   descripcion: z.string().optional(),
   tasaCambio: z.number().positive().optional(),
   monedaPrincipal: z.string().optional(),
+  idempotencyKey: z.string().trim().min(1).max(64),
 });
 
 const createBankAdjustmentSchema = z.object({
@@ -303,13 +305,28 @@ const registerCapitalPaymentSchema = z.object({
   observaciones: z.string().optional(),
 });
 
+
+function requireBankTransferAccess(user: AuthenticatedUser): string {
+  const tenantId = requireTenant(user);
+  requirePermission(user, 'financiero.bancos.gestionar', 'registrar transferencias bancarias');
+  if (user.role !== 'admin' && !canAccessAccountingItem(user, 'Transferencias Bancarias')) {
+    throw new ActionError('Tu plan no incluye transferencias bancarias', 'FEATURE_NOT_AVAILABLE');
+  }
+  return tenantId;
+}
+
+const transferAccounts = {
+  cuentaOrigen: { select: { nombreBanco: true, numeroCuenta: true, moneda: true } },
+  cuentaDestino: { select: { nombreBanco: true, numeroCuenta: true, moneda: true } },
+} as const;
+
 /**
  * @description Shared mutation service for accounting operations used by web and mobile adapters.
  */
 export const AccountingOperationsMutationService = {
   async validateBankTransfer(input: z.infer<typeof validateBankTransferSchema>, user: AuthenticatedUser) {
     const parsed = validateBankTransferSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireBankTransferAccess(user);
 
     if (parsed.cuentaOrigenId === parsed.cuentaDestinoId) {
       throw new ActionError('La cuenta origen y destino deben ser diferentes', 'VALIDATION_ERROR');
@@ -371,7 +388,7 @@ export const AccountingOperationsMutationService = {
       );
     }
 
-    if (cuentaOrigen.moneda !== cuentaDestino.moneda) {
+    if (cuentaOrigen.moneda.trim().toUpperCase() !== cuentaDestino.moneda.trim().toUpperCase()) {
       advertencias.push('Esta transferencia requiere confirmación de tasa de cambio');
     }
 
@@ -386,14 +403,24 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = createBankTransferSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireBankTransferAccess(user);
+    const { idempotencyKey, ...payload } = parsed;
+    const payloadFingerprint = createHash('sha256').update(canonicalIdempotencyValue(payload)).digest('hex');
 
     if (parsed.cuentaOrigenId === parsed.cuentaDestinoId) {
       throw new ActionError('La cuenta origen y destino deben ser diferentes', 'VALIDATION_ERROR');
     }
 
-    const transferencia = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const { transferencia, replayed } = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       await acquireAccountingTenantLock(tx, tenantId);
+      const existing = await tx.transferenciaBancaria.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
+        include: transferAccounts,
+      });
+      if (existing) {
+        if (existing.payloadFingerprint !== payloadFingerprint) throw idempotencyConflict();
+        return { transferencia: existing, replayed: true };
+      }
       const fechaTransferencia = new Date();
       await guardAccountingWriteInTransaction({
         client: tx, tenantId, businessDate: fechaTransferencia, actorId: user.userId,
@@ -415,22 +442,28 @@ export const AccountingOperationsMutationService = {
       if (!cuentaDestino.isActive) {
         throw new ActionError('La cuenta destino no está activa', 'VALIDATION_ERROR');
       }
-      if (Number(cuentaOrigen.saldo) < parsed.montoOrigen) {
+      const montoOrigen = new Prisma.Decimal(parsed.montoOrigen);
+      if (new Prisma.Decimal(cuentaOrigen.saldo).lt(montoOrigen)) {
         throw new ActionError('Saldo insuficiente en la cuenta origen', 'VALIDATION_ERROR');
       }
-
-      let montoDestino = parsed.montoDestino || parsed.montoOrigen;
-      let tasaCambioFinal = parsed.tasaCambio;
-
-      if (cuentaOrigen.moneda !== cuentaDestino.moneda || cuentaDestino.moneda !== 'CUP') {
-        if (!parsed.tasaCambio) {
-          throw new ActionError(
-            'Tasa de cambio requerida para transferencias entre diferentes monedas',
-            'VALIDATION_ERROR',
-          );
-        }
-        montoDestino = parsed.montoOrigen * parsed.tasaCambio;
-        tasaCambioFinal = parsed.tasaCambio;
+      const sameCurrency = cuentaOrigen.moneda.trim().toUpperCase() === cuentaDestino.moneda.trim().toUpperCase();
+      const tasaCambio = parsed.tasaCambio === undefined ? undefined : new Prisma.Decimal(parsed.tasaCambio);
+      if (sameCurrency && tasaCambio && !tasaCambio.eq(1)) {
+        throw new ActionError('No se admite conversión entre cuentas de la misma moneda', 'VALIDATION_ERROR');
+      }
+      if (!sameCurrency && !tasaCambio) {
+        throw new ActionError('Tasa de cambio requerida para transferencias entre diferentes monedas', 'VALIDATION_ERROR');
+      }
+      const montoDestino = sameCurrency ? montoOrigen : montoOrigen.mul(tasaCambio!);
+      if (parsed.montoDestino !== undefined && !montoDestino.eq(new Prisma.Decimal(parsed.montoDestino))) {
+        throw new ActionError('El importe destino no coincide con la conversión de la transferencia', 'VALIDATION_ERROR');
+      }
+      const montoDestinoBanco = montoDestino.toNumber();
+      // El saldo legado es Float: rechazar cuando la conversión no se representa fielmente,
+      // en vez de guardar un importe Decimal distinto del aplicado al banco.
+      if (!Number.isFinite(montoDestinoBanco) || !montoDestino.gt(0) ||
+          !montoDestino.eq(new Prisma.Decimal(montoDestinoBanco))) {
+        throw new ActionError('Importe de destino no representable', 'VALIDATION_ERROR');
       }
 
       const lastTransferencia = await tx.transferenciaBancaria.findFirst({
@@ -452,37 +485,33 @@ export const AccountingOperationsMutationService = {
       });
       await tx.cuentaBancaria.update({
         where: { cuentaId: parsed.cuentaDestinoId, tenantId },
-        data: { saldo: { increment: montoDestino } },
+        data: { saldo: { increment: montoDestinoBanco } },
       });
 
-      return tx.transferenciaBancaria.create({
+      const created = await tx.transferenciaBancaria.create({
         data: {
           numeroComprobante,
           fechaTransferencia,
           cuentaOrigen: { connect: { cuentaId: parsed.cuentaOrigenId } },
           cuentaDestino: { connect: { cuentaId: parsed.cuentaDestinoId } },
           tenant: { connect: { tenantId } },
-          montoOrigen: parsed.montoOrigen,
+          montoOrigen,
           monedaOrigen: cuentaOrigen.moneda,
           montoDestino,
           monedaDestino: cuentaDestino.moneda,
-          tasaCambio: tasaCambioFinal,
+          tasaCambio,
+          idempotencyKey,
+          payloadFingerprint,
           motivo: parsed.motivo,
           descripcion: parsed.descripcion,
           comprobanteGenerado: true,
         },
-        include: {
-          cuentaOrigen: {
-            select: { nombreBanco: true, numeroCuenta: true, moneda: true },
-          },
-          cuentaDestino: {
-            select: { nombreBanco: true, numeroCuenta: true, moneda: true },
-          },
-        },
+        include: transferAccounts,
       });
+      return { transferencia: created, replayed: false };
     });
 
-    await AuditLogService.log({
+    if (!replayed) await AuditLogService.log({
       accion: 'CREATE',
       entidad: 'TRANSFERENCIA',
       entidadId: transferencia.transferenciaId,
@@ -499,9 +528,10 @@ export const AccountingOperationsMutationService = {
       },
     });
 
+    const { idempotencyKey: _key, payloadFingerprint: _fingerprint, ...publicTransfer } = transferencia;
     return {
       transferencia: {
-        ...transferencia,
+        ...publicTransfer,
         montoOrigen: Number(transferencia.montoOrigen),
         montoDestino: Number(transferencia.montoDestino),
         tasaCambio: transferencia.tasaCambio ? Number(transferencia.tasaCambio) : null,
