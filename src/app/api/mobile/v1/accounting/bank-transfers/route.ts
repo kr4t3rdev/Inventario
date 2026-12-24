@@ -3,7 +3,7 @@ import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import { AccountingOperationsReadService } from '@/features/contabilidad/services/accounting-operations-read-service';
 import { AccountingOperationsMutationService } from '@/features/contabilidad/services/accounting-operations-mutation-service';
-import { extraerFechaDeBody, validarEscrituraPeriodo } from '@/lib/services/validate-period-write';
+import { ZodError } from 'zod';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +13,10 @@ function mapActionErrorStatus(code: string): number {
       return 404;
     case 'FORBIDDEN':
     case 'TENANT_REQUIRED':
+    case 'FEATURE_NOT_AVAILABLE':
       return 403;
+    case 'IDEMPOTENCY_CONFLICT':
+      return 409;
     case 'VALIDATION_ERROR':
       return 400;
     default:
@@ -54,22 +57,6 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const fechaOperacion = extraerFechaDeBody(body) ?? new Date();
-    const validacionPeriodo = await validarEscrituraPeriodo({
-      fecha: fechaOperacion,
-      tenantId: authResult.user.tenantId ?? '',
-      tipoOperacion: 'transferencia',
-      actor: authResult.user.userId,
-    });
-
-    if (!validacionPeriodo.permitido) {
-      return errorResponse(
-        validacionPeriodo.error?.message ?? 'Período contable cerrado',
-        400,
-        validacionPeriodo.error?.code ?? 'PERIODO_CERRADO',
-      );
-    }
-
     const result = await AccountingOperationsMutationService.createBankTransfer({
       input: body,
       user: authResult.user,
@@ -79,6 +66,7 @@ export async function POST(request: Request) {
     if (error instanceof ActionError) {
       return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);
     }
+    if (error instanceof ZodError) return errorResponse('Datos inválidos', 400, 'VALIDATION_ERROR');
     console.error('Error en mobile accounting bank transfers route:', error);
     return errorResponse('Error interno del servidor', 500, 'INTERNAL_ERROR');
   }
