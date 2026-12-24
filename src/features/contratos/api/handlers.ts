@@ -5,7 +5,7 @@ import { authenticateUser } from '@/lib/auth-middleware'
 import { ActionError } from '@/lib/server-actions/types'
 import { requireTenant } from '@/lib/services/tenant-scope'
 import { contratosAccessErrorResponse, requireContratosFeature } from '../access'
-import { puedeTransicionar } from '@/features/contratos/lib/estado-contrato-machine'
+import { puedeTransicionar, ESTADOS_TERMINALES, datosTransicion } from '@/features/contratos/lib/estado-contrato-machine'
 import { registrarFirmaYTransicionar } from '@/features/contratos/lib/firmas-contrato'
 import { generarProximoConsecutivo, formatearNumeroContrato, crearContratoConConsecutivo } from '@/features/contratos/lib/numeroContratoGenerator'
 import fs from 'fs'
@@ -192,8 +192,8 @@ export async function createContratoHandler(request: NextRequest): Promise<Respo
         fechaInicio: new Date(data.fechaInicio),
         fechaFin: data.fechaFin ? new Date(data.fechaFin) : null,
       }),
-      create: async (payload) => {
-        const c = await prisma.contrato.create({
+      create: async (payload) => prisma.$transaction(async (tx) => {
+        const c = await tx.contrato.create({
           data: payload,
           include: {
             cliente: true,
@@ -201,7 +201,7 @@ export async function createContratoHandler(request: NextRequest): Promise<Respo
             creador: { select: { userId: true, name: true, email: true } },
           },
         })
-        const version = await prisma.contratoVersion.create({
+        const version = await tx.contratoVersion.create({
           data: {
             contratoId: c.contratoId,
             numeroVersion: 1,
@@ -211,13 +211,13 @@ export async function createContratoHandler(request: NextRequest): Promise<Respo
           },
         })
         if (data.clienteId) {
-          await prisma.cliente.update({
+          await tx.cliente.update({
             where: { clienteId: data.clienteId },
             data: { numeroContrato: c.numeroContrato },
           })
         }
         return { ...c, versionActual: version }
-      },
+      }),
     })
     return NextResponse.json(contratoAcc)
   } catch (error) {
@@ -274,6 +274,16 @@ export async function updateContratoHandler(request: NextRequest, { params }: { 
     const validatedBody = contratoUpdateSchema.parse(body)
     const existingContrato = await findContratoDelTenant(id, tenantId)
     if (!existingContrato) return NextResponse.json({ error: 'Contrato no encontrado' }, { status: 404 })
+    if (ESTADOS_TERMINALES.includes(existingContrato.estado)) {
+      return NextResponse.json({ error: 'El contrato está en un estado terminal', code: 'TRANSICION_INVALIDA' }, { status: 409 })
+    }
+    if (validatedBody.clienteId !== undefined || validatedBody.vendorId !== undefined) {
+      const cliente = validatedBody.clienteId === undefined ? existingContrato.clienteId : validatedBody.clienteId
+      const vendor = validatedBody.vendorId === undefined ? existingContrato.vendorId : validatedBody.vendorId
+      if (Boolean(cliente) === Boolean(vendor)) {
+        return NextResponse.json({ error: 'Debes seleccionar solo un cliente o un proveedor' }, { status: 400 })
+      }
+    }
     if (validatedBody.tipo !== undefined && !(await isAssignableContratoTipo(
       validatedBody.tipo,
       tenantId,
@@ -313,7 +323,11 @@ export async function updateContratoHandler(request: NextRequest, { params }: { 
     if (validatedBody.clienteId !== undefined) data.cliente = validatedBody.clienteId ? { connect: { clienteId: validatedBody.clienteId } } : { disconnect: true }
     if (validatedBody.vendorId !== undefined) data.vendor = validatedBody.vendorId ? { connect: { vendorId: validatedBody.vendorId } } : { disconnect: true }
     const contrato = await prisma.contrato.update({
-      where: { contratoId: id },
+      where: {
+        contratoId: id, estado: { notIn: [...ESTADOS_TERMINALES] },
+        ...(validatedBody.clienteId !== undefined || validatedBody.vendorId !== undefined
+          ? { clienteId: existingContrato.clienteId, vendorId: existingContrato.vendorId } : {}),
+      },
       data,
       include: {
         cliente: true,
@@ -330,6 +344,9 @@ export async function updateContratoHandler(request: NextRequest, { params }: { 
     }
     return NextResponse.json(contrato)
   } catch (error) {
+    if ((error as { code?: string })?.code === 'P2025') {
+      return NextResponse.json({ error: 'No se pudo actualizar el contrato en su estado actual', code: 'TRANSICION_INVALIDA' }, { status: 409 })
+    }
     console.error('Error al actualizar contrato:', error)
     const accessResponse = contratosAccessErrorResponse(error)
     if (accessResponse) return accessResponse
@@ -407,7 +424,7 @@ export async function bulkUpdateContratoStatusHandler(req: NextRequest): Promise
       const estadosOrigen = [...new Set(contratos.filter((c) => actualizados.includes(c.contratoId)).map((c) => c.estado))]
       await prisma.contrato.updateMany({
         where: { contratoId: { in: actualizados }, tenantId, estado: { in: estadosOrigen } },
-        data: { estado },
+        data: datosTransicion(estado, authResultReq1.user.userId),
       })
       // Reconciliación por id tras el claim.
       const reclamados = await prisma.contrato.findMany({

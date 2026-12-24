@@ -87,6 +87,11 @@ describe('CTF-6 cálculo de alertas de vencimiento', () => {
     expect(fuera).toBeUndefined();
   });
 
+  it('#193 classifies a timestamp six hours in the past as expired', () => {
+    const [alerta] = calcularAlertasVencimiento([contratoConFechaFin(-0.25)], new Map(), HOY)
+    expect(alerta.tipo).toBe('CONTRATO_VENCIDO')
+  });
+
   it('ignora contratos que no están ACTIVO o sin fechaFin', () => {
     const borrador = { ...contratoConFechaFin(5), estado: 'BORRADOR' as const };
     const sinFecha = { ...contratoConFechaFin(5), fechaFin: null };

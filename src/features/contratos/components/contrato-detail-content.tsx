@@ -254,12 +254,12 @@ export function ContratoDetailContent({ initialData, contratoId, puedeFirmar = f
                 Creado por {contrato.creador.name} • {formatDate(contrato.createdAt)}
               </p>
             </div>
-            <Button asChild>
+            {contrato.estado !== 'FINALIZADO' && contrato.estado !== 'ANULADO' && <Button asChild>
               <Link href={`/busy/contratos/update/${contrato.contratoId}`}>
                 <Pencil className="mr-2 h-4 w-4" />
                 Editar
               </Link>
-            </Button>
+            </Button>}
           </motion.div>
 
           {/* Tabs */}

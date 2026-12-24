@@ -5,7 +5,7 @@
 | Name | Type | Description | Notes |
 | ------------ | ------------- | ------------- | ------------- |
 | **contratoId** | **kotlin.String** |  |  |
-| **clienteId** | **kotlin.String** |  |  |
+| **clienteId** | **kotlin.String** | Identificador del cliente; null para contrato de proveedor. |  |
 | **numeroContrato** | **kotlin.String** |  |  |
 | **monto** | [**java.math.BigDecimal**](java.math.BigDecimal.md) |  |  |
 | **estado** | **kotlin.String** |  |  |

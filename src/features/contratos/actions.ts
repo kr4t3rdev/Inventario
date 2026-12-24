@@ -10,7 +10,7 @@ import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { AuditLogService } from '@/lib/services/audit-log-service';
-import { assertTransicionValida, puedeTransicionar } from '@/features/contratos/lib/estado-contrato-machine';
+import { assertTransicionValida, puedeTransicionar, ESTADOS_TERMINALES, datosTransicion } from '@/features/contratos/lib/estado-contrato-machine';
 import { generarProximoConsecutivo, formatearNumeroContrato, crearContratoConConsecutivo } from '@/features/contratos/lib/numeroContratoGenerator';
 import { contratoSchema, contratoUpdateSchema, cambioEstadoSchema, bulkStatusSchema, bulkDeleteSchema } from './schemas';
 import type { ContratoInput, ContratoUpdateInput, CambioEstadoInput, BulkStatusInput, BulkDeleteInput } from './schemas';
@@ -151,13 +151,13 @@ export const createContratoAction = withAction(async (input: ContratoInput, user
       clienteId: parsed.clienteId || null,
       vendorId: parsed.vendorId || null,
     }),
-    create: async (data) => {
-      const c = await prisma.contrato.create({
+    create: async (data) => prisma.$transaction(async (tx) => {
+      const c = await tx.contrato.create({
         data,
         include: { cliente: true, vendor: true, creador: { select: { userId: true, name: true, email: true } } },
       });
       // Crear versión inicial
-      await prisma.contratoVersion.create({
+      await tx.contratoVersion.create({
         data: {
           contratoId: c.contratoId,
           numeroVersion: 1,
@@ -168,13 +168,13 @@ export const createContratoAction = withAction(async (input: ContratoInput, user
       });
       // Actualizar número de contrato en el cliente
       if (parsed.clienteId) {
-        await prisma.cliente.update({
+        await tx.cliente.update({
           where: { clienteId: parsed.clienteId },
           data: { numeroContrato: c.numeroContrato },
         });
       }
       return c;
-    },
+    }),
   });
 
   revalidatePath('/busy/contratos');
@@ -192,6 +192,14 @@ export const updateContratoAction = withAction(async (input: ContratoUpdateInput
     where: { contratoId, tenantId },
   });
   if (!existing) throw new ActionError('Contrato no encontrado', 'NOT_FOUND');
+  if (ESTADOS_TERMINALES.includes(existing.estado)) {
+    throw new ActionError('El contrato está en un estado terminal', 'TRANSICION_INVALIDA');
+  }
+  if (data.clienteId !== undefined || data.vendorId !== undefined) {
+    const cliente = data.clienteId === undefined ? existing.clienteId : data.clienteId;
+    const vendor = data.vendorId === undefined ? existing.vendorId : data.vendorId;
+    if (Boolean(cliente) === Boolean(vendor)) throw new ActionError('Debes seleccionar solo un cliente o un proveedor', 'VALIDATION_ERROR');
+  }
 
   if (data.tipo !== undefined && !(await isAssignableContratoTipo(data.tipo, tenantId, existing.tipo))) {
     throw new ActionError('Tipo de contrato no encontrado', 'NOT_FOUND');
@@ -213,7 +221,11 @@ export const updateContratoAction = withAction(async (input: ContratoUpdateInput
   if (data.vendorId !== undefined) updateData.vendor = data.vendorId ? { connect: { vendorId: data.vendorId } } : { disconnect: true };
 
   const contrato = await prisma.contrato.update({
-    where: { contratoId },
+    where: {
+      contratoId, estado: { notIn: [...ESTADOS_TERMINALES] },
+      ...(data.clienteId !== undefined || data.vendorId !== undefined
+        ? { clienteId: existing.clienteId, vendorId: existing.vendorId } : {}),
+    },
     data: updateData,
     include: {
       cliente: true,
@@ -221,6 +233,11 @@ export const updateContratoAction = withAction(async (input: ContratoUpdateInput
       creador: { select: { userId: true, name: true, email: true } },
       aprobador: { select: { userId: true, name: true, email: true } },
     },
+  }).catch((error: unknown) => {
+    if ((error as { code?: string })?.code === 'P2025') {
+      throw new ActionError('No se pudo actualizar el contrato en su estado actual', 'TRANSICION_INVALIDA');
+    }
+    throw error;
   });
 
   if (data.clienteId && contrato.numeroContrato) {
@@ -280,14 +297,7 @@ export const cambiarEstadoContratoAction = withAction(async (input: CambioEstado
 
   assertTransicionValida(existing.estado, parsed.estado);
 
-  const updateData: any = { estado: parsed.estado };
-  if (parsed.estado === 'APROBADO') {
-    updateData.aprobadoPor = user.userId;
-    updateData.fechaAprobacion = new Date();
-  } else if (parsed.estado !== 'ACTIVO' && parsed.estado !== 'FINALIZADO') {
-    updateData.aprobadoPor = null;
-    updateData.fechaAprobacion = null;
-  }
+  const updateData = datosTransicion(parsed.estado, user.userId);
 
   // B-2: claim condicional sobre el estado leído. Si el contrato cambió de
   // estado entre la validación y la escritura (p. ej. una anulación
@@ -373,7 +383,7 @@ export const bulkUpdateContratoStatusAction = withAction(async (input: BulkStatu
     const estadosOrigen = [...new Set(contratos.filter((c) => actualizados.includes(c.contratoId)).map((c) => c.estado))];
     await prisma.contrato.updateMany({
       where: { contratoId: { in: actualizados }, tenantId, estado: { in: estadosOrigen } },
-      data: { estado: parsed.estado },
+      data: datosTransicion(parsed.estado, user.userId),
     });
     // Reconciliación honesta por id: quien no quedó en el estado destino tras
     // el claim se reporta como fallido, no como actualizado.

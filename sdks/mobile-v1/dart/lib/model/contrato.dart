@@ -29,8 +29,8 @@ class Contrato {
   /// 
   String contratoId;
 
-  /// 
-  String clienteId;
+  /// Identificador del cliente; null para contrato de proveedor.
+  String? clienteId;
 
   /// 
   String? clienteNombre;
@@ -89,7 +89,7 @@ class Contrato {
   int get hashCode =>
     // ignore: unnecessary_parenthesis
     (contratoId.hashCode) +
-    (clienteId.hashCode) +
+    (clienteId == null ? 0 : clienteId!.hashCode) +
     (clienteNombre == null ? 0 : clienteNombre!.hashCode) +
     (numeroContrato.hashCode) +
     (observaciones == null ? 0 : observaciones!.hashCode) +
@@ -106,7 +106,11 @@ class Contrato {
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
       json[r'contratoId'] = this.contratoId;
+    if (this.clienteId != null) {
       json[r'clienteId'] = this.clienteId;
+    } else {
+      json[r'clienteId'] = null;
+    }
     if (this.clienteNombre != null) {
       json[r'clienteNombre'] = this.clienteNombre;
     } else {
@@ -159,7 +163,7 @@ class Contrato {
 
       return Contrato(
         contratoId: mapValueOfType<String>(json, r'contratoId')!,
-        clienteId: mapValueOfType<String>(json, r'clienteId')!,
+        clienteId: mapValueOfType<String>(json, r'clienteId'),
         clienteNombre: mapValueOfType<String>(json, r'clienteNombre'),
         numeroContrato: mapValueOfType<String>(json, r'numeroContrato')!,
         observaciones: mapValueOfType<String>(json, r'observaciones'),
