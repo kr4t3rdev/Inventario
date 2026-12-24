@@ -5,6 +5,7 @@ import { withTestTenant } from '@/lib/db/tenant-context';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../../scripts/ci/disposable-database.mjs';
+import { acquireAccountingTenantLock } from '../accounting-tenant-lock-service';
 import { AccountingOperationsMutationService as writer } from '../accounting-operations-mutation-service';
 
 assertDisposableDatabase(process.env);
@@ -25,6 +26,12 @@ const bank = async (moneda = 'CUP', saldo = 100, tipoCuenta = 'CORRIENTE', cuent
   (await prisma.cuentaBancaria.create({ data: { tenantId, nombreBanco: 'Fixture', numeroCuenta: randomUUID(),
     tipoCuenta, moneda, saldo, cuentaContableInicialId } })).cuentaId;
 const balance = async (cuentaId: string) => (await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId } })).saldo;
+const adjustment = (cuentaId: string, input: Record<string, unknown> = {}, user = actor()) =>
+  scoped(() => writer.createBankAdjustment({ user, input: { cuentaId, tipo: 'ingreso', monto: 30, moneda: 'CUP',
+    descripcion: 'Ajuste R24', motivo: 'QA isolated', fechaOperacion: date, idempotencyKey: randomUUID(), ...input } as never }));
+const capital = (cuentaId: string, input: Record<string, unknown> = {}, user = actor()) =>
+  scoped(() => writer.createCapitalInjection({ user, input: { cuentaId, moneda: 'CUP', montoRecibido: 30, tipo: 'CAPITAL_SOCIAL',
+    socio: 'QA', fechaOperacion: date, idempotencyKey: randomUUID(), ...input } as never }));
 const debt = async (cuentaId: string, moneda = 'CUP') => (await prisma.inyeccionCapital.create({ data: {
   tenantId, cuentaId, moneda, montoRecibido: 100, tipo: 'DEUDA_EXTERNA', entidadPrestamista: 'QA',
   montoTotalDeuda: 100, saldoPendiente: 100, estado: 'ACTIVA',
@@ -37,6 +44,16 @@ const period = (estado: 'ABIERTO' | 'CERRADO', at = date) => prisma.periodoConta
   tenantId, tipo: 'MENSUAL', estado, fechaInicio: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)),
   fechaFin: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1) - 1),
 } });
+async function waitBlocked(pid: number) {
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const [{ n }] = await prisma.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND ${pid}::int = ANY(pg_blocking_pids(pid))
+    `;
+    if (Number(n) > 0) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error('No se alcanzó barrera PostgreSQL');
+}
 beforeEach(async () => {
   process.env.CONTABILIDAD_FORMAL_MODE = 'off';
   process.env.PERIODO_GUARD_ENABLED = 'true';
@@ -59,6 +76,41 @@ afterEach(() => {
 });
 
 describe('R24 ajustes y capital PostgreSQL', () => {
+  it.each(['adjustment', 'capital', 'payment'] as const)('117 bloquea %s en período cerrado aun sin motor formal', async kind => {
+    await period('CERRADO', kind === 'payment' ? now : date);
+    const accountId = await bank();
+    const id = kind === 'payment' ? await debt(accountId) : '';
+    const operation = kind === 'adjustment' ? adjustment(accountId) : kind === 'capital' ? capital(accountId) : pay(id, accountId);
+    await expect(operation).rejects.toMatchObject({ code: expect.stringMatching(/^PERIODO/) });
+    expect(await balance(accountId)).toBe(100);
+    expect(await prisma.ajusteBancario.count({ where: { tenantId } })).toBe(0);
+    expect(await prisma.pagoDeuda.count({ where: { tenantId } })).toBe(0);
+    expect(await prisma.inyeccionCapital.count({ where: { tenantId } })).toBe(kind === 'payment' ? 1 : 0);
+  });
+  it('117 cierre concurrente gana contra ajuste con lock común', async () => {
+    const p = await period('ABIERTO');
+    const id = await bank();
+    let pending: Promise<unknown> | undefined;
+    await prisma.$transaction(async tx => {
+      await acquireAccountingTenantLock(tx, tenantId);
+      const [{ pid }] = await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`;
+      pending = adjustment(id).then(() => null, error => error);
+      await waitBlocked(pid);
+      await tx.periodoContable.update({ where: { periodoId: p.periodoId }, data: { estado: 'CERRADO' } });
+    }, { timeout: 12000 });
+    expect(await pending).toMatchObject({ code: expect.stringMatching(/^PERIODO/) });
+    expect(await balance(id)).toBe(100);
+    expect(await prisma.ajusteBancario.count({ where: { tenantId } })).toBe(0);
+  }, 15000);
+  it.each([
+    { planFeatures: { 'ajustes-bancarios': true }, permissions: new Set<string>() },
+    { planFeatures: {}, permissions: new Set(['financiero.bancos.gestionar']) },
+  ])('118 requiere simultáneamente feature y permiso antes de escribir', async grants => {
+    await period('ABIERTO');
+    const id = await bank();
+    await expect(adjustment(id, {}, actor({ role: 'regularUser', ...grants }))).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|FEATURE_NOT_AVAILABLE/) });
+    expect(await balance(id)).toBe(100);
+  });
   it('120 no descuenta saldo CUP contra deuda USD sin tasa ni evidencia', async () => {
     await period('ABIERTO', now);
     const accountId = await bank('CUP', 5000), debtId = await debt(accountId, 'USD');
@@ -76,5 +128,14 @@ describe('R24 ajustes y capital PostgreSQL', () => {
     expect(Number((await readDebt(debtId)).saldoPendiente)).toBe(70);
     expect(await prisma.pagoDeuda.count({ where: { tenantId } })).toBe(1);
     await expect(pay(debtId, accountId, { idempotencyKey: key, monto: 31 })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  });
+  it('123 egreso negativo exige confirmación sobre saldo real, sin modificar antes', async () => {
+    await period('ABIERTO');
+    const id = await bank('CUP', 15);
+    await expect(adjustment(id, { tipo: 'egreso', monto: 20 })).rejects.toMatchObject({ code: 'CONFIRMACION_SALDO_NEGATIVO_REQUERIDA' });
+    expect(await balance(id)).toBe(15);
+    const result = await adjustment(id, { tipo: 'egreso', monto: 20, confirmarSaldoNegativo: true });
+    expect(result.saldoNuevo).toBe(-5);
+    expect(await balance(id)).toBe(-5);
   });
 });

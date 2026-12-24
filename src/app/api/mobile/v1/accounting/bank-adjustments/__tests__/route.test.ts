@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionError } from '@/lib/server-actions';
 
 const state = vi.hoisted(() => ({
-  user: { userId: 'user-1', tenantId: 'tenant-1', email: 'a@b.test', role: 'MANAGER' },
+  user: { userId: 'user-1', tenantId: 'tenant-1', email: 'a@b.test', role: 'regularUser', tenantRole: 'manager', permissions: new Set(['financiero.bancos.gestionar']) },
   cuenta: {
     cuentaId: 'cuenta-1', saldo: '500', moneda: 'CUP',
     isActive: true, nombreBanco: 'Banco Test',
@@ -28,6 +28,7 @@ vi.mock('@/features/contabilidad/services/accounting-operations-read-service', (
     })),
   },
 }));
+vi.mock('@/features/contabilidad/services/period-close-write-guard', () => ({ guardAccountingWriteInTransaction: vi.fn() }));
 vi.mock('@/lib/prisma', () => {
   const tx = {
     $executeRaw: vi.fn(async () => 0),
@@ -114,11 +115,11 @@ describe('POST /api/mobile/v1/accounting/bank-adjustments', () => {
     expect(body.message).toBeTruthy();
   });
 
-  it('advierte saldo negativo sin bloquear el egreso mayor al saldo', async () => {
+  it('advierte saldo negativo con confirmación expresa del egreso mayor al saldo', async () => {
     const response = await POST(request('http://localhost/x', {
       method: 'POST',
       body: JSON.stringify({
-        cuentaId: 'cuenta-1', tipo: 'egreso', monto: 700, moneda: 'CUP',
+        cuentaId: 'cuenta-1', tipo: 'egreso', monto: 700, moneda: 'CUP', confirmarSaldoNegativo: true,
         descripcion: 'Egreso grande', motivo: 'Prueba',
       }),
       headers: { 'content-type': 'application/json' },
@@ -128,6 +129,16 @@ describe('POST /api/mobile/v1/accounting/bank-adjustments', () => {
     const body = await response.json();
     expect(body.saldoNuevo).toBe(-200);
     expect(body.advertenciaSaldoNegativo).toBe(true);
+  });
+
+  it('rechaza claves de idempotencia contradictorias en cabecera y cuerpo', async () => {
+    const response = await POST(request('http://localhost/x', {
+      method: 'POST', headers: { 'Idempotency-Key': 'header-key' },
+      body: JSON.stringify({ cuentaId: 'cuenta-1', tipo: 'ingreso', monto: 100, moneda: 'CUP',
+        descripcion: 'Ajuste', motivo: 'Prueba', idempotencyKey: 'body-key' }),
+    }) as never);
+    expect(response.status).toBe(400);
+    expect((await response.json()).code).toBe('VALIDATION_ERROR');
   });
 
   it('retorna 400 VALIDATION_ERROR para un body inválido en vez de 500', async () => {
