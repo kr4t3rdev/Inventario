@@ -10,6 +10,7 @@ Name | Type
 `cuentaBancariaId` | string
 `tipoPagoId` | string
 `observaciones` | string
+`idempotencyKey` | string
 
 ## Example
 
@@ -22,6 +23,7 @@ const example = {
   "cuentaBancariaId": null,
   "tipoPagoId": null,
   "observaciones": null,
+  "idempotencyKey": null,
 } satisfies CapitalPaymentRequest
 
 console.log(example)

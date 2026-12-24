@@ -53,7 +53,8 @@ class AccountingCapitalApiTest : ShouldSpec() {
             // uncomment below to test mobilePostAccountingCapitalInjectionsByIdPayments
             //val id : kotlin.String = id_example // kotlin.String | Identificador único del recurso.
             //val capitalPaymentRequest : CapitalPaymentRequest =  // CapitalPaymentRequest | 
-            //val result : PostAccountingCapitalInjectionsIdPaymentsResponse = apiInstance.mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest)
+            //val idempotencyKey : kotlin.String = idempotencyKey_example // kotlin.String | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
+            //val result : PostAccountingCapitalInjectionsIdPaymentsResponse = apiInstance.mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest, idempotencyKey)
             //result shouldBe ("TODO")
         }
 

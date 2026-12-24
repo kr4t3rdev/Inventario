@@ -27,6 +27,7 @@ const ajusteBancarioSchema = z.object({
     .min(1, 'El monto es requerido')
     .refine((val) => !isNaN(Number(val)) && Number(val) > 0, 'El monto debe ser mayor a 0'),
   moneda: z.string().min(1, 'Debe seleccionar una moneda'),
+  tasaCambio: z.string().optional().refine(value => !value || (Number.isFinite(Number(value)) && Number(value) > 0), 'Tasa inválida'),
   descripcion: z.string()
     .min(10, 'La descripción debe tener al menos 10 caracteres')
     .max(500, 'La descripción no puede exceder 500 caracteres'),
@@ -39,7 +40,7 @@ const ajusteBancarioSchema = z.object({
 type AjusteBancarioFormData = z.infer<typeof ajusteBancarioSchema>
 
 /** @description Builds a bank-adjustment payload with a stable key for request retries. */
-export function buildBankAdjustmentPayload(data: AjusteBancarioFormData, idempotencyKey: string) {
+export function buildBankAdjustmentPayload(data: AjusteBancarioFormData, idempotencyKey: string, confirmarSaldoNegativo = false) {
   return {
     cuentaId: data.cuentaId,
     tipo: data.tipo,
@@ -49,6 +50,8 @@ export function buildBankAdjustmentPayload(data: AjusteBancarioFormData, idempot
     motivo: data.motivo,
     fechaOperacion: new Date(`${data.fechaOperacion}T12:00:00.000Z`),
     idempotencyKey,
+    ...(data.tasaCambio ? { tasaCambio: Number(data.tasaCambio) } : {}),
+    ...(confirmarSaldoNegativo ? { confirmarSaldoNegativo: true } : {}),
   }
 }
 
@@ -171,16 +174,24 @@ export function AjusteBancarioForm({ onSuccess, onCancel }: AjusteBancarioFormPr
     onCancel?.()
   }
 
-  const submitAjuste = async (data: AjusteBancarioFormData) => {
+  const submitAjuste = async (data: AjusteBancarioFormData, confirmado = false) => {
     try {
       setIsSubmitting(true)
       const idempotencyKey = pendingIdempotencyKey.current ?? crypto.randomUUID()
       pendingIdempotencyKey.current = idempotencyKey
       const result = await createAjusteBancarioAction(
-        buildBankAdjustmentPayload(data, idempotencyKey),
+        buildBankAdjustmentPayload(data, idempotencyKey, confirmado),
       )
 
-      if (!result.success) throw new Error(result.error?.message || 'Error al crear ajuste')
+      if (!result.success) {
+        if (result.error?.code === 'CONFIRMACION_SALDO_NEGATIVO_REQUERIDA') {
+          setWarningMessage(result.error.message)
+          setShowWarning(true)
+          setIsSubmitting(false)
+          return
+        }
+        throw new Error(result.error?.message || 'Error al crear ajuste')
+      }
 
       sileo.success({ title: 'Ajuste bancario creado exitosamente.' })
       reset()
@@ -198,7 +209,7 @@ export function AjusteBancarioForm({ onSuccess, onCancel }: AjusteBancarioFormPr
 
   const confirmWithNegativeBalance = () => {
     setShowWarning(false)
-    handleSubmit(submitAjuste)()
+    handleSubmit(data => submitAjuste(data, true))()
   }
 
   return (
@@ -336,6 +347,12 @@ export function AjusteBancarioForm({ onSuccess, onCancel }: AjusteBancarioFormPr
               </div>
             </div>
 
+
+            <div className="space-y-2">
+              <Label htmlFor="tasaCambio">Tasa hacia la moneda funcional (si es distinta)</Label>
+              <Input id="tasaCambio" type="number" step="any" min="0" {...register('tasaCambio')} />
+              {errors.tasaCambio && <p className="text-sm text-red-600">{errors.tasaCambio.message}</p>}
+            </div>
 
             {/* Mostrar nuevo saldo calculado */}
             {selectedCuenta && newBalance !== null && (

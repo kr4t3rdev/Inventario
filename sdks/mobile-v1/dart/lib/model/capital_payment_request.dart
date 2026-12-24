@@ -17,6 +17,7 @@ class CapitalPaymentRequest {
     required this.cuentaBancariaId,
     required this.tipoPagoId,
     this.observaciones,
+    this.idempotencyKey,
   });
 
   num monto;
@@ -33,12 +34,21 @@ class CapitalPaymentRequest {
   ///
   String? observaciones;
 
+  ///
+  /// Please note: This property should have been non-nullable! Since the specification file
+  /// does not include a default value (using the "default:" property), however, the generated
+  /// source code must fall back to having a nullable type.
+  /// Consider adding a "default:" property in the specification file to hide this note.
+  ///
+  String? idempotencyKey;
+
   @override
   bool operator ==(Object other) => identical(this, other) || other is CapitalPaymentRequest &&
     other.monto == monto &&
     other.cuentaBancariaId == cuentaBancariaId &&
     other.tipoPagoId == tipoPagoId &&
-    other.observaciones == observaciones;
+    other.observaciones == observaciones &&
+    other.idempotencyKey == idempotencyKey;
 
   @override
   int get hashCode =>
@@ -46,10 +56,11 @@ class CapitalPaymentRequest {
     (monto.hashCode) +
     (cuentaBancariaId.hashCode) +
     (tipoPagoId.hashCode) +
-    (observaciones == null ? 0 : observaciones!.hashCode);
+    (observaciones == null ? 0 : observaciones!.hashCode) +
+    (idempotencyKey == null ? 0 : idempotencyKey!.hashCode);
 
   @override
-  String toString() => 'CapitalPaymentRequest[monto=$monto, cuentaBancariaId=$cuentaBancariaId, tipoPagoId=$tipoPagoId, observaciones=$observaciones]';
+  String toString() => 'CapitalPaymentRequest[monto=$monto, cuentaBancariaId=$cuentaBancariaId, tipoPagoId=$tipoPagoId, observaciones=$observaciones, idempotencyKey=$idempotencyKey]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
@@ -60,6 +71,11 @@ class CapitalPaymentRequest {
       json[r'observaciones'] = this.observaciones;
     } else {
       json[r'observaciones'] = null;
+    }
+    if (this.idempotencyKey != null) {
+      json[r'idempotencyKey'] = this.idempotencyKey;
+    } else {
+      json[r'idempotencyKey'] = null;
     }
     return json;
   }
@@ -87,6 +103,7 @@ class CapitalPaymentRequest {
         cuentaBancariaId: mapValueOfType<String>(json, r'cuentaBancariaId')!,
         tipoPagoId: mapValueOfType<String>(json, r'tipoPagoId')!,
         observaciones: mapValueOfType<String>(json, r'observaciones'),
+        idempotencyKey: mapValueOfType<String>(json, r'idempotencyKey'),
       );
     }
     return null;

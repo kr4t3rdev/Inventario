@@ -349,11 +349,12 @@ open class AccountingBankingAPI {
      - parameter fechaFin: (query) Fin inclusivo del período consultado. (optional)
      - parameter page: (query) Página solicitada, comenzando en 1. (optional)
      - parameter limit: (query) Cantidad máxima de elementos por página. (optional)
+     - parameter idempotencyKey: (header) Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      - returns: PostAccountingBankAdjustmentsResponse
      */
     @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
-    open class func mobilePostAccountingBankAdjustments(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: String? = nil, tipo: String? = nil, fechaInicio: Date? = nil, fechaFin: Date? = nil, page: Int? = nil, limit: Int? = nil) async throws -> PostAccountingBankAdjustmentsResponse {
-        return try await mobilePostAccountingBankAdjustmentsWithRequestBuilder(bankAdjustmentRequest: bankAdjustmentRequest, cuentaId: cuentaId, tipo: tipo, fechaInicio: fechaInicio, fechaFin: fechaFin, page: page, limit: limit).execute().body
+    open class func mobilePostAccountingBankAdjustments(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: String? = nil, tipo: String? = nil, fechaInicio: Date? = nil, fechaFin: Date? = nil, page: Int? = nil, limit: Int? = nil, idempotencyKey: String? = nil) async throws -> PostAccountingBankAdjustmentsResponse {
+        return try await mobilePostAccountingBankAdjustmentsWithRequestBuilder(bankAdjustmentRequest: bankAdjustmentRequest, cuentaId: cuentaId, tipo: tipo, fechaInicio: fechaInicio, fechaFin: fechaFin, page: page, limit: limit, idempotencyKey: idempotencyKey).execute().body
     }
 
     /**
@@ -370,9 +371,10 @@ open class AccountingBankingAPI {
      - parameter fechaFin: (query) Fin inclusivo del período consultado. (optional)
      - parameter page: (query) Página solicitada, comenzando en 1. (optional)
      - parameter limit: (query) Cantidad máxima de elementos por página. (optional)
+     - parameter idempotencyKey: (header) Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      - returns: RequestBuilder<PostAccountingBankAdjustmentsResponse> 
      */
-    open class func mobilePostAccountingBankAdjustmentsWithRequestBuilder(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: String? = nil, tipo: String? = nil, fechaInicio: Date? = nil, fechaFin: Date? = nil, page: Int? = nil, limit: Int? = nil) -> RequestBuilder<PostAccountingBankAdjustmentsResponse> {
+    open class func mobilePostAccountingBankAdjustmentsWithRequestBuilder(bankAdjustmentRequest: BankAdjustmentRequest, cuentaId: String? = nil, tipo: String? = nil, fechaInicio: Date? = nil, fechaFin: Date? = nil, page: Int? = nil, limit: Int? = nil, idempotencyKey: String? = nil) -> RequestBuilder<PostAccountingBankAdjustmentsResponse> {
         let localVariablePath = "/accounting/bank-adjustments"
         let localVariableURLString = TCPMobileV1SDKAPI.basePath + localVariablePath
         let localVariableParameters = JSONEncodingHelper.encodingParameters(forEncodableObject: bankAdjustmentRequest)
@@ -389,6 +391,7 @@ open class AccountingBankingAPI {
 
         let localVariableNillableHeaders: [String: Any?] = [
             "Content-Type": "application/json",
+            "Idempotency-Key": idempotencyKey?.encodeToJSON(),
         ]
 
         let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)

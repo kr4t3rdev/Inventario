@@ -56,6 +56,17 @@ void main() {
       // TODO
     });
 
+    // String idempotencyKey
+    test('to test the property `idempotencyKey`', () async {
+      // TODO
+    });
+
+    // Confirmación expresa si el egreso resulta en saldo negativo.
+    // bool confirmarSaldoNegativo
+    test('to test the property `confirmarSaldoNegativo`', () async {
+      // TODO
+    });
+
 
   });
 

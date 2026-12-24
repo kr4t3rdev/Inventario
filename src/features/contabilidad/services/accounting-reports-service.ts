@@ -526,7 +526,7 @@ export const AccountingReportsService = {
         select: { tipo: true, monto: true, moneda: true, montoConvertido: true },
       }) : Promise.resolve([]),
       includeCapital ? prisma.inyeccionCapital.findMany({
-        where: { ...accountRelationFilter, ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}) },
+        where: { ...accountRelationFilter, ...(Object.keys(dateFilter).length > 0 ? { fechaRegistro: dateFilter } : {}) },
         select: { tipo: true, montoRecibido: true, moneda: true },
       }) : Promise.resolve([]),
       includeDeudasCash ? prisma.pagoDeuda.findMany({
@@ -666,7 +666,7 @@ export const AccountingReportsService = {
           : Promise.resolve([]),
         includeCapital
           ? prisma.inyeccionCapital.findMany({
-              where: { ...accountRelationFilter, createdAt: previousDateFilter },
+              where: { ...accountRelationFilter, fechaRegistro: previousDateFilter },
               select: { tipo: true, montoRecibido: true, moneda: true },
             })
           : Promise.resolve([]),
@@ -882,8 +882,8 @@ export const AccountingReportsService = {
           descripcion: true, motivo: true, realizadoPor: true, fechaOperacion: true, cuentaBancaria: { select: { nombreBanco: true, numeroCuenta: true } } }, orderBy: { fechaOperacion: 'desc' },
       }) : Promise.resolve([]),
       shouldLoadSource('capital', includeCapital) ? prisma.inyeccionCapital.findMany({
-        where: { ...accountRelationFilter, ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}), ...(moneda ? { moneda } : {}) },
-        select: { id: true, tipo: true, montoRecibido: true, moneda: true, descripcion: true, socio: true, entidadPrestamista: true, createdAt: true, cuentaBancaria: { select: { nombreBanco: true, numeroCuenta: true } } }, orderBy: { createdAt: 'desc' },
+        where: { ...accountRelationFilter, ...(Object.keys(dateFilter).length > 0 ? { fechaRegistro: dateFilter } : {}), ...(moneda ? { moneda } : {}) },
+        select: { id: true, tipo: true, montoRecibido: true, moneda: true, descripcion: true, socio: true, entidadPrestamista: true, fechaRegistro: true, cuentaBancaria: { select: { nombreBanco: true, numeroCuenta: true } } }, orderBy: { fechaRegistro: 'desc' },
       }) : Promise.resolve([]),
       shouldLoadSource('debt', includeDeudasCash) ? prisma.pagoDeuda.findMany({
         where: { ...accountRelationFilter, ...(Object.keys(dateFilter).length > 0 ? { fechaPago: dateFilter } : {}), cuentaBancaria: { tenantId: params.tenantId, ...(moneda ? { moneda } : {}) } },
@@ -949,7 +949,7 @@ export const AccountingReportsService = {
         return rows;
       }),
       ajustesMovimientos.map((mov: any) => ({ id: mov.ajusteId, tipo: mov.tipo === 'ingreso' ? 'ajuste_ingreso' : 'ajuste_egreso', fecha: mov.fechaOperacion, monto: mov.tipo === 'ingreso' ? Number(mov.monto) : -Number(mov.monto), moneda: mov.moneda || 'CUP', montoConvertido: mov.montoConvertido != null ? (mov.tipo === 'ingreso' ? Number(mov.montoConvertido) : -Number(mov.montoConvertido)) : null, tasaCambio: mov.tasaCambio ? Number(mov.tasaCambio) : null, descripcion: mov.descripcion, cuenta: `${mov.cuentaBancaria.nombreBanco} - ${mov.cuentaBancaria.numeroCuenta}`, tipoPago: mov.tipo === 'ingreso' ? 'Ajuste Ingreso' : 'Ajuste Egreso', observaciones: mov.motivo, realizadoPor: mov.realizadoPor, referencia: mov.ajusteId, detalles: { tipoAjuste: mov.tipo, motivo: mov.motivo } })),
-      inyeccionesMovimientos.map((mov: any) => ({ id: mov.id, tipo: 'inyeccion_capital', fecha: mov.createdAt, monto: Number(mov.montoRecibido), moneda: mov.moneda || 'CUP', montoConvertido: null, tasaCambio: null, descripcion: mov.tipo === 'CAPITAL_SOCIAL' ? `Aportación Capital: ${mov.socio}` : `Préstamo: ${mov.entidadPrestamista}`, cuenta: `${mov.cuentaBancaria.nombreBanco} - ${mov.cuentaBancaria.numeroCuenta}`, tipoPago: mov.tipo === 'CAPITAL_SOCIAL' ? 'Capital Social' : 'Deuda Externa', observaciones: mov.descripcion, realizadoPor: 'Sistema', referencia: mov.id, detalles: { tipoInyeccion: mov.tipo, entidad: mov.tipo === 'CAPITAL_SOCIAL' ? mov.socio : mov.entidadPrestamista } })),
+      inyeccionesMovimientos.map((mov: any) => ({ id: mov.id, tipo: 'inyeccion_capital', fecha: mov.fechaRegistro, monto: Number(mov.montoRecibido), moneda: mov.moneda || 'CUP', montoConvertido: null, tasaCambio: null, descripcion: mov.tipo === 'CAPITAL_SOCIAL' ? `Aportación Capital: ${mov.socio}` : `Préstamo: ${mov.entidadPrestamista}`, cuenta: `${mov.cuentaBancaria.nombreBanco} - ${mov.cuentaBancaria.numeroCuenta}`, tipoPago: mov.tipo === 'CAPITAL_SOCIAL' ? 'Capital Social' : 'Deuda Externa', observaciones: mov.descripcion, realizadoPor: 'Sistema', referencia: mov.id, detalles: { tipoInyeccion: mov.tipo, entidad: mov.tipo === 'CAPITAL_SOCIAL' ? mov.socio : mov.entidadPrestamista } })),
       pagosDeudaMovimientos.map((mov: any) => ({ id: mov.id, tipo: 'pago_deuda', fecha: mov.fechaPago, monto: -Number(mov.montoPagado), moneda: mov.cuentaBancaria.moneda || 'CUP', montoConvertido: null, tasaCambio: null, descripcion: `Pago Deuda: ${mov.inyeccion.entidadPrestamista}`, cuenta: `${mov.cuentaBancaria.nombreBanco} - ${mov.cuentaBancaria.numeroCuenta}`, tipoPago: 'Pago Deuda', observaciones: mov.observaciones, realizadoPor: 'Sistema', referencia: mov.comprobante || mov.id, detalles: { comprobante: mov.comprobante } })),
     );
 

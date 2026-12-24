@@ -146,7 +146,7 @@ class AccountingCapitalApi {
 
   /// Registrar pago de inyecciones de capital
   ///
-  /// Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+  /// Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
   ///
   /// Note: This method returns the HTTP [Response].
   ///
@@ -156,7 +156,10 @@ class AccountingCapitalApi {
   ///   Identificador único del recurso.
   ///
   /// * [CapitalPaymentRequest] capitalPaymentRequest (required):
-  Future<Response> mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(String id, CapitalPaymentRequest capitalPaymentRequest,) async {
+  ///
+  /// * [String] idempotencyKey:
+  ///   Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
+  Future<Response> mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(String id, CapitalPaymentRequest capitalPaymentRequest, { String? idempotencyKey, }) async {
     // ignore: prefer_const_declarations
     final path = r'/accounting/capital-injections/{id}/payments'
       .replaceAll('{id}', id);
@@ -167,6 +170,10 @@ class AccountingCapitalApi {
     final queryParams = <QueryParam>[];
     final headerParams = <String, String>{};
     final formParams = <String, String>{};
+
+    if (idempotencyKey != null) {
+      headerParams[r'Idempotency-Key'] = parameterToString(idempotencyKey);
+    }
 
     const contentTypes = <String>['application/json'];
 
@@ -184,7 +191,7 @@ class AccountingCapitalApi {
 
   /// Registrar pago de inyecciones de capital
   ///
-  /// Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+  /// Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
   ///
   /// Parameters:
   ///
@@ -192,8 +199,11 @@ class AccountingCapitalApi {
   ///   Identificador único del recurso.
   ///
   /// * [CapitalPaymentRequest] capitalPaymentRequest (required):
-  Future<PostAccountingCapitalInjectionsIdPaymentsResponse?> mobilePostAccountingCapitalInjectionsByIdPayments(String id, CapitalPaymentRequest capitalPaymentRequest,) async {
-    final response = await mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(id, capitalPaymentRequest,);
+  ///
+  /// * [String] idempotencyKey:
+  ///   Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
+  Future<PostAccountingCapitalInjectionsIdPaymentsResponse?> mobilePostAccountingCapitalInjectionsByIdPayments(String id, CapitalPaymentRequest capitalPaymentRequest, { String? idempotencyKey, }) async {
+    final response = await mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(id, capitalPaymentRequest,  idempotencyKey: idempotencyKey, );
     if (response.statusCode >= HttpStatus.badRequest) {
       throw ApiException(response.statusCode, await _decodeBodyBytes(response));
     }

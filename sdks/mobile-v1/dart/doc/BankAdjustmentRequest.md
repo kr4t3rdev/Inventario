@@ -16,6 +16,8 @@ Name | Type | Description | Notes
 **motivo** | **String** |  | 
 **tasaCambio** | **num** |  | [optional] 
 **fechaOperacion** | [**DateTime**](DateTime.md) |  | [optional] 
+**idempotencyKey** | **String** |  | [optional] 
+**confirmarSaldoNegativo** | **bool** | Confirmación expresa si el egreso resulta en saldo negativo. | [optional] 
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

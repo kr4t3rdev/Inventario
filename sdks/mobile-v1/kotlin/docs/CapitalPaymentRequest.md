@@ -8,6 +8,7 @@
 | **cuentaBancariaId** | **kotlin.String** |  |  |
 | **tipoPagoId** | **kotlin.String** |  |  |
 | **observaciones** | **kotlin.String** |  |  [optional] |
+| **idempotencyKey** | **kotlin.String** |  |  [optional] |
 
 
 

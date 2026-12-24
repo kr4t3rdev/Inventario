@@ -56,6 +56,12 @@ void main() {
       // TODO
     });
 
+    // Clave estable por intención; reutilizar en cada reintento de la misma transferencia.
+    // String idempotencyKey
+    test('to test the property `idempotencyKey`', () async {
+      // TODO
+    });
+
 
   });
 

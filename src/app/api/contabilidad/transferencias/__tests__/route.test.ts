@@ -3,18 +3,20 @@ import { NextRequest, NextResponse } from 'next/server';
 
 vi.mock('@/lib/services/audit-log-service', () => ({ AuditLogService: { log: vi.fn().mockResolvedValue(undefined) } }));
 vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: vi.fn() }));
-vi.mock('@/lib/prisma', () => ({
-  default: {
+vi.mock('@/lib/prisma', () => {
+  const client = {
     transferenciaBancaria: {
       findMany: vi.fn(),
       count: vi.fn(),
       findFirst: vi.fn(),
+      findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn(),
     },
     cuentaBancaria: { findFirst: vi.fn(), update: vi.fn() },
     $transaction: vi.fn(),
-  },
-}));
+  };
+  return { default: client, prisma: client };
+});
 
 import { authenticateUser } from '@/lib/auth-middleware';
 import prisma from '@/lib/prisma';
@@ -92,7 +94,7 @@ describe('api/contabilidad/transferencias route', () => {
     vi.mocked(authenticateUser).mockResolvedValue({ user: { userId: 'u', role: 'admin', tenantId: 'tenant-a' } } as never);
     vi.mocked(prisma.$transaction).mockImplementation(async (callback: any) => callback(prisma) as never);
     vi.mocked(prisma.cuentaBancaria.findFirst).mockResolvedValueOnce({ cuentaId: 'a', tenantId: 'tenant-a', saldo: 10, moneda: 'CUP', isActive: true } as never).mockResolvedValueOnce(null);
-    const response = await POST(new NextRequest('http://localhost/api/contabilidad/transferencias', { method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'test' }) }));
+    const response = await POST(new NextRequest('http://localhost/api/contabilidad/transferencias', { method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'test', idempotencyKey: 'request-1' }) }));
     expect(response.status).toBe(404);
     expect(guardAccountingWriteInTransaction).toHaveBeenCalled();
     expect(vi.mocked(guardAccountingWriteInTransaction).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(prisma.cuentaBancaria.findFirst).mock.invocationCallOrder[0]);
@@ -109,7 +111,7 @@ describe('api/contabilidad/transferencias route', () => {
     vi.mocked(authenticateUser).mockResolvedValue({ user: { userId: 'u', role: 'admin', tenantId: 'tenant-a' } } as never);
     vi.mocked(prisma.$transaction).mockImplementation(async (callback: any) => callback(prisma) as never);
     vi.mocked(prisma.cuentaBancaria.findFirst).mockResolvedValueOnce({ saldo: 0, moneda: 'CUP', isActive: true } as never).mockResolvedValueOnce({ saldo: 0, moneda: 'CUP', isActive: true } as never);
-    const response = await POST(new NextRequest('http://localhost/api/contabilidad/transferencias', { method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'test' }) }));
+    const response = await POST(new NextRequest('http://localhost/api/contabilidad/transferencias', { method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'test', idempotencyKey: 'request-1' }) }));
     expect(response.status).toBe(400);
     expect(prisma.cuentaBancaria.update).not.toHaveBeenCalled();
     expect(prisma.transferenciaBancaria.create).not.toHaveBeenCalled();
@@ -122,10 +124,10 @@ describe('api/contabilidad/transferencias route', () => {
     vi.mocked(prisma.transferenciaBancaria.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.transferenciaBancaria.create).mockResolvedValue({ transferenciaId: 't', cuentaOrigen: {}, cuentaDestino: {} } as never);
     vi.mocked(validarEscrituraPeriodo).mockResolvedValueOnce({ permitido: false, modo: 'enforce' } as never);
-    const response = await POST(new NextRequest('http://localhost/api/contabilidad/transferencias', { method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'test', fechaTransferencia: '2001-01-01' }) }));
+    const response = await POST(new NextRequest('http://localhost/api/contabilidad/transferencias', { method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'test', idempotencyKey: 'request-1', fechaTransferencia: '2001-01-01' }) }));
     expect(response.status).toBe(201);
     expect(validarEscrituraPeriodo).not.toHaveBeenCalled();
-    expect(prisma.transferenciaBancaria.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ tenantId: 'tenant-a', cuentaOrigenId: 'a', cuentaDestinoId: 'b' }) }));
+    expect(prisma.transferenciaBancaria.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ tenant: { connect: { tenantId: 'tenant-a' } }, cuentaOrigen: { connect: { cuentaId: 'a' } }, cuentaDestino: { connect: { cuentaId: 'b' } }, idempotencyKey: 'request-1' }) }));
     expect(vi.mocked(guardAccountingWriteInTransaction).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(prisma.cuentaBancaria.update).mock.invocationCallOrder[0]);
     const guardArgs = vi.mocked(guardAccountingWriteInTransaction).mock.calls[0][0];
     const createArgs = vi.mocked(prisma.transferenciaBancaria.create).mock.calls[0][0];

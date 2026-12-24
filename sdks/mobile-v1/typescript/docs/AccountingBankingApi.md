@@ -331,6 +331,7 @@ example().catch(console.error);
 | **200** | Operación completada |  -  |
 | **401** | No autenticado |  -  |
 | **500** | Error interno |  -  |
+| **403** | Acceso denegado |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 
@@ -563,7 +564,7 @@ example().catch(console.error);
 
 ## mobilePostAccountingBankAdjustments
 
-> PostAccountingBankAdjustmentsResponse mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit)
+> PostAccountingBankAdjustmentsResponse mobilePostAccountingBankAdjustments(bankAdjustmentRequest, cuentaId, tipo, fechaInicio, fechaFin, page, limit, idempotencyKey)
 
 Registrar ajustes bancarios
 
@@ -601,6 +602,8 @@ async function example() {
     page: 56,
     // number | Cantidad máxima de elementos por página. (optional)
     limit: 56,
+    // string | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
+    idempotencyKey: idempotencyKey_example,
   } satisfies MobilePostAccountingBankAdjustmentsRequest;
 
   try {
@@ -627,6 +630,7 @@ example().catch(console.error);
 | **fechaFin** | `Date` | Fin inclusivo del período consultado. | [Optional] [Defaults to `undefined`] |
 | **page** | `number` | Página solicitada, comenzando en 1. | [Optional] [Defaults to `undefined`] |
 | **limit** | `number` | Cantidad máxima de elementos por página. | [Optional] [Defaults to `undefined`] |
+| **idempotencyKey** | `string` | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 
@@ -649,6 +653,8 @@ example().catch(console.error);
 | **400** | Solicitud inválida |  -  |
 | **401** | No autenticado |  -  |
 | **500** | Error interno |  -  |
+| **403** | Acceso denegado |  -  |
+| **409** | Conflicto de operación |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 
@@ -731,6 +737,8 @@ example().catch(console.error);
 | **200** | Operación completada |  -  |
 | **400** | Solicitud inválida |  -  |
 | **401** | No autenticado |  -  |
+| **403** | Plan o permiso de gestión bancaria insuficiente |  -  |
+| **409** | Conflicto de idempotencia: clave reutilizada con otra solicitud |  -  |
 | **500** | Error interno |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
@@ -804,6 +812,8 @@ example().catch(console.error);
 |-------------|-------------|------------------|
 | **200** | Operación completada |  -  |
 | **401** | No autenticado |  -  |
+| **400** | Solicitud inválida |  -  |
+| **403** | Plan o permiso de gestión bancaria insuficiente |  -  |
 | **500** | Error interno |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)

@@ -27,6 +27,7 @@ const userFor = (tenantId: string, userId = actorA) => ({
   userId,
   tenantId,
   tenantRole: 'manager',
+  role: 'admin',
 }) as never;
 
 function createCapital(input: Record<string, unknown>, tenantId = tenantAId, userId = actorA) {
@@ -68,6 +69,19 @@ describe('capital and bank-adjustment idempotency on isolated PostgreSQL', { tim
         { tenantId: tenantBId, nombre: `capital-b-${suffix}`, slug: `capital-b-${suffix}` },
       ],
     });
+    await prisma.moneda.upsert({
+      where: { codigo: 'CUP' }, create: { codigo: 'CUP', nombre: 'Peso cubano', simbolo: 'CUP' }, update: {},
+    });
+    const now = new Date();
+    for (const tenantId of [tenantAId, tenantBId]) {
+      await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: 'CUP', updatedBy: actorA } });
+      for (const day of [new Date('2026-10-01T12:00:00Z'), now]) {
+        const fechaInicio = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1));
+        const fechaFin = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 1) - 1);
+        if (await prisma.periodoContable.count({ where: { tenantId, fechaInicio, fechaFin } })) continue;
+        await prisma.periodoContable.create({ data: { tenantId, fechaInicio, fechaFin, tipo: 'MENSUAL', estado: 'ABIERTO' } });
+      }
+    }
     await prisma.cuentaBancaria.createMany({
       data: [
         { cuentaId: accountAId, tenantId: tenantAId, nombreBanco: `capital-a-${suffix}`, numeroCuenta: `a-${suffix}`, tipoCuenta: 'CORRIENTE', moneda: 'CUP', saldo: 1000 },
@@ -85,6 +99,8 @@ describe('capital and bank-adjustment idempotency on isolated PostgreSQL', { tim
     await prisma.ajusteBancario.deleteMany({ where: { tenantId: { in: [tenantAId, tenantBId] } } });
     await prisma.inyeccionCapital.deleteMany({ where: { tenantId: { in: [tenantAId, tenantBId] } } });
     await prisma.cuentaBancaria.deleteMany({ where: { cuentaId: { in: [accountAId, accountBId, accountUsdId] } } });
+    await prisma.periodoContable.deleteMany({ where: { tenantId: { in: [tenantAId, tenantBId] } } });
+    await prisma.tenantAccountingPolicy.deleteMany({ where: { tenantId: { in: [tenantAId, tenantBId] } } });
     await prisma.tenant.deleteMany({ where: { tenantId: { in: [tenantAId, tenantBId] } } });
     await prisma.$disconnect();
   });

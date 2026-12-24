@@ -3,7 +3,7 @@ import { authenticateUser } from '@/lib/auth-middleware';
 import { requireFeature } from '@/lib/services/tenant-scope';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import { AccountingOperationsMutationService } from '@/features/contabilidad/services/accounting-operations-mutation-service';
-import { extraerFechaDeBody, validarEscrituraPeriodo } from '@/lib/services/validate-period-write';
+import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,8 +16,11 @@ function mapActionErrorStatus(code: string): number {
     case 'NOT_FOUND':
       return 404;
     case 'FORBIDDEN':
+    case 'FEATURE_NOT_AVAILABLE':
     case 'TENANT_REQUIRED':
       return 403;
+    case 'IDEMPOTENCY_CONFLICT':
+      return 409;
     case 'VALIDATION_ERROR':
       return 400;
     default:
@@ -36,28 +39,27 @@ export async function POST(request: Request, context: RouteContext) {
 
     const { id } = await context.params;
     const body = await request.json();
-    const fechaOperacion = extraerFechaDeBody(body) ?? new Date();
-    const validacionPeriodo = await validarEscrituraPeriodo({
-      fecha: fechaOperacion,
-      tenantId: authResult.user.tenantId ?? '',
-      tipoOperacion: 'pago_capital',
-      actor: authResult.user.userId,
-    });
-
-    if (!validacionPeriodo.permitido) {
-      return errorResponse(
-        validacionPeriodo.error?.message ?? 'Período contable cerrado',
-        400,
-        validacionPeriodo.error?.code ?? 'PERIODO_CERRADO',
-      );
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return errorResponse('Datos del pago inválidos', 400, 'VALIDATION_ERROR');
     }
-
+    if (body.inyeccionId != null && body.inyeccionId !== id) {
+      return errorResponse('La deuda no coincide con la ruta', 400, 'VALIDATION_ERROR');
+    }
+    const headerKey = request.headers.get('Idempotency-Key') ?? undefined;
+    if (body.idempotencyKey && headerKey && body.idempotencyKey !== headerKey) {
+      return errorResponse('Claves de idempotencia contradictorias', 400, 'VALIDATION_ERROR');
+    }
+    const idempotencyKey = body.idempotencyKey ?? headerKey;
+    if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
+      return errorResponse('Se requiere una clave de idempotencia', 400, 'VALIDATION_ERROR');
+    }
     const result = await AccountingOperationsMutationService.registerCapitalPayment({
-      input: { inyeccionId: id, ...body },
+      input: { ...body, inyeccionId: id, idempotencyKey },
       user: authResult.user,
     });
     return successResponse(result);
   } catch (error) {
+    if (error instanceof z.ZodError) return errorResponse('Datos del pago inválidos', 400, 'VALIDATION_ERROR');
     if (error instanceof ActionError) {
       return errorResponse(error.message, mapActionErrorStatus(error.code), error.code);
     }

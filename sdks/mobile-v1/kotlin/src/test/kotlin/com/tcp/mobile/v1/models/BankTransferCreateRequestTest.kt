@@ -49,6 +49,12 @@ class BankTransferCreateRequestTest : ShouldSpec() {
             //modelInstance.motivo shouldBe ("TODO")
         }
 
+        // to test the property `idempotencyKey` - Clave estable por intención; reutilizar en cada reintento de la misma transferencia.
+        should("test idempotencyKey") {
+            // uncomment below to test the property
+            //modelInstance.idempotencyKey shouldBe ("TODO")
+        }
+
         // to test the property `montoDestino`
         should("test montoDestino") {
             // uncomment below to test the property

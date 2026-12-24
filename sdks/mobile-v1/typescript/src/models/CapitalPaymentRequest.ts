@@ -43,6 +43,12 @@ export interface CapitalPaymentRequest {
      * @memberof CapitalPaymentRequest
      */
     observaciones?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof CapitalPaymentRequest
+     */
+    idempotencyKey?: string;
 }
 
 /**
@@ -69,6 +75,7 @@ export function CapitalPaymentRequestFromJSONTyped(json: any, ignoreDiscriminato
         'cuentaBancariaId': json['cuentaBancariaId'],
         'tipoPagoId': json['tipoPagoId'],
         'observaciones': json['observaciones'] == null ? undefined : json['observaciones'],
+        'idempotencyKey': json['idempotencyKey'] == null ? undefined : json['idempotencyKey'],
     };
 }
 
@@ -87,6 +94,7 @@ export function CapitalPaymentRequestToJSONTyped(value?: CapitalPaymentRequest |
         'cuentaBancariaId': value['cuentaBancariaId'],
         'tipoPagoId': value['tipoPagoId'],
         'observaciones': value['observaciones'],
+        'idempotencyKey': value['idempotencyKey'],
     };
 }
 

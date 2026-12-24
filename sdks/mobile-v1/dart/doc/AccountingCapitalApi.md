@@ -115,11 +115,11 @@ Name | Type | Description  | Notes
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **mobilePostAccountingCapitalInjectionsByIdPayments**
-> PostAccountingCapitalInjectionsIdPaymentsResponse mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest)
+> PostAccountingCapitalInjectionsIdPaymentsResponse mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest, idempotencyKey)
 
 Registrar pago de inyecciones de capital
 
-Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
 
 ### Example
 ```dart
@@ -134,9 +134,10 @@ import 'package:tcp_mobile_v1_sdk/api.dart';
 final api_instance = AccountingCapitalApi();
 final id = id_example; // String | Identificador único del recurso.
 final capitalPaymentRequest = CapitalPaymentRequest(); // CapitalPaymentRequest | 
+final idempotencyKey = idempotencyKey_example; // String | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos.
 
 try {
-    final result = api_instance.mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest);
+    final result = api_instance.mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest, idempotencyKey);
     print(result);
 } catch (e) {
     print('Exception when calling AccountingCapitalApi->mobilePostAccountingCapitalInjectionsByIdPayments: $e\n');
@@ -149,6 +150,7 @@ Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
  **id** | **String**| Identificador único del recurso. | 
  **capitalPaymentRequest** | [**CapitalPaymentRequest**](CapitalPaymentRequest.md)|  | 
+ **idempotencyKey** | **String**| Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [optional] 
 
 ### Return type
 
