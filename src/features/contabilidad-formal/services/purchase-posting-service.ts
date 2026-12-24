@@ -5,7 +5,7 @@ import {
 	type PostEventoResult,
 	type PostingTx,
 } from './posting-engine';
-import { buildFunctionalValuation } from '../lib/functional-valuation';
+import { valuePurchaseRecognition } from '../lib/purchase-fx-evidence';
 
 export interface PurchaseRecognitionParams {
 	compraDocumentoId: string;
@@ -33,14 +33,12 @@ export async function emitirReconocimientoCompra(
 	});
 	const functionalCurrency = policy?.functionalCurrencyCode?.trim().toUpperCase() || null;
 	const currency = params.moneda.trim().toUpperCase();
-	const valoracion = buildFunctionalValuation({
+	const valoracion = valuePurchaseRecognition({
 		monto: Number(params.monto),
 		moneda: currency,
-		functionalCurrency,
 		tasaCambio: params.tasaCambio,
-		fechaOperacion: params.fecha,
-		source: 'purchase-posting-service',
-	});
+		fecha: params.fecha,
+	}, functionalCurrency);
 
 	return postEvento(tx, ctx, {
 		tipo: 'COMPRA_CREDITO',

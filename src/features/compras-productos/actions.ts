@@ -27,6 +27,7 @@ import { getStockTotalProducto } from '@/lib/services/stock-ubicacion-queries';
 import { recordCostChange, CostChangeReason } from '@/lib/cost-history-utils';
 import { hasUnrevertedAnticipoExecution } from '@/lib/services/anticipos-guards';
 import { FORMA_PAGO_ANTICIPO_PAGO } from '@/lib/constants/anticipos';
+import { purchasePayableFxFields } from '@/features/contabilidad-formal/lib/purchase-fx-evidence';
 import { emitirReconocimientoCompra } from '@/features/contabilidad-formal/services/purchase-posting-service';
 import { reverseFormalEntries } from '@/features/contabilidad-formal/services/reversal-service';
 import { sincronizarProveedorProductos } from '@/features/vendors/pricelist';
@@ -579,6 +580,13 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
       });
 
       if (parsed.formaPago === 'PAGO_COMPLETO' || parsed.formaPago === 'PAGO_PARCIAL') {
+        const policy = await tx.tenantAccountingPolicy.findUnique({
+          where: { tenantId }, select: { functionalCurrencyCode: true },
+        });
+        const currency = policy?.functionalCurrencyCode?.trim().toUpperCase() || null;
+        const fxFields = purchasePayableFxFields({
+          monto: total, moneda: parsed.moneda, tasaCambio: parsed.tasaCambio, fecha: compra.fechaCompra,
+        }, currency);
         const cxp = await tx.cuentaPorPagar.create({
           data: {
             tenantId,
@@ -591,6 +599,7 @@ export const createCompraProductoAction = withAction(async (input: CreateCompraP
             tipo: 'compra',
             proveedorId: parsed.proveedorId,
             proveedorNombre: proveedor.nombre,
+            ...fxFields,
           },
         });
         cuentaPorPagarId = cxp.cuentaPorPagarId;

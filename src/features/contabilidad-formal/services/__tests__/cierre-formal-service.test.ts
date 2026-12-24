@@ -31,6 +31,7 @@ describe('generarAsientoCierre', () => {
 	function crearTxMock(overrides: Record<string, unknown> = {}) {
 		return {
 			$executeRaw: vi.fn().mockResolvedValue(1),
+			tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: 'CUP' }) },
 			auditoriaPeriodo: { count: vi.fn().mockResolvedValue(0) },
 			asiento: { findFirst: vi.fn().mockResolvedValue(null) },
 			periodoContable: {
@@ -119,7 +120,9 @@ describe('generarAsientoCierre', () => {
 	it('vacia las cuentas de resultado contra la cuenta de resultado del periodo', async () => {
 		const tx = crearTxMock();
 
-		const resultado = await generarAsientoCierre(tx as unknown as CierreTx, params);
+		const resultado = await generarAsientoCierre(tx as unknown as CierreTx, {
+			...params, fecha: new Date('2026-11-01T09:00:00.000Z'),
+		});
 
 		expect(resultado).toEqual({ estado: 'CONTABILIZADO', asientoId: 'asiento-cierre-1' });
 		expect(insertarAsientoConNumeracion).toHaveBeenCalledWith(
@@ -131,7 +134,7 @@ describe('generarAsientoCierre', () => {
 				origenTipo: 'cierre_periodo',
 				origenId: 'periodo-1',
 				// El cierre se fecha el último día del período cuando se aprueba después.
-				fecha: new Date('2026-10-31T00:00:00.000Z'),
+				fecha: new Date('2026-10-31T23:59:59.999Z'),
 				lineas: [
 					expect.objectContaining({
 						orden: 1,
@@ -155,6 +158,54 @@ describe('generarAsientoCierre', () => {
 				],
 			}),
 		);
+	});
+
+	it('227 identifica todas las líneas derivadas en la moneda funcional USD', async () => {
+		const tx = crearTxMock();
+		tx.tenantAccountingPolicy.findUnique.mockResolvedValue({ functionalCurrencyCode: 'USD' });
+		await generarAsientoCierre(tx as unknown as CierreTx, params);
+		const { lineas } = vi.mocked(insertarAsientoConNumeracion).mock.calls[0]![2];
+		expect(lineas).toHaveLength(3);
+		for (const linea of lineas) {
+			expect(linea.monedaOriginal).toBe('USD');
+			expect(linea.montoOriginal.eq(linea.debe.plus(linea.haber))).toBe(true);
+			expect(linea.tasaCambio).toBeNull();
+		}
+	});
+
+	it('228 fecha el cierre posterior al fin civil histórico al último milisegundo UTC', async () => {
+		const tx = crearTxMock();
+		await generarAsientoCierre(tx as unknown as CierreTx, {
+			...params, fecha: new Date('2026-11-01T09:00:00.000Z'),
+		});
+		expect(vi.mocked(insertarAsientoConNumeracion).mock.calls[0]![2].fecha)
+			.toEqual(new Date('2026-10-31T23:59:59.999Z'));
+	});
+
+	it('rechaza evidencia documental si falta moneda funcional para movimientos de cierre', async () => {
+		const tx = crearTxMock();
+		tx.tenantAccountingPolicy.findUnique.mockResolvedValue(null);
+		await expect(generarAsientoCierre(tx as unknown as CierreTx, params))
+			.rejects.toMatchObject({ code: 'MONEDA_FUNCIONAL_INCONSISTENTE' });
+		expect(insertarAsientoConNumeracion).not.toHaveBeenCalled();
+	});
+
+	it('228 limita el cierre al instante exacto intradía antes de la aprobación', async () => {
+		const tx = crearTxMock();
+		const fechaFin = new Date('2026-10-31T14:20:10.123Z');
+		const periodo = await tx.periodoContable.findUnique();
+		tx.periodoContable.findUnique.mockResolvedValue({ ...periodo, fechaFin });
+		await generarAsientoCierre(tx as unknown as CierreTx, {
+			...params, fecha: new Date('2026-10-31T16:00:00.000Z'),
+		});
+		expect(vi.mocked(insertarAsientoConNumeracion).mock.calls[0]![2].fecha).toEqual(fechaFin);
+	});
+
+	it('respeta hora de aprobación dentro del día final civil', async () => {
+		const tx = crearTxMock();
+		const fecha = new Date('2026-10-31T16:00:00.000Z');
+		await generarAsientoCierre(tx as unknown as CierreTx, { ...params, fecha });
+		expect(vi.mocked(insertarAsientoConNumeracion).mock.calls[0]![2].fecha).toEqual(fecha);
 	});
 
 	it('omite el cierre sin error cuando el periodo no tiene movimientos de resultado', async () => {

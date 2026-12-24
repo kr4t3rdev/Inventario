@@ -346,6 +346,82 @@ describe(
         .toEqual([['2.1.01', '300', '0'], ['1.1.01', '0', '300']]);
     });
 
+    it('231 conserva evidencia de compra extranjera para la devolución y replay', async () => {
+      const { crearDevolucionCompraAction, completarDevolucionCompraAction } = await import('../devoluciones');
+      const { recolectarCandidatos } = await import('@/features/contabilidad-formal/services/replay-source-collector');
+      const numeroFactura = `FA-${suffix}-FX`;
+      const purchase = await registrarCompra({
+        proveedorId, numeroFactura, formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+        moneda: 'USD', tasaCambio: 20,
+        items: [{ productoId, cantidad: 2, precioCosto: 50 }],
+      });
+      expect(purchase.success).toBe(true);
+      const document = await prisma.compraDocumento.findFirstOrThrow({
+        where: { tenantId, numeroFactura }, include: { items: true, cuentaPorPagar: true },
+      });
+      const original = await prisma.asiento.findFirstOrThrow({
+        where: { tenantId, origenTipo: 'compra_documento', origenId: document.compraDocumentoId },
+        include: { lineas: true },
+      });
+      expect(original.lineas.map(l => l.debe.toString())).toContain('2000');
+      const payable = document.cuentaPorPagar!;
+      expect.soft(payable.tasaCambio?.toString()).toBe('20');
+      expect.soft(payable.monedaOriginal).toBe('USD');
+      expect.soft(payable.monedaFuncional).toBe('CUP');
+      expect.soft(payable.montoDeudaFuncional?.toString()).toBe('2000');
+      expect.soft(payable.fxEvidenceFingerprint).toBe(original.lineas[0].fxEvidenceFingerprint);
+      const pending = await crearDevolucionCompraAction({
+        compraDocumentoId: document.compraDocumentoId, formaImputacion: 'IMPUTACION_CXP',
+        items: [{ compraDocumentoItemId: document.items[0].compraDocumentoItemId, cantidad: 1 }],
+      });
+      if (!pending.success) throw new Error(pending.error.message);
+      const completed = await completarDevolucionCompraAction(pending.data.devolucionId);
+      expect(completed.success).toBe(true);
+      const after = await prisma.cuentaPorPagar.findUniqueOrThrow({ where: { cuentaPorPagarId: payable.cuentaPorPagarId } });
+      expect(after.montoDeuda.toString()).toBe('50');
+      expect(after.montoDeudaFuncional?.toString()).toBe('1000');
+      expect(after.fxEvidenceFingerprint).toBe(payable.fxEvidenceFingerprint);
+      const candidates = await recolectarCandidatos(tenantId);
+      const recognized = candidates.find(c => c.origenTipo === 'compra_documento' && c.origenId === document.compraDocumentoId);
+      const returned = candidates.find(c => c.origenTipo === 'devolucion_compra' && c.origenId === pending.data.devolucionId);
+      expect(recognized?.causaOmision).toBeUndefined();
+      expect(recognized?.evento.montoFuncional).toBe(2000);
+      expect(returned?.causaOmision).toBeUndefined();
+      expect(returned?.evento.montoFuncional).toBe(1000);
+      expect(await prisma.asiento.count({ where: { tenantId, origenTipo: 'devolucion_compra', origenId: pending.data.devolucionId } })).toBe(1);
+    });
+
+    it('231 no reconstruye tasas de una compra histórica sin evidencia', async () => {
+      const { crearDevolucionCompraAction, completarDevolucionCompraAction } = await import('../devoluciones');
+      const { recolectarCandidatos } = await import('@/features/contabilidad-formal/services/replay-source-collector');
+      const expense = await prisma.gastoCompra.create({
+        data: { tenantId, productoId, vendorId: proveedorId, cantidad: 1, precioUnitario: 50, total: 50 },
+      });
+      const payable = await prisma.cuentaPorPagar.create({
+        data: { tenantId, proveedorId, gastoCompraId: expense.gastoCompraId, tipo: 'compra', estado: 'PENDIENTE', numeroFactura: `FA-${suffix}-HIST`,
+          montoDeuda: 50, saldoPendiente: 50, moneda: 'USD' },
+      });
+      const document = await prisma.compraDocumento.create({
+        data: { tenantId, proveedorId, gastoCompraId: expense.gastoCompraId, cuentaPorPagarId: payable.cuentaPorPagarId, formaPago: 'PAGO_PARCIAL',
+          estado: 'PENDIENTE', moneda: 'USD', total: 50,
+          items: { create: [{ tenantId, productoId, cantidad: 1, precioUnitario: 50, totalLinea: 50 }] } },
+        include: { items: true },
+      });
+      auth.user = userFor(userId);
+      const candidates = await recolectarCandidatos(tenantId);
+      expect(candidates.find(c => c.origenTipo === 'compra_documento' && c.origenId === document.compraDocumentoId)?.causaOmision)
+        .toBe('TASA_CAMBIO_NO_PERSISTIDA');
+      const pending = await crearDevolucionCompraAction({
+        compraDocumentoId: document.compraDocumentoId, formaImputacion: 'IMPUTACION_CXP',
+        items: [{ compraDocumentoItemId: document.items[0].compraDocumentoItemId, cantidad: 1 }],
+      });
+      if (!pending.success) throw new Error(pending.error.message);
+      const before = await readSnapshot();
+      expect((await completarDevolucionCompraAction(pending.data.devolucionId)).success).toBe(false);
+      expect(await readSnapshot()).toEqual(before);
+      expect((await prisma.devolucionCompra.findUniqueOrThrow({ where: { devolucionId: pending.data.devolucionId } })).estado).toBe('PENDIENTE');
+    });
+
     it('revierte la escritura operativa y el libro mayor cuando falla el insert del asiento', async () => {
       const before = await readSnapshot();
       const resultado = await registrarCompra(

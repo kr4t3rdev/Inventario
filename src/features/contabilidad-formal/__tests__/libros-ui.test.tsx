@@ -2,7 +2,7 @@
  * @description Tests de la página de libros contables (CTA-2 T3): gating por
  * feature flag, estructura de pestañas y accesibilidad.
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { toHaveNoViolations } from 'vitest-axe/matchers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,8 @@ expect.extend({ toHaveNoViolations });
 
 import { LibrosPageClient } from '@/features/contabilidad-formal/components/libros-page-client';
 import { LibroDiarioTable } from '@/features/contabilidad-formal/components/libro-diario-table';
-import { getLibroDiarioAction } from '@/features/contabilidad-formal/actions-libros';
+import { listarPeriodosAction } from '@/features/contabilidad/actions-periodos';
+import { getLibroDiarioAction, getCuentasMayorablesAction, getLibroMayorAction } from '@/features/contabilidad-formal/actions-libros';
 
 
 const authState = vi.hoisted(() => ({
@@ -54,6 +55,21 @@ describe('LibrosPageClient (CTA-2)', () => {
 		expect(screen.getByRole('tab', { name: 'Libro mayor' })).toBeInTheDocument();
 		expect(screen.getByRole('tab', { name: 'Balance de comprobación' })).toBeInTheDocument();
 		expect(screen.getByRole('tab', { name: /Conciliación/ })).toBeInTheDocument();
+	});
+
+	it('#230 envía al mayor el último milisegundo del período civil seleccionado', async () => {
+		vi.mocked(listarPeriodosAction).mockResolvedValueOnce({ success: true, data: {
+			periodos: [{ periodoId: 'marzo', codigo: 'M-2026-03', estado: 'ABIERTO', fechaInicio: '2026-03-01', fechaFin: '2026-03-31' }],
+		} } as never);
+		vi.mocked(getCuentasMayorablesAction).mockResolvedValueOnce({ success: true, data: [
+			{ cuentaId: 'caja', codigo: '101', nombre: 'Caja', tipo: 'ACTIVO' },
+		] } as never);
+		render(<LibrosPageClient />);
+		await screen.findByText('M-2026-03 · ABIERTO');
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Libro mayor' }), { button: 0, ctrlKey: false });
+		await waitFor(() => expect(getLibroMayorAction).toHaveBeenCalledWith({
+			cuentaId: 'caja', fechaDesde: '2026-03-01T00:00:00.000Z', fechaHasta: '2026-03-31T23:59:59.999Z',
+		}));
 	});
 
 	it('no renderiza nada cuando el tenant no tiene el flag', () => {
