@@ -17,6 +17,12 @@ export interface RawSqlAllowlistEntry {
  */
 export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   {
+    file: 'src/features/empleados/employee-lifecycle.ts',
+    occurrences: 1,
+    reason: 'Lock de la ficha antes de comprobar historial; evita perder referencias creadas concurrentemente al borrar.',
+    tenantGuarantee: 'SELECT FOR UPDATE parametrizado por empleadoId y tenantId autenticado.',
+  },
+  {
     file: 'src/features/pago-salario/payroll-mutation-guard.ts',
     occurrences: 1,
     reason: 'Lock de documento de nómina posterior al lock contable, común a edición y reversión web/API.',

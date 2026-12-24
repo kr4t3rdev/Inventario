@@ -16,6 +16,7 @@ import { createVacationRequest, canonicalVacation, vacationStatusFilter } from '
 import { registerAttendance, updateManualAttendance } from './attendance-mutations';
 import { z } from "zod";
 import { createOrGetPayroll } from "./payroll-generation";
+import { deleteUnusedEmployee } from "./employee-lifecycle";
 import {
 	calcularMontoHorasExtras,
 	calculatePayrollFormulas,
@@ -210,12 +211,7 @@ export const deleteEmpleadoAction = withAction(
 		requireFeature(user, 'empleados', 'gestionar empleados');
 		requirePermission(user, "rrhh.empleados.eliminar", "eliminar empleados");
 		const tenantId = requireTenant(user);
-		const existing = await prisma.empleado.findFirst({
-			where: { empleadoId: id, tenantId },
-		});
-		if (!existing) throw new ActionError("Empleado no encontrado", "NOT_FOUND");
-
-		await prisma.empleado.delete({ where: { empleadoId: id } });
+		await deleteUnusedEmployee(tenantId, id);
 		revalidatePath("/busy/empleados");
 		return { success: true };
 	},
@@ -495,17 +491,19 @@ export const calculateNominaAction = withAction(
 		const startDate = new Date(year, month - 1, 1);
 		const endDate = new Date(year, month, 0);
 		const nextPeriodStart = new Date(year, month, 1);
+		// La contratación civil se guarda como fecha ISO/UTC; el límite es exclusivo.
+		const hireCutoff = new Date(Date.UTC(year, month, 1));
 
 		if (forceRecalculate) {
 			const replacementEmployees = await prisma.empleado.findMany({
 				where: {
 					tenantId,
 					...(employeeIds?.length ? { empleadoId: { in: employeeIds } } : {}),
-					fechaContratacion: { not: undefined },
+					fechaContratacion: { lt: hireCutoff },
 				},
 				select: { empleadoId: true },
 			});
-			if (replacementEmployees.length === 0) {
+			if (!replacementEmployees.length || (employeeIds?.length && replacementEmployees.length !== new Set(employeeIds).size)) {
 				throw new ActionError(
 					"No se encontraron empleados con fecha de contratación para calcular nómina",
 					"NOT_FOUND",
@@ -527,13 +525,13 @@ export const calculateNominaAction = withAction(
 			where: {
 				tenantId,
 				...(employeeIds?.length ? { empleadoId: { in: employeeIds } } : {}),
-				fechaContratacion: { not: undefined },
+				fechaContratacion: { lt: hireCutoff },
 			},
 		});
 
-		if (empleados.length === 0) {
+		if (!empleados.length || (employeeIds?.length && empleados.length !== new Set(employeeIds).size)) {
 			throw new ActionError(
-				"No se encontraron empleados con fecha de contratación para calcular nómina",
+				"Los empleados seleccionados deben tener una contratación vigente para el período de nómina",
 				"NOT_FOUND",
 			);
 		}
