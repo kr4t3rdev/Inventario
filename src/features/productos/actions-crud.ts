@@ -13,7 +13,7 @@ import {
 } from "@/lib/services/tenant-scope";
 import { withPeriodValidation } from "@/lib/services/with-period-validation";
 import { acquireAccountingTenantLock } from "@/features/contabilidad/services/accounting-tenant-lock-service";
-import { upsertStockUbicacion } from "@/lib/services/stock-ubicacion-service";
+import { getStockTotalProducto } from "@/lib/services/stock-ubicacion-queries";
 import { executeProductInstanceCreationWorkflow } from "@/lib/restock-utils";
 import { recordCostChange, CostChangeReason } from "@/lib/cost-history-utils";
 import { syncOwnerAssets } from "@/lib/upload/cloudinary-admin";
@@ -107,6 +107,9 @@ export const createProductoAction = withAction(
 		requirePermission(user, "inventario.productos.crear", "crear productos");
 		await validatePriceListsTenant(tenantId, parsed.precios ?? []);
 		requireFeature(user, "productos", "gestión de productos");
+		if (parsed.stock !== 0) {
+			throw new ActionError("Crea el producto con stock cero y registra una entrada documentada de inventario.", "STOCK_INICIAL_REQUIERE_ENTRADA");
+		}
 		if (parsed.plantillaId) {
 			const plantilla = await prisma.productoPlantilla.findFirst({
 				where: { id: parsed.plantillaId, tenantId },
@@ -258,7 +261,7 @@ export const createProductoAction = withAction(
 						descripcion: parsed.descripcion ?? null,
 						precioCosto: parsed.precioCosto,
 						precioVenta: parsed.precioVenta,
-						stock: parsed.stock,
+						stock: 0,
 						stockMinimo: parsed.stockMinimo ?? 0,
 						codigoInterno: parsed.codigoInterno ?? null,
 						// EAN-13 fields
@@ -291,15 +294,6 @@ export const createProductoAction = withAction(
 					select: PRODUCTO_SELECT,
 				});
 
-				if (parsed.stock > 0) {
-					await upsertStockUbicacion(tx, {
-						productoId: producto.id,
-						tipoUbicacion: "almacen",
-						ubicacionId: parsed.almacenId,
-						modo: "set",
-						valor: parsed.stock,
-					});
-				}
 
 				return { producto, generatedCode };
 			});
@@ -325,7 +319,7 @@ export const createProductoAction = withAction(
 					descripcion: parsed.descripcion ?? null,
 					precioCosto: parsed.precioCosto,
 					precioVenta: parsed.precioVenta,
-					stock: parsed.stock,
+					stock: 0,
 					stockMinimo: parsed.stockMinimo ?? 0,
 					codigoInterno: parsed.codigoInterno ?? null,
 					proveedorCodigo: parsed.proveedorCodigo ?? null,
@@ -352,15 +346,6 @@ export const createProductoAction = withAction(
 				select: PRODUCTO_SELECT,
 			});
 
-			if (parsed.stock > 0) {
-				await upsertStockUbicacion(tx, {
-					productoId: created.id,
-					tipoUbicacion: "almacen",
-					ubicacionId: parsed.almacenId,
-					modo: "set",
-					valor: parsed.stock,
-				});
-			}
 			return created;
 		});
 
@@ -393,40 +378,52 @@ export const updateProductoAction = withAction(
 		const tenantId = requireTenant(user);
 		await validatePriceListsTenant(tenantId, parsed.precios ?? []);
 
-		const existing = await prisma.producto.findUnique({
-			where: { id },
-			select: { id: true, tenantId: true, stock: true, almacenId: true, unidadId: true },
-		});
+		const producto = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+			await acquireAccountingTenantLock(tx, tenantId);
+			const existing = await tx.producto.findUnique({
+				where: { id },
+				select: { id: true, tenantId: true, stock: true, almacenId: true, unidadId: true },
+			});
 
-		if (!existing || existing.tenantId !== tenantId) {
-			throw new ActionError("Producto no encontrado", "NOT_FOUND");
-		}
+			if (!existing || existing.tenantId !== tenantId) {
+				throw new ActionError("Producto no encontrado", "NOT_FOUND");
+			}
 
-		const oldStock = existing.stock;
-		const oldAlmacenId = existing.almacenId;
-		const cambiaUnidad = updateData.unidadId !== undefined && updateData.unidadId !== existing.unidadId;
-		const cantidadesEnUso = { OR: [
-			{ cantidad: { not: 0 } },
-			{ cantidadReservada: { not: 0 } },
-			{ cantidadDisponible: { not: 0 } },
-		] };
-		// El mismo UPDATE comprueba que la unidad y los saldos no hayan cambiado.
-		const where: Prisma.ProductoWhereUniqueInput = {
-			id,
-			tenantId,
-			...(cambiaUnidad && {
-				unidadId: existing.unidadId,
-				stock: 0,
-				stockUbicaciones: { none: cantidadesEnUso },
-				stockUbicacionDetalles: { none: cantidadesEnUso },
-				lotes: { none: { cantidadDisponible: { not: 0 } } },
-				unidadesConversion: { none: {} },
-				ventas: { none: {} },
-				ventaItems: { none: {} },
-			}),
-		};
+			const cambiaUnidad = updateData.unidadId !== undefined && updateData.unidadId !== existing.unidadId;
+			const cantidadesEnUso = { OR: [
+				{ cantidad: { not: 0 } },
+				{ cantidadReservada: { not: 0 } },
+				{ cantidadDisponible: { not: 0 } },
+			] };
+			// El mismo UPDATE comprueba que la unidad y los saldos no hayan cambiado.
+			const where: Prisma.ProductoWhereUniqueInput = {
+				id,
+				tenantId,
+				...(cambiaUnidad && {
+					unidadId: existing.unidadId,
+					stock: 0,
+					stockUbicaciones: { none: cantidadesEnUso },
+					stockUbicacionDetalles: { none: cantidadesEnUso },
+					lotes: { none: { cantidadDisponible: { not: 0 } } },
+					unidadesConversion: { none: {} },
+					ventas: { none: {} },
+					ventaItems: { none: {} },
+				}),
+			};
 
-		const producto = await prisma.$transaction(async (tx: any) => {
+			// El stock del catálogo es una fotografía del total, nunca una orden de movimiento.
+			const cambioAlmacen = updateData.almacenId !== undefined && updateData.almacenId !== existing.almacenId;
+			if (updateData.stock !== undefined || cambioAlmacen) {
+				const fisico = await getStockTotalProducto(tx, { productoId: id, tenantId });
+				if (updateData.stock !== undefined && updateData.stock !== fisico) {
+					throw new ActionError("El stock cambió o requiere un movimiento de inventario documentado. Recarga el producto.", "STOCK_REQUIERE_MOVIMIENTO");
+				}
+				if (cambioAlmacen && (fisico !== 0 || existing.stock !== 0 ||
+					await tx.stockUbicacionDetalle.count({ where: { tenantId, productoId: id, ...cantidadesEnUso } }))) {
+					throw new ActionError("Los movimientos de stock requieren una transferencia documentada. No puedes cambiar el almacén base de un producto con existencias desde el catálogo.", "STOCK_REQUIERE_MOVIMIENTO");
+				}
+			}
+
 			// Upsert precios dentro de la misma transacción
 			if (parsed.precios?.length) {
 				await Promise.all(
@@ -462,7 +459,6 @@ export const updateProductoAction = withAction(
 					...(updateData.precioVenta !== undefined && {
 						precioVenta: updateData.precioVenta,
 					}),
-					...(updateData.stock !== undefined && { stock: updateData.stock }),
 					...(updateData.stockMinimo !== undefined && {
 						stockMinimo: updateData.stockMinimo,
 					}),
@@ -503,67 +499,6 @@ export const updateProductoAction = withAction(
 				throw error;
 			});
 
-			// Sincronizar StockUbicacion si cambió stock o almacén
-			const newStock = updateData.stock;
-			const newAlmacenId = updateData.almacenId;
-			const almacenCambio =
-				newAlmacenId !== undefined && newAlmacenId !== oldAlmacenId;
-
-			if (newStock !== undefined && almacenCambio) {
-				// Caso combinado: stock + almacén cambiaron simultáneamente
-				// Clear old almacén, set new stock en new almacén
-				if (oldAlmacenId) {
-					await upsertStockUbicacion(tx, {
-						productoId: updated.id,
-						tipoUbicacion: "almacen",
-						ubicacionId: oldAlmacenId,
-						modo: "set",
-						valor: 0,
-					});
-				}
-				if (newAlmacenId) {
-					await upsertStockUbicacion(tx, {
-						productoId: updated.id,
-						tipoUbicacion: "almacen",
-						ubicacionId: newAlmacenId,
-						modo: "set",
-						valor: newStock,
-					});
-				}
-			} else if (newStock !== undefined) {
-				// Solo cambió stock: set en la ubicación actual
-				if (oldAlmacenId) {
-					await upsertStockUbicacion(tx, {
-						productoId: updated.id,
-						tipoUbicacion: "almacen",
-						ubicacionId: oldAlmacenId,
-						modo: "set",
-						valor: newStock,
-					});
-				}
-			} else if (almacenCambio) {
-				// Solo cambió almacén: mover stock
-				if (oldStock > 0) {
-					if (oldAlmacenId) {
-						await upsertStockUbicacion(tx, {
-							productoId: updated.id,
-							tipoUbicacion: "almacen",
-							ubicacionId: oldAlmacenId,
-							modo: "increment",
-							delta: -oldStock,
-						});
-					}
-					if (newAlmacenId) {
-						await upsertStockUbicacion(tx, {
-							productoId: updated.id,
-							tipoUbicacion: "almacen",
-							ubicacionId: newAlmacenId,
-							modo: "increment",
-							delta: oldStock,
-						});
-					}
-				}
-			}
 
 			return updated;
 		});

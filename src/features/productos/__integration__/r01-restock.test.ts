@@ -38,6 +38,7 @@ describe('Reposición R1 con PostgreSQL desechable', () => {
     assertDisposableDatabaseIdentity(identity, process.env);
     ({ tenantId } = await prisma.tenant.create({ data: { nombre, slug: nombre } }));
     await prisma.moneda.upsert({ where: { codigo: 'CUP' }, create: { codigo: 'CUP', nombre: 'Peso', simbolo: '$' }, update: {} });
+    await prisma.moneda.upsert({ where: { codigo: 'USD' }, create: { codigo: 'USD', nombre: 'Dólar', simbolo: '$' }, update: {} });
     await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: 'CUP', updatedBy: nombre } });
     const now = new Date();
     const year = now.getUTCFullYear(), month = now.getUTCMonth();

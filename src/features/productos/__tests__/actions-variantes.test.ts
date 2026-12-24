@@ -97,7 +97,7 @@ const validInput = {
   ],
   precioCosto: 500,
   precioVenta: 900,
-  stockInicial: 3,
+  stockInicial: 0,
   stockMinimo: 1,
   categoriaId: 'category-1',
   almacenId: 'warehouse-1',
@@ -128,7 +128,7 @@ describe('acciones de variantes', () => {
     }));
   });
 
-  it('persiste cada combinación como producto vendible con SKU y stock propios', async () => {
+  it('persiste cada combinación como producto vendible con SKU propio y stock cero', async () => {
     const result = await createPlantillaVariantesAction(validInput);
 
     expect(result).toMatchObject({ id: 'template-1', tenantId: 'tenant-a' });
@@ -142,13 +142,14 @@ describe('acciones de variantes', () => {
         atributoJson: { Talla: 'S', Color: 'Azul' },
       }),
     }));
-    expect(upsertStockUbicacion).toHaveBeenCalledTimes(4);
-    expect(upsertStockUbicacion).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ productoId: 'product-CAM-S-AZUL', valor: 3 }),
-    );
+    expect(upsertStockUbicacion).not.toHaveBeenCalled();
+    expect(mocks.transaction.producto.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ stock: 0 }) }));
   });
 
+  it('rechaza una generación con stock inicial positivo sin entrada documentada', async () => {
+    await expect(createPlantillaVariantesAction({ ...validInput, stockInicial: 3 })).rejects.toMatchObject({ code: 'STOCK_INICIAL_REQUIERE_ENTRADA' });
+    expect(mocks.transaction.producto.create).not.toHaveBeenCalled();
+  });
   it('reintenta con sufijo cuando un SKU base ya está ocupado por otro producto', async () => {
     mocks.prisma.producto.findMany.mockResolvedValueOnce([{
       id: 'other-product', sku: 'CAM-S-AZUL', plantillaId: null, atributoJson: null,
