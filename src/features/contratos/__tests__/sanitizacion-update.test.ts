@@ -122,7 +122,7 @@ describe('CTF-2 saneamiento del PUT de contratos', () => {
       expect(result.success).toBe(true);
       expect(prisma.contrato.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { contratoId: 'ct-1' },
+          where: { contratoId: 'ct-1', estado: { notIn: ['FINALIZADO', 'ANULADO'] } },
           data: expect.objectContaining({ monto: '700', observaciones: 'Actualización de contenido' }),
         }),
       );

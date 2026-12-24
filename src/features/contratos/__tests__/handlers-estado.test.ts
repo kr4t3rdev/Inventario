@@ -122,7 +122,7 @@ describe('CTF-1 handlers de estado de contratos', () => {
           tenantId: 'tenant-A',
           estado: { in: ['PENDIENTE_APROBACION'] },
         },
-        data: { estado: 'APROBADO' },
+        data: { estado: 'APROBADO', aprobadoPor: 'user-a', fechaAprobacion: expect.any(Date) },
       });
     });
 

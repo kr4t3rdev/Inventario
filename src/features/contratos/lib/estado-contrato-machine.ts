@@ -58,3 +58,10 @@ export function assertTransicionValida(desde: EstadoContrato, hacia: EstadoContr
     );
   }
 }
+
+/** Efectos del ciclo de vida, iguales para transición individual y masiva. */
+export function datosTransicion(estado: EstadoContrato, actorId: string, fecha: Date = new Date()) {
+  if (estado === 'APROBADO') return { estado, aprobadoPor: actorId, fechaAprobacion: fecha };
+  if (estado === 'ACTIVO' || estado === 'FINALIZADO') return { estado };
+  return { estado, aprobadoPor: null, fechaAprobacion: null };
+}

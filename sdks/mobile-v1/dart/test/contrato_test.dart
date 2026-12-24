@@ -22,7 +22,7 @@ void main() {
       // TODO
     });
 
-    // 
+    // Identificador del cliente; null para contrato de proveedor.
     // String clienteId
     test('to test the property `clienteId`', () async {
       // TODO

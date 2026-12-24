@@ -68,13 +68,14 @@ export function calcularAlertasVencimiento(
   for (const contrato of contratos) {
     if (contrato.estado !== 'ACTIVO' || !contrato.fechaFin) continue;
 
-    const diasRestantes = Math.ceil((contrato.fechaFin.getTime() - hoy.getTime()) / MS_POR_DIA);
+    const diferenciaMs = contrato.fechaFin.getTime() - hoy.getTime();
+    const diasRestantes = Math.ceil(diferenciaMs / MS_POR_DIA);
     const configTenant = configsPorTenant.has(contrato.tenantId)
       ? { diasAvisoVencimiento: configsPorTenant.get(contrato.tenantId)! }
       : null;
     const diasAviso = resolverDiasAviso(contrato, configTenant);
 
-    if (diasRestantes >= 0 && diasRestantes <= diasAviso) {
+    if (diferenciaMs >= 0 && diasRestantes <= diasAviso) {
       alertas.push({
         contratoId: contrato.contratoId,
         tenantId: contrato.tenantId,
@@ -83,8 +84,8 @@ export function calcularAlertasVencimiento(
         mensaje: `El contrato vence en ${diasRestantes} ${diasRestantes === 1 ? 'día' : 'días'}.`,
         accionRequerida: diasRestantes <= 7,
       });
-    } else if (diasRestantes < 0 && -diasRestantes <= ANTIGUEDAD_MAXIMA_VENCIDO_DIAS) {
-      const diasVencido = -diasRestantes;
+    } else if (diferenciaMs < 0 && -diferenciaMs <= ANTIGUEDAD_MAXIMA_VENCIDO_DIAS * MS_POR_DIA) {
+      const diasVencido = Math.ceil(-diferenciaMs / MS_POR_DIA);
       alertas.push({
         contratoId: contrato.contratoId,
         tenantId: contrato.tenantId,
