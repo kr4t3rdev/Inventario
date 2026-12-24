@@ -43,6 +43,7 @@ interface ExchangeManagerProps {
    * (feature moneda-principal-cambio). El servidor valida igualmente.
    */
   puedeCambiarMonedaPrincipal?: boolean;
+  puedeGestionarCatalogoGlobal?: boolean;
 }
 
 /**
@@ -54,6 +55,7 @@ interface ExchangeManagerProps {
  */
 export function ExchangeManager({
   puedeCambiarMonedaPrincipal = false,
+  puedeGestionarCatalogoGlobal = false,
 }: ExchangeManagerProps) {
   const shouldReduceMotion = useReducedMotion();
   const [showMonedaForm, setShowMonedaForm] = useState(false);
@@ -312,10 +314,10 @@ export function ExchangeManager({
               <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                 Monedas disponibles
               </h3>
-              <Button onClick={() => setShowMonedaForm(true)}>
+              {puedeGestionarCatalogoGlobal && (<Button onClick={() => setShowMonedaForm(true)}>
                 <Plus className="mr-2 h-4 w-4" />
                 Nueva moneda
-              </Button>
+              </Button>)}
             </div>
 
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -364,9 +366,9 @@ export function ExchangeManager({
                             </Badge>
                           )}
                         </div>
-                        <Button variant="ghost" size="sm" onClick={() => handleEditMoneda(moneda)}>
+                        {puedeGestionarCatalogoGlobal && (<Button variant="ghost" size="sm" onClick={() => handleEditMoneda(moneda)}>
                           Editar
-                        </Button>
+                        </Button>)}
                       </div>
                     </CardContent>
                   </Card>
@@ -378,10 +380,10 @@ export function ExchangeManager({
               <Card className={cn(surfaceCardClass, 'border-dashed')}>
                 <CardContent className="flex flex-col items-center justify-center gap-4 py-10">
                   <p className="text-sm text-muted-foreground">No hay monedas configuradas.</p>
-                  <Button onClick={() => setShowMonedaForm(true)}>
+                  {puedeGestionarCatalogoGlobal && (<Button onClick={() => setShowMonedaForm(true)}>
                     <Plus className="mr-2 h-4 w-4" />
                     Crear primera moneda
-                  </Button>
+                  </Button>)}
                 </CardContent>
               </Card>
             )}
@@ -392,10 +394,10 @@ export function ExchangeManager({
               <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                 Tasas de cambio actuales
               </h3>
-              <Button onClick={() => setShowTasaForm(true)}>
+              {puedeGestionarCatalogoGlobal && (<Button onClick={() => setShowTasaForm(true)}>
                 <Plus className="mr-2 h-4 w-4" />
                 Actualizar tasa
-              </Button>
+              </Button>)}
             </div>
 
             <div className="grid gap-4">
@@ -451,10 +453,10 @@ export function ExchangeManager({
                   <p className="text-sm text-muted-foreground">
                     No hay tasas de cambio configuradas.
                   </p>
-                  <Button onClick={() => setShowTasaForm(true)}>
+                  {puedeGestionarCatalogoGlobal && (<Button onClick={() => setShowTasaForm(true)}>
                     <Plus className="mr-2 h-4 w-4" />
                     Configurar primera tasa
-                  </Button>
+                  </Button>)}
                 </CardContent>
               </Card>
             )}
@@ -470,7 +472,7 @@ export function ExchangeManager({
         </Tabs>
       </motion.div>
 
-      {showMonedaForm && (
+      {puedeGestionarCatalogoGlobal && showMonedaForm && (
         <MonedaForm
           moneda={editingMoneda}
           onClose={handleCloseMonedaForm}
@@ -481,7 +483,7 @@ export function ExchangeManager({
         />
       )}
 
-      {showTasaForm && (
+      {puedeGestionarCatalogoGlobal && showTasaForm && (
         <TasaCambioForm
           onClose={() => setShowTasaForm(false)}
           refreshKey={refreshKey}

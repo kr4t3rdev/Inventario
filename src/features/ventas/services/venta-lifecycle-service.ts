@@ -746,8 +746,8 @@ export const VentaLifecycleService = {
 
       // Capa de contabilidad formal: los asientos de la venta se anulan con su
       // contraasiento (ingreso reconocido, costo devengado y cobro al contado)
-      // antes de retirar los documentos que los originaron. Con la capa
-      // apagada la reversa no hace nada.
+      // antes de retirar los documentos que los originaron, aun con la emisión
+      // formal apagada si existe el asiento original.
       await reverseFormalEntries(tx, { tenantId, userId: user.userId }, [
         ...(currentVenta.factura?.idFactura
           ? [{ tipo: 'factura', id: currentVenta.factura.idFactura }]

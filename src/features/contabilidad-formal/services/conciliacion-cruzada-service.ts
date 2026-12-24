@@ -159,7 +159,13 @@ async function leerConciliacionEnSnapshot(
 		where: { tenantId },
 		select: { rol: true, cuentaId: true },
 	});
-	const cuentaIdsMapeadas = [...new Set(roles.map((rol) => rol.cuentaId))];
+	const cuentasBancarias = await db.cuentaBancaria.findMany({
+		where: { tenantId, isActive: true },
+		select: { saldo: true, moneda: true, cuentaContableInicialId: true },
+	});
+	const linkedIds = [...new Set(cuentasBancarias.flatMap(cuenta =>
+		cuenta.cuentaContableInicialId ? [cuenta.cuentaContableInicialId] : []))];
+	const cuentaIdsMapeadas = [...new Set([...roles.map((rol) => rol.cuentaId), ...linkedIds])];
 	const cuentasActivas = cuentaIdsMapeadas.length === 0
 		? []
 		: await db.cuentaContable.findMany({
@@ -169,7 +175,7 @@ async function leerConciliacionEnSnapshot(
 					activa: true,
 					aceptaMovimiento: true,
 				},
-				select: { cuentaContableId: true },
+				select: { cuentaContableId: true, tipo: true, naturaleza: true },
 			});
 	const cuentasValidas = new Set(cuentasActivas.map((cuenta) => cuenta.cuentaContableId));
 	const cuentasPorRol = new Map<string, string>(
@@ -178,10 +184,25 @@ async function leerConciliacionEnSnapshot(
 			.map((rol) => [rol.rol, rol.cuentaId]),
 	);
 
+	const genericTreasuryIds = ROLES_POR_RUBRO.TESORERIA.map(r => cuentasPorRol.get(r))
+		.filter((id): id is string => Boolean(id));
+	const exclusiveIds = linkedIds.filter(id => !genericTreasuryIds.includes(id));
+	const links = exclusiveIds.length ? await db.cuentaBancaria.findMany({
+		where: { tenantId, cuentaContableInicialId: { in: exclusiveIds } },
+		select: { cuentaContableInicialId: true },
+	}) : [];
+	const linkedValid = exclusiveIds.every(id => {
+		const account = cuentasActivas.find(c => c.cuentaContableId === id);
+		return account?.tipo === 'ACTIVO' && account.naturaleza === 'DEUDORA' &&
+			!roles.some(role => role.cuentaId === id) &&
+			links.filter(link => link.cuentaContableInicialId === id).length === 1;
+	});
+	const treasuryIds = [...new Set([...genericTreasuryIds, ...(linkedValid ? exclusiveIds : [])])];
+
 	const [tesoreriaLibros, cxcLibros, cxpLibros] = await Promise.all([
 		saldoLibros(db,
 			tenantId,
-			ROLES_POR_RUBRO.TESORERIA.map((r) => cuentasPorRol.get(r)).filter((id): id is string => !!id),
+			treasuryIds,
 		),
 		saldoLibros(db,
 			tenantId,
@@ -193,11 +214,7 @@ async function leerConciliacionEnSnapshot(
 		),
 	]);
 
-	const [cuentasBancarias, cxcOperativo, cxpOperativo] = await Promise.all([
-		db.cuentaBancaria.findMany({
-			where: { tenantId, isActive: true },
-			select: { saldo: true, moneda: true },
-		}),
+	const [cxcOperativo, cxpOperativo] = await Promise.all([
 		db.cuentaPorCobrar.findMany({
 			where: { tenantId, estado: { not: 'ANULADA' } },
 			select: {
@@ -491,11 +508,12 @@ async function leerConciliacionEnSnapshot(
 		rubro(
 			'TESORERIA',
 			tesoreriaLibros,
-			tesoreriaOperativo,
-			rolesCompletosPorRubro('TESORERIA')
+			linkedValid ? tesoreriaOperativo : null,
+			rolesCompletosPorRubro('TESORERIA') && linkedValid
 				&& cuentasBancariasFuncionales.length > 0
 				&& !cuentaBancariaNoComparable,
-			cuentaBancariaNoComparable
+			!linkedValid ? 'El vínculo de una cuenta bancaria no es exclusivo o válido.'
+				: cuentaBancariaNoComparable
 				? 'Las cuentas bancarias activas incluyen moneda distinta de la funcional sin valoración funcional persistida.'
 				: undefined,
 		),

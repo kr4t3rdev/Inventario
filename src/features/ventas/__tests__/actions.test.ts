@@ -18,8 +18,9 @@ vi.mock("@/lib/services/audit-log-service", () => ({
 const { mockTx } = vi.hoisted(() => {
 	const mockTx = {
 		turnoPuntoVenta: { findFirst: vi.fn().mockResolvedValue({ id: "turno-1", puntoDeVentaId: "pv-1", estado: "ABIERTO" }) },
-		$queryRaw: vi.fn(),
-		$executeRaw: vi.fn(),
+		$queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+		$executeRaw: vi.fn().mockResolvedValue(1),
+		asiento: { findMany: vi.fn().mockResolvedValue([]) },
 		serieFacturacion: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 		venta: {
 			create: vi.fn(),

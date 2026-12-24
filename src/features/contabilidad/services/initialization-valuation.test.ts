@@ -39,13 +39,13 @@ describe('valoración FX de la apertura', () => {
     expect(valued).toMatchObject({ tasaCambio: 420, montoFuncional: 42000 });
   });
 
-  it('el mapa de tasas tiene precedencia sobre la tasa del origen', () => {
-    const [valued] = valueOpeningAccounts({
-      ...base,
-      tasas: { USD: '400' },
-      cuentas: [{ ...base.cuentas[0], moneda: 'USD', saldoInicial: '100', origen: { tipo: 'CAPITAL_SOCIAL', tercero: 'Socio QA', tasaCambio: '420' } }],
-    });
-    expect(valued).toMatchObject({ tasaCambio: 400, montoFuncional: 40000 });
+  it('R26 rechaza tasas contradictorias y acepta valores decimales equivalentes', () => {
+    const input = { ...base, tasas: { USD: '400' },
+      cuentas: [{ ...base.cuentas[0], moneda: 'USD', saldoInicial: '100',
+        origen: { tipo: 'CAPITAL_SOCIAL' as const, tercero: 'Socio QA', tasaCambio: '420' } }] };
+    expect(() => valueOpeningAccounts(input)).toThrowError(expect.objectContaining({ code: 'INITIALIZATION_FX_CONFLICT' }));
+    expect(valueOpeningAccounts({ ...input, cuentas: [{ ...input.cuentas[0], origen: { ...input.cuentas[0].origen, tasaCambio: '400.00' } }] })[0])
+      .toMatchObject({ tasaCambio: 400, montoFuncional: 40000 });
   });
 
   it('falla cerrado si una cuenta extranjera con saldo no tiene tasa', () => {

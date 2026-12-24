@@ -3,6 +3,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { buildFunctionalValuation } from '@/features/contabilidad-formal/lib/functional-valuation';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
+import { resolveOpeningRate } from './initialization-valuation';
 import { parseCutoffDate, type InitialDebtDetail } from './initialization-coordinator';
 
 const requestSchema = z.object({
@@ -56,12 +57,12 @@ export async function persistInitialDebt(
   if (Number.isNaN(fechaOperacion.getTime())) {
     throw new ActionError('La deuda en divisa requiere valoración FX verificable', 'INITIALIZATION_FX_REQUIRED');
   }
-  const rate = request.tasaCambio ?? request.tasas?.[request.moneda];
+  const rate = resolveOpeningRate(request.moneda, currency, request.tasas?.[request.moneda], request.tasaCambio);
   const valuation = buildFunctionalValuation({
     monto: Number(request.saldoInicial),
     moneda: request.moneda,
     functionalCurrency: currency,
-    tasaCambio: rate === undefined ? null : Number(rate),
+    tasaCambio: rate ?? null,
     fechaOperacion,
     source: EVIDENCE_SOURCE,
   });

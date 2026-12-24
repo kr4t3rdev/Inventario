@@ -28,6 +28,7 @@ describe('tenant accounting policy service', () => {
     prismaMock.reconciliacionVenta.count.mockResolvedValue(0);
     prismaMock.reconciliacionServicio.count.mockResolvedValue(0);
     prismaMock.reconciliacionGasto.count.mockResolvedValue(0);
+    prismaMock.asiento.count.mockResolvedValue(0);
     prismaMock.accountingPolicyTenantApproval.findUnique.mockResolvedValue(null);
     auditMock.logStrict.mockResolvedValue({ id: 'audit-1' });
     metricsMock.accountingPolicyProvisioningCounter.inc.mockReset();
@@ -66,6 +67,19 @@ describe('tenant accounting policy service', () => {
     expect(prismaMock.moneda.findFirst).not.toHaveBeenCalled();
   });
 
+  it('R26 #144 rejects initial-only request if policy exists when lock is held', async () => {
+    prismaMock.tenantAccountingPolicy.findUnique.mockResolvedValue({
+      tenantId: 'tenant-a', functionalCurrencyCode: 'CUP', updatedBy: 'first',
+    });
+    const { provisionTenantAccountingPolicy } = await import('./tenant-accounting-policy-service');
+    await expect(provisionTenantAccountingPolicy({
+      tenantId: 'tenant-a', functionalCurrencyCode: 'USD', actorUserId: 'second',
+      origin: 'TENANT_UI', reason: 'Concurrent first initialization', correlationId: 'r26',
+      allowCurrencyChange: false,
+    })).rejects.toMatchObject({ code: 'FEATURE_NOT_AVAILABLE' });
+    expect(prismaMock.tenantAccountingPolicy.update).not.toHaveBeenCalled();
+  });
+
   it('blocks a currency change after immutable accounting evidence exists', async () => {
     prismaMock.tenantAccountingPolicy.findUnique.mockResolvedValue({
       tenantId: 'tenant-a',
@@ -78,6 +92,7 @@ describe('tenant accounting policy service', () => {
     const { setTenantAccountingPolicy } = await import('./tenant-accounting-policy-service');
 
     await expect(setTenantAccountingPolicy({
+      allowCurrencyChange: true,
       tenantId: 'tenant-a',
       functionalCurrencyCode: 'USD',
       updatedBy: 'user-new',
@@ -96,6 +111,7 @@ describe('tenant accounting policy service', () => {
     const { setTenantAccountingPolicy } = await import('./tenant-accounting-policy-service');
 
     await expect(setTenantAccountingPolicy({
+      allowCurrencyChange: true,
       tenantId: 'tenant-a',
       functionalCurrencyCode: 'XYZ',
       updatedBy: 'user-a',
@@ -315,6 +331,7 @@ describe('tenant accounting policy service', () => {
     const { setTenantAccountingPolicy } = await import('./tenant-accounting-policy-service');
 
     const result = await setTenantAccountingPolicy({
+      allowCurrencyChange: true,
       tenantId: 'tenant-a',
       functionalCurrencyCode: 'CUP',
       updatedBy: 'user-new',
@@ -350,6 +367,7 @@ describe('tenant accounting policy service', () => {
     const { setTenantAccountingPolicy } = await import('./tenant-accounting-policy-service');
 
     await expect(setTenantAccountingPolicy({
+      allowCurrencyChange: true,
       tenantId: 'tenant-a',
       functionalCurrencyCode: 'CUP',
       updatedBy: 'user-new',
@@ -377,6 +395,7 @@ describe('tenant accounting policy service', () => {
     const { setTenantAccountingPolicy } = await import('./tenant-accounting-policy-service');
 
     const result = await setTenantAccountingPolicy({
+      allowCurrencyChange: true,
       tenantId: 'tenant-a',
       functionalCurrencyCode: 'CUP',
       updatedBy: 'user-new',

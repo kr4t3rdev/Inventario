@@ -14,6 +14,9 @@ describe('reverseExpenseEffects advance applications', () => {
 
   it('reverses only the remaining application movements scoped to the tenant', async () => {
     const tx = {
+      asiento: { findMany: vi.fn().mockResolvedValue([]) },
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([{ version: 0 }]),
       reconciliacionGasto: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
       anticipoMovimiento: {
         findMany: vi.fn().mockResolvedValue([

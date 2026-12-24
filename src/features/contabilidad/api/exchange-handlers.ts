@@ -91,6 +91,7 @@ export async function createMoneda(request: NextRequest) {
     const authResultUser = await authenticateUser(request)
     if ('status' in authResultUser) return authResultUser as Response
     const user = authResultUser.user
+    if (user.role !== 'admin') return NextResponse.json({ success: false, error: 'Solo administración global puede gestionar el catálogo', code: 'FORBIDDEN' }, { status: 403 })
     const body = await request.json()
     const validatedData = MonedaSchema.parse(body)
     const existingMoneda = await prisma.moneda.findUnique({ where: { codigo: validatedData.codigo } })
@@ -111,6 +112,7 @@ export async function updateMoneda(request: NextRequest, { params }: { params: P
     const authResultUser = await authenticateUser(request)
     if ('status' in authResultUser) return authResultUser as Response
     const user = authResultUser.user
+    if (user.role !== 'admin') return NextResponse.json({ success: false, error: 'Solo administración global puede gestionar el catálogo', code: 'FORBIDDEN' }, { status: 403 })
     const { codigo } = await params; const body = await request.json(); const validatedData = UpdateMonedaSchema.parse(body)
     const monedaExistente = await prisma.moneda.findUnique({ where: { codigo } })
     if (!monedaExistente) return NextResponse.json({ success: false, error: 'Moneda no encontrada', code: 'CURRENCY_NOT_FOUND' }, { status: 404 })
@@ -147,6 +149,7 @@ export async function createTasa(request: NextRequest) {
     const authResultUser = await authenticateUser(request)
     if ('status' in authResultUser) return authResultUser as Response
     const user = authResultUser.user
+    if (user.role !== 'admin') return NextResponse.json({ success: false, error: 'Solo administración global puede gestionar el catálogo', code: 'FORBIDDEN' }, { status: 403 })
     const body = await request.json(); const validatedData = TasaCambioSchema.parse(body)
     const monedaOrigen = await exchangeRateProvider.getCurrency(validatedData.monedaOrigenId)
     if (!monedaOrigen) return NextResponse.json({ success: false, error: 'Moneda origen no encontrada', code: 'SOURCE_CURRENCY_NOT_FOUND' }, { status: 404 })

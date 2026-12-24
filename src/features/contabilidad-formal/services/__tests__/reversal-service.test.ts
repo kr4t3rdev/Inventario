@@ -4,7 +4,7 @@
  * Cubre el asiento inverso inmutable, el enlace entre ambos asientos, la
  * idempotencia y el comportamiento fail-closed ante un enlace inconsistente.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../posting-engine', () => ({
 	insertarAsientoConNumeracion: vi.fn(),
@@ -15,9 +15,6 @@ vi.mock('@/features/contabilidad/services/accounting-tenant-lock-service', () =>
 vi.mock('@/features/contabilidad/services/accounting-period-version-lock', () => ({
 	advanceAccountingPeriodVersion: vi.fn().mockResolvedValue(undefined),
 	lockAccountingPeriodVersion: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../../lib/modo-tenant', () => ({
-	resolverModoTenant: vi.fn(),
 }));
 vi.mock('@/lib/services/periodo-contable-guard', () => ({
 	PeriodoGuard: { assertWritable: vi.fn() },
@@ -30,7 +27,6 @@ import { Prisma } from '@/generated/prisma/client';
 import { PeriodoContableService } from '@/lib/services/periodo-contable-service';
 import { PeriodoGuard } from '@/lib/services/periodo-contable-guard';
 import { insertarAsientoConNumeracion } from '../posting-engine';
-import { resolverModoTenant } from '../../lib/modo-tenant';
 import { reverseFormalEntries } from '../reversal-service';
 import type { PostingTx } from '../posting-engine';
 
@@ -86,7 +82,7 @@ describe('reversal service', () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		vi.mocked(resolverModoTenant).mockResolvedValue('enforce');
+		vi.stubEnv('CONTABILIDAD_FORMAL_MODE', 'enforce');
 		vi.mocked(PeriodoGuard.assertWritable).mockResolvedValue({
 			permitido: true,
 		} as never);
@@ -100,9 +96,12 @@ describe('reversal service', () => {
 		} as never);
 	});
 
-	it('no invierte nada mientras la capa formal esta apagada', async () => {
-		vi.mocked(resolverModoTenant).mockResolvedValue('off');
+	afterEach(() => vi.unstubAllEnvs());
+
+	it('no inventa un asiento cuando no existe original, aun con capa apagada', async () => {
+		vi.stubEnv('CONTABILIDAD_FORMAL_MODE', 'off');
 		const tx = crearTxMock();
+		tx.asiento.findMany.mockResolvedValue([]);
 
 		await expect(
 			reverseFormalEntries(tx as unknown as PostingTx, contexto, [
@@ -110,7 +109,7 @@ describe('reversal service', () => {
 			]),
 		).resolves.toEqual([]);
 
-		expect(tx.asiento.findMany).not.toHaveBeenCalled();
+		expect(tx.asiento.findMany).toHaveBeenCalled();
 		expect(insertarAsientoConNumeracion).not.toHaveBeenCalled();
 	});
 
@@ -161,12 +160,14 @@ describe('reversal service', () => {
 			tenantId: 'tenant-1',
 			diarioId: 'diario-1',
 			numero: 7,
+			fecha: new Date(Date.now() - 60_000),
 			estado: 'ANULADO',
 			revertidoPorId: 'asiento-reverso-1',
 			lineas,
 		});
 		tx.asiento.findUnique.mockResolvedValue({
 			asientoId: 'asiento-reverso-1',
+			fecha: new Date(Date.now() - 30_000),
 			estado: 'CONTABILIZADO',
 		});
 
@@ -186,12 +187,14 @@ describe('reversal service', () => {
 			tenantId: 'tenant-1',
 			diarioId: 'diario-1',
 			numero: 7,
+			fecha: new Date(Date.now() - 60_000),
 			estado: 'ANULADO',
 			revertidoPorId: 'asiento-reverso-1',
 			lineas,
 		});
 		tx.asiento.findUnique.mockResolvedValue({
 			asientoId: 'asiento-reverso-1',
+			fecha: new Date(Date.now() - 30_000),
 			estado: 'ANULADO',
 		});
 
@@ -226,6 +229,7 @@ describe('reversal service', () => {
 			tenantId: 'tenant-1',
 			diarioId: 'diario-1',
 			numero: 7,
+			fecha: new Date(Date.now() - 60_000),
 			estado: 'CONTABILIZADO',
 			revertidoPorId: null,
 			lineas: [lineas[0]],
@@ -237,4 +241,42 @@ describe('reversal service', () => {
 			]),
 		).rejects.toMatchObject({ code: 'ASIENTO_ORIGEN_INVALIDO' });
 	});
+	it('R26 #142 revierte asiento real aunque el modo operativo esté apagado', async () => {
+		vi.stubEnv('CONTABILIDAD_FORMAL_MODE', 'off');
+		const tx = crearTxMock();
+		expect(await reverseFormalEntries(tx as unknown as PostingTx, contexto, [
+			{ tipo: 'factura', id: 'factura-1' },
+		])).toEqual(['asiento-reverso-1']);
+		expect(insertarAsientoConNumeracion).toHaveBeenCalledTimes(1);
+		expect(tx.asiento.updateMany).toHaveBeenCalledTimes(1);
+	});
+
+	it('R26 #143 no contabiliza contraasiento antes de su fecha original', async () => {
+		const tx = crearTxMock();
+		tx.asiento.findFirst.mockResolvedValue({
+			asientoId: 'asiento-1', tenantId: 'tenant-1', diarioId: 'diario-1', numero: 7,
+			fecha: new Date(Date.now() + 60_000), estado: 'CONTABILIZADO', revertidoPorId: null, lineas,
+		});
+		await expect(reverseFormalEntries(tx as unknown as PostingTx, contexto, [
+			{ tipo: 'factura', id: 'factura-1' },
+		])).rejects.toMatchObject({ code: 'ASIENTO_FECHA_FUTURA' });
+		expect(insertarAsientoConNumeracion).not.toHaveBeenCalled();
+		expect(tx.asiento.updateMany).not.toHaveBeenCalled();
+	});
+
+	it('R26 #143 no valida un vínculo histórico cuyo inverso precede al original', async () => {
+		const tx = crearTxMock();
+		tx.asiento.findFirst.mockResolvedValue({
+			asientoId: 'asiento-1', estado: 'ANULADO', revertidoPorId: 'asiento-reverso-1',
+			fecha: new Date(Date.now() - 30_000), lineas,
+		});
+		tx.asiento.findUnique.mockResolvedValue({
+			asientoId: 'asiento-reverso-1', estado: 'CONTABILIZADO', fecha: new Date(Date.now() - 60_000),
+		});
+		await expect(reverseFormalEntries(tx as unknown as PostingTx, contexto, [
+			{ tipo: 'factura', id: 'factura-1' },
+		])).rejects.toMatchObject({ code: 'ASIENTO_REVERSO_INCONSISTENTE' });
+		expect(tx.asiento.updateMany).not.toHaveBeenCalled();
+	});
+
 });

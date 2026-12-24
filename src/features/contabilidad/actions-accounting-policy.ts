@@ -10,13 +10,13 @@ import { prisma } from '@/lib/prisma';
 import { ActionError, withAction } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { resolverMonedaPrincipal } from '@/lib/services/moneda-principal-service';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { hasFeature, requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 
 import {
   classifyAccountingPolicyEvidence,
   type AccountingEvidenceClient,
 } from './services/accounting-policy-evidence-service';
-import { provisionTenantAccountingPolicy } from './services/tenant-accounting-policy-service';
+import { provisionTenantAccountingPolicy, TenantAccountingPolicyError } from './services/tenant-accounting-policy-service';
 
 const allowedReturnPaths = new Set([
   '/busy/contabilidad/balance-resultados',
@@ -108,7 +108,7 @@ export const setInitialAccountingPolicyAction = withAction(
       where: { tenantId },
       select: { functionalCurrencyCode: true },
     });
-    if (existingPolicy) {
+    if (existingPolicy && existingPolicy.functionalCurrencyCode !== parsed.functionalCurrencyCode) {
       requireFeature(user, 'moneda-principal-cambio', 'cambiar la moneda principal');
     }
 
@@ -117,8 +117,15 @@ export const setInitialAccountingPolicyAction = withAction(
       functionalCurrencyCode: parsed.functionalCurrencyCode,
       actorUserId: user.userId,
       origin: 'TENANT_UI',
+      allowCurrencyChange: hasFeature(user, 'moneda-principal-cambio'),
       reason: parsed.reason,
       correlationId: randomUUID(),
+    }).catch((error: unknown) => {
+      if (error instanceof TenantAccountingPolicyError &&
+          ['FEATURE_NOT_AVAILABLE', 'FUNCTIONAL_CURRENCY_IMMUTABLE'].includes(error.code)) {
+        throw new ActionError(error.message, error.code);
+      }
+      throw error;
     });
     if (result.result === 'BLOCKED') {
       throw new ActionError(

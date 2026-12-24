@@ -113,7 +113,7 @@ const txClient = {
   deudaCash: { count: vi.fn() },
   prestamoCash: { count: vi.fn() },
   tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: 'CUP' }) },
-  asiento: { count: vi.fn() },
+  asiento: { count: vi.fn(), findFirst: vi.fn() },
   aperturaPeriodo: { count: vi.fn() },
   auditLog: { create: vi.fn() },
 };
@@ -1145,6 +1145,7 @@ describe('Cuentas Bancarias Actions', () => {
 
     it('carga un anticipo de cliente a fecha de corte con la valoración de la apertura', async () => {
       txClient.anticipo.create.mockResolvedValue({ anticipoId: 'ant-1' });
+      txClient.asiento.findFirst.mockResolvedValue({ asientoId: 'as-ant-1' });
       const input = {
         idempotencyKey: 'onboarding-advance',
         fechaCorte: '2026-11-01',
@@ -1169,6 +1170,10 @@ describe('Cuentas Bancarias Actions', () => {
           montoOriginal: 50, montoFinanciado: 0, saldoDisponible: 0, moneda: 'CUP',
         }),
       }));
+      expect(txClient.asiento.findFirst).toHaveBeenCalledWith({
+        where: { tenantId: 't1', periodoId: 'p1', origenTipo: 'anticipo_movimiento', origenId: 'm1', estado: 'CONTABILIZADO' },
+        select: { asientoId: true },
+      });
       expect(registrarMovimientoEfectivoAnticipo).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
