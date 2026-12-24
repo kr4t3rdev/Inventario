@@ -1,3 +1,4 @@
+import type { CashFxSettlement } from './cash-fx-settlement';
 import type { Prisma } from '@/generated/prisma/client';
 import { cashCreatePayloadHash } from '@/lib/services/cash-create-idempotency';
 
@@ -12,7 +13,7 @@ type AllocationFingerprintInput = Pick<Prisma.CashPaymentInterestAllocationGetPa
  * @param {AllocationFingerprintInput} allocation - Evidencia persistida de la distribución.
  * @returns {string} Huella canónica del evento.
  */
-export function cashPaymentAllocationFingerprint(allocation: AllocationFingerprintInput): string {
+export function cashPaymentAllocationFingerprint(allocation: AllocationFingerprintInput, settlement?: CashFxSettlement): string {
 	return cashCreatePayloadHash({
 		reconciliationId: allocation.reconciliacionId,
 		obligationType: allocation.obligationType,
@@ -29,5 +30,8 @@ export function cashPaymentAllocationFingerprint(allocation: AllocationFingerpri
 		ordinaryAllocated: allocation.ordinaryAllocated.toFixed(4),
 		moratoryAllocated: allocation.moratoryAllocated.toFixed(4),
 		principalAllocated: allocation.principalAllocated.toFixed(4),
+		...(settlement ? { settlementVersion: settlement.version, carryingRate: settlement.carryingRate,
+			originFingerprint: settlement.originFingerprint, principalCarrying: settlement.principalCarrying,
+			differenceFx: settlement.differenceFx } : {}),
 	});
 }

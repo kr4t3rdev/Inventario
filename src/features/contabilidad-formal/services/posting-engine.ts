@@ -560,6 +560,16 @@ function resolverMontos(
 	const activa = dif.gt(0) ? 'FX_POSITIVA' : dif.lt(0) ? 'FX_NEGATIVA' : 'SIN_DIFERENCIA_FX';
 	const total = funcional(evento.montoFuncional);
 	const resultado: Array<{ linea: PlantillaFila; monto: Prisma.Decimal }> = [];
+	const cash = evento.tipo === 'COBRO_PRESTAMO' || evento.tipo === 'PAGO_DEUDA';
+	if (cash && !dif.isZero()) {
+		const principalRole = evento.tipo === 'COBRO_PRESTAMO' ? 'PRESTAMOS_OTORGADOS' : 'DEUDAS_RECIBIDAS';
+		const principal = lineas.filter(l => l.montoRegla === 'TOTAL_MENOS_INTERESES');
+		if (principal.length !== 1 || principal[0].rolCuenta !== principalRole || principal[0].condicion ||
+			principal[0].lado !== (evento.tipo === 'COBRO_PRESTAMO' ? 'HABER' : 'DEBE') ||
+			lineas.some(l => l.montoRegla === 'DIFERENCIA_FX')) {
+			throw new ActionError('Plantilla cash incompatible con diferencia cambiaria', 'VALORACION_FX_INCOMPLETA');
+		}
+	}
 	for (const linea of lineas) {
 		if (linea.condicion && linea.condicion !== activa) continue;
 
@@ -601,6 +611,8 @@ function resolverMontos(
 				monto = total
 					.minus(funcional(evento.auxiliares?.intereses ?? 0))
 					.minus(funcional(evento.auxiliares?.interesesMoratorios ?? 0));
+				if (cash) monto = monto.plus(evento.tipo === 'COBRO_PRESTAMO' ? dif.negated() : dif);
+				if (cash && monto.lt(0)) throw new ActionError('Capital funcional inválido', 'VALORACION_FX_INCOMPLETA');
 				break;
 			case 'DIFERENCIA_FX':
 				monto = dif.abs();
@@ -614,6 +626,11 @@ function resolverMontos(
 		}
 		if (monto == null || !monto.gt(0)) continue;
 		resultado.push({ linea, monto: funcional(monto) });
+	}
+	if (cash && !dif.isZero()) {
+		resultado.push({ linea: { orden: lineas.length + 1, lado: dif.gt(0) ? 'HABER' : 'DEBE',
+			rolCuenta: dif.gt(0) ? 'DIFERENCIA_CAMBIARIA_INGRESO' : 'DIFERENCIA_CAMBIARIA_GASTO',
+			montoRegla: 'DIFERENCIA_FX', condicion: activa }, monto: dif.abs() });
 	}
 	return resultado;
 }

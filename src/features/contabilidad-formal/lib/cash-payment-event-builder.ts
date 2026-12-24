@@ -20,7 +20,7 @@ export interface CashPaymentEvent {
   fxEvidenceFingerprint: string | null;
   medioCobro?: 'CAJA' | 'BANCOS';
   referencia?: string;
-  auxiliares?: { intereses?: CashPaymentDecimalInput; interesesMoratorios?: CashPaymentDecimalInput };
+  auxiliares?: { intereses?: CashPaymentDecimalInput; interesesMoratorios?: CashPaymentDecimalInput; diferenciaFx?: CashPaymentDecimalInput };
 }
 
 export interface CashPaymentEventParams {
@@ -34,6 +34,7 @@ export interface CashPaymentEventParams {
   fxEvidenceFingerprint?: string | null;
   interest?: CashPaymentDecimalInput | null;
   moratoryInterest?: CashPaymentDecimalInput | null;
+  differenceFx?: CashPaymentDecimalInput | null;
   treasuryAccountType?: string | null;
   fecha: Date;
   reference?: string;
@@ -68,12 +69,13 @@ export function buildCashPaymentEvent(params: CashPaymentEventParams): CashPayme
     }),
     referencia: params.reference,
     ...(
-      interest == null && moratoryInterest == null
+      interest == null && moratoryInterest == null && params.differenceFx == null
         ? {}
         : {
             auxiliares: {
               ...(interest == null ? {} : { intereses: interest }),
               ...(moratoryInterest == null ? {} : { interesesMoratorios: moratoryInterest }),
+              ...(params.differenceFx == null ? {} : { diferenciaFx: params.differenceFx }),
             },
           }
     ),

@@ -8,15 +8,19 @@ const actionMocks = vi.hoisted(() => ({
   createDebt: vi.fn(),
   payLoan: vi.fn(),
   payDebt: vi.fn(),
+  quoteLoan: vi.fn(),
+  quoteDebt: vi.fn(),
 }));
 
 vi.mock('@/features/contabilidad/actions-prestamos-cash', () => ({
   createPrestamoCashAction: actionMocks.createLoan,
   registrarPagoPrestamoAction: actionMocks.payLoan,
+  getPrestamoCashPaymentQuoteAction: actionMocks.quoteLoan,
 }));
 vi.mock('@/features/contabilidad/actions-deudas-cash', () => ({
   createDeudaCashAction: actionMocks.createDebt,
   registrarPagoDeudaAction: actionMocks.payDebt,
+  getDeudaCashPaymentQuoteAction: actionMocks.quoteDebt,
 }));
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/lib/plan-access', () => ({ hasPlanFeature: () => false }));
@@ -253,7 +257,11 @@ describe('cash create form request lifecycle', () => {
             } as never}
             open onOpenChange={onOpenChange} cuentasBancarias={accounts} tiposPago={[{ tipoId: 'cash', nombre: 'Efectivo' }]}
           />;
+      const quote = kind === 'debt' ? actionMocks.quoteDebt : actionMocks.quoteLoan;
+      quote.mockReset();
+      quote.mockResolvedValueOnce({ success: true, data: { amount: 1, date: '2026-12-23' } });
       render(payment);
+      await waitFor(() => expect(screen.getByLabelText('Monto a pagar')).toHaveAttribute('max', '1'));
       fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'bank-1' } });
       fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'cash' } });
       fireEvent.change(screen.getByLabelText('Monto a pagar'), { target: { value: '0.0123' } });
@@ -271,4 +279,25 @@ describe('cash create form request lifecycle', () => {
       await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     },
   );
+  it.each(['debt', 'loan'] as const)('permite liquidar 110 de %s cuando cotización canónica supera saldo100', async kind => {
+    const quote = kind === 'debt' ? actionMocks.quoteDebt : actionMocks.quoteLoan;
+    const action = kind === 'debt' ? actionMocks.payDebt : actionMocks.payLoan;
+    action.mockReset();
+    action.mockResolvedValueOnce({ success: true, data: {} });
+    quote.mockReset();
+    quote.mockResolvedValueOnce({ success: true, data: { amount: 110, date: '2026-12-23T00:00:00.000Z' } });
+    const onOpenChange = vi.fn();
+    const common = { open: true, onOpenChange, cuentasBancarias: accounts, tiposPago: [{ tipoId: 'cash', nombre: 'Efectivo' }] };
+    render(kind === 'debt'
+      ? <PagoDeudaModal {...common} deuda={{ id: 'debt-1', idNumerico: 1, moneda: 'CUP', montoCapital: 100, proveedor: { nombre: 'Proveedor' }, cuentaPorPagar: { saldoPendiente: 100 } } as never} />
+      : <PagoPrestamoModal {...common} prestamo={{ id: 'loan-1', idNumerico: 1, moneda: 'CUP', montoCapital: 100, cliente: { nombre: 'Cliente' }, cuentaPorCobrar: { montoDeuda: 100, montoPagado: 0 } } as never} />);
+    await waitFor(() => expect(screen.getByLabelText('Monto a pagar')).toHaveAttribute('max', '110'));
+    expect(screen.getByLabelText('Monto a pagar')).toHaveValue(110);
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'bank-1' } });
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'cash' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar Pago' }));
+    await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ monto: 110 })));
+    expect(quote).toHaveBeenCalledWith(kind === 'debt' ? 'debt-1' : 'loan-1');
+  });
+
 });

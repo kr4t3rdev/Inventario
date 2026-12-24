@@ -91,7 +91,7 @@ describe('cash-loan create tenant safety and atomicity', () => {
     mocks.transaction.mockImplementation(async (callback: (client: unknown) => unknown) =>
       callback(tx()));
     mocks.reconciliationFindUnique.mockResolvedValue(null);
-    mocks.accountFindFirst.mockResolvedValue({ cuentaId: 'account-1', saldo: 100, isActive: true });
+    mocks.accountFindFirst.mockResolvedValue({ cuentaId: 'account-1', saldo: 100, isActive: true, moneda: 'CUP', tipoCuenta: 'CORRIENTE' });
     mocks.accountUpdateMany.mockResolvedValue({ count: 1 });
     mocks.clientFindFirst.mockResolvedValue({ clienteId: 'client-1' });
     mocks.paymentTypeFindFirst.mockResolvedValue({ tipoId: 'payment-type-1' });
@@ -139,6 +139,7 @@ describe('cash-loan create tenant safety and atomicity', () => {
       callback(transactionClient),
     );
 
+    mocks.accountFindFirst.mockResolvedValueOnce({ cuentaId: 'account-1', saldo: 3000, isActive: true, moneda: 'CUP', tipoCuenta: 'CORRIENTE' });
     await service.createCashLoan({
       input: { ...input, moneda: 'USD', tasaCambioAlCrear: 35 },
       user,

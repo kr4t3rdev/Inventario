@@ -32,6 +32,7 @@ vi.mock('@/features/contabilidad/actions-tipos-pago', () => ({
 
 vi.mock('@/features/contabilidad/actions-prestamos-cash', () => ({
   getPrestamosCashAction: vi.fn().mockResolvedValue({ success: true, data: { prestamos: [] } }),
+  getPrestamoCashPaymentQuoteAction: vi.fn().mockResolvedValue({ success: false }),
 }));
 
 vi.mock('@/features/contabilidad/components/accounting-page-shell', () => ({

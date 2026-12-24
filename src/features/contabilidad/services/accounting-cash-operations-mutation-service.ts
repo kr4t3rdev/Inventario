@@ -9,6 +9,7 @@ import { getRequiredTenantAccountingPolicy } from './tenant-accounting-policy-se
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { resolveCashDebtCurrencyAmounts } from '@/features/contabilidad/services/cash-debt-payment-valuation';
 import { buildCashPaymentEvent } from '@/features/contabilidad-formal/lib/cash-payment-event-builder';
+import { calculateCashFxSettlement, type CashFxSettlement } from '@/features/contabilidad-formal/lib/cash-fx-settlement';
 import { cashPaymentAllocationFingerprint } from '@/features/contabilidad-formal/lib/cash-payment-allocation-fingerprint';
 import { calculateCashObligationPaymentAllocation } from '@/features/contabilidad-formal/lib/cash-obligation-payment-allocation';
 import { postEvento } from '@/features/contabilidad-formal/services/posting-engine';
@@ -55,6 +56,58 @@ function dateOnlyInput(value: string): Date {
   return result;
 }
 
+function assertCashMaturity(grant: Date, maturity: Date | null) {
+  if (maturity && maturity < grant) {
+    throw new ActionError('El vencimiento no puede ser anterior al otorgamiento', 'VALIDATION_ERROR');
+  }
+}
+
+function disbursementMedium(tipoCuenta: string): 'CAJA' | 'BANCOS' {
+  return tipoCuenta === 'EFECTIVO' ? 'CAJA' : 'BANCOS';
+}
+
+type CashTerms = {
+  fechaVencimiento?: string; tasaInteres?: number; observaciones?: string;
+};
+type CashTermsSnapshot = {
+  estado: string; montoCapital: Prisma.Decimal; tasaInteres: Prisma.Decimal | null;
+  fechaVencimiento: Date | null; cashInterestPolicyVersion: number | null;
+  cashInterestGrantDate: Date | null; cashInterestMaturityDate: Date | null;
+  cashInterestAccruedThroughDate: Date | null; ordinaryAnnualRate: Prisma.Decimal | null;
+  moratoryAnnualRate: Prisma.Decimal | null; cashInterestPrincipalRemaining: Prisma.Decimal | null;
+  cashInterestOrdinaryCarry: Prisma.Decimal | null; cashInterestMoratoryCarry: Prisma.Decimal | null;
+};
+type CashTermsAccount = {
+  estado: string; inicializacionId: string | null; fechaVencimiento: Date | null;
+  montoDeuda: Prisma.Decimal; montoPagado: Prisma.Decimal; montoPagadoFuncional: Prisma.Decimal | null;
+};
+
+function cashTermsPatch(input: CashTerms, current: CashTermsSnapshot, account: CashTermsAccount, hasPayment: boolean) {
+  const grant = current.cashInterestGrantDate;
+  const checkpoint = current.cashInterestAccruedThroughDate;
+  if (!grant || !checkpoint || current.cashInterestPolicyVersion !== 1 ||
+    !current.ordinaryAnnualRate || !current.moratoryAnnualRate || !current.tasaInteres ||
+    !current.tasaInteres.eq(current.ordinaryAnnualRate) ||
+    !current.cashInterestPrincipalRemaining?.eq(current.montoCapital) ||
+    !current.cashInterestOrdinaryCarry?.isZero() || !current.cashInterestMoratoryCarry?.isZero() ||
+    checkpoint.getTime() !== grant.getTime() || current.estado !== 'ACTIVO' && current.estado !== 'VENCIDO' ||
+    account.estado !== 'PENDIENTE' || account.inicializacionId !== null ||
+    !account.montoDeuda.eq(current.montoCapital) || !account.montoPagado.isZero() ||
+    !account.montoPagadoFuncional?.isZero() || hasPayment ||
+    current.fechaVencimiento?.getTime() !== current.cashInterestMaturityDate?.getTime() ||
+    account.fechaVencimiento?.getTime() !== current.cashInterestMaturityDate?.getTime()) {
+    throw new ActionError('Las condiciones financieras no son editables tras un devengo/pago o sin evidencia íntegra', 'INTEREST_TERMS_LOCKED');
+  }
+  const maturity = input.fechaVencimiento === undefined ? current.cashInterestMaturityDate : dateOnlyInput(input.fechaVencimiento);
+  assertCashMaturity(grant, maturity);
+  const rate = input.tasaInteres === undefined ? current.ordinaryAnnualRate : requireAnnualRate(input.tasaInteres, 'ordinaria');
+  return {
+    fechaVencimiento: maturity, cashInterestMaturityDate: maturity,
+    tasaInteres: rate, ordinaryAnnualRate: rate,
+    ...(input.observaciones !== undefined ? { observaciones: input.observaciones } : {}),
+  };
+}
+
 function roundedAccruedDelta(carryBefore: Prisma.Decimal, accruedThisPeriod: Prisma.Decimal) {
   const posting = carryBefore.plus(accruedThisPeriod)
     .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
@@ -75,6 +128,7 @@ function buildCashInterestAllocationRecord(input: {
   principalFunctional: Prisma.Decimal;
   functionalCurrency: string;
   fxEvidenceFingerprint: string | null;
+  settlement?: CashFxSettlement;
 }) {
   const { interestAllocation: calculation } = input;
   const record = {
@@ -111,7 +165,7 @@ function buildCashInterestAllocationRecord(input: {
     functionalCurrency: input.functionalCurrency,
     fxEvidenceFingerprint: input.fxEvidenceFingerprint,
   };
-  return { ...record, eventFingerprint: cashPaymentAllocationFingerprint(record) };
+  return { ...record, eventFingerprint: cashPaymentAllocationFingerprint(record, input.settlement) };
 }
 
 export function validateCashPaymentAmount(amount: number): Prisma.Decimal {
@@ -361,6 +415,7 @@ export const AccountingCashOperationsMutationService = {
       }
 
       requireFeature(user, 'prestamos-cash', 'crear préstamos cash');
+      assertCashMaturity(grantDate, maturityDate);
 
       const cliente = await tx.cliente.findFirst({
         where: { clienteId: input.clienteId, tenantId },
@@ -370,12 +425,32 @@ export const AccountingCashOperationsMutationService = {
 
       const cuentaOrigen = await tx.cuentaBancaria.findFirst({
         where: { cuentaId: input.cuentaBancariaId, tenantId },
-        select: { cuentaId: true, saldo: true, isActive: true },
+        select: { cuentaId: true, saldo: true, isActive: true, moneda: true, tipoCuenta: true },
       });
       if (!cuentaOrigen || !cuentaOrigen.isActive) {
         throw new ActionError('Cuenta bancaria no encontrada o inactiva', 'VALIDATION_ERROR');
       }
-      if (cuentaOrigen.saldo < input.montoCapital) {
+      const montoDeuda = input.montoCapital;
+      const fechaReconciliacion = operationDate ?? new Date();
+      const monedaObligacion = (input.moneda || 'CUP').trim().toUpperCase();
+      const obligationFx = await buildObligationFxSnapshot(
+        tx,
+        tenantId,
+        new Prisma.Decimal(montoDeuda),
+        monedaObligacion,
+        input.tasaCambioAlCrear,
+        fechaReconciliacion,
+        'cash-loan-obligation',
+      );
+
+      const amount = resolveCashDebtCurrencyAmounts({
+        monedaObligacion, monedaFondos: monedaObligacion, monedaCuenta: cuentaOrigen.moneda,
+        montoFondos: input.montoCapital, montoFuncional: obligationFx.amount,
+        functionalCurrency: obligationFx.functionalCurrency,
+      });
+      const accountAmount = amount.montoCuenta.toNumber();
+      const medioCobro = disbursementMedium(cuentaOrigen.tipoCuenta);
+      if (cuentaOrigen.saldo < accountAmount) {
         throw new ActionError(
           `Saldo insuficiente en la cuenta. Disponible: ${cuentaOrigen.saldo}`,
           'VALIDATION_ERROR',
@@ -387,9 +462,10 @@ export const AccountingCashOperationsMutationService = {
           cuentaId: input.cuentaBancariaId,
           tenantId,
           isActive: true,
-          saldo: { gte: input.montoCapital },
+          moneda: cuentaOrigen.moneda,
+          saldo: { gte: accountAmount },
         },
-        data: { saldo: { decrement: input.montoCapital } },
+        data: { saldo: { decrement: accountAmount } },
       });
       if (debit.count !== 1) {
         throw new ActionError(
@@ -407,19 +483,6 @@ export const AccountingCashOperationsMutationService = {
           'VALIDATION_ERROR',
         );
       }
-
-      const montoDeuda = input.montoCapital;
-      const fechaReconciliacion = operationDate ?? new Date();
-      const monedaObligacion = (input.moneda || 'CUP').trim().toUpperCase();
-      const obligationFx = await buildObligationFxSnapshot(
-        tx,
-        tenantId,
-        new Prisma.Decimal(montoDeuda),
-        monedaObligacion,
-        input.tasaCambioAlCrear,
-        fechaReconciliacion,
-        'cash-loan-obligation',
-      );
 
       const cxcData: Record<string, unknown> = {
         tenant: { connect: { tenantId } },
@@ -448,7 +511,10 @@ export const AccountingCashOperationsMutationService = {
         fxProvenanceKind: obligationFx.fields.fxProvenanceKind,
         fxProvenanceSource: obligationFx.fields.fxProvenanceSource,
         fxCatalogRateId: obligationFx.fields.fxCatalogRateId,
-        fxEvidenceJson: obligationFx.fields.fxEvidenceJson,
+        fxEvidenceJson: { ...obligationFx.fields.fxEvidenceJson, cashDisbursementMedium: medioCobro,
+          cashDisbursementDescription: input.observaciones || `Préstamo otorgado al cliente ${input.clienteId}` },
+        montoCuenta: amount.montoCuenta,
+        monedaCuenta: cuentaOrigen.moneda.trim().toUpperCase(),
         fxEvidenceFingerprint: obligationFx.fields.fxEvidenceFingerprint,
         fxEvidenceVersion: obligationFx.fields.fxEvidenceVersion,
         fechaReconciliacion,
@@ -503,7 +569,7 @@ export const AccountingCashOperationsMutationService = {
         monedaFuncional: reconciliacion.functionalCurrency,
         tasaCambio: reconciliacion.tasaCambio,
         fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-        medioCobro: 'BANCOS',
+        medioCobro,
         referencia: idempotencyKey ?? reconciliacion.reconciliacionId,
       });
       await AuditLogService.logStrict({
@@ -532,6 +598,24 @@ export const AccountingCashOperationsMutationService = {
     requirePermission(user, 'financiero.contabilidad.acceder', 'editar préstamos cash');
     requireFeature(user, 'prestamos-cash', 'editar préstamos cash');
 
+    if (input.fechaVencimiento !== undefined || input.tasaInteres !== undefined) {
+      return prisma.$transaction(async tx => {
+        await acquireAccountingTenantLock(tx, tenantId);
+        const existing = await tx.prestamoCash.findFirst({
+          where: { id: input.id, tenantId, deletedAt: null }, include: { cuentaPorCobrar: true },
+        });
+        if (!existing) throw new ActionError('Préstamo no encontrado', 'NOT_FOUND');
+        const count = await tx.reconciliacionVenta.count({ where: { tenantId, prestamoCashId: input.id, tipoReconciliacion: 'PRESTAMO_CASH' } });
+        const data = cashTermsPatch(input, existing, existing.cuentaPorCobrar, count > 0);
+        await tx.cuentaPorCobrar.update({ where: { id: existing.cuentaPorCobrarId, tenantId }, data: { fechaVencimiento: data.fechaVencimiento } });
+        const updated = await tx.prestamoCash.update({ where: { id: input.id, tenantId }, data,
+          include: { cliente: { select: { clienteId: true, nombre: true } }, cuentaPorCobrar: true } });
+        await AuditLogService.logStrict({ accion: 'UPDATE', entidad: 'PRESTAMO_CASH', entidadId: input.id,
+          usuarioId: user.userId, detalles: { cambios: { ...input } } }, tx);
+        return updated;
+      });
+    }
+
     const existing = await prisma.prestamoCash.findFirst({
       where: { id: input.id, tenantId, deletedAt: null },
     });
@@ -540,8 +624,6 @@ export const AccountingCashOperationsMutationService = {
     const prestamo = await prisma.prestamoCash.update({
       where: { id: input.id, tenantId },
       data: {
-        ...(input.fechaVencimiento ? { fechaVencimiento: new Date(input.fechaVencimiento) } : {}),
-        ...(input.tasaInteres !== undefined ? { tasaInteres: input.tasaInteres } : {}),
         ...(input.observaciones !== undefined ? { observaciones: input.observaciones } : {}),
       },
       include: { cliente: { select: { clienteId: true, nombre: true } }, cuentaPorCobrar: true },
@@ -759,22 +841,8 @@ export const AccountingCashOperationsMutationService = {
         interestAllocation.moratoryAccruedThisPeriod,
       );
       const nuevoTotalDeuda = totalDeuda.plus(interesOrdinarioRegistrado).plus(interesMoratorioRegistrado);
-      const totalFuncional = prestamo.cuentaPorCobrar.montoDeudaFuncional;
-      const pagadoFuncional = prestamo.cuentaPorCobrar.montoPagadoFuncional;
-      if (
-        pagadoFuncional == null ||
-        prestamo.cuentaPorCobrar.montoDeudaFuncional == null ||
-        String(prestamo.cuentaPorCobrar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion
-      ) {
+      if (String(prestamo.cuentaPorCobrar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion) {
         throw new ActionError('La valuación funcional histórica no está disponible', 'FX_EVIDENCE_REQUIRED');
-      }
-      const interesFuncional = interesOrdinarioRegistrado.plus(interesMoratorioRegistrado)
-        .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      const nuevoTotalFuncional = new Prisma.Decimal(totalFuncional).plus(interesFuncional);
-      const nuevoPagadoFuncional = new Prisma.Decimal(pagadoFuncional)
-        .plus(montoFuncional).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      if (nuevoPagadoFuncional.gt(nuevoTotalFuncional)) {
-        throw new ActionError('El pago excede el saldo funcional pendiente', 'VALIDATION_ERROR');
       }
       const moratoryFunctional = interestAllocation.allocation.allocated.moratoryInterest
         .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
@@ -784,6 +852,15 @@ export const AccountingCashOperationsMutationService = {
       if (principalFunctional.isNegative()) {
         throw new ActionError('La distribución funcional del pago no conserva el total', 'FX_EVIDENCE_REQUIRED');
       }
+      const fx = calculateCashFxSettlement({
+        kind: 'loan', account: prestamo.cuentaPorCobrar, capital: prestamo.montoCapital,
+        originalCurrency: monedaObligacion, functionalCurrency: monedaFuncional,
+        principalBefore: interestAllocation.principalBefore, principalAfter: interestAllocation.principalAfter,
+        principalCash: principalFunctional, totalAfter: nuevoTotalDeuda,
+        paidAfter: new Prisma.Decimal(prestamo.cuentaPorCobrar.montoPagado).plus(paymentAmount),
+      });
+      const nuevoTotalFuncional = fx.total;
+      const nuevoPagadoFuncional = fx.paid;
       const fechaReconciliacion = paymentOperationDate;
       const evidenciaFxPago = buildAppliedFxEvidence({
         originalAmount: paymentAmount.toNumber(),
@@ -817,6 +894,7 @@ export const AccountingCashOperationsMutationService = {
           functionalCurrency: monedaFuncional,
           exchangeRate: tasaAplicada.toFixed(10),
           rateEffectiveAt: fechaReconciliacion.toISOString(),
+          ...(fx.settlement ? { cashSettlement: fx.settlement } : {}),
         },
         fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
         fxEvidenceVersion: evidenciaFxPago.fxEvidenceVersion,
@@ -894,8 +972,9 @@ export const AccountingCashOperationsMutationService = {
         functionalCurrency: reconciliacion.functionalCurrency ?? monedaFuncional,
         exchangeRate: reconciliacion.tasaCambio,
         fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-        interest: interestAllocation.allocation.allocated.ordinaryInterest,
-        moratoryInterest: interestAllocation.allocation.allocated.moratoryInterest,
+        interest: ordinaryFunctional,
+        moratoryInterest: moratoryFunctional,
+        differenceFx: fx.settlement?.differenceFx,
         treasuryAccountType: cuentaBancaria.tipoCuenta,
         fecha: reconciliacion.fechaReconciliacion,
         reference: idempotencyKey ?? reconciliacion.reconciliacionId,
@@ -914,6 +993,7 @@ export const AccountingCashOperationsMutationService = {
           principalFunctional,
           functionalCurrency: monedaFuncional,
           fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
+          settlement: fx.settlement,
         }),
       });
       return { reconciliacion, replayed: false };
@@ -1073,6 +1153,7 @@ export const AccountingCashOperationsMutationService = {
       }
 
       requireFeature(user, 'deudas-cash', 'crear deudas cash');
+      assertCashMaturity(grantDate, maturityDate);
 
       const proveedor = await tx.vendor.findFirst({
         where: { vendorId: input.proveedorId, tenantId },
@@ -1082,7 +1163,7 @@ export const AccountingCashOperationsMutationService = {
 
       const cuentaOrigen = await tx.cuentaBancaria.findFirst({
         where: { cuentaId: input.cuentaBancariaId, tenantId },
-        select: { cuentaId: true, isActive: true, moneda: true },
+        select: { cuentaId: true, isActive: true, moneda: true, tipoCuenta: true },
       });
       if (!cuentaOrigen || !cuentaOrigen.isActive) {
         throw new ActionError('Cuenta bancaria no encontrada o inactiva', 'VALIDATION_ERROR');
@@ -1115,6 +1196,7 @@ export const AccountingCashOperationsMutationService = {
         montoFuncional: obligationFx.amount.toNumber(),
         functionalCurrency: obligationFx.functionalCurrency,
       });
+      const medioCobro = disbursementMedium(cuentaOrigen.tipoCuenta);
       const accountUpdate = await tx.cuentaBancaria.updateMany({
         where: {
           cuentaId: input.cuentaBancariaId,
@@ -1187,7 +1269,8 @@ export const AccountingCashOperationsMutationService = {
           fxProvenanceKind: obligationFx.fields.fxProvenanceKind,
           fxProvenanceSource: obligationFx.fields.fxProvenanceSource,
           fxCatalogRateId: obligationFx.fields.fxCatalogRateId,
-          fxEvidenceJson: obligationFx.fields.fxEvidenceJson,
+          fxEvidenceJson: { ...obligationFx.fields.fxEvidenceJson, cashDisbursementMedium: medioCobro,
+          cashDisbursementDescription: input.observaciones || `Deuda recibida de proveedor ${input.proveedorId}` },
           fxEvidenceFingerprint: obligationFx.fields.fxEvidenceFingerprint,
           fxEvidenceVersion: obligationFx.fields.fxEvidenceVersion,
           montoCuenta: amount.montoCuenta,
@@ -1212,7 +1295,7 @@ export const AccountingCashOperationsMutationService = {
         monedaFuncional: obligationFx.functionalCurrency,
         tasaCambio: obligationFx.fields.tasaCambio,
         fxEvidenceFingerprint: obligationFx.fields.fxEvidenceFingerprint,
-        medioCobro: 'BANCOS',
+        medioCobro,
       });
 
       await AuditLogService.logStrict({
@@ -1240,6 +1323,24 @@ export const AccountingCashOperationsMutationService = {
 
     const tenantId = requireTenant(user);
 
+    if (input.fechaVencimiento !== undefined || input.tasaInteres !== undefined) {
+      return prisma.$transaction(async tx => {
+        await acquireAccountingTenantLock(tx, tenantId);
+        const existing = await tx.deudaCash.findFirst({
+          where: { id: input.id, tenantId, deletedAt: null }, include: { cuentaPorPagar: true },
+        });
+        if (!existing) throw new ActionError('Deuda no encontrada', 'NOT_FOUND');
+        const count = await tx.reconciliacionVenta.count({ where: { tenantId, deudaCashId: input.id, tipoReconciliacion: 'DEUDA_CASH' } });
+        const data = cashTermsPatch(input, existing, existing.cuentaPorPagar, count > 0);
+        await tx.cuentaPorPagar.update({ where: { cuentaPorPagarId: existing.cuentaPorPagarId, tenantId }, data: { fechaVencimiento: data.fechaVencimiento } });
+        const updated = await tx.deudaCash.update({ where: { id: input.id, tenantId }, data,
+          include: { proveedor: { select: { vendorId: true, nombre: true } }, cuentaPorPagar: true } });
+        await AuditLogService.logStrict({ accion: 'UPDATE', entidad: 'DEUDA_CASH', entidadId: input.id,
+          usuarioId: user.userId, detalles: { cambios: { ...input } } }, tx);
+        return updated;
+      });
+    }
+
     const existing = await prisma.deudaCash.findFirst({
       where: { id: input.id, tenantId, deletedAt: null },
     });
@@ -1248,8 +1349,6 @@ export const AccountingCashOperationsMutationService = {
     const deuda = await prisma.deudaCash.update({
       where: { id: input.id, tenantId },
       data: {
-        ...(input.fechaVencimiento ? { fechaVencimiento: new Date(input.fechaVencimiento) } : {}),
-        ...(input.tasaInteres !== undefined ? { tasaInteres: input.tasaInteres } : {}),
         ...(input.observaciones !== undefined ? { observaciones: input.observaciones } : {}),
       },
       include: { proveedor: { select: { vendorId: true, nombre: true } }, cuentaPorPagar: true },
@@ -1461,22 +1560,8 @@ export const AccountingCashOperationsMutationService = {
         interestAllocation.moratoryAccruedThisPeriod,
       );
       const nuevoTotalDeuda = totalDeuda.plus(interesOrdinarioRegistrado).plus(interesMoratorioRegistrado);
-      const totalFuncional = deuda.cuentaPorPagar.montoDeudaFuncional;
-      const pagadoFuncional = deuda.cuentaPorPagar.montoPagadoFuncional;
-      if (
-        pagadoFuncional == null ||
-        deuda.cuentaPorPagar.montoDeudaFuncional == null ||
-        String(deuda.cuentaPorPagar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion
-      ) {
+      if (String(deuda.cuentaPorPagar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion) {
         throw new ActionError('La valuación funcional histórica no está disponible', 'FX_EVIDENCE_REQUIRED');
-      }
-      const interesFuncional = interesOrdinarioRegistrado.plus(interesMoratorioRegistrado)
-        .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      const nuevoTotalFuncional = new Prisma.Decimal(totalFuncional).plus(interesFuncional);
-      const nuevoPagadoFuncional = new Prisma.Decimal(pagadoFuncional)
-        .plus(montoFuncional).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      if (nuevoPagadoFuncional.gt(nuevoTotalFuncional)) {
-        throw new ActionError('El pago excede el saldo funcional pendiente', 'VALIDATION_ERROR');
       }
       const moratoryFunctional = interestAllocation.allocation.allocated.moratoryInterest
         .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
@@ -1486,6 +1571,15 @@ export const AccountingCashOperationsMutationService = {
       if (principalFunctional.isNegative()) {
         throw new ActionError('La distribución funcional del pago no conserva el total', 'FX_EVIDENCE_REQUIRED');
       }
+      const fx = calculateCashFxSettlement({
+        kind: 'debt', account: deuda.cuentaPorPagar, capital: deuda.montoCapital,
+        originalCurrency: monedaObligacion, functionalCurrency: monedaFuncional,
+        principalBefore: interestAllocation.principalBefore, principalAfter: interestAllocation.principalAfter,
+        principalCash: principalFunctional, totalAfter: nuevoTotalDeuda,
+        paidAfter: new Prisma.Decimal(deuda.cuentaPorPagar.montoPagado).plus(paymentAmount),
+      });
+      const nuevoTotalFuncional = fx.total;
+      const nuevoPagadoFuncional = fx.paid;
       const fechaReconciliacion = paymentOperationDate;
       const evidenciaFxPago = buildAppliedFxEvidence({
         originalAmount: paymentAmount.toNumber(),
@@ -1519,6 +1613,7 @@ export const AccountingCashOperationsMutationService = {
             functionalCurrency: monedaFuncional,
             exchangeRate: tasaAplicada.toFixed(10),
             rateEffectiveAt: fechaReconciliacion.toISOString(),
+            ...(fx.settlement ? { cashSettlement: fx.settlement } : {}),
           },
           fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
           fxEvidenceVersion: evidenciaFxPago.fxEvidenceVersion,
@@ -1584,8 +1679,9 @@ export const AccountingCashOperationsMutationService = {
         functionalCurrency: reconciliacion.functionalCurrency ?? monedaFuncional,
         exchangeRate: reconciliacion.tasaCambio,
         fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-        interest: interestAllocation.allocation.allocated.ordinaryInterest,
-        moratoryInterest: interestAllocation.allocation.allocated.moratoryInterest,
+        interest: ordinaryFunctional,
+        moratoryInterest: moratoryFunctional,
+        differenceFx: fx.settlement?.differenceFx,
         treasuryAccountType: cuentaBancaria.tipoCuenta,
         fecha: reconciliacion.fechaReconciliacion,
         reference: idempotencyKey ?? reconciliacion.reconciliacionId,
@@ -1604,6 +1700,7 @@ export const AccountingCashOperationsMutationService = {
           principalFunctional,
           functionalCurrency: monedaFuncional,
           fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
+          settlement: fx.settlement,
         }),
       });
       return { reconciliacion, replayed: false };

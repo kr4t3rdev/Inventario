@@ -19,6 +19,9 @@ import { ActionError, withAction } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
+import type { Prisma } from '@/generated/prisma/client';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
+import { guardAccountingWriteInTransaction } from '@/features/contabilidad/services/period-close-write-guard';
 
 const FRECUENCIAS = [
   'MENSUAL',
@@ -76,6 +79,13 @@ function periodoDe(fecha: Date): string {
   return `${fecha.getUTCFullYear()}-${String(fecha.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+/** GastosDE sólo representa unidades enteras CUP; no redondear ni inferir una moneda. */
+function assertMontoRepresentable(monto: number, moneda: string) {
+  if (!Number.isSafeInteger(monto) || monto <= 0 || monto > 2147483647 || monto % 100 !== 0 || moneda !== 'CUP') {
+    throw new ActionError('El gasto recurrente requiere unidades enteras CUP hasta que exista soporte de centavos y otras monedas.', 'MONTO_NO_REPRESENTABLE');
+  }
+}
+
 const gastoRecurrenteSchema = z.object({
   nombre: z.string().min(1, 'El nombre es requerido').max(120),
   conceptoId: z.string().optional().nullable(),
@@ -111,6 +121,7 @@ export const crearGastoRecurrenteAction = withAction(
     const parsed = gastoRecurrenteSchema.parse(input);
     const tenantId = requireTenant(user);
     requireFeature(user, 'gastos', 'gestionar gastos recurrentes');
+    assertMontoRepresentable(parsed.monto, parsed.moneda);
     await validarReferenciasTenant(parsed, tenantId);
 
     const hoy = new Date();
@@ -171,37 +182,48 @@ export const updateGastoRecurrenteAction = withAction(
     requireFeature(user, 'gastos', 'gestionar gastos recurrentes');
     await validarReferenciasTenant(parsed, tenantId);
 
-    const existente = await prisma.gastoRecurrente.findFirst({
-      where: { gastoRecurrenteId: parsed.gastoRecurrenteId, tenantId },
-    });
-    if (!existente) {
-      throw new ActionError('Plantilla no encontrada', 'NOT_FOUND');
-    }
+    const actualizada = await prisma.$transaction(async tx => {
+      // El mismo lock protege las lecturas de agenda, edición y generación.
+      await acquireAccountingTenantLock(tx, tenantId);
+      const existente = await tx.gastoRecurrente.findFirst({
+        where: { gastoRecurrenteId: parsed.gastoRecurrenteId, tenantId },
+      });
+      if (!existente) throw new ActionError('Plantilla no encontrada', 'NOT_FOUND');
 
-    const data: Record<string, unknown> = {};
-    if (parsed.nombre !== undefined) data.nombre = parsed.nombre;
-    if (parsed.monto !== undefined) data.monto = parsed.monto;
-    if (parsed.frecuencia !== undefined) data.frecuencia = parsed.frecuencia;
-    if (parsed.diaGeneracion !== undefined) {
-      data.diaGeneracion = parsed.diaGeneracion;
-      // Recalcula el próximo vencimiento con el nuevo día (futuro).
-      const hoy = new Date();
-      const proxima = new Date(
-        Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), parsed.diaGeneracion),
-      );
-      if (proxima <= hoy) proxima.setUTCMonth(proxima.getUTCMonth() + 1);
-      data.proximaGeneracion = proxima;
-    }
-    if (parsed.conceptoId !== undefined) data.conceptoId = parsed.conceptoId;
-    if (parsed.elementoId !== undefined) data.elementoId = parsed.elementoId;
-    if (parsed.proveedorId !== undefined) data.proveedorId = parsed.proveedorId;
-    if (parsed.empleadoId !== undefined) data.empleadoId = parsed.empleadoId;
-    if (parsed.notas !== undefined) data.notas = parsed.notas;
-    if (parsed.activo !== undefined) data.activo = parsed.activo;
+      if (input.monto !== undefined || input.moneda !== undefined || parsed.activo === true) {
+        assertMontoRepresentable(parsed.monto ?? existente.monto,
+          input.moneda !== undefined ? parsed.moneda! : existente.moneda);
+      }
+      const data: Prisma.GastoRecurrenteUncheckedUpdateInput = {};
+      if (parsed.nombre !== undefined) data.nombre = parsed.nombre;
+      if (parsed.monto !== undefined) data.monto = parsed.monto;
+      if (input.moneda !== undefined) data.moneda = parsed.moneda;
+      const cambiaDia = parsed.diaGeneracion !== undefined && parsed.diaGeneracion !== existente.diaGeneracion;
+      const cambiaFrecuencia = parsed.frecuencia !== undefined && parsed.frecuencia !== existente.frecuencia;
+      if ((cambiaDia || cambiaFrecuencia) && existente.proximaGeneracion <= new Date()) {
+        throw new ActionError('Hay ciclos vencidos. Genéralos antes de cambiar la agenda.', 'AGENDA_CON_CICLOS_PENDIENTES');
+      }
+      if (parsed.frecuencia !== undefined) data.frecuencia = parsed.frecuencia;
+      if (cambiaDia) {
+        const proxima = new Date(existente.proximaGeneracion);
+        proxima.setUTCDate(parsed.diaGeneracion!);
+        if (proxima <= new Date()) {
+          throw new ActionError('El cambio dejaría una fecha vencida. Conserva una próxima fecha futura.', 'AGENDA_CON_CICLOS_PENDIENTES');
+        }
+        data.diaGeneracion = parsed.diaGeneracion;
+        data.proximaGeneracion = proxima;
+      }
+      if (parsed.conceptoId !== undefined) data.conceptoId = parsed.conceptoId;
+      if (parsed.elementoId !== undefined) data.elementoId = parsed.elementoId;
+      if (parsed.proveedorId !== undefined) data.proveedorId = parsed.proveedorId;
+      if (parsed.empleadoId !== undefined) data.empleadoId = parsed.empleadoId;
+      if (parsed.notas !== undefined) data.notas = parsed.notas;
+      if (parsed.activo !== undefined) data.activo = parsed.activo;
 
-    const actualizada = await prisma.gastoRecurrente.update({
-      where: { gastoRecurrenteId: parsed.gastoRecurrenteId },
-      data,
+      return tx.gastoRecurrente.update({
+        where: { gastoRecurrenteId: parsed.gastoRecurrenteId, tenantId },
+        data,
+      });
     });
 
     revalidatePath('/busy/gastosDE');
@@ -249,47 +271,59 @@ export const generarGastosRecurrentesAction = withAction(
 
     const plantillas = await prisma.gastoRecurrente.findMany({
       where: { tenantId, activo: true },
+      select: { gastoRecurrenteId: true },
     });
 
     const hoy = new Date();
     let generados = 0;
     let omitidos = 0;
+    const bloqueados: { gastoRecurrenteId: string; nombre: string; periodo: string; codigo: string; motivo: string }[] = [];
 
-    for (const plantilla of plantillas) {
-      let proxima = new Date(plantilla.proximaGeneracion);
-      const frecuencia = plantilla.frecuencia as Frecuencia;
-      let ciclos = 0;
-
-      while (proxima <= hoy && ciclos < 12) {
-        const periodo = periodoDe(proxima);
-        const clave = `rec:${plantilla.gastoRecurrenteId}:${periodo}`;
-        const siguiente = avanzarGeneracion(proxima, frecuencia);
-
-        const existente = await prisma.gastosDE.findUnique({
-          where: {
-            tenantId_claveIdempotencia: {
-              tenantId,
-              claveIdempotencia: clave,
-            },
-          },
+    for (const { gastoRecurrenteId } of plantillas) {
+      const resultado = await prisma.$transaction(async tx => {
+        await acquireAccountingTenantLock(tx, tenantId);
+        // La lista inicial sólo identifica candidatos; una edición o desactivación
+        // confirmada antes del lock debe prevalecer.
+        const plantilla = await tx.gastoRecurrente.findFirst({
+          where: { gastoRecurrenteId, tenantId, activo: true },
         });
+        let creados = 0, existentes = 0;
+        if (!plantilla) return { creados, existentes };
 
-        if (existente) {
-          omitidos += 1;
-          await prisma.gastoRecurrente.update({
-            where: { gastoRecurrenteId: plantilla.gastoRecurrenteId },
-            data: { proximaGeneracion: siguiente },
-          });
-        } else {
-          let proveedorNombre = 'Gasto recurrente';
-          if (plantilla.proveedorId) {
-            const vendor = await prisma.vendor.findFirst({
-              where: { vendorId: plantilla.proveedorId, tenantId },
-              select: { nombre: true },
+        let proxima = new Date(plantilla.proximaGeneracion);
+        const frecuencia = plantilla.frecuencia as Frecuencia;
+        for (let ciclos = 0; proxima <= hoy && ciclos < 12; ciclos++) {
+          const periodo = periodoDe(proxima);
+          try {
+            assertMontoRepresentable(plantilla.monto, plantilla.moneda);
+            if (!FRECUENCIAS.includes(frecuencia) || proxima.getUTCDate() !== plantilla.diaGeneracion) {
+              throw new ActionError('La agenda histórica no coincide con el cursor; requiere revisión.', 'AGENDA_INCONSISTENTE');
+            }
+            // Misma fecha documental YYYY-MM (primer día UTC) y mismo guard
+            // transaccional que el resto de los writers contables.
+            await guardAccountingWriteInTransaction({
+              client: tx, tenantId, actorId: user.userId,
+              businessDate: new Date(`${periodo}-01T00:00:00Z`),
             });
-            if (vendor) proveedorNombre = vendor.nombre;
+          } catch (error) {
+            if (!(error instanceof ActionError) || !(error.code.startsWith('PERIODO_') ||
+              ['MONTO_NO_REPRESENTABLE', 'AGENDA_INCONSISTENTE'].includes(error.code))) throw error;
+            return { creados, existentes, bloqueo: {
+              gastoRecurrenteId, nombre: plantilla.nombre, periodo, codigo: error.code, motivo: error.message,
+            } };
           }
-          await prisma.$transaction(async (tx: any) => {
+
+          const clave = `rec:${gastoRecurrenteId}:${periodo}`;
+          const siguiente = avanzarGeneracion(proxima, frecuencia);
+          const existente = await tx.gastosDE.findUnique({
+            where: { tenantId_claveIdempotencia: { tenantId, claveIdempotencia: clave } },
+          });
+          if (existente) {
+            existentes += 1;
+          } else {
+            const vendor = plantilla.proveedorId ? await tx.vendor.findFirst({
+              where: { vendorId: plantilla.proveedorId, tenantId }, select: { nombre: true },
+            }) : null;
             await tx.gastosDE.create({
               data: {
                 tenantId,
@@ -297,32 +331,32 @@ export const generarGastosRecurrentesAction = withAction(
                 elementoId: plantilla.elementoId,
                 proveedorId: plantilla.proveedorId,
                 empleadoId: plantilla.empleadoId,
-                proveedor: proveedorNombre,
+                proveedor: vendor?.nombre ?? 'Gasto recurrente',
                 estado: 'PENDIENTE',
-                // La plantilla guarda el monto en centavos y GastosDE en
-                // unidades enteras: convertir o el gasto sale x100.
-                monto: Math.round(plantilla.monto / 100),
+                monto: plantilla.monto / 100,
                 periodo,
                 descripcion: `${plantilla.nombre} (recurrente ${periodo})`,
-                gastoRecurrenteId: plantilla.gastoRecurrenteId,
+                gastoRecurrenteId,
                 claveIdempotencia: clave,
               },
             });
-            await tx.gastoRecurrente.update({
-              where: { gastoRecurrenteId: plantilla.gastoRecurrenteId },
-              data: { proximaGeneracion: siguiente },
-            });
+            creados += 1;
+          }
+          await tx.gastoRecurrente.update({
+            where: { gastoRecurrenteId, tenantId },
+            data: { proximaGeneracion: siguiente },
           });
-          generados += 1;
+          proxima = siguiente;
         }
-
-        proxima = siguiente;
-        ciclos += 1;
-      }
+        return { creados, existentes };
+      });
+      generados += resultado.creados;
+      omitidos += resultado.existentes;
+      if (resultado.bloqueo) bloqueados.push(resultado.bloqueo);
     }
 
     revalidatePath('/busy/gastosDE');
-    return { generados, omitidos, plantillasProcesadas: plantillas.length };
+    return { generados, omitidos, bloqueados, plantillasProcesadas: plantillas.length };
   },
 );
 
