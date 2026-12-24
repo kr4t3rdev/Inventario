@@ -3,9 +3,12 @@ import { prisma } from "@/lib/prisma"
 import { Prisma, EstadoCuentaPorPagar } from "@/generated/prisma/client"
 import { z } from "zod"
 import { VacationAccrualService } from "@/lib/vacation-accrual-service"
-import { calculatePayrollFormulas, getPayrollConfig, calcularMontoHorasExtras, STANDARD_MONTHLY_HOURS } from "@/lib/payroll-formulas"
+import { calculatePayrollFormulas, getPayrollConfig, calcularMontoHorasExtras, STANDARD_MONTHLY_HOURS, OVERTIME_RATE_MULTIPLIER } from "@/lib/payroll-formulas"
 import { requirePermission, requireTenant, requireFeature } from "@/lib/services/tenant-scope"
 import type { AuthenticatedUser } from "@/lib/auth-middleware"
+import { ActionError } from "@/lib/server-actions";
+import { lockPayrollMutation, assertPayrollEditAllowed } from "@/features/pago-salario/payroll-mutation-guard";
+import { createOrGetPayroll } from "../payroll-generation"
 import {
   PayrollDeletionError,
   reversePayrollReconciliations,
@@ -85,6 +88,7 @@ export async function calculateNominaHandler(
     const [year, month] = periodo.split("-").map(Number);
     const startDate = new Date(year, month - 1, 1);
     const endDate = new Date(year, month, 0);
+    const nextPeriodStart = new Date(year, month, 1);
 
     if (forceRecalculate) {
       const replacementEmployees = await prisma.empleado.findMany({
@@ -104,32 +108,14 @@ export async function calculateNominaHandler(
       await getPayrollConfig(periodo);
     }
 
-		const existingPayrolls = await prisma.pagosalario.findMany({
-			where: { periodo, tenantId },
-			include: {
-				empleado: {
-					select: {
-						nombre: true,
-						apellido: true,
-						cargo: true,
-						salarioBases: true
-					}
-				}
-			}
-		});
-		if (existingPayrolls.length > 0) {
-			if (forceRecalculate) {
-				return NextResponse.json(
-					{ error: "La nómina existente debe eliminarse mediante el flujo de reversión antes de recalcular", code: "FINANCIAL_REVERSAL_REQUIRED" },
-					{ status: 409 },
-				);
-			}
-			return NextResponse.json({
-				payrolls: existingPayrolls,
-				message: `Ya existe nómina calculada para este período con ${existingPayrolls.length} empleados`,
-				existing: true
-			}, { status: 200 });
-		}
+    if (forceRecalculate && await prisma.pagosalario.count({ where: {
+      periodo, tenantId, ...(employeeIds?.length ? { empleadoId: { in: employeeIds } } : {}),
+    } })) {
+      return NextResponse.json(
+        { error: "La nómina existente debe eliminarse mediante el flujo de reversión antes de recalcular", code: "FINANCIAL_REVERSAL_REQUIRED" },
+        { status: 409 },
+      );
+    }
 
     let empleados;
     if (employeeIds && employeeIds.length > 0) {
@@ -157,9 +143,11 @@ export async function calculateNominaHandler(
     }
 
     const payrollConfig = await getPayrollConfig(periodo);
+    const nominaConfig = await prisma.nominaConfig.findUnique({ where: { tenantId } });
 
     const payrollRecords = [];
     const vacationResults = [];
+    let allExisting = true;
 
     for (const empleado of empleados) {
       try {
@@ -168,7 +156,7 @@ export async function calculateNominaHandler(
             employeeId: empleado.empleadoId,
             date: {
               gte: startDate,
-              lte: endDate
+              lt: nextPeriodStart
             }
           }
         });
@@ -189,7 +177,7 @@ export async function calculateNominaHandler(
         const baseSalary = empleado.salarioBases;
         const standardHours = STANDARD_MONTHLY_HOURS;
 
-        // Las horas extras no entran al devengado base: se pagan aparte a 1.5×
+        // Las horas extras no entran al devengado base: se pagan aparte con la tarifa configurada
         // en `montoHorasExtras` (B-05). Sin asistencias se asume mes completo.
         const baseHoursWorked = totalHours > 0 ? totalHours - overtimeHours : standardHours;
         const bonificaciones = 0;
@@ -197,10 +185,10 @@ export async function calculateNominaHandler(
 
         const calculations = calculatePayrollFormulas(devengadoReal, payrollConfig);
         const horasExtrasHoras = Math.round(overtimeHours);
-        const montoHorasExtras = calcularMontoHorasExtras(horasExtrasHoras, baseSalary);
+        const montoHorasExtras = calcularMontoHorasExtras(horasExtrasHoras, baseSalary, nominaConfig ?? undefined);
+        const tarifaHoraExtraEfectiva = nominaConfig?.tarifaHoraExtra ?? OVERTIME_RATE_MULTIPLIER;
 
-        const payroll = await prisma.pagosalario.create({
-          data: {
+        const { payrolls, created } = await createOrGetPayroll({
             empleadoId: empleado.empleadoId,
             // Bruto del período (base imponible); las deducciones van aparte.
             salario: Math.round(calculations.baseImponible),
@@ -213,21 +201,12 @@ export async function calculateNominaHandler(
             observaciones: `Devengado: ${devengadoReal.toFixed(2)}, Vacaciones (9.09%): ${calculations.vacaciones.toFixed(2)}. ` +
                            `Deducciones: 5%($${calculations.deducciones.p5.toFixed(2)}), 3%($${calculations.deducciones.p3.toFixed(2)})` +
                            (payrollConfig.aplicar12_5y1_5 ? `, 12.5%($${calculations.deducciones.p12_5.toFixed(2)}), 1.5%($${calculations.deducciones.p1_5.toFixed(2)})` : '') +
-                           (horasExtrasHoras > 0 ? `. Horas extras: ${horasExtrasHoras} h × 1.5 = $${montoHorasExtras}` : '')
-          },
-          include: {
-            empleado: {
-              select: {
-                nombre: true,
-                apellido: true,
-                cargo: true,
-                salarioBases: true
-              }
-            }
-          }
-        });
+                           (horasExtrasHoras > 0 ? `. Horas extras: ${horasExtrasHoras} h × ${tarifaHoraExtraEfectiva} = $${montoHorasExtras}` : '')
+        }, forceRecalculate);
 
-        payrollRecords.push(payroll);
+        payrollRecords.push(...payrolls);
+        if (!created) continue;
+        allExisting = false;
 
         if (includeVacationAccrual) {
           try {
@@ -253,6 +232,7 @@ export async function calculateNominaHandler(
         }
 
       } catch (error) {
+        allExisting = false;
         console.error(`Error procesando empleado ${empleado.empleadoId}:`, error);
         payrollRecords.push({
           empleadoId: empleado.empleadoId,
@@ -263,6 +243,11 @@ export async function calculateNominaHandler(
       }
     }
 
+    if (allExisting) return NextResponse.json({
+      payrolls: payrollRecords,
+      message: `Ya existe nómina calculada para este período con ${payrollRecords.length} registros`,
+      existing: true,
+    }, { status: 200 });
     return NextResponse.json({
       payrolls: payrollRecords,
       vacationAccruals: vacationResults.length > 0 ? vacationResults : undefined,
@@ -347,47 +332,50 @@ export async function updateNominaHandler(
     const body = await request.json();
     const validatedData = updatePayrollSchema.parse(body);
 
-    const existingPayroll = await prisma.pagosalario.findFirst({
-      where: { pgId: id, tenantId }
-    });
-
-    if (!existingPayroll) {
-      return NextResponse.json(
-        { error: "Registro de nómina no encontrado" },
-        { status: 404 }
-      );
-    }
-
-    // B-05: `horasExtras` de entrada es una cantidad de horas; persistir en
-    // `horasExtrasHoras` y recalcular su dinero con la tarifa del empleado.
-    const { horasExtras, ...camposDirectos } = validatedData;
-    const data: Prisma.PagosalarioUncheckedUpdateInput = { ...camposDirectos };
-    if (horasExtras !== undefined) {
-      const empleado = await prisma.empleado.findFirst({
-        where: { empleadoId: existingPayroll.empleadoId, tenantId },
-        select: { salarioBases: true }
+    const updatedPayroll = await prisma.$transaction(async tx => {
+      await lockPayrollMutation(tx, tenantId, id);
+      const existingPayroll = await tx.pagosalario.findFirst({
+        where: { pgId: id, tenantId }
       });
-      data.horasExtrasHoras = horasExtras;
-      data.montoHorasExtras = calcularMontoHorasExtras(horasExtras, empleado?.salarioBases ?? 0);
-    }
 
-    const updatedPayroll = await prisma.pagosalario.update({
-      where: { pgId: id },
-      data,
-      include: {
-        empleado: {
-          select: {
-            nombre: true,
-            apellido: true,
-            cargo: true,
-            salarioBases: true
+      if (!existingPayroll) return null;
+
+      // B-05: `horasExtras` de entrada es una cantidad de horas; persistir en
+      // `horasExtrasHoras` y recalcular su dinero con la tarifa del empleado.
+      const { horasExtras, ...camposDirectos } = validatedData;
+      const data = { ...camposDirectos } as typeof camposDirectos & { horasExtrasHoras?: number; montoHorasExtras?: number };
+      if (horasExtras !== undefined) {
+        const [empleado, config] = await Promise.all([
+          tx.empleado.findFirst({ where: { empleadoId: existingPayroll.empleadoId, tenantId }, select: { salarioBases: true } }),
+          tx.nominaConfig.findUnique({ where: { tenantId } }),
+        ]);
+        data.horasExtrasHoras = horasExtras;
+        data.montoHorasExtras = calcularMontoHorasExtras(horasExtras, empleado?.salarioBases ?? 0, config ?? undefined);
+      }
+
+      await assertPayrollEditAllowed(tx, tenantId, id, existingPayroll, data);
+      return tx.pagosalario.update({
+        where: { pgId: id },
+        data,
+        include: {
+          empleado: {
+            select: {
+              nombre: true,
+              apellido: true,
+              cargo: true,
+              salarioBases: true
+            }
           }
         }
-      }
+      });
     });
+    if (!updatedPayroll) return NextResponse.json({ error: "Registro de nómina no encontrado" }, { status: 404 });
 
     return NextResponse.json(updatedPayroll);
   } catch (error) {
+    if (error instanceof ActionError && error.code === 'NOMINA_PAGADA') {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: "Datos inválidos", details: error.issues },
@@ -417,11 +405,7 @@ export async function deleteNominaHandler(
     const result = await prisma.$transaction(async (tx) => {
       // Claim the row atomically. A concurrent DELETE waits for this lock and then
       // observes the row as gone, making retries idempotent.
-      await tx.$queryRaw`
-        SELECT "pgId" FROM "Pagosalario"
-        WHERE "pgId" = ${id} AND "tenantId" = ${tenantId}
-        FOR UPDATE
-      `;
+      await lockPayrollMutation(tx, tenantId, id);
 
       const existingPayroll = await tx.pagosalario.findFirst({
         where: { pgId: id, tenantId },
