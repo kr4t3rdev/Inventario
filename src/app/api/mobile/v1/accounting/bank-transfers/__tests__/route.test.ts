@@ -93,7 +93,7 @@ describe('mobile accounting bank transfers route', () => {
         cuentaOrigenId: 'cb-1',
         cuentaDestinoId: 'cb-2',
         montoOrigen: 100,
-        motivo: 'Reposición',
+        motivo: 'Reposición', idempotencyKey: 'request-1',
       }),
     });
 
@@ -107,7 +107,7 @@ describe('mobile accounting bank transfers route', () => {
         cuentaOrigenId: 'cb-1',
         cuentaDestinoId: 'cb-2',
         montoOrigen: 100,
-        motivo: 'Reposición',
+        motivo: 'Reposición', idempotencyKey: 'request-1',
       },
       user: mockUser,
     });
@@ -126,7 +126,7 @@ describe('mobile accounting bank transfers route', () => {
         cuentaOrigenId: 'cb-1',
         cuentaDestinoId: 'cb-2',
         montoOrigen: 100,
-        motivo: 'Reposición',
+        motivo: 'Reposición', idempotencyKey: 'request-1',
       }),
     });
 
@@ -134,4 +134,14 @@ describe('mobile accounting bank transfers route', () => {
 
     expect(response.status).toBe(400);
   });
+  it.each([['IDEMPOTENCY_CONFLICT', 409], ['FEATURE_NOT_AVAILABLE', 403], ['FORBIDDEN', 403]])(
+    'maps %s from the canonical writer', async (code, status) => {
+      vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
+      vi.mocked(AccountingOperationsMutationService.createBankTransfer).mockRejectedValue(new ActionError('bloqueado', code));
+      const response = await POST(new NextRequest('http://localhost/api/mobile/v1/accounting/bank-transfers', {
+        method: 'POST', body: JSON.stringify({ cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 1, motivo: 'R24', idempotencyKey: 'k' }),
+      }));
+      expect(response.status).toBe(status);
+    });
+
 });
