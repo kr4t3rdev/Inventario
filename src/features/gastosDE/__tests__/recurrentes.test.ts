@@ -12,10 +12,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/features/contabilidad/services/accounting-tenant-lock-service', () => ({ acquireAccountingTenantLock: vi.fn() }));
+vi.mock('@/features/contabilidad/services/period-close-write-guard', () => ({ guardAccountingWriteInTransaction: vi.fn() }));
 
 const mockTx = {
   gastosDE: { findUnique: vi.fn(), create: vi.fn() },
-  gastoRecurrente: { update: vi.fn() },
+  gastoRecurrente: { findFirst: vi.fn(), update: vi.fn() },
   vendor: { findFirst: vi.fn() },
 };
 
@@ -83,8 +85,9 @@ describe('F-4: generarGastosRecurrentesAction', () => {
     vi.mocked(prisma.gastoRecurrente.findMany).mockResolvedValue([
       plantillaMensual,
     ] as any);
-    vi.mocked(prisma.gastosDE.findUnique).mockResolvedValue(null as any);
-    vi.mocked(prisma.gastosDE.create).mockResolvedValue({
+    mockTx.gastosDE.findUnique.mockResolvedValue(null);
+    mockTx.gastoRecurrente.findFirst.mockResolvedValue(plantillaMensual);
+    mockTx.gastosDE.create.mockResolvedValue({
       gastosDEId: 'gde-1',
     } as any);
     mockTx.gastoRecurrente.update.mockResolvedValue({} as any);
@@ -107,7 +110,7 @@ describe('F-4: generarGastosRecurrentesAction', () => {
     });
     expect(mockTx.gastoRecurrente.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { gastoRecurrenteId: 'GR-1' },
+        where: { gastoRecurrenteId: 'GR-1', tenantId: 'tenant-1' },
         data: expect.objectContaining({
           proximaGeneracion: expect.anything(),
         }),
@@ -116,7 +119,7 @@ describe('F-4: generarGastosRecurrentesAction', () => {
   });
 
   it('re-ejecución idempotente: si la clave existe no duplica', async () => {
-    vi.mocked(prisma.gastosDE.findUnique).mockResolvedValue({
+    mockTx.gastosDE.findUnique.mockResolvedValue({
       gastosDEId: 'gde-existente',
     } as any);
 
@@ -133,6 +136,7 @@ describe('F-4: generarGastosRecurrentesAction', () => {
       { ...plantillaMensual, frecuencia: 'BIMESTRAL' },
     ] as any);
 
+    mockTx.gastoRecurrente.findFirst.mockResolvedValue({ ...plantillaMensual, frecuencia: 'BIMESTRAL' });
     await generarGastosRecurrentesAction({});
 
     const update = mockTx.gastoRecurrente.update.mock.calls[0][0];
