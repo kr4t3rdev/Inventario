@@ -10,6 +10,7 @@ import { seedPlanContable, seedPlantillasGlobales } from '@/features/contabilida
 import { updatePagoSalarioAction, deletePagoSalarioAction } from '../actions';
 import { updateNominaHandler, deleteNominaHandler } from '@/features/empleados/api/nomina';
 import { reconciliarGastoAdapter } from '@/features/contabilidad/api/reconciliacion-gastos-adapter';
+import { reconciliarGastoAction } from '@/features/contabilidad/actions-reconciliacion';
 import { applyPagoGastoWorkflow } from '@/lib/services/pago-gastos-workflow';
 import { guardAccountingWriteInTransaction } from '@/features/contabilidad/services/period-close-write-guard';
 
@@ -132,5 +133,50 @@ describe('R22 #97–100 conservación de pagos nómina', () => {
     expect(deleted?.success).toBe(true);
     expect(await bank()).toBe(before);
     expect(await paidCount(pgId)).toBe(0);
+  });
+  it('100 adapter no permite sobrepago o parcial marcado PAGADA', async () => {
+    for (const monto of [120,40]) {
+      const { pgId } = await makePayroll();
+      const before = await bank();
+      await expect(pay(pgId,monto)).rejects.toMatchObject({ code: 'MONTO_NOMINA_INVALIDO' });
+      expect(await paidCount(pgId)).toBe(0);
+      expect(await bank()).toBe(before);
+    }
+  });
+  it('100 permite conversión válida a CUP y fila PENDIENTE sin movimiento', async () => {
+    const { pgId } = await makePayroll();
+    const before = await bank();
+    await scoped(() => reconciliarGastoAdapter({ ...payInput(pgId,40), estado:'PENDIENTE' }, actor()));
+    expect(await bank()).toBe(before);
+    await pay(pgId);
+    expect(await bank()).toBe(before - 100);
+    const fx = await makePayroll();
+    const account = await scoped(() => prisma.cuentaBancaria.create({ data: { tenantId, nombreBanco: suffix + 'FX', numeroCuenta: suffix + 'FX', tipoCuenta: 'CORRIENTE', moneda: 'USD', saldo: 100 } }));
+    await scoped(() => reconciliarGastoAdapter({ ...payInput(fx.pgId,4), cuentaId: account.cuentaId, moneda: 'USD', tasaCambio: 25 }, actor()));
+    expect(Number((await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: account.cuentaId } })).saldo)).toBe(96);
+    const rec = await prisma.reconciliacionGasto.findFirstOrThrow({ where: { tenantId, pgId: fx.pgId } });
+    expect(Number(rec.montoConvertido)).toBe(100);
+    expect(rec.functionalCurrency).toBe('CUP');
+  });
+  it('100 distribución real debe sumar exactamente la obligación declarada', async () => {
+    const { pgId } = await makePayroll();
+    const before = await bank();
+    await expect(scoped(() => reconciliarGastoAdapter({ ...payInput(pgId), distribucion: [{ cuentaId, monto: 100.005 }] }, actor())))
+      .rejects.toMatchObject({ code: 'DISTRIBUCION_INVALIDA' });
+    expect(await paidCount(pgId)).toBe(0);
+    expect(await bank()).toBe(before);
+    await expect(scoped(() => reconciliarGastoAdapter({ ...payInput(pgId), distribucion: [{ cuentaId, monto: 40 }, { cuentaId, monto: 60 }] }, actor()))).resolves.toBeDefined();
+    expect(await paidCount(pgId)).toBe(2);
+    expect(await bank()).toBe(before - 100);
+  });
+  it('100 server action exacta 100; exceso y faltante no cambian saldo', async () => {
+    for (const monto of [120,40,100]) {
+      const { pgId } = await makePayroll();
+      const before = await bank();
+      const result = await reconciliarGastoAction(payInput(pgId,monto));
+      expect(result.success).toBe(monto === 100);
+      expect(await paidCount(pgId)).toBe(monto === 100 ? 1 : 0);
+      expect(await bank()).toBe(before - (monto === 100 ? 100 : 0));
+    }
   });
 });
