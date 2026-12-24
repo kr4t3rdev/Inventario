@@ -12,7 +12,7 @@
 import { z } from 'zod';
 
 import { withAction, ActionError } from '@/lib/server-actions';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { FormalFinancialReportResolution } from '@/features/contabilidad-formal/services/formal-financial-report-contract';
 import { getFormalFinancialReport } from '@/features/contabilidad-formal/services/formal-financial-report-service';
@@ -57,6 +57,7 @@ export const getFormalFinancialReportAction = withAction<
 >(async (input, user: AuthenticatedUser) => {
 	const tenantId = exigirTenant(user);
 	requireFeature(user, FEATURE, 'consultar el reporte contable formal');
+	requirePermission(user, 'financiero.contabilidad.acceder', 'consultar el reporte contable formal');
 	const parsed = reporteSchema.parse(input);
 	return getFormalFinancialReport({
 		tenantId,
@@ -75,6 +76,7 @@ export const listarPeriodosFormalesAction = withAction<void, FormalPeriodSummary
 	async (_input: void, user: AuthenticatedUser) => {
 		const tenantId = exigirTenant(user);
 		requireFeature(user, FEATURE, 'consultar el reporte contable formal');
+		requirePermission(user, 'financiero.contabilidad.acceder', 'consultar el reporte contable formal');
 		return listFormalPeriods({ tenantId });
 	},
 );

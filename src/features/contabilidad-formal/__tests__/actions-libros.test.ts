@@ -65,7 +65,7 @@ vi.mock('@/lib/server-actions', () => ({
 describe('actions de libros (CTA-2)', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		usuarioActual = { ...usuarioBase, permissions: new Set<string>() };
+		usuarioActual = { ...usuarioBase };
 		diarioMock.mockResolvedValue({ asientos: [], total: 0 });
 		comprobacionMock.mockResolvedValue({ filas: [], totales: {} });
 		conciliacionMock.mockResolvedValue({ rubros: [] });
@@ -159,4 +159,18 @@ describe('actions de libros (CTA-2)', () => {
 			{ cuentaId: 'cta-1', codigo: '1.1.01', nombre: 'Caja general', tipo: 'ACTIVO' },
 		]);
 	});
+});
+
+it('R25 rechaza libros, cuentas y verificación sin permiso antes de leer', async () => {
+ vi.clearAllMocks();
+ usuarioActual = { ...usuarioBase, permissions: new Set<string>() };
+ const actions = await import('@/features/contabilidad-formal/actions-libros');
+ expect((await actions.getLibroDiarioAction({})).success).toBe(false);
+ expect((await actions.getLibroMayorAction({ cuentaId: 'cta', fechaDesde: '2026-09-01', fechaHasta: '2026-09-30' })).success).toBe(false);
+ expect((await actions.getBalanceComprobacionAction({})).success).toBe(false);
+ expect((await actions.getCuentasMayorablesAction()).success).toBe(false);
+ expect((await actions.verificarCadenaAsientosAction()).success).toBe(false);
+ expect(diarioMock).not.toHaveBeenCalled();
+ expect(mayorMock).not.toHaveBeenCalled();
+ expect(comprobacionMock).not.toHaveBeenCalled();
 });
