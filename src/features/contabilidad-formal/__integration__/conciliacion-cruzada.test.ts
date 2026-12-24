@@ -333,6 +333,25 @@ describe('conciliación cruzada — integración PostgreSQL', { timeout: 60_000 
 		expect(String(balance.filas.find((r) => r.cuentaId === caja.cuentaId)?.saldoDeudor)).toBe('100');
 		expect(rubro).toMatchObject({ saldoLibros: '100', saldoOperativo: '100', estado: 'OK' });
 	});
+	it('R25 #130 compara cartera comercial y préstamos/deudas en los mismos roles', async () => {
+		const fixture = await crearFixture('R25 alcance cartera', 100);
+		await crearSaldosConciliables(fixture, '40');
+		const cliente = await prisma.cliente.create({ data: { tenantId: fixture.tenantId, nombre: 'R25 préstamo' } });
+		await prisma.cuentaPorCobrar.create({ data: {
+			tenantId: fixture.tenantId, clienteId: cliente.clienteId, tipoCuenta: 'PRESTAMO_CASH',
+			montoDeuda: '100', montoPagado: 0, montoOriginal: '100', montoDeudaFuncional: '100',
+			montoPagadoFuncional: 0, monedaOriginal: 'CUP', monedaFuncional: 'CUP', tasaCambio: '1', estado: 'PENDIENTE',
+		} });
+		await prisma.cuentaPorPagar.create({ data: {
+			tenantId: fixture.tenantId, numeroFactura: 'R25-DEUDA', tipo: 'compra', tipoDeuda: 'DEUDA_CASH',
+			montoDeuda: '70', montoPagado: 0, saldoPendiente: '70', moneda: 'CUP', estado: 'PENDIENTE',
+		} });
+		await asientoR25(fixture, 4, 'PRESTAMOS_OTORGADOS', 'CAJA_PRINCIPAL', '100');
+		await asientoR25(fixture, 5, 'CAJA_PRINCIPAL', 'DEUDAS_RECIBIDAS', '70');
+		const resultado = await obtenerConciliacionCruzada(fixture.tenantId, {});
+		expect(resultado.rubros.find((r) => r.clave === 'CXC')).toMatchObject({ saldoLibros: '1600', saldoOperativo: '1600', estado: 'OK' });
+		expect(resultado.rubros.find((r) => r.clave === 'CXP')).toMatchObject({ saldoLibros: '460', saldoOperativo: '460', estado: 'OK' });
+	});
 	it('R25 #134 no mezcla subtotal previo con dos commits posteriores', async () => {
 		const fixture = await crearFixture('R25 snapshot mayor', 100);
 		const caja = await prisma.cuentaRolTenant.findUniqueOrThrow({ where: { tenantId_rol: { tenantId: fixture.tenantId, rol: 'CAJA_PRINCIPAL' } } });
