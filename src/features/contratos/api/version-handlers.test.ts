@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: vi.fn(),
     contrato: {
       findFirst: vi.fn(),
     },
@@ -78,9 +79,10 @@ function createMultipartRequest(url: string, fields: Record<string, string | Fil
 describe('contract version handlers', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb(prisma))
   })
 
-  it('creates contract versions through uploadthing and persists normalized metadata', async () => {
+  it.each([false, true])('creates version atomically (archive failure=%s)', async failure => {
     vi.mocked(authenticateUser).mockResolvedValue({
       user: {
         userId: 'user-1',
@@ -102,13 +104,20 @@ describe('contract version handlers', () => {
 
     vi.mocked(prisma.contratoVersion.findFirst).mockResolvedValue(null as never)
     vi.mocked(prisma.contrato.findFirst).mockResolvedValue({ contratoId: 'contract-1', tenantId: 'tenant-1' } as never)
-    vi.mocked(prisma.contratoVersion.create).mockResolvedValue({
-      versionId: 'version-1',
-      numeroVersion: 1,
-    } as never)
+    let persisted = false
+    vi.mocked(prisma.contratoVersion.create).mockImplementation(async () => {
+      persisted = true
+      return { versionId: 'version-1', numeroVersion: 1 } as never
+    })
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
+      const before = persisted
+      try { return await cb(prisma) } catch (error) { persisted = before; throw error }
+    })
     vi.mocked(prisma.contratoArchivo.create).mockResolvedValue({
       archivoId: 'archivo-1',
     } as never)
+
+    if (failure) vi.mocked(prisma.contratoArchivo.create).mockRejectedValueOnce(new Error('test archive failure'))
 
     const uploadFiles = vi.fn().mockResolvedValue([
       {
@@ -136,6 +145,12 @@ describe('contract version handlers', () => {
       { params: Promise.resolve({ id: 'contract-1' }) }
     )
 
+    if (failure) {
+      expect(response.status).toBe(500)
+      expect(persisted).toBe(false)
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+      return
+    }
     expect(response.status).toBe(200)
     expect(resolveUploadPolicy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -170,7 +185,8 @@ describe('contract version handlers', () => {
           publicId: 'tenant-1/contratos/contract-1/versiones/v1',
           secureUrl: 'https://inventario-app.ufs.sh/f/ut-key-1',
         }),
-      })
+      }),
+      prisma,
     )
   })
 

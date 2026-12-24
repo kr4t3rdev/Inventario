@@ -1,7 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
-import { Prisma } from '@/generated/prisma/client'
+import { ActionError } from '@/lib/server-actions/types'
+import { registerAttendance, updateManualAttendance } from '../attendance-mutations'
 import { requirePermission, requireTenant, requireFeature } from "@/lib/services/tenant-scope"
 import type { AuthenticatedUser } from "@/lib/auth-middleware"
 
@@ -24,70 +25,7 @@ async function handleManualAttendanceUpdate(body: any, user: AuthenticatedUser) 
   const tenantId = requireTenant(user);
   const validatedData = manualAttendanceSchema.parse(body);
 
-  const { attendanceId, manualCheckIn, manualCheckOut, notes, approvedBy } = validatedData;
-
-  const existingAttendance = await prisma.attendance.findUnique({
-    where: { attendanceId },
-    include: { employee: { select: { nombre: true, apellido: true, cargo: true, tenantId: true } } }
-  });
-
-  if (!existingAttendance) {
-    return NextResponse.json(
-      { error: "Registro de asistencia no encontrado" },
-      { status: 404 }
-    );
-  }
-
-  let totalHours = existingAttendance.totalHours;
-  let overtimeHours = existingAttendance.overtimeHours;
-
-  if (manualCheckIn && manualCheckOut) {
-    const checkInTime = new Date(manualCheckIn).getTime();
-    const checkOutTime = new Date(manualCheckOut).getTime();
-    const hoursWorked = (checkOutTime - checkInTime) / (1000 * 60 * 60);
-
-    const dayOfWeek = new Date(existingAttendance.date).getDay();
-    const workSchedule = await prisma.employeeWorkSchedule.findFirst({
-      where: {
-        employeeId: existingAttendance.employeeId,
-        dayOfWeek,
-        isWorkingDay: true
-      }
-    });
-
-    totalHours = new Prisma.Decimal(hoursWorked);
-    if (workSchedule) {
-      const scheduledHours = Number(workSchedule.scheduledHours);
-      if (hoursWorked > scheduledHours) {
-        overtimeHours = new Prisma.Decimal(hoursWorked - scheduledHours);
-      }
-    }
-  }
-
-  const updatedAttendance = await prisma.attendance.update({
-    where: { attendanceId },
-    data: {
-      manualCheckIn: manualCheckIn ? new Date(manualCheckIn) : undefined,
-      manualCheckOut: manualCheckOut ? new Date(manualCheckOut) : undefined,
-      totalHours: totalHours ? new Prisma.Decimal(totalHours) : undefined,
-      overtimeHours: overtimeHours ? new Prisma.Decimal(overtimeHours) : undefined,
-      notes,
-      isManualEntry: true,
-      approvedBy,
-      approvedAt: approvedBy ? new Date() : undefined
-    },
-    include: {
-      employee: {
-        select: {
-          nombre: true,
-          apellido: true,
-          cargo: true
-        }
-      }
-    }
-  });
-
-  return NextResponse.json(updatedAttendance);
+  return NextResponse.json(await updateManualAttendance(tenantId, validatedData));
 }
 
 export async function getAsistenciaHandler(
@@ -192,111 +130,11 @@ export async function postAsistenciaHandler(
 
     const validatedData = asistenciaSchema.parse(body);
 
-    const { employeeId, action } = validatedData;
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    const empleado = await prisma.empleado.findFirst({
-      where: { empleadoId: employeeId, tenantId }
-    });
-
-    if (!empleado) {
-      return NextResponse.json(
-        { error: "Empleado no encontrado" },
-        { status: 404 }
-      );
-    }
-
-    let asistencia = await prisma.attendance.findFirst({
-      where: {
-        employeeId,
-        date: {
-          gte: today,
-          lt: new Date(today.getTime() + 24 * 60 * 60 * 1000)
-        }
-      }
-    });
-
-    if (action === "checkin") {
-      if (asistencia && asistencia.checkIn) {
-        return NextResponse.json(
-          { error: "Ya se registró entrada para hoy" },
-          { status: 400 }
-        );
-      }
-
-      if (!asistencia) {
-        asistencia = await prisma.attendance.create({
-          data: {
-            employeeId,
-            date: today,
-            checkIn: now,
-            status: "present"
-          },
-          include: {
-            employee: {
-              select: {
-                nombre: true,
-                apellido: true,
-                cargo: true
-              }
-            }
-          }
-        });
-      } else {
-        asistencia = await prisma.attendance.update({
-          where: { attendanceId: asistencia.attendanceId },
-          data: { checkIn: now },
-          include: {
-            employee: {
-              select: {
-                nombre: true,
-                apellido: true,
-                cargo: true
-              }
-            }
-          }
-        });
-      }
-    } else if (action === "checkout") {
-      if (!asistencia || !asistencia.checkIn) {
-        return NextResponse.json(
-          { error: "Debe registrar entrada antes de salida" },
-          { status: 400 }
-        );
-      }
-
-      if (asistencia.checkOut) {
-        return NextResponse.json(
-          { error: "Ya se registró salida para hoy" },
-          { status: 400 }
-        );
-      }
-
-      const checkInTime = asistencia.checkIn.getTime();
-      const checkOutTime = now.getTime();
-      const hoursWorked = (checkOutTime - checkInTime) / (1000 * 60 * 60);
-
-      asistencia = await prisma.attendance.update({
-        where: { attendanceId: asistencia.attendanceId },
-        data: {
-          checkOut: now,
-          totalHours: hoursWorked
-        },
-        include: {
-          employee: {
-            select: {
-              nombre: true,
-              apellido: true,
-              cargo: true
-            }
-          }
-        }
-      });
-    }
-
-    return NextResponse.json(asistencia);
+    return NextResponse.json(await registerAttendance(tenantId, validatedData.employeeId, validatedData.action));
   } catch (error) {
+    if (error instanceof ActionError) return NextResponse.json({ error: error.message }, {
+      status: error.code === "NOT_FOUND" ? 404 : ["BAD_REQUEST", "CONFLICT"].includes(error.code) ? 400 : 500,
+    });
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: "Datos inválidos", details: error.issues },

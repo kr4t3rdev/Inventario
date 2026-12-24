@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { addMonths, differenceInDays, differenceInMonths, format } from "date-fns";
+import { acquireAccountingTenantLock } from "@/features/contabilidad/services/accounting-tenant-lock-service";
 
 /**
  * Configuración de acumulación de vacaciones
@@ -54,23 +55,15 @@ export class VacationAccrualService {
     fechaContratacion: Date, 
     fechaCalculo: Date, 
     diasAnuales: number,
-    periodo?: string
   ): number {
     const mesesAntiguedad = differenceInMonths(fechaCalculo, fechaContratacion);
-    
-    // Si es el primer período, calcular proporcionalmente
-    if (mesesAntiguedad < this.config.mesesParaPrimerPeriodo) {
-      const diasTrabajados = Math.min(
-        mesesAntiguedad * 30, // Aproximación: 30 días por mes
-        differenceInDays(fechaCalculo, fechaContratacion)
-      );
-      const diasPeriodo = this.config.mesesParaPrimerPeriodo * 30;
-      
-      return (diasTrabajados / diasPeriodo) * diasAnuales;
-    }
-    
-    // Para períodos completos, usar la parte proporcional mensual (1/12 del anual)
-    return diasAnuales / 12;
+    if (mesesAntiguedad >= this.config.mesesParaPrimerPeriodo) return diasAnuales / 12;
+    // Only the current monthly contribution, never the cumulative tenure.
+    const inicioMes = addMonths(fechaCalculo, -1);
+    const diasPeriodo = differenceInDays(fechaCalculo, inicioMes);
+    const inicioTrabajado = fechaContratacion > inicioMes ? fechaContratacion : inicioMes;
+    const diasTrabajados = Math.max(0, differenceInDays(fechaCalculo, inicioTrabajado));
+    return (diasAnuales / this.config.mesesParaPrimerPeriodo) * (diasTrabajados / diasPeriodo);
   }
 
   /**
@@ -78,21 +71,6 @@ export class VacationAccrualService {
    */
   private getPeriodo(fecha: Date = new Date()): string {
     return format(fecha, "yyyy-MM");
-  }
-
-  /**
-   * Verifica si ya existe acumulación para un empleado y período
-   */
-  private async hasAccrualForPeriod(employeeId: string, periodo: string): Promise<boolean> {
-    const existing = await prisma.vacationAccrual.findFirst({
-      where: {
-        employeeId,
-        periodo,
-        procesado: true
-      }
-    });
-    
-    return !!existing;
   }
 
   /**
@@ -104,72 +82,69 @@ export class VacationAccrualService {
     periodo?: string
   ): Promise<any> {
     try {
-      const empleado = await prisma.empleado.findUnique({
-        where: { empleadoId: employeeId }
-      });
-
-      if (!empleado) {
-        throw new Error("Empleado no encontrado");
-      }
-
-      if (!empleado.fechaContratacion) {
-        throw new Error("Fecha de contratación requerida para cálculo de vacaciones");
-      }
-
+      if (!Number.isFinite(fechaCalculo.getTime())) throw new Error("Período o fecha de acumulación inválida");
       const periodoCalculo = periodo || this.getPeriodo(fechaCalculo);
-      
-      // Verificar si ya existe acumulación para este período
-      if (await this.hasAccrualForPeriod(employeeId, periodoCalculo)) {
-        return { message: "Ya existe acumulación procesada para este período", processed: false };
-      }
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodoCalculo))
+        throw new Error("Período o fecha de acumulación inválida");
+      const identity = await prisma.empleado.findUnique({ where: { empleadoId: employeeId }, select: { tenantId: true } });
+      if (!identity) throw new Error("Empleado no encontrado");
+      return await prisma.$transaction(async tx => {
+        await acquireAccountingTenantLock(tx, identity.tenantId);
+        const empleado = await tx.empleado.findFirst({ where: { empleadoId: employeeId, tenantId: identity.tenantId } });
+        if (!empleado) throw new Error("Empleado no encontrado");
+        if (!empleado.fechaContratacion || fechaCalculo < empleado.fechaContratacion)
+          throw new Error("No se puede acumular vacaciones antes de la contratación");
+        const existing = await tx.vacationAccrual.findFirst({ where: { employeeId, periodo: periodoCalculo, procesado: true } });
+        if (existing) return { message: "Ya existe acumulación procesada para este período", processed: false, existing: true };
 
-      // Calcular días por antigüedad
-      const diasPorAntiguedad = this.calculateDaysBySeniority(
-        empleado.fechaContratacion, 
-        fechaCalculo
-      );
+        // Calcular días por antigüedad
+        const diasPorAntiguedad = this.calculateDaysBySeniority(
+          empleado.fechaContratacion,
+          fechaCalculo
+        );
 
-      // Calcular días proporcionales por tiempo trabajado
-      const diasPorTiempoTrabajado = this.calculateProportionalDays(
-        empleado.fechaContratacion,
-        fechaCalculo,
-        diasPorAntiguedad,
-        periodoCalculo
-      );
+        // Calcular días proporcionales por tiempo trabajado
+        const diasPorTiempoTrabajado = this.calculateProportionalDays(
+          empleado.fechaContratacion,
+          fechaCalculo,
+          diasPorAntiguedad
+        );
 
-      // Crear registro de acumulación
-      const accrual = await prisma.vacationAccrual.create({
-        data: {
-          employeeId,
-          periodo: periodoCalculo,
-          diasAcumulados: diasPorTiempoTrabajado,
-          diasPorAntiguedad,
-          diasPorTiempoTrabajado,
-          tipoAcumulacion: "automatico_mensual",
-          fechaCalculo: fechaCalculo,
-          procesado: true
-        }
+        // Crear registro de acumulación
+        if (!Number.isFinite(diasPorTiempoTrabajado) || diasPorTiempoTrabajado < 0) throw new Error("Acumulación de vacaciones inválida");
+        const accrual = await tx.vacationAccrual.create({
+          data: {
+            employeeId,
+            periodo: periodoCalculo,
+            diasAcumulados: diasPorTiempoTrabajado,
+            diasPorAntiguedad,
+            diasPorTiempoTrabajado,
+            tipoAcumulacion: "automatico_mensual",
+            fechaCalculo: fechaCalculo,
+            procesado: true
+          }
+        });
+
+        // Actualizar días acumulados del empleado
+        const nuevoTotalAcumulado = empleado.vacationDaysAccrued + diasPorTiempoTrabajado;
+        await tx.empleado.update({
+          where: { empleadoId: employeeId },
+          data: {
+            vacationDaysAccrued: nuevoTotalAcumulado,
+            diasVacacionesAnuales: diasPorAntiguedad
+          }
+        });
+
+        return {
+          accrual,
+          empleadoActualizado: {
+            ...empleado,
+            vacationDaysAccrued: nuevoTotalAcumulado
+          },
+          message: "Acumulación calculada y aplicada correctamente",
+          processed: true
+        };
       });
-
-      // Actualizar días acumulados del empleado
-      const nuevoTotalAcumulado = empleado.vacationDaysAccrued + diasPorTiempoTrabajado;
-      await prisma.empleado.update({
-        where: { empleadoId: employeeId },
-        data: {
-          vacationDaysAccrued: nuevoTotalAcumulado,
-          diasVacacionesAnuales: diasPorAntiguedad
-        }
-      });
-
-      return {
-        accrual,
-        empleadoActualizado: {
-          ...empleado,
-          vacationDaysAccrued: nuevoTotalAcumulado
-        },
-        message: "Acumulación calculada y aplicada correctamente",
-        processed: true
-      };
 
     } catch (error) {
       console.error("Error calculando acumulación de vacaciones:", error);

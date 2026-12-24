@@ -12,9 +12,11 @@ import { hasPermission, requireFeature, requireTenant, requirePermission } from 
 import { empleadoSchema, empleadoUpdateSchema } from "./schemas";
 import type { EmpleadoInput, EmpleadoUpdateInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
-import { Prisma } from '@/generated/prisma/client';
+import { createVacationRequest, canonicalVacation, vacationStatusFilter } from './vacation-requests';
+import { registerAttendance, updateManualAttendance } from './attendance-mutations';
 import { z } from "zod";
 import { createOrGetPayroll } from "./payroll-generation";
+import { deleteUnusedEmployee } from "./employee-lifecycle";
 import {
 	calcularMontoHorasExtras,
 	calculatePayrollFormulas,
@@ -209,12 +211,7 @@ export const deleteEmpleadoAction = withAction(
 		requireFeature(user, 'empleados', 'gestionar empleados');
 		requirePermission(user, "rrhh.empleados.eliminar", "eliminar empleados");
 		const tenantId = requireTenant(user);
-		const existing = await prisma.empleado.findFirst({
-			where: { empleadoId: id, tenantId },
-		});
-		if (!existing) throw new ActionError("Empleado no encontrado", "NOT_FOUND");
-
-		await prisma.empleado.delete({ where: { empleadoId: id } });
+		await deleteUnusedEmployee(tenantId, id);
 		revalidatePath("/busy/empleados");
 		return { success: true };
 	},
@@ -324,66 +321,7 @@ export const registerAsistenciaAction = withAction(
 		const tenantId = requireTenant(user);
 		const parsed = registerAsistenciaSchema.parse(input);
 
-		const empleado = await prisma.empleado.findFirst({
-			where: { empleadoId: parsed.employeeId, tenantId },
-		});
-		if (!empleado) throw new ActionError("Empleado no encontrado", "NOT_FOUND");
-
-		const now = new Date();
-		const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-		let asistencia = await prisma.attendance.findFirst({
-			where: {
-				employeeId: parsed.employeeId,
-				date: {
-					gte: today,
-					lt: new Date(today.getTime() + 24 * 60 * 60 * 1000),
-				},
-			},
-		});
-
-		if (parsed.action === "checkin") {
-			if (asistencia?.checkIn) {
-				throw new ActionError("Ya se registró entrada para hoy", "CONFLICT");
-			}
-			if (!asistencia) {
-				asistencia = await prisma.attendance.create({
-					data: {
-						employeeId: parsed.employeeId,
-						date: today,
-						checkIn: now,
-						status: "PRESENT",
-					},
-				});
-			} else {
-				asistencia = await prisma.attendance.update({
-					where: { attendanceId: asistencia.attendanceId },
-					data: { checkIn: now, status: "PRESENT" },
-				});
-			}
-		} else {
-			// checkout
-			if (!asistencia?.checkIn) {
-				throw new ActionError("Debe registrar entrada primero", "BAD_REQUEST");
-			}
-			if (asistencia.checkOut) {
-				throw new ActionError("Ya se registró salida para hoy", "CONFLICT");
-			}
-
-			const checkInTime = asistencia.checkIn.getTime();
-			const hoursWorked = (now.getTime() - checkInTime) / (1000 * 60 * 60);
-			const totalHours = new Prisma.Decimal(hoursWorked);
-
-			asistencia = await prisma.attendance.update({
-				where: { attendanceId: asistencia.attendanceId },
-				data: { checkOut: now, totalHours, status: "PRESENT" },
-				include: {
-					employee: { select: { nombre: true, apellido: true, cargo: true } },
-				},
-			});
-		}
-
-		return asistencia;
+		return registerAttendance(tenantId, parsed.employeeId, parsed.action);
 	},
 );
 
@@ -409,67 +347,7 @@ export const updateAsistenciaAction = withAction(
 		const tenantId = requireTenant(user);
 		const parsed = manualAsistenciaSchema.parse(input);
 
-		const existing = await prisma.attendance.findUnique({
-			where: { attendanceId: parsed.attendanceId },
-			include: { employee: { select: { tenantId: true } } },
-		});
-		if (!existing)
-			throw new ActionError(
-				"Registro de asistencia no encontrado",
-				"NOT_FOUND",
-			);
-		if (existing.employee.tenantId !== tenantId)
-			throw new ActionError("No autorizado", "FORBIDDEN");
-
-		let totalHours = existing.totalHours;
-		let overtimeHours = existing.overtimeHours;
-
-		if (parsed.manualCheckIn && parsed.manualCheckOut) {
-			const checkInTime = new Date(parsed.manualCheckIn).getTime();
-			const checkOutTime = new Date(parsed.manualCheckOut).getTime();
-			const hoursWorked = (checkOutTime - checkInTime) / (1000 * 60 * 60);
-			totalHours = new Prisma.Decimal(hoursWorked);
-
-			const dayOfWeek = new Date(existing.date).getDay();
-			const workSchedule = await prisma.employeeWorkSchedule.findFirst({
-				where: {
-					employeeId: existing.employeeId,
-					dayOfWeek,
-					isWorkingDay: true,
-				},
-			});
-			if (workSchedule) {
-				const scheduledHours = Number(workSchedule.scheduledHours);
-				if (hoursWorked > scheduledHours) {
-					overtimeHours = new Prisma.Decimal(hoursWorked - scheduledHours);
-				}
-			}
-		}
-
-		const updated = await prisma.attendance.update({
-			where: { attendanceId: parsed.attendanceId },
-			data: {
-				...(parsed.manualCheckIn && {
-					manualCheckIn: new Date(parsed.manualCheckIn),
-				}),
-				...(parsed.manualCheckOut && {
-					manualCheckOut: new Date(parsed.manualCheckOut),
-				}),
-				...(totalHours && { totalHours }),
-				...(overtimeHours && { overtimeHours }),
-				...(parsed.notes !== undefined && { notes: parsed.notes }),
-				isManualEntry: true,
-				...(parsed.approvedBy && {
-					approvedBy: parsed.approvedBy,
-					approvedAt: new Date(),
-				}),
-			},
-			include: {
-				employee: { select: { nombre: true, apellido: true, cargo: true } },
-			},
-		});
-
-		return updated;
+		return updateManualAttendance(tenantId, parsed);
 	},
 );
 
@@ -488,9 +366,9 @@ export const getVacacionesAction = withAction(
 		const tenantId = requireTenant(user);
 		const where: any = { employee: { tenantId } };
 		if (input.employeeId) where.employeeId = input.employeeId;
-		if (input.status) where.status = input.status;
+		if (input.status) where.status = vacationStatusFilter(input.status);
 
-		return prisma.vacationRequest.findMany({
+		return (await prisma.vacationRequest.findMany({
 			where,
 			include: {
 				employee: {
@@ -506,7 +384,7 @@ export const getVacacionesAction = withAction(
 				},
 			},
 			orderBy: { createdAt: "desc" },
-		});
+		})).map(canonicalVacation);
 	},
 );
 
@@ -531,61 +409,7 @@ export const createVacacionAction = withAction(
 		const tenantId = requireTenant(user);
 		const parsed = createVacacionSchema.parse(input);
 
-		const empleado = await prisma.empleado.findFirst({
-			where: { empleadoId: parsed.employeeId, tenantId },
-			select: {
-				vacationDaysAccrued: true,
-				vacationDaysUsed: true,
-				fechaContratacion: true,
-				diasVacacionesAnuales: true,
-				nombre: true,
-				apellido: true,
-			},
-		});
-
-		if (!empleado) throw new ActionError("Empleado no encontrado", "NOT_FOUND");
-		if (!empleado.fechaContratacion) {
-			throw new ActionError(
-				"El empleado debe tener fecha de contratación configurada",
-				"BAD_REQUEST",
-			);
-		}
-
-		const start = new Date(parsed.startDate);
-		const end = new Date(parsed.endDate);
-		const daysRequested =
-			Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-		const daysAvailable =
-			empleado.vacationDaysAccrued - empleado.vacationDaysUsed;
-
-		if (daysRequested > daysAvailable) {
-			throw new ActionError(
-				`Días solicitados (${daysRequested}) exceden días disponibles (${daysAvailable})`,
-				"BAD_REQUEST",
-			);
-		}
-
-		return prisma.vacationRequest.create({
-			data: {
-				employeeId: parsed.employeeId,
-				startDate: start,
-				endDate: end,
-				daysRequested,
-				reason: parsed.reason ?? null,
-				status: "PENDING",
-			},
-			include: {
-				employee: {
-					select: {
-						nombre: true,
-						apellido: true,
-						cargo: true,
-						vacationDaysAccrued: true,
-						vacationDaysUsed: true,
-					},
-				},
-			},
-		});
+		return createVacationRequest(tenantId, parsed);
 	},
 );
 
@@ -667,17 +491,19 @@ export const calculateNominaAction = withAction(
 		const startDate = new Date(year, month - 1, 1);
 		const endDate = new Date(year, month, 0);
 		const nextPeriodStart = new Date(year, month, 1);
+		// La contratación civil se guarda como fecha ISO/UTC; el límite es exclusivo.
+		const hireCutoff = new Date(Date.UTC(year, month, 1));
 
 		if (forceRecalculate) {
 			const replacementEmployees = await prisma.empleado.findMany({
 				where: {
 					tenantId,
 					...(employeeIds?.length ? { empleadoId: { in: employeeIds } } : {}),
-					fechaContratacion: { not: undefined },
+					fechaContratacion: { lt: hireCutoff },
 				},
 				select: { empleadoId: true },
 			});
-			if (replacementEmployees.length === 0) {
+			if (!replacementEmployees.length || (employeeIds?.length && replacementEmployees.length !== new Set(employeeIds).size)) {
 				throw new ActionError(
 					"No se encontraron empleados con fecha de contratación para calcular nómina",
 					"NOT_FOUND",
@@ -699,13 +525,13 @@ export const calculateNominaAction = withAction(
 			where: {
 				tenantId,
 				...(employeeIds?.length ? { empleadoId: { in: employeeIds } } : {}),
-				fechaContratacion: { not: undefined },
+				fechaContratacion: { lt: hireCutoff },
 			},
 		});
 
-		if (empleados.length === 0) {
+		if (!empleados.length || (employeeIds?.length && empleados.length !== new Set(employeeIds).size)) {
 			throw new ActionError(
-				"No se encontraron empleados con fecha de contratación para calcular nómina",
+				"Los empleados seleccionados deben tener una contratación vigente para el período de nómina",
 				"NOT_FOUND",
 			);
 		}
@@ -795,8 +621,7 @@ export const calculateNominaAction = withAction(
 				}, forceRecalculate);
 
 				payrollRecords.push(...payrolls);
-				if (!created) continue;
-				allExisting = false;
+				if (created) allExisting = false;
 
 				if (includeVacationAccrual) {
 					try {
@@ -837,6 +662,7 @@ export const calculateNominaAction = withAction(
 
 		if (allExisting) return {
 			payrolls: payrollRecords,
+			vacationAccruals: vacationResults.length > 0 ? vacationResults : undefined,
 			message: `Ya existe nómina calculada para este período con ${payrollRecords.length} registros`,
 			existing: true,
 		};

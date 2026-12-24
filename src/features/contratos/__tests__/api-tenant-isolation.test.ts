@@ -134,6 +134,11 @@ function params(id: string) {
 describe('CU-01 aislamiento tenant API contratos (RED)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb({
+      ...prisma, ...mockTx,
+      contrato: { ...prisma.contrato, ...mockTx.contrato },
+      contratoFirma: { ...prisma.contratoFirma, ...mockTx.contratoFirma },
+    }));
     vi.mocked(authenticateUser).mockResolvedValue({ user: userTenantA } as never);
   });
 
@@ -569,7 +574,7 @@ describe('CU-01 aislamiento tenant API contratos (RED)', () => {
 
     expect(res.status).toBe(200);
     expect(prisma.contrato.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { contratoId: 'ct-a' },
+      where: { contratoId: 'ct-a', estado: { notIn: ['FINALIZADO', 'ANULADO'] } },
       data: expect.objectContaining({ tipo: 'custom-a' }),
     }));
   });

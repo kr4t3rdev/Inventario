@@ -22,7 +22,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * Contrato.
  *
  * @param contratoId 
- * @param clienteId 
+ * @param clienteId Identificador del cliente; null para contrato de proveedor.
  * @param numeroContrato 
  * @param monto 
  * @param estado 
@@ -41,9 +41,9 @@ data class Contrato (
     @get:JsonProperty("contratoId")
     val contratoId: kotlin.String,
 
-    /*  */
+    /* Identificador del cliente; null para contrato de proveedor. */
     @get:JsonProperty("clienteId")
-    val clienteId: kotlin.String,
+    val clienteId: kotlin.String?,
 
     /*  */
     @get:JsonProperty("numeroContrato")

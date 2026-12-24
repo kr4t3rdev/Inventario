@@ -89,19 +89,20 @@ export async function calculateNominaHandler(
     const startDate = new Date(year, month - 1, 1);
     const endDate = new Date(year, month, 0);
     const nextPeriodStart = new Date(year, month, 1);
+    const hireCutoff = new Date(Date.UTC(year, month, 1));
 
     if (forceRecalculate) {
       const replacementEmployees = await prisma.empleado.findMany({
         where: {
           tenantId,
           ...(employeeIds?.length ? { empleadoId: { in: employeeIds } } : {}),
-          fechaContratacion: { not: undefined },
+          fechaContratacion: { lt: hireCutoff },
         },
         select: { empleadoId: true },
       });
-      if (replacementEmployees.length === 0) {
+      if (!replacementEmployees.length || (employeeIds?.length && replacementEmployees.length !== new Set(employeeIds).size)) {
         return NextResponse.json(
-          { error: "No se encontraron empleados con fecha de contratación para calcular nómina" },
+          { error: "Los empleados seleccionados deben tener una contratación vigente para el período de nómina" },
           { status: 404 },
         );
       }
@@ -123,21 +124,21 @@ export async function calculateNominaHandler(
         where: {
           tenantId,
           empleadoId: { in: employeeIds },
-          fechaContratacion: { not: undefined }
+          fechaContratacion: { lt: hireCutoff }
         }
       });
     } else {
       empleados = await prisma.empleado.findMany({
         where: {
           tenantId,
-          fechaContratacion: { not: undefined }
+          fechaContratacion: { lt: hireCutoff }
         }
       });
     }
 
-    if (empleados.length === 0) {
+    if (!empleados.length || (employeeIds?.length && empleados.length !== new Set(employeeIds).size)) {
       return NextResponse.json(
-        { error: "No se encontraron empleados con fecha de contratación para calcular nómina" },
+        { error: "Los empleados seleccionados deben tener una contratación vigente para el período de nómina" },
         { status: 404 }
       );
     }
@@ -205,8 +206,7 @@ export async function calculateNominaHandler(
         }, forceRecalculate);
 
         payrollRecords.push(...payrolls);
-        if (!created) continue;
-        allExisting = false;
+        if (created) allExisting = false;
 
         if (includeVacationAccrual) {
           try {
@@ -245,6 +245,7 @@ export async function calculateNominaHandler(
 
     if (allExisting) return NextResponse.json({
       payrolls: payrollRecords,
+      vacationAccruals: vacationResults.length > 0 ? vacationResults : undefined,
       message: `Ya existe nómina calculada para este período con ${payrollRecords.length} registros`,
       existing: true,
     }, { status: 200 });
