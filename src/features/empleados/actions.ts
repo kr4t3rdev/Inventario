@@ -795,8 +795,7 @@ export const calculateNominaAction = withAction(
 				}, forceRecalculate);
 
 				payrollRecords.push(...payrolls);
-				if (!created) continue;
-				allExisting = false;
+				if (created) allExisting = false;
 
 				if (includeVacationAccrual) {
 					try {
@@ -837,6 +836,7 @@ export const calculateNominaAction = withAction(
 
 		if (allExisting) return {
 			payrolls: payrollRecords,
+			vacationAccruals: vacationResults.length > 0 ? vacationResults : undefined,
 			message: `Ya existe nómina calculada para este período con ${payrollRecords.length} registros`,
 			existing: true,
 		};
