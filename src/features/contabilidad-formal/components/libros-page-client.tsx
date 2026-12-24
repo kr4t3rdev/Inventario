@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, type JSX } from 'react';
+import { endOfDay } from '@/lib/date-range';
 import { BookOpen } from 'lucide-react';
 
 import {
@@ -30,7 +31,7 @@ interface PeriodoOpcion {
 function inicioDeMesActual(): { desde: string; hasta: string } {
 	const ahora = new Date();
 	const desde = new Date(Date.UTC(ahora.getUTCFullYear(), ahora.getUTCMonth(), 1));
-	const hasta = new Date(Date.UTC(ahora.getUTCFullYear(), ahora.getUTCMonth() + 1, 0, 23, 59, 59));
+	const hasta = new Date(Date.UTC(ahora.getUTCFullYear(), ahora.getUTCMonth() + 1, 0, 23, 59, 59, 999));
 	return { desde: desde.toISOString(), hasta: hasta.toISOString() };
 }
 
@@ -67,7 +68,7 @@ export function LibrosPageClient(): JSX.Element | null {
 		if (seleccionado) {
 			return {
 				desde: new Date(seleccionado.fechaInicio).toISOString(),
-				hasta: new Date(seleccionado.fechaFin).toISOString(),
+				hasta: endOfDay(new Date(seleccionado.fechaFin).toISOString()).toISOString(),
 			};
 		}
 		return inicioDeMesActual();

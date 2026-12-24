@@ -18,6 +18,7 @@ const PERIODO = 'periodo-2026-09';
 const prismaMock = vi.hoisted(() => ({
 	$transaction: vi.fn(),
 	asiento: { findMany: vi.fn(), count: vi.fn() },
+	periodoContable: { findFirst: vi.fn() },
 	asientoLinea: { findMany: vi.fn(), groupBy: vi.fn() },
 	cuentaContable: { findMany: vi.fn(), findFirst: vi.fn() },
 	cuentaRolTenant: { findMany: vi.fn() },
@@ -78,6 +79,9 @@ beforeEach(() => {
 		(callback: (tx: typeof prismaMock) => Promise<unknown>) => callback(prismaMock),
 	);
 	prismaMock.tenantAccountingPolicy.findUnique.mockResolvedValue({ functionalCurrencyCode: 'CUP' });
+	prismaMock.periodoContable.findFirst.mockResolvedValue({
+		fechaInicio: new Date('2026-09-01'), fechaFin: new Date('2026-09-30'),
+	});
 	prismaMock.asiento.findMany.mockResolvedValue([asientoRow()]);
 	prismaMock.asiento.count.mockResolvedValue(1);
 });
@@ -88,7 +92,10 @@ describe('obtenerLibroDiario', () => {
 
 		expect(prismaMock.asiento.findMany).toHaveBeenCalledWith(
 			expect.objectContaining({
-				where: expect.objectContaining({ tenantId: TENANT, periodoId: PERIODO }),
+				where: expect.objectContaining({ tenantId: TENANT, fecha: {
+					gte: new Date('2026-09-01T00:00:00.000Z'),
+					lte: new Date('2026-09-30T23:59:59.999Z'),
+				} }),
 			}),
 		);
 		expect(resultado.asientos).toHaveLength(1);
