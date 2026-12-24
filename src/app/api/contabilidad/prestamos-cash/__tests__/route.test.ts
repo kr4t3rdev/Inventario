@@ -40,6 +40,10 @@ vi.mock("@/lib/prisma", () => {
 	return { prisma, default: prisma };
 });
 
+vi.mock("@/features/contabilidad/services/accounting-cash-operations-mutation-service", () => ({
+	AccountingCashOperationsMutationService: { createCashLoan: vi.fn() },
+}));
+
 vi.mock("@/lib/services/audit-log-service", () => ({
 	AuditLogService: { log: vi.fn() },
 }));
@@ -224,6 +228,11 @@ describe("API contabilidad/prestamos-cash", () => {
 			return callback(tx);
 		});
 
+		const { AccountingCashOperationsMutationService: writer } = await import(
+			"@/features/contabilidad/services/accounting-cash-operations-mutation-service"
+		);
+		vi.mocked(writer.createCashLoan).mockResolvedValue(mockPrestamo as never);
+
 		const { POST } = await import("../route");
 		const request = new NextRequest(
 			"http://localhost/api/contabilidad/prestamos-cash",
@@ -244,6 +253,12 @@ describe("API contabilidad/prestamos-cash", () => {
 
 		expect(response.status).toBe(201);
 		expect(body.prestamo.id).toBe("p-new");
+		expect(writer.createCashLoan).toHaveBeenCalledWith(expect.objectContaining({
+			user: expect.objectContaining({ tenantId: "tenant-1" }),
+			input: expect.objectContaining({ montoCapital: 500, tasaInteres: 10, tasaInteresMoratorio: 0 }),
+			operationDate: expect.any(Date),
+		}));
+		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
 	it("POST blocks a new receivable when the plan lacks the cash-loan feature", async () => {

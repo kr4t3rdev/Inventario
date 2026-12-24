@@ -104,7 +104,7 @@ marcan **➖** en las ocho columnas.
 | 17 | `src/features/contabilidad-formal/services/service-sale-posting-service.ts#L63` | `emitirVentaServicio` | `src/features/venta-servicios/actions.ts` (L15 importa; emisión en la action) | `VENTA_SERVICIO_CREDITO` | `venta_servicio` | Ventas de servicios | replay | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | `src/features/venta-servicios/__tests__/reconocimiento-formal.test.ts`, `src/features/compras-servicios/__integration__/servicio-formal-rollback-postgres.test.ts` |
 | 18 | `src/features/contabilidad-formal/services/settlement-formal-posting-service.ts#L45` | `emitirLiquidacionFormal` | **sin invocador productivo** (solo test) | `COBRO_CXC`, `PAGO_CXP`, `COBRO_SERVICIO` | `reconciliacion_venta`, `reconciliacion_gasto`, `reconciliacion_servicio` | Liquidaciones (emisor formal global) | replay | ➖ | ➖ | ➖ | ➖ | ➖ | ➖ | ➖ | ➖ | `src/features/contabilidad-formal/services/__tests__/settlement-formal-posting-service.test.ts` (solo prueba del emisor) |
 | 19 | `src/features/contabilidad-formal/services/settlement-posting-service.ts#L209` | `emitirEventoLiquidacion` | `src/app/api/contabilidad/reconciliacion/ventas/route.ts`, `src/app/api/contabilidad/reconciliacion/servicios/route.ts`, `src/features/contabilidad/actions-reconciliacion.ts`, `src/features/contabilidad/services/accounting-reconciliation-service.ts`, `src/features/productos/actions-restock.ts`, `src/lib/services/pago-gastos-workflow.ts`, `src/features/contabilidad/services/initial-subledger-settlement-writer.ts` | `COBRO_CXC`, `COBRO_SERVICIO`, `PAGO_CXP` | `reconciliacion_venta`, `reconciliacion_servicio`, `reconciliacion_gasto`, `cobro_cxc_externo`, `pago_cxp_externo` | Liquidaciones (emisor no Cash) | replay | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | `src/features/contabilidad-formal/__tests__/settlement-posting-service.test.ts`, `src/features/contabilidad/services/__tests__/accounting-reconciliation-fx.test.ts`, `src/features/contabilidad/__tests__/reconcile-service-cierre-factura.test.ts`, `src/lib/services/__tests__/pago-gastos-workflow.test.ts`, `src/features/contabilidad/__integration__/liquidacion-formal-rollback-postgres.test.ts`, `src/features/contabilidad/__integration__/initialization-subledger-settlement-postgres.test.ts` |
-| 20 | `src/features/contabilidad/services/accounting-cash-operations-mutation-service.ts#L561` | `createCashLoan` | `src/features/contabilidad/actions-prestamos-cash.ts` (L111) y `src/app/api/mobile/v1/accounting/cash-loans/route.ts` (L125); la ruta web `/api/contabilidad/prestamos-cash` **no delega** (§6.1) | `PRESTAMO_OTORGADO` | `prestamo_cash` | Préstamos cash | replay | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | `src/features/contabilidad/services/__tests__/cash-loan-create-idempotency.test.ts`, `src/features/contabilidad/services/__integration__/cash-loan-create-postgres.test.ts` |
+| 20 | `src/features/contabilidad/services/accounting-cash-operations-mutation-service.ts#L561` | `createCashLoan` | `src/features/contabilidad/actions-prestamos-cash.ts` (L111) y `src/app/api/mobile/v1/accounting/cash-loans/route.ts` (L125); la ruta web `/api/contabilidad/prestamos-cash` también delega (R24) | `PRESTAMO_OTORGADO` | `prestamo_cash` | Préstamos cash | replay | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | `src/features/contabilidad/services/__tests__/cash-loan-create-idempotency.test.ts`, `src/features/contabilidad/services/__integration__/cash-loan-create-postgres.test.ts` |
 | 21 | `src/features/contabilidad/services/accounting-cash-operations-mutation-service.ts#L966` | `registerCashLoanPayment` | actions y rutas web/móvil de pago de préstamos | `COBRO_PRESTAMO` | `reconciliacion_venta` | Cobro de préstamo | replay | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | `src/features/contabilidad/services/__integration__/cash-debt-formal-posting.integration.test.ts` |
 | 22 | `src/features/contabilidad/services/accounting-cash-operations-mutation-service.ts#L1287` | `createCashDebt` | actions y rutas web/móvil de deudas (`actions-deudas-cash.ts`, `/api/contabilidad/deudas-cash`, `/api/mobile/v1/accounting/cash-debts`) | `DEUDA_RECIBIDA` | `deuda_cash` | Deudas cash | replay | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | `src/features/contabilidad/services/__integration__/cash-debt-formal-posting.integration.test.ts` |
 | 23 | `src/features/contabilidad/services/accounting-cash-operations-mutation-service.ts#L1673` | `registerCashDebtPayment` | actions y rutas web/móvil de pago de deudas | `PAGO_DEUDA` | `reconciliacion_gasto` | Pago de deuda | replay | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | `src/features/contabilidad/services/__integration__/cash-debt-formal-posting.integration.test.ts` |
@@ -224,7 +224,7 @@ rutas que **no** delegan (§6.1).
 | `src/app/api/contabilidad/deudas-cash/[id]/pagar/route.ts` (1) | delega en `accounting-cash-operations-mutation-service.ts` | 23 |
 | `src/app/api/contabilidad/deudas-cash/route.ts` (1) | delega en `accounting-cash-operations-mutation-service.ts` | 22 |
 | `src/app/api/contabilidad/prestamos-cash/[id]/pagar/route.ts` (1) | delega en `accounting-cash-operations-mutation-service.ts` | 21 |
-| `src/app/api/contabilidad/prestamos-cash/route.ts` (1) | **no delega**: crea el préstamo y su `reconciliacionVenta` inline, sin emisor formal (§6.1) | — |
+| `src/app/api/contabilidad/prestamos-cash/route.ts` (1) | delega en `accounting-cash-operations-mutation-service.ts` (R24) | 20 |
 | `src/app/api/contabilidad/reconciliacion/ventas/route.ts` (1) | delega en `settlement-posting-service.ts` | 19 |
 | `src/app/api/produccion/ordenes/[id]/completar/route.ts` (1) | **no delega**: la ruta alternativa completa la orden sin emisión ni `fechaContabilizacion`; la ruta con emisión es `produccion/actions.ts` → `inventory-adjustment-posting-service.ts` (§6.1) | 10 |
 | `src/features/compras-productos/actions.ts` (1) | delega en `purchase-posting-service.ts` | 11 |
@@ -251,35 +251,30 @@ dejaron de postear inline** y **4 siguen vivos** en
 callsites nuevos** en los servicios emisores. La aritmética es
 `31 − 27 + 19 = 23`, es decir, una caída neta de 8 invocaciones: la cobertura
 de familias se conserva porque cada emisión histórica tiene un emisor
-equivalente en la sección 3, salvo las dos brechas de §6.1 y los dos tipos
+equivalente en la sección 3, salvo la brecha restante de §6.1 y los dos tipos
 históricos que quedaron sin writer (`TRANSFERENCIA_BANCARIA` y
 `PAGO_DEUDA_CAPITAL`).
 
 ### 6.1 Brechas de adaptadores (rutas que no delegan)
 
-Estas dos rutas son callsites históricos que **no** sustituyeron su emisión
-inline por un servicio formal. No son emisores huérfanos (§5) ni callsites
-vigentes (§3): son adaptadores que crean documentos operativos sin asiento
-formal. Se documentan porque el crosswalk no puede presentarlas como
-delegación.
+La ruta de producción alternativa conserva la brecha de emisión histórica. La
+ruta web de préstamos cash quedó delegada al escritor canónico en R24. Los
+documentos históricos sin evidencia del desembolso no se reconstruyen.
 
 | Ruta | Qué hace hoy | Qué falta | Consecuencia contable |
 |---|---|---|---|
-| `src/app/api/contabilidad/prestamos-cash/route.ts` | Crea `PrestamoCash` y `reconciliacionVenta` (`tipoReconciliacion: 'PRESTAMO_CASH_DESEMBOLSO'`, `prestamoCashId: null`) en una transacción L188-259; valida período en L153 y audita en L261, después del commit. No importa el servicio de caja | Delegar en `AccountingCashOperationsMutationService.createCashLoan` (fila 20), como ya hacen `actions-prestamos-cash.ts:111` y `/api/mobile/v1/accounting/cash-loans/route.ts:125` | No genera asiento. El collector sí lo enumera como candidato **omitido** (`desembolso_prestamo_no_verificado`, causa `DESEMBOLSO_NO_VERIFICABLE`) porque el desembolso no queda ligado al préstamo; no aporta cobertura ni idempotencia del servicio |
 | `src/app/api/produccion/ordenes/[id]/completar/route.ts` | Completa la orden (`ordenProduccion.update`, L94) y registra `reconciliacionGasto` con `estado: 'PENDIENTE'` (L150-162); no emite evento formal ni persiste `fechaContabilizacion` | Emitir `PRODUCCION_SALIDA` en la misma transacción, como `src/features/produccion/actions.ts:768` (fila 10), o retirar la ruta alternativa | No genera asiento. El collector descarta las conciliaciones `PENDIENTE`, así que hoy no entra al replay; si alguien la concilia, entraría como `PAGO_CXP` |
 
-**Riesgo preexistente en la ruta de préstamos (no corregido aquí).**
-`cuentaBancaria.findUnique` (L166) y `cuentaBancaria.update` (L189) filtran solo
-por `cuentaId`, sin `tenantId`, y `clienteId` no se valida contra el tenant: con
-la sesión de un tenant se puede debitar la cuenta bancaria de otro. Corregirlo
-exige autorización explícita y prueba de integración propia; delegar en el
-servicio de la fila 20 lo cierra de raíz, porque ese servicio sí valida la
-titularidad por tenant (`cash-loan-create-idempotency.test.ts`, caso «scopes
-both bank account and client ownership»).
+**Riesgo histórico de préstamos corregido en R24.** La ruta web ahora usa
+`AccountingCashOperationsMutationService.createCashLoan`, con verificación
+de tenant, saldo y lock del escritor canónico (fila 20). La prueba PG
+`r24-web-loan-transfer-postgres.test.ts` reproduce la carrera entre préstamo
+y traslado. Los desembolsos históricos no verificables siguen omitidos del
+replay, sin inferir evidencia.
 
-Alcance: la regresión de este documento **no** detecta estas brechas. Verifica
+Alcance: la regresión de este documento **no** detecta esta brecha. Verifica
 callsites de `postEvento()` y tipos del manifiesto; una ruta que crea
-documentos sin pasar por el motor es invisible para ella. Cerrarlas requiere
+documentos sin pasar por el motor es invisible para ella. Cerrarla requiere
 decisión de Finanzas/operaciones (delegar o retirar) y una prueba de
 integración equivalente a las de las filas 10 y 20.
 
@@ -291,7 +286,7 @@ integración equivalente a las de las filas 10 y 20.
   callsites de `postEvento()` y tipos del manifiesto; no detecta un writer que
   inserte `Asiento` directamente sin pasar por el motor (los dos programáticos
   son conocidos y están declarados), ni una ruta que cree documentos sin emitir
-  (las dos brechas de §6.1).
+  (la brecha restante de §6.1).
 - **Alcance del escaneo de la regresión.** Cuenta líneas que invocan
   `postEvento()` en archivos `.ts`/`.tsx` bajo `src/`, excluyendo
   `posting-engine.ts`, `__tests__/`, `__integration__/` y `*.test.ts(x)`.
