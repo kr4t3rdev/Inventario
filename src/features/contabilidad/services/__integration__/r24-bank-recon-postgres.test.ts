@@ -7,7 +7,9 @@ import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../../scripts/ci/disposable-database.mjs';
 import { seedPlanContable, seedPlantillasGlobales } from '@/features/contabilidad-formal/services/seed-plan-contable';
 import { recolectarCandidatos } from '@/features/contabilidad-formal/services/replay-source-collector';
+import { createCuentaBancariaAction, updateCuentaBancariaAction } from '@/features/contabilidad/actions-cuentas-bancarias';
 import { acquireAccountingTenantLock } from '../accounting-tenant-lock-service';
+import { BankAccountReadService } from '../bank-account-read-service';
 import { AccountingOperationsMutationService as writer } from '../accounting-operations-mutation-service';
 
 assertDisposableDatabase(process.env);
@@ -146,6 +148,19 @@ describe('R24 ajustes y capital PostgreSQL', () => {
     expect(await debitLine(source, ledger.cuentaContableId)).toBe(30);
     expect(await candidate(source)).toMatchObject({ evento: { medioCobro: 'BANCOS', cuentaBancariaId: id } });
   });
+  it('119 saldo inicial en efectivo registra contrapartida con CAJA y evidencia persistida', async () => {
+    await period('ABIERTO', now);
+    await formal();
+    const result = await scoped(() => createCuentaBancariaAction({
+      nombreBanco: 'Caja R24', numeroCuenta: randomUUID(), tipoCuenta: 'EFECTIVO',
+      moneda: 'CUP', saldo: 100, fuenteSaldoInicial: 'CAPITAL_SOCIAL', socio: 'QA',
+    }));
+    expect(result).toMatchObject({ success: true });
+    const source = await prisma.inyeccionCapital.findFirstOrThrow({ where: { tenantId } });
+    const role = await prisma.cuentaRolTenant.findUniqueOrThrow({ where: { tenantId_rol: { tenantId, rol: 'CAJA_PRINCIPAL' } } });
+    expect(await debitLine(source.id, role.cuentaId)).toBe(100);
+    expect(source.formalPostingEvidence).toMatchObject({ medium: 'CAJA', functionalCurrency: 'CUP' });
+  });
   it('120 no descuenta saldo CUP contra deuda USD sin tasa ni evidencia', async () => {
     await period('ABIERTO', now);
     const accountId = await bank('CUP', 5000), debtId = await debt(accountId, 'USD');
@@ -164,6 +179,13 @@ describe('R24 ajustes y capital PostgreSQL', () => {
     expect(await prisma.pagoDeuda.count({ where: { tenantId } })).toBe(1);
     await expect(pay(debtId, accountId, { idempotencyKey: key, monto: 31 })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   });
+  it('122 historial bancario ubica capital por fecha efectiva, no fecha técnica de creación', async () => {
+    await period('ABIERTO');
+    const id = await bank();
+    const result = await capital(id);
+    const history = await scoped(() => BankAccountReadService.getHistory({ tenantId, cuentaId: id, fechaInicio: '2025-01-15', fechaFin: '2025-01-15' }));
+    expect(history.transacciones).toEqual(expect.arrayContaining([expect.objectContaining({ transaccionId: result.id, fecha: date })]));
+  });
   it('123 egreso negativo exige confirmación sobre saldo real, sin modificar antes', async () => {
     await period('ABIERTO');
     const id = await bank('CUP', 15);
@@ -172,6 +194,12 @@ describe('R24 ajustes y capital PostgreSQL', () => {
     const result = await adjustment(id, { tipo: 'egreso', monto: 20, confirmarSaldoNegativo: true });
     expect(result.saldoNuevo).toBe(-5);
     expect(await balance(id)).toBe(-5);
+  });
+  it('124 no reclasifica cuenta con saldo de BANCOS a CAJA sin evidencia', async () => {
+    const id = await bank();
+    expect(await scoped(() => updateCuentaBancariaAction({ cuentaId: id, tipoCuenta: 'EFECTIVO' }))).toMatchObject({ success: false });
+    expect((await prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId: id } })).tipoCuenta).toBe('CORRIENTE');
+    expect(await scoped(() => updateCuentaBancariaAction({ cuentaId: id, tipoCuenta: 'AHORROS' }))).toMatchObject({ success: true });
   });
   it.each(['adjustment','capital'] as const)('125 %s CUP bajo política USD conserva tasa, valoración y replay', async kind => {
     await period('ABIERTO');

@@ -15,6 +15,8 @@ import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { withPeriodValidation } from '@/lib/services/with-period-validation';
 import { BankAccountReadService } from '@/features/contabilidad/services/bank-account-read-service';
 import { AuditLogService } from '@/lib/services/audit-log-service';
+import { resolveTreasuryPostingEvidence } from '@/features/contabilidad-formal/lib/treasury-posting-evidence';
+import { guardAccountingWriteInTransaction } from './services/period-close-write-guard';
 import { emitirInyeccionCapital } from '@/features/contabilidad-formal/services/capital-adjustment-posting-service';
 import { persistInitialDebt } from './services/initial-debt-persistence';
 import { persistInitialLoan } from './services/initial-loan-persistence';
@@ -83,9 +85,10 @@ const createSchema = z.object({
   nombreCuenta: z.string().trim().max(200).optional(),
   nombreBanco: z.string().min(1, 'El nombre del banco es requerido'),
   numeroCuenta: z.string().min(1, 'El número de cuenta es requerido'),
-  tipoCuenta: z.string().min(1, 'El tipo de cuenta es requerido'),
+  tipoCuenta: z.string().trim().toUpperCase().min(1, 'El tipo de cuenta es requerido'),
   saldo: z.coerce.number().nonnegative('El saldo inicial no puede ser negativo').default(0),
-  moneda: z.string().min(1, 'La moneda es requerida'),
+  moneda: z.string().trim().toUpperCase().min(1, 'La moneda es requerida'),
+  tasaCambio: z.coerce.number().positive().optional(),
   fuenteSaldoInicial: z.enum(['CAPITAL_SOCIAL', 'DEUDA_EXTERNA']).optional(),
   socio: z.string().trim().optional(),
   entidadPrestamista: z.string().trim().optional(),
@@ -206,8 +209,10 @@ export const createCuentaBancariaAction = withAction(withPeriodValidation(
   requireFeature(user, 'contabilidad', 'crear cuentas bancarias');
   const parsed = createSchema.parse(input);
   const tenantId = requireTenant(user);
+  const fechaRegistro = new Date();
   const cuenta = await prisma.$transaction(async (tx) => {
     await acquireAccountingTenantLock(tx, tenantId);
+    if (parsed.saldo > 0) await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaRegistro, actorId: user.userId });
     const created = await tx.cuentaBancaria.create({
       data: {
         nombreCuenta: parsed.nombreCuenta ?? null,
@@ -224,12 +229,17 @@ export const createCuentaBancariaAction = withAction(withPeriodValidation(
 
     if (parsed.saldo > 0 && parsed.fuenteSaldoInicial) {
       const isDebt = parsed.fuenteSaldoInicial === 'DEUDA_EXTERNA';
+      const valuation = await resolveTreasuryPostingEvidence(tx, { tenantId, account: created, currency: parsed.moneda, amount: new Prisma.Decimal(parsed.saldo), rate: parsed.tasaCambio });
       const counterpart = await tx.inyeccionCapital.create({
         data: {
           tenantId,
           tipo: parsed.fuenteSaldoInicial,
           montoRecibido: parsed.saldo,
           moneda: parsed.moneda,
+          tasaCambio: valuation.tasaCambio,
+          montoConvertido: valuation.montoConvertido,
+          formalPostingEvidence: valuation.evidence,
+          fechaRegistro,
           cuentaId: created.cuentaId,
           socio: isDebt ? null : parsed.socio,
           entidadPrestamista: isDebt ? parsed.entidadPrestamista : null,
@@ -244,6 +254,10 @@ export const createCuentaBancariaAction = withAction(withPeriodValidation(
         fecha: counterpart.fechaRegistro,
         monto: parsed.saldo,
         moneda: parsed.moneda,
+        tasaCambio: counterpart.tasaCambio,
+        montoConvertido: counterpart.montoConvertido,
+        treasuryEvidence: valuation.evidence,
+        cuentaId: created.cuentaId,
         descripcion: 'Contrapartida del saldo inicial de la cuenta bancaria',
         tipo: parsed.fuenteSaldoInicial,
       });
@@ -884,6 +898,7 @@ export const updateCuentaBancariaAction = withAction(async (input: z.infer<typeo
         cuentaId: true,
         saldo: true,
         moneda: true,
+        tipoCuenta: true,
       },
     });
     if (!existing) throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
@@ -895,6 +910,13 @@ export const updateCuentaBancariaAction = withAction(async (input: z.infer<typeo
         'No se puede cambiar la moneda de una cuenta con saldo o movimientos contables',
         'VALIDATION_ERROR',
       );
+    }
+
+    const changesTreasuryFamily = data.tipoCuenta !== undefined &&
+      (data.tipoCuenta.trim().toUpperCase() === 'EFECTIVO') !== (existing.tipoCuenta.trim().toUpperCase() === 'EFECTIVO');
+    if (changesTreasuryFamily &&
+      (Number(existing.saldo) !== 0 || await hasHistoricalBankEvidence(tx, tenantId, cuentaId) || await hasAccountingHistory(tx, tenantId, cuentaId))) {
+      throw new ActionError('No se puede cambiar el rol de tesorería de una cuenta con saldo o movimientos contables', 'VALIDATION_ERROR');
     }
 
     return tx.cuentaBancaria.update({
