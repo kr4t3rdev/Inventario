@@ -9,7 +9,7 @@ import 'package:tcp_mobile_v1_sdk/api.dart';
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
 **contratoId** | **String** |  | 
-**clienteId** | **String** |  | 
+**clienteId** | **String** | Identificador del cliente; null para contrato de proveedor. | 
 **clienteNombre** | **String** |  | [optional] 
 **numeroContrato** | **String** |  | 
 **observaciones** | **String** |  | [optional] 

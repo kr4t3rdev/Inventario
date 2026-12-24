@@ -13,9 +13,12 @@ const { findEmpleadoForUpdate } = vi.hoisted(() => ({
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     empleado: {
       findMany: vi.fn(),
       findFirst: findEmpleadoForUpdate,
+      findFirstOrThrow: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
@@ -97,12 +100,15 @@ describe('Empleados Server Actions', () => {
     expect(result.success).toBe(true);
   });
 
-  it('deleteEmpleadoAction elimina empleado', async () => {
+  it('deleteEmpleadoAction elimina empleado sin historial', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
-    vi.mocked(prisma.empleado.findFirst).mockResolvedValue({ empleadoId: 'emp-1' } as any);
+    vi.mocked(prisma.$transaction).mockImplementationOnce(async (fn: any) => fn(prisma));
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ empleadoId: 'emp-1' }]);
+    vi.mocked(prisma.empleado.findFirstOrThrow).mockResolvedValueOnce({ _count: { PagoSalario: 0, ventas: 0 } } as any);
     vi.mocked(prisma.empleado.delete).mockResolvedValue({} as any);
     const result = await deleteEmpleadoAction('emp-1');
     expect(result.success).toBe(true);
+    expect(prisma.empleado.delete).toHaveBeenCalledWith({ where: { empleadoId: 'emp-1', tenantId: 'tenant-test' } });
   });
 
   it('getNominaAction retorna nómina filtrada por tenant', async () => {

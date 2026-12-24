@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const { prismaMock } = vi.hoisted(() => ({
-  prismaMock: {
-    empleado: { findUnique: vi.fn(), update: vi.fn() },
+const { prismaMock } = vi.hoisted(() => {
+  const tx = {
+    empleado: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     vacationAccrual: { findFirst: vi.fn(), create: vi.fn() },
-  },
-}));
+    $executeRaw: vi.fn(),
+  };
+  return { prismaMock: { ...tx, $transaction: vi.fn((fn) => fn(tx)) } };
+});
 
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }));
 
@@ -21,7 +23,7 @@ function schemaModel(name: string): string {
 }
 
 describe('fractional vacation accrual contract', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => vi.clearAllMocks());
 
   it('keeps employee accumulated and used day totals as Float', () => {
     const employee = schemaModel('Empleado');
@@ -39,12 +41,14 @@ describe('fractional vacation accrual contract', () => {
   it('persists and totals fractional accrual without rounding', async () => {
     const employee = {
       empleadoId: 'employee-1',
+      tenantId: 'qa-tenant',
       fechaContratacion: new Date('2025-10-01T00:00:00.000Z'),
       vacationDaysAccrued: 0.5,
       nombre: 'Ana',
       apellido: 'Perez',
     };
     prismaMock.empleado.findUnique.mockResolvedValue(employee);
+    prismaMock.empleado.findFirst.mockResolvedValue(employee);
     prismaMock.vacationAccrual.findFirst.mockResolvedValue(null);
     prismaMock.vacationAccrual.create.mockImplementation(({ data }) => Promise.resolve({ accrualId: 'accrual-1', ...data }));
     prismaMock.empleado.update.mockResolvedValue({});
@@ -56,6 +60,8 @@ describe('fractional vacation accrual contract', () => {
     });
     await service.calculateAccrualForEmployee('employee-1', new Date('2026-10-01T00:00:00.000Z'), '2026-10');
 
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
     expect(prismaMock.vacationAccrual.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ diasAcumulados: 1.25, diasPorTiempoTrabajado: 1.25 }),
     }));

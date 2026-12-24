@@ -26,11 +26,11 @@ export interface Contrato {
      */
     contratoId: string;
     /**
-     * 
+     * Identificador del cliente; null para contrato de proveedor.
      * @type {string}
      * @memberof Contrato
      */
-    clienteId: string;
+    clienteId: string | null;
     /**
      * 
      * @type {string}

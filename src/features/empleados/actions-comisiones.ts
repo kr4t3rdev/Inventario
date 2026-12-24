@@ -42,29 +42,31 @@ export const updateComisionEmpleadoAction = withAction(
 		const tenantId = requireTenant(user);
 		const parsed = configuracionSchema.parse(input);
 
-		const existente = await prisma.empleado.findFirst({
-			where: { empleadoId: parsed.empleadoId, tenantId },
-			select: { empleadoId: true, nombre: true, apellido: true },
-		});
-		if (!existente) throw new ActionError('Empleado no encontrado', 'NOT_FOUND');
+		await prisma.$transaction(async tx => {
+			const existente = await tx.empleado.findFirst({
+				where: { empleadoId: parsed.empleadoId, tenantId },
+				select: { empleadoId: true, nombre: true, apellido: true },
+			});
+			if (!existente) throw new ActionError('Empleado no encontrado', 'NOT_FOUND');
 
-		await prisma.empleado.update({
-			where: { empleadoId: parsed.empleadoId },
-			data: {
-				comisionPct: parsed.comisionPct,
-				metaMensual: parsed.metaMensual,
-			},
-		});
-		await AuditLogService.logStrict({
-			usuarioId: user.userId,
-			accion: 'UPDATE',
-			entidad: 'EMPLEADO',
-			entidadId: parsed.empleadoId,
-			detalles: {
-				apartado: 'comisiones',
-				comisionPct: parsed.comisionPct,
-				metaMensual: parsed.metaMensual,
-			},
+			await tx.empleado.update({
+				where: { empleadoId: parsed.empleadoId, tenantId },
+				data: {
+					comisionPct: parsed.comisionPct,
+					metaMensual: parsed.metaMensual,
+				},
+			});
+			await AuditLogService.logStrict({
+				usuarioId: user.userId,
+				accion: 'UPDATE',
+				entidad: 'EMPLEADO',
+				entidadId: parsed.empleadoId,
+				detalles: {
+					apartado: 'comisiones',
+					comisionPct: parsed.comisionPct,
+					metaMensual: parsed.metaMensual,
+				},
+			}, tx);
 		});
 		revalidatePath('/busy/empleados');
 		return { ok: true };

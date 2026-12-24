@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma"
 import { z } from "zod"
 import { VacationAccrualService } from "@/lib/vacation-accrual-service"
 import { requirePermission, requireTenant, requireFeature } from "@/lib/services/tenant-scope"
+import { ActionError } from "@/lib/server-actions/types"
+import { VacationRequestError, canonicalVacation, vacationStatusFilter, createVacationRequest, changeVacationRequest, deletePendingVacationRequest } from "../vacation-requests"
 import type { AuthenticatedUser } from "@/lib/auth-middleware"
 
 const vacationRequestSchema = z.object({
@@ -31,7 +33,7 @@ export async function getVacacionesHandler(
     }
 
     if (status) {
-      where.status = status;
+      where.status = vacationStatusFilter(status);
     }
 
     const vacationRequests = await prisma.vacationRequest.findMany({
@@ -54,7 +56,7 @@ export async function getVacacionesHandler(
       }
     });
 
-    return NextResponse.json(vacationRequests);
+    return NextResponse.json(vacationRequests.map(canonicalVacation));
   } catch (error) {
     console.error("Error obteniendo solicitudes de vacaciones:", error);
     return NextResponse.json(
@@ -76,127 +78,13 @@ export async function createVacacionHandler(
     const body = await request.json();
     const validatedData = vacationRequestSchema.parse(body);
 
-    const { employeeId, startDate, endDate, reason } = validatedData;
-
-    const empleado = await prisma.empleado.findFirst({
-      where: { empleadoId: employeeId, tenantId },
-      select: {
-        vacationDaysAccrued: true,
-        vacationDaysUsed: true,
-        fechaContratacion: true,
-        diasVacacionesAnuales: true,
-        nombre: true,
-        apellido: true
-      }
-    });
-
-    if (!empleado) {
-      return NextResponse.json(
-        { error: "Empleado no encontrado" },
-        { status: 404 }
-      );
-    }
-
-    if (!empleado.fechaContratacion) {
-      return NextResponse.json(
-        { error: "El empleado debe tener fecha de contratación configurada para solicitar vacaciones" },
-        { status: 400 }
-      );
-    }
-
-    const start = new Date(startDate);
-    const end = new Date(endDate);
-    const daysRequested = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-
-    const daysAvailable = empleado.vacationDaysAccrued - empleado.vacationDaysUsed;
-    if (daysRequested > daysAvailable) {
-      return NextResponse.json(
-        {
-          error: "Días de vacaciones insuficientes",
-          available: daysAvailable,
-          requested: daysRequested,
-          empleado: {
-            nombre: empleado.nombre,
-            apellido: empleado.apellido,
-            diasAnualesAsignados: empleado.diasVacacionesAnuales,
-            fechaContratacion: empleado.fechaContratacion
-          }
-        },
-        { status: 400 }
-      );
-    }
-
-    const conflictingRequest = await prisma.vacationRequest.findFirst({
-      where: {
-        employeeId,
-        status: "pending",
-        OR: [
-          {
-            AND: [
-              { startDate: { lte: start } },
-              { endDate: { gte: start } }
-            ]
-          },
-          {
-            AND: [
-              { startDate: { lte: end } },
-              { endDate: { gte: end } }
-            ]
-          },
-          {
-            AND: [
-              { startDate: { gte: start } },
-              { endDate: { lte: end } }
-            ]
-          }
-        ]
-      }
-    });
-
-    if (conflictingRequest) {
-      return NextResponse.json(
-        { error: "Ya existe una solicitud de vacaciones en este período" },
-        { status: 400 }
-      );
-    }
-
-    const mesesAntiguedad = Math.floor((start.getTime() - empleado.fechaContratacion.getTime()) / (1000 * 60 * 60 * 24 * 30));
-    if (mesesAntiguedad < 6) {
-      return NextResponse.json(
-        {
-          error: "Antigüedad insuficiente para solicitar vacaciones",
-          mesesAntiguedad,
-          mesesRequeridos: 6
-        },
-        { status: 400 }
-      );
-    }
-
-    const vacationRequest = await prisma.vacationRequest.create({
-      data: {
-        employeeId,
-        startDate: start,
-        endDate: end,
-        daysRequested,
-        reason
-      },
-      include: {
-        employee: {
-          select: {
-            nombre: true,
-            apellido: true,
-            cargo: true,
-            vacationDaysAccrued: true,
-            vacationDaysUsed: true,
-            fechaContratacion: true,
-            diasVacacionesAnuales: true
-          }
-        }
-      }
-    });
-
+    const vacationRequest = await createVacationRequest(tenantId, validatedData);
     return NextResponse.json(vacationRequest, { status: 201 });
   } catch (error) {
+    if (error instanceof ActionError) return NextResponse.json({ error: error.message, ...(error instanceof VacationRequestError ? error.details : {}) }, {
+      status: error.code === "NOT_FOUND" ? 404 : error.code === "BAD_REQUEST" ? 400 : 500,
+    });
+
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: "Datos inválidos", details: error.issues },
@@ -249,7 +137,7 @@ export async function getVacacionByIdHandler(
       );
     }
 
-    return NextResponse.json(vacationRequest);
+    return NextResponse.json(canonicalVacation(vacationRequest));
   } catch (error) {
     console.error("Error obteniendo solicitud de vacaciones:", error);
     return NextResponse.json(
@@ -272,58 +160,13 @@ export async function updateVacacionHandler(
     const body = await request.json();
     const validatedData = updateVacationSchema.parse(body);
 
-    const existingRequest = await prisma.vacationRequest.findFirst({
-      where: { requestId: id, employee: { tenantId } },
-      include: {
-        employee: {
-          select: {
-            vacationDaysAccrued: true,
-            vacationDaysUsed: true
-          }
-        }
-      }
-    });
-
-    if (!existingRequest) {
-      return NextResponse.json(
-        { error: "Solicitud de vacaciones no encontrada" },
-        { status: 404 }
-      );
-    }
-
-    const updateData: any = {
-      status: validatedData.status
-    };
-
-    if (validatedData.status === "approved") {
-      updateData.approvedBy = validatedData.approvedBy;
-      updateData.approvedAt = new Date();
-
-      const newUsedDays = existingRequest.employee.vacationDaysUsed + existingRequest.daysRequested;
-      await prisma.empleado.update({
-        where: { empleadoId: existingRequest.employeeId },
-        data: { vacationDaysUsed: newUsedDays }
-      });
-    }
-
-    const updatedRequest = await prisma.vacationRequest.update({
-      where: { requestId: id },
-      data: updateData,
-      include: {
-        employee: {
-          select: {
-            nombre: true,
-            apellido: true,
-            cargo: true,
-            vacationDaysAccrued: true,
-            vacationDaysUsed: true
-          }
-        }
-      }
-    });
-
+    const updatedRequest = await changeVacationRequest(tenantId, id, validatedData.status, validatedData.approvedBy);
     return NextResponse.json(updatedRequest);
   } catch (error) {
+    if (error instanceof ActionError) return NextResponse.json({ error: error.message, ...(error instanceof VacationRequestError ? error.details : {}) }, {
+      status: error.code === "NOT_FOUND" ? 404 : error.code === "BAD_REQUEST" ? 400 : 500,
+    });
+
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: "Datos inválidos", details: error.issues },
@@ -350,30 +193,13 @@ export async function deleteVacacionHandler(
     const tenantId = requireTenant(user);
     const { id } = await params;
 
-    const existingRequest = await prisma.vacationRequest.findFirst({
-      where: { requestId: id, employee: { tenantId } }
-    });
-
-    if (!existingRequest) {
-      return NextResponse.json(
-        { error: "Solicitud de vacaciones no encontrada" },
-        { status: 404 }
-      );
-    }
-
-    if (existingRequest.status !== "pending") {
-      return NextResponse.json(
-        { error: "No se puede eliminar una solicitud ya procesada" },
-        { status: 400 }
-      );
-    }
-
-    await prisma.vacationRequest.delete({
-      where: { requestId: id }
-    });
-
+    await deletePendingVacationRequest(tenantId, id);
     return NextResponse.json({ message: "Solicitud de vacaciones eliminada" });
   } catch (error) {
+    if (error instanceof ActionError) return NextResponse.json({ error: error.message, ...(error instanceof VacationRequestError ? error.details : {}) }, {
+      status: error.code === "NOT_FOUND" ? 404 : error.code === "BAD_REQUEST" ? 400 : 500,
+    });
+
     console.error("Error eliminando solicitud de vacaciones:", error);
     return NextResponse.json(
       { error: "Error interno del servidor" },

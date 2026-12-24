@@ -31,7 +31,7 @@ class ContratoTest : ShouldSpec() {
             //modelInstance.contratoId shouldBe ("TODO")
         }
 
-        // to test the property `clienteId` - 
+        // to test the property `clienteId` - Identificador del cliente; null para contrato de proveedor.
         should("test clienteId") {
             // uncomment below to test the property
             //modelInstance.clienteId shouldBe ("TODO")

@@ -132,15 +132,14 @@ export function ContratoForm({
           contratoId: initialData.contratoId,
           tipo: formData.tipo,
           fechaInicio: new Date(formData.fechaInicio).toISOString(),
-          fechaFin: formData.fechaFin ? new Date(formData.fechaFin).toISOString() : undefined,
-  // @ts-expect-error - El tipo de monto se normaliza antes de enviar la acción.
-          monto: formData.monto ? parseFloat(formData.monto) : undefined,
+          fechaFin: formData.fechaFin ? new Date(formData.fechaFin).toISOString() : null,
+          monto: String(formData.monto).trim() || null,
           moneda: formData.moneda,
           esMultiMoneda: formData.esMultiMoneda,
-          clienteId: formData.clienteId || undefined,
-          vendorId: formData.vendorId || undefined,
-          numeroContratoClienteProveedor: formData.numeroContratoClienteProveedor || undefined,
-          observaciones: formData.observaciones || undefined,
+          clienteId: formData.clienteId || null,
+          vendorId: formData.vendorId || null,
+          numeroContratoClienteProveedor: formData.numeroContratoClienteProveedor || null,
+          observaciones: formData.observaciones || null,
         })
 
         if (!result.success) {
@@ -158,8 +157,7 @@ export function ContratoForm({
           tipo: formData.tipo,
           fechaInicio: new Date(formData.fechaInicio).toISOString(),
           fechaFin: formData.fechaFin ? new Date(formData.fechaFin).toISOString() : null,
-  // @ts-expect-error - El tipo de monto se normaliza antes de enviar la acción.
-          monto: formData.monto ? parseFloat(formData.monto) : null,
+          monto: String(formData.monto).trim() || null,
           moneda: formData.moneda,
           esMultiMoneda: formData.esMultiMoneda,
           clienteId: formData.clienteId || null,

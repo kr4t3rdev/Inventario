@@ -15,8 +15,8 @@ public struct Contrato: Codable, JSONEncodable, Hashable {
 
     /**  */
     public var contratoId: String
-    /**  */
-    public var clienteId: String
+    /** Identificador del cliente; null para contrato de proveedor. */
+    public var clienteId: String?
     /**  */
     public var clienteNombre: String?
     /**  */
@@ -36,7 +36,7 @@ public struct Contrato: Codable, JSONEncodable, Hashable {
     /**  */
     public var updatedAt: Date?
 
-    public init(contratoId: String, clienteId: String, clienteNombre: String? = nil, numeroContrato: String, observaciones: String? = nil, monto: Double, estado: String, fechaInicio: Date, fechaFin: String? = nil, createdAt: Date? = nil, updatedAt: Date? = nil) {
+    public init(contratoId: String, clienteId: String?, clienteNombre: String? = nil, numeroContrato: String, observaciones: String? = nil, monto: Double, estado: String, fechaInicio: Date, fechaFin: String? = nil, createdAt: Date? = nil, updatedAt: Date? = nil) {
         self.contratoId = contratoId
         self.clienteId = clienteId
         self.clienteNombre = clienteNombre

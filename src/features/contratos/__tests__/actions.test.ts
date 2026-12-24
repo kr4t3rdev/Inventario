@@ -16,6 +16,7 @@ vi.mock('@/features/contratos/lib/numeroContratoGenerator', () => ({
 }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: vi.fn(),
     contrato: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -66,7 +67,7 @@ const mockContrato = {
 } as any;
 
 describe('Contratos Server Actions', () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb(prisma)); });
 
   describe('getContratosAction', () => {
     it('retorna lista paginada', async () => {
@@ -258,7 +259,7 @@ describe('Contratos Server Actions', () => {
 
       expect(result.success).toBe(true);
       expect(prisma.contrato.update).toHaveBeenCalledWith(expect.objectContaining({
-        where: { contratoId: 'ct-1' },
+        where: { contratoId: 'ct-1', estado: { notIn: ['FINALIZADO', 'ANULADO'] } },
         data: { tipo: 'custom-a' },
       }));
     });
@@ -322,7 +323,7 @@ describe('Contratos Server Actions', () => {
           tenantId: 'tenant-test',
           estado: { in: ['PENDIENTE_APROBACION'] },
         },
-        data: { estado: 'APROBADO' },
+        data: { estado: 'APROBADO', aprobadoPor: 'user-1', fechaAprobacion: expect.any(Date) },
       });
     });
 

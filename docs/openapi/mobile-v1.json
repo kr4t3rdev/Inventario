@@ -23655,8 +23655,11 @@
             "description": ""
           },
           "clienteId": {
-            "type": "string",
-            "description": ""
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Identificador del cliente; null para contrato de proveedor."
           },
           "clienteNombre": {
             "type": [
