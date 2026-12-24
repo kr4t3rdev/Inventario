@@ -11,6 +11,7 @@ import {
 	emitirAjusteBancario,
 	emitirInyeccionCapital,
 } from '@/features/contabilidad-formal/services/capital-adjustment-posting-service';
+import { resolveTreasuryPostingEvidence } from '@/features/contabilidad-formal/lib/treasury-posting-evidence';
 import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 import { guardAccountingWriteInTransaction } from './period-close-write-guard';
 
@@ -627,7 +628,9 @@ export const AccountingOperationsMutationService = {
       if (nuevoSaldo.lt(0) && parsed.tipo === 'egreso' && !parsed.confirmarSaldoNegativo) {
         throw new ActionError('El egreso dejará el saldo negativo; requiere confirmación explícita', 'CONFIRMACION_SALDO_NEGATIVO_REQUERIDA');
       }
-      const monedaCUP = parsed.moneda.toUpperCase() === 'CUP';
+      const valuation = await resolveTreasuryPostingEvidence(tx, {
+        tenantId, account: cuenta, currency: parsed.moneda, amount: new Prisma.Decimal(parsed.monto), rate: parsed.tasaCambio,
+      });
       const ajuste = await tx.ajusteBancario.create({
         data: {
           cuentaBancaria: { connect: { cuentaId: parsed.cuentaId } },
@@ -636,12 +639,9 @@ export const AccountingOperationsMutationService = {
           tipo: parsed.tipo,
           monto: new Prisma.Decimal(parsed.monto),
           moneda: parsed.moneda,
-          tasaCambio: monedaCUP ? new Prisma.Decimal(1) : parsed.tasaCambio,
-          montoConvertido: monedaCUP
-            ? new Prisma.Decimal(parsed.monto)
-            : parsed.tasaCambio
-              ? new Prisma.Decimal(parsed.monto).mul(parsed.tasaCambio)
-              : null,
+          tasaCambio: valuation.tasaCambio,
+          montoConvertido: valuation.montoConvertido,
+          formalPostingEvidence: valuation.evidence,
           descripcion: parsed.descripcion,
           motivo: parsed.motivo,
           realizadoPor: user.userId,
@@ -668,10 +668,13 @@ export const AccountingOperationsMutationService = {
         {
           ajusteId: ajuste.ajusteId,
           fecha: fechaOperacion,
-          monto: parsed.monto,
-          moneda: parsed.moneda,
-          tasaCambio: parsed.tasaCambio,
-          descripcion: parsed.descripcion,
+          monto: ajuste.monto,
+          moneda: ajuste.moneda,
+          tasaCambio: ajuste.tasaCambio,
+          montoConvertido: ajuste.montoConvertido,
+          cuentaId: ajuste.cuentaId,
+          treasuryEvidence: valuation.evidence,
+          descripcion: ajuste.descripcion,
           referencia: idempotencyKey,
           tipo: parsed.tipo,
         },
@@ -788,6 +791,8 @@ export const AccountingOperationsMutationService = {
           saldo: true,
           moneda: true,
           isActive: true,
+          tipoCuenta: true,
+          cuentaContableInicialId: true,
         },
       });
 
@@ -817,12 +822,9 @@ export const AccountingOperationsMutationService = {
       // La valoracion persistida es la evidencia que necesita el replay
       // historico: sin ella una inyeccion en moneda extranjera no se puede
       // reconstruir con fidelidad.
-      const monedaCUP = parsed.moneda.toUpperCase() === 'CUP';
-      const tasaCambioPersistida = monedaCUP
-        ? new Prisma.Decimal(1)
-        : parsed.tasaCambio
-          ? new Prisma.Decimal(parsed.tasaCambio)
-          : null;
+      const valuation = await resolveTreasuryPostingEvidence(tx, {
+        tenantId, account: cuenta, currency: parsed.moneda, amount: montoRecibido, rate: parsed.tasaCambio,
+      });
 
       const created = await tx.inyeccionCapital.create({
         data: {
@@ -831,12 +833,9 @@ export const AccountingOperationsMutationService = {
           payloadFingerprint,
           montoRecibido,
           moneda: parsed.moneda,
-          tasaCambio: tasaCambioPersistida,
-          montoConvertido: monedaCUP
-            ? montoRecibido
-            : tasaCambioPersistida
-              ? montoRecibido.mul(tasaCambioPersistida)
-              : null,
+          tasaCambio: valuation.tasaCambio,
+          montoConvertido: valuation.montoConvertido,
+          formalPostingEvidence: valuation.evidence,
           tipo: parsed.tipo,
           cuentaId: parsed.cuentaId,
           descripcion: parsed.descripcion,
@@ -867,10 +866,13 @@ export const AccountingOperationsMutationService = {
         {
           inyeccionId: created.id,
           fecha: created.fechaRegistro,
-          monto: parsed.montoRecibido,
-          moneda: parsed.moneda,
-          tasaCambio: parsed.tasaCambio,
-          descripcion: parsed.descripcion,
+          monto: created.montoRecibido,
+          moneda: created.moneda,
+          tasaCambio: created.tasaCambio,
+          montoConvertido: created.montoConvertido,
+          cuentaId: created.cuentaId,
+          treasuryEvidence: valuation.evidence,
+          descripcion: created.descripcion,
           referencia: idempotencyKey,
           tipo: parsed.tipo,
         },

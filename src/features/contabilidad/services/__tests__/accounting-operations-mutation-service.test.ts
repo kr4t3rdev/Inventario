@@ -70,15 +70,9 @@ describe('AccountingOperationsMutationService', () => {
       moneda: 'CUP',
       nombreBanco: 'Banco',
     });
-    create.mockResolvedValue({ ajusteId: 'adjustment-1' });
+    create.mockImplementation(async ({ data }) => ({ ajusteId: 'adjustment-1', ...data }));
     update.mockResolvedValue({ count: 1 });
-    capitalCreate.mockResolvedValue({
-      id: 'capital-1',
-      tipo: 'CAPITAL_SOCIAL',
-      montoRecibido: 250,
-      moneda: 'CUP',
-      cuentaId: 'account-1',
-    });
+    capitalCreate.mockImplementation(async ({ data }) => ({ id: 'capital-1', ...data }));
     capitalFindUnique.mockResolvedValue(null);
     capitalGlobalFindUnique.mockResolvedValue(null);
     adjustmentFindUnique.mockResolvedValue(null);
@@ -644,13 +638,14 @@ describe('AccountingOperationsMutationService', () => {
       user: { userId: 'user-1', tenantId: 'tenant-1' } as never,
     });
 
+    expect(String(postEvento.mock.calls[0][2].montoFuncional)).toBe('100');
     expect(postEvento).toHaveBeenCalledWith(
       expect.anything(),
       { tenantId: 'tenant-1', userId: 'user-1' },
       expect.objectContaining({
         tipo: 'AJUSTE_BANCARIO_CARGO',
         origen: { tipo: 'ajuste_bancario', id: 'adjustment-1' },
-        montoFuncional: 100,
+        montoFuncional: expect.anything(),
       }),
     );
   });
@@ -670,13 +665,14 @@ describe('AccountingOperationsMutationService', () => {
       user: { userId: 'user-1', tenantId: 'tenant-1' } as never,
     });
 
+    expect(String(postEvento.mock.calls[0][2].montoFuncional)).toBe('250');
     expect(postEvento).toHaveBeenCalledWith(
       expect.anything(),
       { tenantId: 'tenant-1', userId: 'user-1' },
       expect.objectContaining({
         tipo: 'INYECCION_CAPITAL',
         origen: { tipo: 'inyeccion_capital', id: 'capital-1' },
-        montoFuncional: 250,
+        montoFuncional: expect.anything(),
       }),
     );
   });

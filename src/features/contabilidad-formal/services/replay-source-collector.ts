@@ -51,6 +51,7 @@ import {
 	AJUSTE_BANCARIO_ORIGIN_TYPE,
 	INYECCION_CAPITAL_ORIGIN_TYPE,
 } from './capital-adjustment-posting-service';
+import { readTreasuryPostingEvidence } from '../lib/treasury-posting-evidence';
 import {
 	construirEventoDevolucionVenta,
 	DEVOLUCION_VENTA_ORIGIN_TYPE,
@@ -497,6 +498,9 @@ export async function recolectarCandidatos(
 				monto: true,
 				moneda: true,
 				tasaCambio: true,
+				montoConvertido: true,
+				formalPostingEvidence: true,
+				cuentaId: true,
 				descripcion: true,
 				idempotencyKey: true,
 				fechaOperacion: true,
@@ -510,6 +514,9 @@ export async function recolectarCandidatos(
 				montoRecibido: true,
 				moneda: true,
 				tasaCambio: true,
+				montoConvertido: true,
+				formalPostingEvidence: true,
+				cuentaId: true,
 				descripcion: true,
 				idempotencyKey: true,
 				fechaRegistro: true,
@@ -1797,63 +1804,66 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		});
 	}
 
-	// --- Ajustes bancarios e inyecciones de capital --------------------------
+  // --- Ajustes bancarios e inyecciones de capital --------------------------
+  const bankIdentity = new Map(cuentasBancarias.map(account => [account.cuentaId, account]));
+  const verifyTreasury = (row: { formalPostingEvidence?: unknown; cuentaId?: string; moneda: string | null }) => {
+    const evidence = readTreasuryPostingEvidence(row.formalPostingEvidence);
+    const account = bankIdentity.get(row.cuentaId ?? '');
+    const unverifiable = row.formalPostingEvidence != null
+      ? !evidence || !account || (account.cuentaContableInicialId ?? null) !== evidence.linkedLedgerId ||
+        (account.tipoCuenta === 'EFECTIVO' ? 'CAJA' : 'BANCOS') !== evidence.medium
+      : row.moneda?.trim().toUpperCase() === 'CUP' && monedaFuncional != null && monedaFuncional !== 'CUP';
+    return { evidence, unverifiable };
+  };
+  for (const ajuste of ajustesBancarios) {
+    const monto = Number(ajuste.monto);
+    if (!Number.isFinite(monto) || monto <= 0) continue;
+    const { evidence, unverifiable } = verifyTreasury(ajuste);
+    const params = {
+      ajusteId: ajuste.ajusteId, fecha: ajuste.fechaOperacion, monto,
+      moneda: ajuste.moneda ?? 'CUP', tasaCambio: ajuste.tasaCambio == null ? null : Number(ajuste.tasaCambio),
+      descripcion: ajuste.descripcion, referencia: ajuste.idempotencyKey,
+      tipo: ajuste.tipo === 'egreso' ? 'egreso' as const : 'ingreso' as const,
+    };
+    let evento: EventoContableInput, omision: string | undefined;
+    try {
+      if (unverifiable) throw new Error(CAUSA_VALORACION_NO_VERIFICABLE);
+      evento = construirEventoAjusteBancario({ ...params, treasuryEvidence: evidence,
+        montoConvertido: ajuste.montoConvertido, cuentaId: ajuste.cuentaId }, monedaFuncional);
+      if (evento.montoFuncional === null && evento.monedaFuncional !== evento.moneda) omision = CAUSA_TASA_NO_PERSISTIDA;
+    } catch {
+      evento = { ...construirEventoAjusteBancario({ ...params, tasaCambio: null }, monedaFuncional),
+        montoFuncional: null, fxEvidenceFingerprint: null };
+      omision = CAUSA_VALORACION_NO_VERIFICABLE;
+    }
+    candidatos.push({ origenTipo: AJUSTE_BANCARIO_ORIGIN_TYPE, origenId: ajuste.ajusteId, fecha: ajuste.fechaOperacion,
+      evento, ...(omision ? { causaOmision: omision } : {}) });
+  }
 
-	for (const ajuste of ajustesBancarios) {
-		const monto = Number(ajuste.monto);
-		if (!Number.isFinite(monto) || monto <= 0) continue;
-		const evento = construirEventoAjusteBancario(
-			{
-				ajusteId: ajuste.ajusteId,
-				fecha: ajuste.fechaOperacion,
-				monto,
-				moneda: ajuste.moneda ?? 'CUP',
-				tasaCambio: ajuste.tasaCambio === null ? null : Number(ajuste.tasaCambio),
-				descripcion: ajuste.descripcion,
-				referencia: ajuste.idempotencyKey,
-				tipo: ajuste.tipo === 'egreso' ? 'egreso' : 'ingreso',
-			},
-			monedaFuncional,
-		);
-		const omision = evento.montoFuncional === null && evento.monedaFuncional !== evento.moneda
-			? CAUSA_TASA_NO_PERSISTIDA
-			: undefined;
-		candidatos.push({
-			origenTipo: AJUSTE_BANCARIO_ORIGIN_TYPE,
-			origenId: ajuste.ajusteId,
-			fecha: ajuste.fechaOperacion,
-			evento,
-			...(omision ? { causaOmision: omision } : {}),
-		});
-	}
-
-	for (const inyeccion of inyeccionesCapital) {
-		const monto = Number(inyeccion.montoRecibido);
-		if (!Number.isFinite(monto) || monto <= 0) continue;
-		const evento = construirEventoInyeccionCapital(
-			{
-				inyeccionId: inyeccion.id,
-				fecha: inyeccion.fechaRegistro,
-				monto,
-				moneda: inyeccion.moneda ?? 'CUP',
-				tasaCambio: inyeccion.tasaCambio === null ? null : Number(inyeccion.tasaCambio),
-				descripcion: inyeccion.descripcion,
-				referencia: inyeccion.idempotencyKey,
-				tipo: inyeccion.tipo === 'DEUDA_EXTERNA' ? 'DEUDA_EXTERNA' : 'CAPITAL_SOCIAL',
-			},
-			monedaFuncional,
-		);
-		const omision = evento.montoFuncional === null && evento.monedaFuncional !== evento.moneda
-			? CAUSA_TASA_NO_PERSISTIDA
-			: undefined;
-		candidatos.push({
-			origenTipo: INYECCION_CAPITAL_ORIGIN_TYPE,
-			origenId: inyeccion.id,
-			fecha: inyeccion.fechaRegistro,
-			evento,
-			...(omision ? { causaOmision: omision } : {}),
-		});
-	}
+  for (const inyeccion of inyeccionesCapital) {
+    const monto = Number(inyeccion.montoRecibido);
+    if (!Number.isFinite(monto) || monto <= 0) continue;
+    const { evidence, unverifiable } = verifyTreasury(inyeccion);
+    const params = {
+      inyeccionId: inyeccion.id, fecha: inyeccion.fechaRegistro, monto,
+      moneda: inyeccion.moneda ?? 'CUP', tasaCambio: inyeccion.tasaCambio == null ? null : Number(inyeccion.tasaCambio),
+      descripcion: inyeccion.descripcion, referencia: inyeccion.idempotencyKey,
+      tipo: inyeccion.tipo === 'DEUDA_EXTERNA' ? 'DEUDA_EXTERNA' as const : 'CAPITAL_SOCIAL' as const,
+    };
+    let evento: EventoContableInput, omision: string | undefined;
+    try {
+      if (unverifiable) throw new Error(CAUSA_VALORACION_NO_VERIFICABLE);
+      evento = construirEventoInyeccionCapital({ ...params, treasuryEvidence: evidence,
+        montoConvertido: inyeccion.montoConvertido, cuentaId: inyeccion.cuentaId }, monedaFuncional);
+      if (evento.montoFuncional === null && evento.monedaFuncional !== evento.moneda) omision = CAUSA_TASA_NO_PERSISTIDA;
+    } catch {
+      evento = { ...construirEventoInyeccionCapital({ ...params, tasaCambio: null }, monedaFuncional),
+        montoFuncional: null, fxEvidenceFingerprint: null };
+      omision = CAUSA_VALORACION_NO_VERIFICABLE;
+    }
+    candidatos.push({ origenTipo: INYECCION_CAPITAL_ORIGIN_TYPE, origenId: inyeccion.id, fecha: inyeccion.fechaRegistro,
+      evento, ...(omision ? { causaOmision: omision } : {}) });
+  }
 
 	// --- Anticipos (movimientos) ----------------------------------------------
 
