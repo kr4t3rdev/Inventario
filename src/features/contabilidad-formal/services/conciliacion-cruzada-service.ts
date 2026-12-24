@@ -34,8 +34,8 @@ export interface ResultadoConciliacion {
 
 const ROLES_POR_RUBRO: Record<ClaveRubro, string[]> = {
 	TESORERIA: ['CAJA_PRINCIPAL', 'BANCOS'],
-	CXC: ['CXC_CLIENTES'],
-	CXP: ['CXP_PROVEEDORES'],
+	CXC: ['CXC_CLIENTES', 'PRESTAMOS_OTORGADOS'],
+	CXP: ['CXP_PROVEEDORES', 'DEUDAS_RECIBIDAS'],
 };
 
 const NOMBRES_RUBRO: Record<ClaveRubro, string> = {

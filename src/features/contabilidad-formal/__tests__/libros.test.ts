@@ -191,7 +191,9 @@ describe('obtenerConciliacionCruzada', () => {
 			{ rol: 'CAJA_PRINCIPAL', cuentaId: 'cta-caja' },
 			{ rol: 'BANCOS', cuentaId: 'cta-bancos' },
 			{ rol: 'CXC_CLIENTES', cuentaId: 'cta-cxc' },
+			{ rol: 'PRESTAMOS_OTORGADOS', cuentaId: 'cta-prestamos' },
 			{ rol: 'CXP_PROVEEDORES', cuentaId: 'cta-cxp' },
+			{ rol: 'DEUDAS_RECIBIDAS', cuentaId: 'cta-deudas' },
 		]);
 		prismaMock.cuentaContable.findMany.mockImplementation(
 			async (args: { where?: { cuentaContableId?: { in?: string[] } } }) => {
@@ -200,6 +202,8 @@ describe('obtenerConciliacionCruzada', () => {
 					'cta-bancos': { naturaleza: 'DEUDORA' },
 					'cta-cxc': { naturaleza: 'DEUDORA' },
 					'cta-cxp': { naturaleza: 'ACREEDORA' },
+					'cta-prestamos': { naturaleza: 'DEUDORA' },
+					'cta-deudas': { naturaleza: 'ACREEDORA' },
 				};
 				const filtro = args?.where?.cuentaContableId?.in;
 				return (filtro ?? Object.keys(todos)).map((id) => ({ cuentaContableId: id, ...todos[id] }));
@@ -301,6 +305,7 @@ describe('obtenerConciliacionCruzada', () => {
 			{ rol: 'CAJA_PRINCIPAL', cuentaId: 'cta-caja' },
 			{ rol: 'BANCOS', cuentaId: 'cta-bancos' },
 			{ rol: 'CXC_CLIENTES', cuentaId: 'cta-cxc' },
+			{ rol: 'PRESTAMOS_OTORGADOS', cuentaId: 'cta-prestamos' },
 		]);
 		prismaMock.cuentaPorPagar.findMany.mockResolvedValue([]);
 
@@ -316,7 +321,9 @@ describe('obtenerConciliacionCruzada', () => {
 		prismaMock.cuentaRolTenant.findMany.mockResolvedValue([
 			{ rol: 'CAJA_PRINCIPAL', cuentaId: 'cta-caja' },
 			{ rol: 'CXC_CLIENTES', cuentaId: 'cta-cxc' },
+			{ rol: 'PRESTAMOS_OTORGADOS', cuentaId: 'cta-prestamos' },
 			{ rol: 'CXP_PROVEEDORES', cuentaId: 'cta-cxp' },
+			{ rol: 'DEUDAS_RECIBIDAS', cuentaId: 'cta-deudas' },
 		]);
 
 		const resultado = await obtenerConciliacionCruzada(TENANT, {});
