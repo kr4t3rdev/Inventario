@@ -181,6 +181,16 @@ describe("ComprasServicios Server Actions", () => {
 			estado: "PAGADA" as const,
 		};
 
+		it("R26 #143 rechaza fecha de recepción futura antes de escritura", async () => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(prisma.servicios.findFirst).mockResolvedValue(mockServicio as never);
+			mockTx.compraServicio.create.mockResolvedValue(mockCompraRow);
+			const result = await createCompraServicioAction({ ...validInput, fechaServicio: new Date(Date.now() + 60_000).toISOString() });
+			expect(result.success).toBe(false);
+			expect(expectActionFailure(result).error?.code).toBe("VALIDATION_ERROR");
+			expect(mockTx.compraServicio.create).not.toHaveBeenCalled();
+		});
+
 		it("crea compra de servicio exitosamente", async () => {
 			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
 			vi.mocked(prisma.servicios.findFirst).mockResolvedValue(
@@ -620,6 +630,16 @@ describe("ComprasServicios Server Actions", () => {
 			expect(mockTx.compraServicio.update).not.toHaveBeenCalled();
 			expect(vi.mocked(guardAccountingWriteInTransaction).mock.invocationCallOrder[0])
 				.toBeLessThan(mockTx.$queryRaw.mock.invocationCallOrder[0]);
+		});
+
+		it("R26 #143 impide convertir una recepción ya registrada en fecha futura", async () => {
+			vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+			vi.mocked(prisma.compraServicio.findFirst).mockResolvedValue(mockCompraRow);
+			mockTx.compraServicio.update.mockResolvedValue(mockCompraRow);
+			const result = await updateCompraServicioAction({ compraServicioId: "cs-1", fechaServicio: new Date(Date.now() + 60_000).toISOString() });
+			expect(result.success).toBe(false);
+			expect(expectActionFailure(result).error?.code).toBe("VALIDATION_ERROR");
+			expect(mockTx.compraServicio.update).not.toHaveBeenCalled();
 		});
 
 		it("actualiza compra exitosamente", async () => {

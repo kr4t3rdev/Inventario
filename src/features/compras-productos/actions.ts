@@ -989,7 +989,7 @@ export const anularCompraProductoAction = withAction(async (input: { id: string;
     }
 
     // Capa de contabilidad formal: el reconocimiento de la compra se anula con
-    // su contraasiento. Con la capa apagada la reversa no hace nada.
+    // su contraasiento si existe, aun con la emisión formal apagada.
     await reverseFormalEntries(tx, { tenantId, userId: user.userId }, [
       { tipo: 'compra_documento', id: compra.compraDocumentoId },
     ]);

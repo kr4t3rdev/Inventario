@@ -45,8 +45,9 @@ describe('deleteNominaHandler', () => {
 
   it('revierte únicamente reconciliaciones del mismo tenant antes de eliminar la nómina', async () => {
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      asiento: { findMany: vi.fn().mockResolvedValue([]) },
       pagosalario: {
         findFirst: vi.fn().mockResolvedValue({ pgId: 'pay-1' }),
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -111,8 +112,9 @@ describe('deleteNominaHandler', () => {
 
   it('no elimina ni revierte cuando el salario no pertenece al tenant', async () => {
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      asiento: { findMany: vi.fn().mockResolvedValue([]) },
       pagosalario: {
         findFirst: vi.fn().mockResolvedValue(null),
         deleteMany: vi.fn(),
@@ -136,8 +138,9 @@ describe('deleteNominaHandler', () => {
 
   it('rechaza la reversión si la cuenta no existe y conserva la nómina', async () => {
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      asiento: { findMany: vi.fn().mockResolvedValue([]) },
       pagosalario: {
         findFirst: vi.fn().mockResolvedValue({ pgId: 'pay-1' }),
         deleteMany: vi.fn(),
@@ -177,8 +180,9 @@ describe('deleteNominaHandler', () => {
 
   it('restaura montoConvertido y revierte el saldo enlazado de CxP', async () => {
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      asiento: { findMany: vi.fn().mockResolvedValue([]) },
       pagosalario: {
         findFirst: vi.fn().mockResolvedValue({ pgId: 'pay-1' }),
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -250,8 +254,9 @@ describe('deleteNominaHandler', () => {
 
   it('no restaura cuentas para reconciliaciones PENDIENTE que nunca debitaron saldo', async () => {
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      asiento: { findMany: vi.fn().mockResolvedValue([]) },
       pagosalario: {
         findFirst: vi.fn().mockResolvedValue({ pgId: 'pay-1' }),
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -286,8 +291,9 @@ describe('deleteNominaHandler', () => {
 
   it('falla cerrado si el historial CxP no está enlazado a la reconciliación', async () => {
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      asiento: { findMany: vi.fn().mockResolvedValue([]) },
       pagosalario: {
         findFirst: vi.fn().mockResolvedValue({ pgId: 'pay-1' }),
         deleteMany: vi.fn(),

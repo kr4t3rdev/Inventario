@@ -11,8 +11,8 @@
  * operación devuelve su id sin duplicarlo; si el enlace no es consistente,
  * falla en lugar de ocultar la inconsistencia.
  *
- * El servicio respeta el modo global `CONTABILIDAD_FORMAL_MODE`: con la capa
- * apagada (`off`, el valor por defecto) no invierte nada y no consulta la base.
+ * La reversión depende del asiento ya persistido, no del modo de emisión
+ * vigente: aun en off debe conservarse la historia. Sin original no crea nada.
  *
  * @module src/features/contabilidad-formal/services/reversal-service
  */
@@ -24,7 +24,6 @@ import {
 	insertarAsientoConNumeracion,
 	type ContextoPosting,
 } from './posting-engine';
-import { resolverModoTenant } from '../lib/modo-tenant';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import {
 	advanceAccountingPeriodVersion,
@@ -55,15 +54,13 @@ export async function reverseFormalEntries(
 	contexto: ContextoPosting,
 	origenes: FormalEntryOrigin[],
 ): Promise<string[]> {
-	const modo = await resolverModoTenant(tx, contexto.tenantId);
-	if (modo === 'off') return [];
-
 	const unicos = [...new Map(origenes.map((origen) => [
 		`${origen.tipo}\u0000${origen.id}`,
 		origen,
 	])).values()];
 	if (unicos.length === 0) return [];
 	await acquireAccountingTenantLock(tx, contexto.tenantId);
+	// Invalidar snapshots antiguos antes de consultar si existe el original.
 	await lockAccountingPeriodVersion(tx, contexto.tenantId);
 
 	const candidatos = await tx.asiento.findMany({
@@ -74,6 +71,7 @@ export async function reverseFormalEntries(
 		select: { asientoId: true },
 		orderBy: [{ createdAt: 'asc' }, { asientoId: 'asc' }],
 	});
+	if (candidatos.length === 0) return [];
 	const reversos: string[] = [];
 
 	for (const candidato of candidatos) {
@@ -97,8 +95,14 @@ export async function reverseFormalEntries(
 					origenId: original.asientoId,
 				},
 			},
-			select: { asientoId: true, estado: true },
+			select: { asientoId: true, estado: true, fecha: true },
 		});
+		if (reversoExistente && reversoExistente.fecha < original.fecha) {
+			throw new ActionError(
+				`El reverso del asiento ${original.asientoId} precede al asiento original`,
+				'ASIENTO_REVERSO_INCONSISTENTE',
+			);
+		}
 		if (original.revertidoPorId) {
 			if (
 				original.estado !== 'ANULADO' ||
@@ -141,6 +145,12 @@ export async function reverseFormalEntries(
 		}
 
 		const fecha = new Date();
+		if (original.fecha > fecha) {
+			throw new ActionError(
+				'El asiento original tiene fecha futura; requiere corrección contable explícita',
+				'ASIENTO_FECHA_FUTURA',
+			);
+		}
 		const origenReverso = { tipo: 'REVERSO_ASIENTO', id: original.asientoId };
 		await advanceAccountingPeriodVersion(tx, contexto.tenantId);
 		const validacion = await PeriodoGuard.assertWritable(

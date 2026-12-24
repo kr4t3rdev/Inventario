@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
+import { emitirReconocimientoCompraServicio } from '@/features/contabilidad-formal/services/service-purchase-posting-service';
 import {
   seedPlanContable,
   seedPlantillasGlobales,
@@ -30,7 +31,7 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-const { createCompraServicioAction, deleteCompraServicioAction } = await import(
+const { createCompraServicioAction, deleteCompraServicioAction, updateCompraServicioAction } = await import(
   '@/features/compras-servicios/actions'
 );
 const { createVentaServicioAction } = await import('@/features/venta-servicios/actions');
@@ -425,5 +426,99 @@ describe(
       expect(resultado.success).toBe(false);
       expect(await readSnapshot()).toEqual(before);
     });
+    it('R26 #142 elimina servicio contabilizado aun después de apagar formal', async () => {
+      const numeroFactura = `R26-${suffix}-OFF-POSTED`;
+      const created = await conActor(() => createCompraServicioAction({
+        servicioId, proveedorId, numeroFactura, costoUnitario: 100, cantidad: 1,
+        formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+      }));
+      expect(created.success).toBe(true);
+      const purchase = await prisma.compraServicio.findFirstOrThrow({ where: { tenantId, numeroFactura } });
+      const original = await prisma.asiento.findFirstOrThrow({
+        where: { tenantId, origenTipo: 'compra_servicio', origenId: purchase.compraServicioId },
+        include: { lineas: { orderBy: { orden: 'asc' } } },
+      });
+      expect(original.estado).toBe('CONTABILIZADO');
+      process.env.CONTABILIDAD_FORMAL_MODE = 'off';
+      try {
+        expect(await conActor(() => deleteCompraServicioAction(purchase.compraServicioId))).toMatchObject({ success: true });
+        expect(await prisma.compraServicio.findUnique({ where: { compraServicioId: purchase.compraServicioId } })).toBeNull();
+        const reversed = await prisma.asiento.findUniqueOrThrow({ where: { asientoId: original.asientoId } });
+        expect(reversed.estado).toBe('ANULADO');
+        expect(reversed.revertidoPorId).not.toBeNull();
+        const counterpart = await prisma.asiento.findUniqueOrThrow({
+          where: { asientoId: reversed.revertidoPorId! }, include: { lineas: { orderBy: { orden: 'asc' } } },
+        });
+        expect(counterpart.origenTipo).toBe('REVERSO_ASIENTO');
+        expect(counterpart.origenId).toBe(original.asientoId);
+        expect(counterpart.lineas.map(l => [l.cuentaId, String(l.debe), String(l.haber)]))
+          .toEqual(original.lineas.map(l => [l.cuentaId, String(l.haber), String(l.debe)]));
+      } finally { process.env.CONTABILIDAD_FORMAL_MODE = 'enforce'; }
+    });
+
+    it('R26 #142 modo off sin asiento anterior no inventa uno', async () => {
+      const numeroFactura = `R26-${suffix}-OFF-NONE`;
+      process.env.CONTABILIDAD_FORMAL_MODE = 'off';
+      try {
+        const before = await prisma.asiento.count({ where: { tenantId } });
+        expect(await conActor(() => createCompraServicioAction({
+          servicioId, proveedorId, numeroFactura, costoUnitario: 100, cantidad: 1,
+          formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+        }))).toMatchObject({ success: true });
+        const purchase = await prisma.compraServicio.findFirstOrThrow({ where: { tenantId, numeroFactura } });
+        expect(await conActor(() => deleteCompraServicioAction(purchase.compraServicioId))).toMatchObject({ success: true });
+        expect(await prisma.asiento.count({ where: { tenantId } })).toBe(before);
+      } finally { process.env.CONTABILIDAD_FORMAL_MODE = 'enforce'; }
+    });
+
+    it('R26 #143 rechaza servicio nuevo futuro sin escritura operativa ni formal', async () => {
+      const before = await readSnapshot();
+      const result = await conActor(() => createCompraServicioAction({
+        servicioId, proveedorId, numeroFactura: `R26-${suffix}-FUTURE-NEW`, costoUnitario: 100, cantidad: 1,
+        formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE', fechaServicio: new Date(Date.now() + 60_000).toISOString(),
+      }));
+      expect(result.success).toBe(false);
+      expect(await readSnapshot()).toEqual(before);
+    });
+
+    it('R26 #143 rechaza pasar a futuro un servicio histórico no contabilizado', async () => {
+      const numeroFactura = `R26-${suffix}-OFF-EDIT`;
+      process.env.CONTABILIDAD_FORMAL_MODE = 'off';
+      try {
+        expect(await conActor(() => createCompraServicioAction({
+          servicioId, proveedorId, numeroFactura, costoUnitario: 100, cantidad: 1,
+          formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+        }))).toMatchObject({ success: true });
+        const purchase = await prisma.compraServicio.findFirstOrThrow({ where: { tenantId, numeroFactura } });
+        const result = await conActor(() => updateCompraServicioAction({
+          compraServicioId: purchase.compraServicioId, fechaServicio: new Date(Date.now() + 60_000).toISOString(),
+        }));
+        expect(result.success).toBe(false);
+        expect((await prisma.compraServicio.findUniqueOrThrow({ where: { compraServicioId: purchase.compraServicioId } })).fechaServicio).toEqual(purchase.fechaServicio);
+      } finally { process.env.CONTABILIDAD_FORMAL_MODE = 'enforce'; }
+    });
+
+    it('R26 #143 no revierte antes de fecha original de una recepción histórica', async () => {
+      // Documento histórico equivalente a lo aceptado antes de R26; el asiento
+      // se crea por el emisor real con hash íntegro y no se modifica manualmente.
+      const future = new Date(Date.now() + 60_000);
+      const purchase = await prisma.$transaction(async tx => {
+        const saved = await tx.compraServicio.create({ data: {
+          tenantId, servicioId, proveedorId, numeroFactura: `R26-${suffix}-FUTURE-HIST`,
+          costoUnitario: 100, cantidad: 1, total: 100, formaPago: 'PAGO_PARCIAL', estado: 'PENDIENTE',
+          fechaServicio: future, moneda: 'CUP',
+        } });
+        const result = await emitirReconocimientoCompraServicio(tx, { tenantId, userId }, {
+          compraServicioId: saved.compraServicioId, fecha: future, monto: 100, moneda: 'CUP',
+        });
+        expect(result.estado).toBe('CONTABILIZADO');
+        return saved;
+      });
+      const before = await readSnapshot();
+      const result = await conActor(() => deleteCompraServicioAction(purchase.compraServicioId));
+      expect(result.success).toBe(false);
+      expect(await readSnapshot()).toEqual(before);
+    });
+
   },
 );
