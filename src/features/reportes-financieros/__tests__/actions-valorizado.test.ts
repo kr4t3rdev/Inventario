@@ -4,6 +4,9 @@ vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     stockMoveLine: { groupBy: vi.fn() },
+    devolucionVenta: { findFirst: vi.fn() },
+    venta: { findFirst: vi.fn() },
+    compraDocumento: { findFirst: vi.fn() },
     compraDocumentoItem: { findMany: vi.fn() },
     purchaseAllocation: { groupBy: vi.fn() },
     producto: { findMany: vi.fn() },
@@ -25,6 +28,9 @@ describe('getValorizadoAFechaAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(prisma.stockMoveLine.groupBy).mockResolvedValue([]);
+    vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.venta.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.compraDocumento.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.compraDocumentoItem.findMany).mockResolvedValue([]);
     vi.mocked(prisma.purchaseAllocation.groupBy).mockResolvedValue([]);
     vi.mocked(prisma.producto.findMany).mockResolvedValue([
@@ -53,6 +59,52 @@ describe('getValorizadoAFechaAction', () => {
     expect(result.data.porProducto[0]).toMatchObject({
       productoId: 'p1', valorFifo: 0, tieneEstimado: false,
     });
+  });
+
+  it('R30 #224 does not certify historical FIFO after later return removed an allocation', async () => {
+    vi.mocked(prisma.stockMoveLine.groupBy).mockResolvedValue([
+      { productoId: 'p1', _sum: { cantidad: 1 } },
+    ] as never);
+    vi.mocked(prisma.compraDocumentoItem.findMany).mockResolvedValue([
+      { compraDocumentoItemId: 'a', productoId: 'p1', cantidad: 1, precioUnitario: 100, compraDocumento: { moneda: 'CUP' } },
+      { compraDocumentoItemId: 'b', productoId: 'p1', cantidad: 1, precioUnitario: 200, compraDocumento: { moneda: 'CUP' } },
+    ] as never);
+    vi.mocked(prisma.purchaseAllocation.groupBy).mockResolvedValue([]); // later return restored A
+    vi.mocked(prisma.devolucionVenta.findFirst).mockResolvedValue({ devolucionId: 'later-return' } as never);
+
+    const result = await getValorizadoAFechaAction({ fechaCorte: new Date('2026-10-31') });
+    expect(result).toMatchObject({ success: false, error: { code: 'VALORIZACION_HISTORICA_NO_VERIFICABLE' } });
+  });
+
+  it('R30 #224 retains exact historical FIFO when no subsequent reversal exists', async () => {
+    vi.mocked(prisma.stockMoveLine.groupBy).mockResolvedValue([
+      { productoId: 'p1', _sum: { cantidad: 1 } },
+    ] as never);
+    vi.mocked(prisma.compraDocumentoItem.findMany).mockResolvedValue([
+      { compraDocumentoItemId: 'a', productoId: 'p1', cantidad: 1, precioUnitario: 100, compraDocumento: { moneda: 'CUP' } },
+      { compraDocumentoItemId: 'b', productoId: 'p1', cantidad: 1, precioUnitario: 200, compraDocumento: { moneda: 'CUP' } },
+    ] as never);
+    vi.mocked(prisma.purchaseAllocation.groupBy).mockResolvedValue([
+      { compraDocumentoItemId: 'a', _sum: { cantidad: 1 } },
+    ] as never);
+    expect(await getValorizadoAFechaAction({ fechaCorte: new Date('2026-10-31') }))
+      .toMatchObject({ success: true, data: { valorTotalFifo: 200 } });
+    expect(prisma.devolucionVenta.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ tenantId: 'tenant-1', createdAt: { gte: new Date('2026-11-01T00:00:00Z') },
+        items: { some: { productoId: { in: ['p1'] } } } }),
+    }));
+  });
+
+  it('R30 #225 rejects a historical scalar sum of incompatible monetary source layers', async () => {
+    vi.mocked(prisma.stockMoveLine.groupBy).mockResolvedValue([
+      { productoId: 'p1', _sum: { cantidad: 2 } },
+    ] as never);
+    vi.mocked(prisma.compraDocumentoItem.findMany).mockResolvedValue([
+      { compraDocumentoItemId: 'a', productoId: 'p1', cantidad: 1, precioUnitario: 100, compraDocumento: { moneda: 'CUP' } },
+      { compraDocumentoItemId: 'b', productoId: 'p1', cantidad: 1, precioUnitario: 100, compraDocumento: { moneda: 'USD' } },
+    ] as never);
+    expect(await getValorizadoAFechaAction({ fechaCorte: new Date('2026-10-31') }))
+      .toMatchObject({ success: false, error: { code: 'VALORIZACION_MONEDA_NO_VERIFICABLE' } });
   });
 
   it('rechaza una fecha de corte inválida', async () => {

@@ -4,8 +4,9 @@ import { z } from 'zod';
 
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
-import { withAction } from '@/lib/server-actions';
+import { ActionError, withAction } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { assertInventoryValuationInCup } from './lib/valuation-currency';
 import { calcularValuacionFifo } from './lib/valoracion-fifo';
 
 const valorizadoSchema = z.object({ fechaCorte: z.coerce.date() });
@@ -45,6 +46,7 @@ export const getValorizadoAFechaAction = withAction(
         },
         select: {
           compraDocumentoItemId: true, productoId: true, cantidad: true, precioUnitario: true,
+          compraDocumento: { select: { moneda: true } },
         },
       }),
     ]);
@@ -77,6 +79,38 @@ export const getValorizadoAFechaAction = withAction(
         asignado.set(item.compraDocumentoItemId, item._sum.cantidad ?? 0);
       }
     }
+    // Allocation rows are mutable after returns/annulments. Check AFTER reading
+    // them: do not certify an older cut using a later, altered FIFO population.
+    const existingIds = [...stock].filter(([, cantidad]) => cantidad > 0).map(([id]) => id);
+    if (existingIds.length) {
+      const effectiveSale = {
+        tenantId,
+        OR: [{ costoVentaFecha: { lt: hasta } }, { costoVentaFecha: null, createdAt: { lt: hasta } }],
+      };
+      const items = { some: { productoId: { in: existingIds } } };
+      const [laterReturn, laterCanceledSale, laterCanceledPurchase] = await Promise.all([
+        prisma.devolucionVenta.findFirst({
+          where: { tenantId, createdAt: { gte: hasta }, venta: effectiveSale, items },
+          select: { devolucionId: true },
+        }),
+        prisma.venta.findFirst({
+          where: { ...effectiveSale, estado: 'ANULADA', deletedAt: { gte: hasta }, items },
+          select: { ventaId: true },
+        }),
+        prisma.compraDocumento.findFirst({
+          where: { tenantId, fechaCompra: { lt: hasta }, items,
+            OR: [{ deletedAt: { gte: hasta } }, { estado: 'ANULADA', deletedAt: null, updatedAt: { gte: hasta } }] },
+          select: { compraDocumentoId: true },
+        }),
+      ]);
+      if (laterReturn || laterCanceledSale || laterCanceledPurchase) {
+        throw new ActionError(
+          'Valorización histórica no verificable: hay devoluciones o anulaciones posteriores al corte que alteraron la evidencia FIFO.',
+          'VALORIZACION_HISTORICA_NO_VERIFICABLE',
+        );
+      }
+    }
+    assertInventoryValuationInCup(compras, asignado, stock);
     const valuacion = calcularValuacionFifo(
       compras.map((item) => ({
         id: item.compraDocumentoItemId, productoId: item.productoId,

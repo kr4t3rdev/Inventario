@@ -44,11 +44,12 @@ import {
 import { cn, formatCurrency } from "@/lib/utils";
 import { getStockPorUbicacionAction } from "@/features/productos/actions";
 import { getProductDisplayIdentifier } from "@/lib/product-display-utils";
-import { getValorInventarioFifoAction } from "@/features/reportes-financieros/actions";
-import type { ValuacionInventario } from "@/features/reportes-financieros/lib/valoracion-fifo";
+import { useInventoryValuation } from "./use-inventory-valuation";
+;
 
 
 import { SURFACE_CARD_CLASS, CHART_COLORS } from "@/features/reportes-financieros/lib/reporte-styles"
+import { ReportErrorState } from "./report-error-state";
 import { ReportKpiCard } from "./report-kpi-card"
 
 export function ReportePorUbicacion() {
@@ -66,17 +67,7 @@ export function ReportePorUbicacion() {
 	const [productosUbicacion, setProductosUbicacion] = useState<any[]>([]);
 	const [isLoadingStock, setIsLoadingStock] = useState(false);
 	const [stockError, setStockError] = useState<string | null>(null);
-	const [valuacion, setValuacion] = useState<ValuacionInventario | null>(null);
-
-	// Costo unitario medio FIFO por producto: la valoración por ubicación suma
-	// exactamente el total del tenant (aditiva); fallback a precioCosto si falla.
-	useEffect(() => {
-		let mounted = true;
-		getValorInventarioFifoAction()
-			.then((r) => { if (mounted && r.success && r.data) setValuacion(r.data); })
-			.catch(() => { /* fallback a precioCosto */ });
-		return () => { mounted = false; };
-	}, []);
+	const { valuacion, valoracionError, loadingValuation } = useInventoryValuation();
 	const costoFifoPorProducto = new Map(
 		(valuacion?.porProducto ?? []).map((p) => [p.productoId, p.costoUnitarioFifo]),
 	);
@@ -152,6 +143,12 @@ export function ReportePorUbicacion() {
 
 		exportToCsv(data, `Inventario_${nombreUbicacion}`);
 	};
+
+	if (valoracionError) return <ReportErrorState title="Valorización no disponible" description={valoracionError} />;
+	if (loadingValuation) return <Skeleton className="h-40 w-full" aria-label="Cargando valorización" />;
+	if (productosUbicacion?.some((p) => (p.stockUbicacion ?? 0) > 0 && !costoFifoPorProducto.has(p.id))) {
+	  return <ReportErrorState title="Valorización no disponible" description="Los productos cambiaron desde la consulta de valorización. Vuelve a consultar." />;
+	}
 
 	return (
 		<StaggerContainer className="space-y-4">
