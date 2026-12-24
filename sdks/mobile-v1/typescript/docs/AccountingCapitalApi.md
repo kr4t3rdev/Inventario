@@ -163,11 +163,11 @@ example().catch(console.error);
 
 ## mobilePostAccountingCapitalInjectionsByIdPayments
 
-> PostAccountingCapitalInjectionsIdPaymentsResponse mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest)
+> PostAccountingCapitalInjectionsIdPaymentsResponse mobilePostAccountingCapitalInjectionsByIdPayments(id, capitalPaymentRequest, idempotencyKey)
 
 Registrar pago de inyecciones de capital
 
-Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
 
 ### Example
 
@@ -191,6 +191,8 @@ async function example() {
     id: id_example,
     // CapitalPaymentRequest
     capitalPaymentRequest: ...,
+    // string | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
+    idempotencyKey: idempotencyKey_example,
   } satisfies MobilePostAccountingCapitalInjectionsByIdPaymentsRequest;
 
   try {
@@ -212,6 +214,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **id** | `string` | Identificador único del recurso. | [Defaults to `undefined`] |
 | **capitalPaymentRequest** | [CapitalPaymentRequest](CapitalPaymentRequest.md) |  | |
+| **idempotencyKey** | `string` | Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 
@@ -234,6 +237,9 @@ example().catch(console.error);
 | **400** | Solicitud inválida |  -  |
 | **401** | No autenticado |  -  |
 | **500** | Error interno |  -  |
+| **403** | Acceso denegado |  -  |
+| **409** | Conflicto de operación |  -  |
+| **404** | Recurso no encontrado |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 

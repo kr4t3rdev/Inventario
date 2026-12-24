@@ -14,16 +14,19 @@ public struct CapitalPaymentRequest: Codable, JSONEncodable, Hashable {
 
     public static let cuentaBancariaIdRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
     public static let tipoPagoIdRule = StringRule(minLength: 1, maxLength: nil, pattern: nil)
+    public static let idempotencyKeyRule = StringRule(minLength: 1, maxLength: 64, pattern: nil)
     public var monto: Double
     public var cuentaBancariaId: String
     public var tipoPagoId: String
     public var observaciones: String?
+    public var idempotencyKey: String?
 
-    public init(monto: Double, cuentaBancariaId: String, tipoPagoId: String, observaciones: String? = nil) {
+    public init(monto: Double, cuentaBancariaId: String, tipoPagoId: String, observaciones: String? = nil, idempotencyKey: String? = nil) {
         self.monto = monto
         self.cuentaBancariaId = cuentaBancariaId
         self.tipoPagoId = tipoPagoId
         self.observaciones = observaciones
+        self.idempotencyKey = idempotencyKey
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -31,6 +34,7 @@ public struct CapitalPaymentRequest: Codable, JSONEncodable, Hashable {
         case cuentaBancariaId
         case tipoPagoId
         case observaciones
+        case idempotencyKey
     }
 
     // Encodable protocol methods
@@ -41,6 +45,7 @@ public struct CapitalPaymentRequest: Codable, JSONEncodable, Hashable {
         try container.encode(cuentaBancariaId, forKey: .cuentaBancariaId)
         try container.encode(tipoPagoId, forKey: .tipoPagoId)
         try container.encodeIfPresent(observaciones, forKey: .observaciones)
+        try container.encodeIfPresent(idempotencyKey, forKey: .idempotencyKey)
     }
 }
 

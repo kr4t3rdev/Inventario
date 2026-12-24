@@ -37,9 +37,9 @@ void main() {
 
     // Registrar pago de inyecciones de capital
     //
-    // Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+    // Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
     //
-    //Future<PostAccountingCapitalInjectionsIdPaymentsResponse> mobilePostAccountingCapitalInjectionsByIdPayments(String id, CapitalPaymentRequest capitalPaymentRequest) async
+    //Future<PostAccountingCapitalInjectionsIdPaymentsResponse> mobilePostAccountingCapitalInjectionsByIdPayments(String id, CapitalPaymentRequest capitalPaymentRequest, { String idempotencyKey }) async
     test('test mobilePostAccountingCapitalInjectionsByIdPayments', () async {
       // TODO
     });

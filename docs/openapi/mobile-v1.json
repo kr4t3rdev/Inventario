@@ -2343,6 +2343,17 @@
               "$ref": "#/components/schemas/Identifier"
             },
             "description": "Identificador único del recurso."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos."
           }
         ],
         "requestBody": {
@@ -2395,9 +2406,39 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Acceso denegado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de operación",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
-        "description": "Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables."
+        "description": "Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago."
       }
     },
     "/accounting/cash-debts": {
@@ -18315,7 +18356,8 @@
         "additionalProperties": false,
         "properties": {
           "monto": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "cuentaBancariaId": {
             "type": "string",
@@ -18327,6 +18369,11 @@
           },
           "observaciones": {
             "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
           }
         },
         "required": [

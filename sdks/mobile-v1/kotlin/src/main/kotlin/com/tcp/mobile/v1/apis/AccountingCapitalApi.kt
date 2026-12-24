@@ -213,9 +213,10 @@ class AccountingCapitalApi(basePath: kotlin.String = defaultBasePath, client: Ca
     /**
      * POST /accounting/capital-injections/{id}/payments
      * Registrar pago de inyecciones de capital
-     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
      * @param id Identificador único del recurso.
      * @param capitalPaymentRequest 
+     * @param idempotencyKey Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      * @return PostAccountingCapitalInjectionsIdPaymentsResponse
      * @throws IllegalStateException If the request is not correctly configured
      * @throws IOException Rethrows the OkHttp execute method exception
@@ -225,8 +226,8 @@ class AccountingCapitalApi(basePath: kotlin.String = defaultBasePath, client: Ca
      */
     @Suppress("UNCHECKED_CAST")
     @Throws(IllegalStateException::class, IOException::class, UnsupportedOperationException::class, ClientException::class, ServerException::class)
-    fun mobilePostAccountingCapitalInjectionsByIdPayments(id: kotlin.String, capitalPaymentRequest: CapitalPaymentRequest) : PostAccountingCapitalInjectionsIdPaymentsResponse {
-        val localVarResponse = mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(id = id, capitalPaymentRequest = capitalPaymentRequest)
+    fun mobilePostAccountingCapitalInjectionsByIdPayments(id: kotlin.String, capitalPaymentRequest: CapitalPaymentRequest, idempotencyKey: kotlin.String? = null) : PostAccountingCapitalInjectionsIdPaymentsResponse {
+        val localVarResponse = mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(id = id, capitalPaymentRequest = capitalPaymentRequest, idempotencyKey = idempotencyKey)
 
         return when (localVarResponse.responseType) {
             ResponseType.Success -> (localVarResponse as Success<*>).data as PostAccountingCapitalInjectionsIdPaymentsResponse
@@ -246,17 +247,18 @@ class AccountingCapitalApi(basePath: kotlin.String = defaultBasePath, client: Ca
     /**
      * POST /accounting/capital-injections/{id}/payments
      * Registrar pago de inyecciones de capital
-     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables.
+     * Aplica un pago al saldo pendiente y registra sus efectos bancarios y contables. Requiere clave de idempotencia en cuerpo o cabecera y una cuenta en la misma moneda; un reintento no duplica el pago.
      * @param id Identificador único del recurso.
      * @param capitalPaymentRequest 
+     * @param idempotencyKey Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      * @return ApiResponse<PostAccountingCapitalInjectionsIdPaymentsResponse?>
      * @throws IllegalStateException If the request is not correctly configured
      * @throws IOException Rethrows the OkHttp execute method exception
      */
     @Suppress("UNCHECKED_CAST")
     @Throws(IllegalStateException::class, IOException::class)
-    fun mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(id: kotlin.String, capitalPaymentRequest: CapitalPaymentRequest) : ApiResponse<PostAccountingCapitalInjectionsIdPaymentsResponse?> {
-        val localVariableConfig = mobilePostAccountingCapitalInjectionsByIdPaymentsRequestConfig(id = id, capitalPaymentRequest = capitalPaymentRequest)
+    fun mobilePostAccountingCapitalInjectionsByIdPaymentsWithHttpInfo(id: kotlin.String, capitalPaymentRequest: CapitalPaymentRequest, idempotencyKey: kotlin.String?) : ApiResponse<PostAccountingCapitalInjectionsIdPaymentsResponse?> {
+        val localVariableConfig = mobilePostAccountingCapitalInjectionsByIdPaymentsRequestConfig(id = id, capitalPaymentRequest = capitalPaymentRequest, idempotencyKey = idempotencyKey)
 
         return request<CapitalPaymentRequest, PostAccountingCapitalInjectionsIdPaymentsResponse>(
             localVariableConfig
@@ -268,12 +270,14 @@ class AccountingCapitalApi(basePath: kotlin.String = defaultBasePath, client: Ca
      *
      * @param id Identificador único del recurso.
      * @param capitalPaymentRequest 
+     * @param idempotencyKey Clave de reintento estable; también se acepta en el cuerpo. Obligatoria para pagos. (optional)
      * @return RequestConfig
      */
-    fun mobilePostAccountingCapitalInjectionsByIdPaymentsRequestConfig(id: kotlin.String, capitalPaymentRequest: CapitalPaymentRequest) : RequestConfig<CapitalPaymentRequest> {
+    fun mobilePostAccountingCapitalInjectionsByIdPaymentsRequestConfig(id: kotlin.String, capitalPaymentRequest: CapitalPaymentRequest, idempotencyKey: kotlin.String?) : RequestConfig<CapitalPaymentRequest> {
         val localVariableBody = capitalPaymentRequest
         val localVariableQuery: MultiValueMap = mutableMapOf()
         val localVariableHeaders: MutableMap<String, String> = mutableMapOf()
+        idempotencyKey?.apply { localVariableHeaders["Idempotency-Key"] = this.toString() }
         localVariableHeaders["Content-Type"] = "application/json"
         localVariableHeaders["Accept"] = "application/json"
 
