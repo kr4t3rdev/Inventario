@@ -34,7 +34,7 @@ const operationDate = new Date('2025-01-15T12:00:00.000Z');
  * @returns {AuthenticatedUser} Actor con tenant fijo.
  */
 function userFor(actorId: string): AuthenticatedUser {
-  return { userId: actorId, tenantId, tenantRole: 'manager' } as AuthenticatedUser;
+  return { userId: actorId, tenantId, tenantRole: 'manager', role: 'admin' } as AuthenticatedUser;
 }
 
 /**

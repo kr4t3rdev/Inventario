@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionError } from '@/lib/server-actions';
 
 const state = vi.hoisted(() => ({
-  user: { userId: 'user-1', tenantId: 'tenant-1', email: 'a@b.test', role: 'MANAGER' },
+  user: { userId: 'user-1', tenantId: 'tenant-1', email: 'a@b.test', role: 'regularUser', tenantRole: 'manager', permissions: new Set(['financiero.capital-inyecciones.gestionar']) },
   cuenta: { cuentaId: 'cuenta-1', saldo: '500', moneda: 'CUP', isActive: true },
 }));
 
@@ -23,6 +23,7 @@ vi.mock('@/features/contabilidad/services/accounting-operations-read-service', (
     })),
   },
 }));
+vi.mock('@/features/contabilidad/services/period-close-write-guard', () => ({ guardAccountingWriteInTransaction: vi.fn() }));
 vi.mock('@/lib/prisma', () => {
   const tx = {
     $executeRaw: vi.fn(async () => 0),
@@ -47,7 +48,7 @@ vi.mock('@/lib/prisma', () => {
         entidadPrestamista: data.entidadPrestamista ?? null,
         estado: null,
         descripcion: data.descripcion ?? null,
-        fechaRegistro: '2026-10-12T00:00:00.000Z',
+        fechaRegistro: data.fechaRegistro,
         createdAt: '2026-10-12T00:00:00.000Z',
         updatedAt: '2026-10-12T00:00:00.000Z',
       })),
@@ -163,6 +164,18 @@ describe('POST /api/mobile/v1/accounting/capital-injections', () => {
       headers: { 'content-type': 'application/json' },
     }) as never);
     expect(response.status).toBe(403);
+  });
+
+  it('retorna 403 cuando falta el permiso de gestión aunque el plan tenga la feature', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue({ user: { ...state.user, permissions: new Set() } } as never);
+    const response = await POST(request('http://localhost/x', {
+      method: 'POST',
+      body: JSON.stringify({ montoRecibido: 100, tipo: 'CAPITAL_SOCIAL', cuentaId: 'cuenta-1', socio: 'S', moneda: 'CUP', idempotencyKey: 'k-denied' }),
+      headers: { 'content-type': 'application/json' },
+    }) as never);
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe('FORBIDDEN');
+    expect(validarEscrituraPeriodo).not.toHaveBeenCalled();
   });
 
   it('retorna 400 PERIODO_CERRADO cuando el período no admite escrituras', async () => {
