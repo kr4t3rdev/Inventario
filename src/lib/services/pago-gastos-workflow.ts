@@ -1,6 +1,7 @@
 import { APPLIED_EXPENSE_RECONCILIATION_STATES } from '@/features/contabilidad/domain/expense-reconciliation-states'
 import type { Prisma } from '@/generated/prisma/client'
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service'
 import { normalizeAccountingAmount } from '@/features/contabilidad/domain/accounting-amount'
 import { emitirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service'
 
@@ -377,6 +378,7 @@ export async function applyPagoGastoWorkflow(
 
   // Every source reference is a non-composite foreign key. Lock and validate
   // tenant ownership before touching bank/CxP state to close deletion races.
+  if (params.tipoGasto === 'salario') await acquireAccountingTenantLock(tx, params.tenantId)
   await lockAndValidateReference(tx, params)
 
   const estadoSolicitado = params.estado || 'PAGADA'
