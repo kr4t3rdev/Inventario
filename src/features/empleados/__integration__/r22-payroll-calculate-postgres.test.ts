@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { calculateNominaAction } from '../actions';
-import { calculateNominaHandler } from '../api/nomina';
+import { calculateNominaHandler, updateNominaHandler } from '../api/nomina';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
 assertDisposableDatabase(process.env);
@@ -119,4 +119,12 @@ describe('R22 generación de nómina en PostgreSQL aislado', () => {
     expect(salaries.map(row => row.montoHorasExtras)).toEqual([960, 960]);
   });
 
+  it('#96 edición por API conserva la tarifa configurada', async () => {
+    const id = await createEmployee(), periodo = '2026-04';
+    await prisma.nominaConfig.upsert({ where: { tenantId }, update: { tarifaHoraExtra: 2, horasMensualesEstandar: 160 }, create: { tenantId, tarifaHoraExtra: 2, horasMensualesEstandar: 160 } });
+    const payroll = await prisma.pagosalario.create({ data: { tenantId, empleadoId: id, periodo, salario: 19200 } });
+    const response = await updateNominaHandler(request({ horasExtras: 4 }), { params: Promise.resolve({ id: payroll.pgId }) }, actor());
+    expect(response.ok).toBe(true);
+    expect((await rows(periodo))[0].montoHorasExtras).toBe(960);
+  });
 });

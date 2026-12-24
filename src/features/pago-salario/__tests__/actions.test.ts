@@ -13,6 +13,8 @@ vi.mock('@/lib/services/tenant-scope', () => ({
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     pagosalario: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -25,6 +27,7 @@ vi.mock('@/lib/prisma', () => ({
     nominaConfig: { findUnique: vi.fn() },
     reconciliacionGasto: {
       findMany: vi.fn(),
+      findFirst: vi.fn().mockResolvedValue(null),
       deleteMany: vi.fn(),
     },
     cuentaBancaria: { findMany: vi.fn(), updateMany: vi.fn() },
@@ -53,7 +56,10 @@ const mockUser: AuthenticatedUser = {
 };
 
 describe('PagoSalario Server Actions', () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback: any) => callback(prisma));
+  });
 
   describe('getPagoSalariosAction', () => {
     it('retorna lista del tenant', async () => {
@@ -120,6 +126,7 @@ describe('PagoSalario Server Actions', () => {
       vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
       const tx = {
         $queryRaw: vi.fn().mockResolvedValue([]),
+        $executeRaw: vi.fn().mockResolvedValue(0),
         pagosalario: {
           findFirst: vi.fn().mockResolvedValue({ pgId: 'pg-1' }),
           deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -146,6 +153,7 @@ describe('PagoSalario Server Actions', () => {
       vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
       const tx = {
         $queryRaw: vi.fn().mockResolvedValue([]),
+        $executeRaw: vi.fn().mockResolvedValue(0),
         pagosalario: {
           findFirst: vi.fn().mockResolvedValue({ pgId: 'pg-1' }),
           deleteMany: vi.fn().mockResolvedValue({ count: 1 }),

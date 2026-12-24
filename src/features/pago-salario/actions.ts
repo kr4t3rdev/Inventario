@@ -14,6 +14,7 @@ import type { PagoSalarioInput, PagoSalarioUpdateInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import { Prisma } from "@/generated/prisma/client";
 import { reversePayrollReconciliations } from "@/features/empleados/payroll-reversal";
+import { lockPayrollMutation, assertPayrollEditAllowed } from "./payroll-mutation-guard";
 import { calcularMontoHorasExtras } from "@/lib/payroll-formulas";
 
 const PAGO_SALARIO_INCLUDE = { empleado: true } as const;
@@ -102,50 +103,54 @@ export const updatePagoSalarioAction = withAction(
 		const { pgId, ...data } = parsed;
 		const tenantId = requireTenant(user);
 
-		const existing = await prisma.pagosalario.findFirst({
-			where: { pgId, tenantId },
-		});
-		if (!existing)
-			throw new ActionError("Pago de salario no encontrado", "NOT_FOUND");
+		const pago = await prisma.$transaction(async (tx) => {
+			await lockPayrollMutation(tx, tenantId, pgId);
+			const existing = await tx.pagosalario.findFirst({
+				where: { pgId, tenantId },
+			});
+			if (!existing)
+				throw new ActionError("Pago de salario no encontrado", "NOT_FOUND");
 
-		// B-05: al editar horas, persistirlas en `horasExtrasHoras` y recalcular
-		// su dinero con la tarifa actual del empleado (F-5: y la config del tenant).
-		let overridesHoras: { horasExtrasHoras: number; montoHorasExtras: number } | undefined;
-		if (data.horasExtras !== undefined) {
-			const [empleado, nominaConfig] = await Promise.all([
-				prisma.empleado.findFirst({
-					where: { empleadoId: existing.empleadoId, tenantId },
-					select: { salarioBases: true },
-				}),
-				prisma.nominaConfig.findUnique({ where: { tenantId } }),
-			]);
-			overridesHoras = {
-				horasExtrasHoras: data.horasExtras,
-				montoHorasExtras: calcularMontoHorasExtras(
-					data.horasExtras,
-					empleado?.salarioBases ?? 0,
-					nominaConfig ?? undefined,
-				),
-			};
-		}
+			// B-05: al editar horas, persistirlas en `horasExtrasHoras` y recalcular
+			// su dinero con la tarifa actual del empleado (F-5: y la config del tenant).
+			let overridesHoras: { horasExtrasHoras: number; montoHorasExtras: number } | undefined;
+			if (data.horasExtras !== undefined) {
+				const [empleado, nominaConfig] = await Promise.all([
+					tx.empleado.findFirst({
+						where: { empleadoId: existing.empleadoId, tenantId },
+						select: { salarioBases: true },
+					}),
+					tx.nominaConfig.findUnique({ where: { tenantId } }),
+				]);
+				overridesHoras = {
+					horasExtrasHoras: data.horasExtras,
+					montoHorasExtras: calcularMontoHorasExtras(
+						data.horasExtras,
+						empleado?.salarioBases ?? 0,
+						nominaConfig ?? undefined,
+					),
+				};
+			}
 
-		const pago = await prisma.pagosalario.update({
-			where: { pgId },
-			data: {
-				...(data.empleadoId !== undefined && { empleadoId: data.empleadoId }),
-				...(data.salario !== undefined && { salario: data.salario }),
-				...(data.bonificaciones !== undefined && {
-					bonificaciones: data.bonificaciones,
-				}),
-				...(data.deducciones !== undefined && {
-					deducciones: data.deducciones,
-				}),
-				...(overridesHoras !== undefined && overridesHoras),
-				...(data.observaciones !== undefined && {
-					observaciones: data.observaciones,
-				}),
-			},
-			include: PAGO_SALARIO_INCLUDE,
+			await assertPayrollEditAllowed(tx, tenantId, pgId, existing, { ...data, ...overridesHoras });
+			return tx.pagosalario.update({
+				where: { pgId },
+				data: {
+					...(data.empleadoId !== undefined && { empleadoId: data.empleadoId }),
+					...(data.salario !== undefined && { salario: data.salario }),
+					...(data.bonificaciones !== undefined && {
+						bonificaciones: data.bonificaciones,
+					}),
+					...(data.deducciones !== undefined && {
+						deducciones: data.deducciones,
+					}),
+					...(overridesHoras !== undefined && overridesHoras),
+					...(data.observaciones !== undefined && {
+						observaciones: data.observaciones,
+					}),
+				},
+				include: PAGO_SALARIO_INCLUDE,
+			});
 		});
 
 		revalidatePath("/busy/empleados");
@@ -159,11 +164,7 @@ export const deletePagoSalarioAction = withAction(
 		requirePermission(user, "rrhh.salarios.eliminar", "eliminar pagos de salario");
 		const tenantId = requireTenant(user);
 		await prisma.$transaction(async (tx) => {
-			await tx.$queryRaw`
-				SELECT "pgId" FROM "Pagosalario"
-				WHERE "pgId" = ${id} AND "tenantId" = ${tenantId}
-				FOR UPDATE
-			`;
+			await lockPayrollMutation(tx, tenantId, id);
 			const existing = await tx.pagosalario.findFirst({
 				where: { pgId: id, tenantId },
 				select: { pgId: true },
@@ -183,6 +184,8 @@ export const deletePagoSalarioAction = withAction(
 					estado: true,
 					moneda: true,
 					tasaCambio: true,
+					fechaReconciliacion: true,
+					fxProvenanceSource: true,
 				},
 			});
 			await reversePayrollReconciliations(tx, reconciliaciones, tenantId, user.userId);
