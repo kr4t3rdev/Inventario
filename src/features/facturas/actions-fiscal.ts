@@ -6,7 +6,7 @@
  */
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
-import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
+import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { revalidatePath } from 'next/cache';
 import { FiscalEmisionService } from '@/features/facturas/services/fiscal-emision-service';
 import { LocalAdapter } from '@/features/facturas/services/fiscal/local-adapter';
@@ -26,6 +26,7 @@ const FACTURA_FISCAL_INCLUDE = {
 export const emitirFiscalAction = withAction(
 	async (facturaId: string, user: AuthenticatedUser) => {
 		requireFeature(user, 'facturacion-fiscal', 'emitir documentos fiscales');
+		requirePermission(user, 'ventas.facturas.consultar', 'emitir documentos fiscales');
 		const tenantId = requireTenant(user);
 
 		const factura = await prisma.factura.findFirst({
@@ -44,12 +45,11 @@ export const emitirFiscalAction = withAction(
 			tenantId,
 			factura: factura as never,
 		});
-		const procesado = await FiscalEmisionService.procesarSiguientePendiente(tenantId, LocalAdapter);
+		await FiscalEmisionService.procesarSiguientePendiente(tenantId, LocalAdapter);
+		const actual = await prisma.fiscalDocument.findFirst({ where: { tenantId, facturaId }, select: { estado: true } });
+		if (!actual) throw new ActionError('Documento fiscal no encontrado', 'NOT_FOUND');
 		revalidatePath('/busy/facturas');
-		return {
-			fiscalDocumentId: documento.fiscalDocumentId,
-			estado: procesado?.estado ?? documento.estado,
-		};
+		return { fiscalDocumentId: documento.fiscalDocumentId, estado: actual.estado };
 	},
 );
 
@@ -59,6 +59,7 @@ export const emitirFiscalAction = withAction(
 export const getDocumentoFiscalAction = withAction(
 	async (facturaId: string, user: AuthenticatedUser) => {
 		requireFeature(user, 'facturacion-fiscal', 'consultar documentos fiscales');
+		requirePermission(user, 'ventas.facturas.consultar', 'consultar documentos fiscales');
 		const tenantId = requireTenant(user);
 
 		const documento = await prisma.fiscalDocument.findFirst({
@@ -94,6 +95,7 @@ export const getDocumentoFiscalAction = withAction(
 export const reintentarFiscalAction = withAction(
 	async (facturaId: string, user: AuthenticatedUser) => {
 		requireFeature(user, 'facturacion-fiscal', 'reintentar emisión fiscal');
+		requirePermission(user, 'ventas.facturas.consultar', 'reintentar emisión fiscal');
 		const tenantId = requireTenant(user);
 
 		const factura = await prisma.factura.findFirst({
@@ -110,12 +112,17 @@ export const reintentarFiscalAction = withAction(
 			);
 		}
 
-		const documento = await prisma.fiscalDocument.update({
-			where: { facturaId },
+		const reencolado = await prisma.fiscalDocument.updateMany({
+			where: { tenantId, facturaId, estado: 'RECHAZADA' },
 			data: { estado: 'PENDIENTE', ultimoError: null },
 		});
-		const procesado = await FiscalEmisionService.procesarSiguientePendiente(tenantId, LocalAdapter);
+		if (reencolado.count !== 1) {
+			throw new ActionError('El estado fiscal cambió antes del reintento.', 'ESTADO_INVALIDO');
+		}
+		await FiscalEmisionService.procesarSiguientePendiente(tenantId, LocalAdapter);
+		const actual = await prisma.fiscalDocument.findFirst({ where: { tenantId, facturaId }, select: { estado: true } });
+		if (!actual) throw new ActionError('Documento fiscal no encontrado', 'NOT_FOUND');
 		revalidatePath('/busy/facturas');
-		return { estado: procesado?.estado ?? documento.estado };
+		return { estado: actual.estado };
 	},
 );

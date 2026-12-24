@@ -24,7 +24,7 @@ vi.mock('@/features/facturas/services/fiscal-emision-service', () => ({
 vi.mock('@/lib/prisma', () => ({
 	prisma: {
 		factura: { findFirst: vi.fn() },
-		fiscalDocument: { findFirst: vi.fn(), update: vi.fn() },
+		fiscalDocument: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
 		tenant: { findFirst: vi.fn() },
 		fiscalEmisionEvent: { findMany: vi.fn().mockResolvedValue([]) },
 	},
@@ -78,6 +78,44 @@ describe('acciones fiscales (FE-T3)', () => {
 			expect(r.data.fiscalDocumentId).toBe('doc-1');
 			expect(Array.isArray(r.data.eventos)).toBe(true);
 		}
+	});
+
+	it('R26 #148 no reencola una factura timbrada después de una lectura stale', async () => {
+		vi.mocked(getCurrentUser).mockResolvedValue(manager);
+		const { prisma } = await import('@/lib/prisma');
+		vi.mocked(prisma.factura.findFirst).mockResolvedValue({ fiscalDocument: { estado: 'RECHAZADA' } } as never);
+		vi.mocked(prisma.fiscalDocument.updateMany).mockResolvedValue({ count: 0 });
+		vi.mocked(prisma.fiscalDocument.update).mockResolvedValue({ estado: 'PENDIENTE' } as never);
+		mockRetry.mockResolvedValue({ estado: 'TIMBRADA', facturaId: 'fac-1' });
+		const r = await reintentarFiscalAction('fac-1');
+		expect(r.success).toBe(false);
+		expect(prisma.fiscalDocument.update).not.toHaveBeenCalled();
+		expect(mockRetry).not.toHaveBeenCalled();
+	});
+
+	it('R26 #149 devuelve estado persistido del documento solicitado, no del más antiguo', async () => {
+		vi.mocked(getCurrentUser).mockResolvedValue(manager);
+		const { prisma } = await import('@/lib/prisma');
+		vi.mocked(prisma.factura.findFirst).mockResolvedValue({ fiscalDocument: { estado: 'RECHAZADA' } } as never);
+		vi.mocked(prisma.fiscalDocument.updateMany).mockResolvedValue({ count: 1 });
+		vi.mocked(prisma.fiscalDocument.update).mockResolvedValue({ estado: 'PENDIENTE' } as never);
+		vi.mocked(prisma.fiscalDocument.findFirst).mockResolvedValue({ facturaId: 'fac-1', estado: 'PENDIENTE' } as never);
+		mockRetry.mockResolvedValue({ facturaId: 'fac-2', estado: 'TIMBRADA' });
+		const r = await reintentarFiscalAction('fac-1');
+		expect(r).toMatchObject({ success: true, data: { estado: 'PENDIENTE' } });
+	});
+
+	it('R26 #150 deniega lectura y retry fiscal sin permiso de consulta de factura', async () => {
+		vi.mocked(getCurrentUser).mockResolvedValue({ ...manager, permissions: new Set<string>() });
+		const { prisma } = await import('@/lib/prisma');
+		vi.mocked(prisma.fiscalDocument.findFirst).mockResolvedValue({ facturaId: 'fac-1', estado: 'TIMBRADA' } as never);
+		vi.mocked(prisma.factura.findFirst).mockResolvedValue({ fiscalDocument: { estado: 'RECHAZADA' } } as never);
+		vi.mocked(prisma.fiscalDocument.update).mockResolvedValue({ estado: 'PENDIENTE' } as never);
+		mockRetry.mockResolvedValue({ estado: 'TIMBRADA' });
+		expect(await getDocumentoFiscalAction('fac-1')).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+		expect(await reintentarFiscalAction('fac-1')).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+		expect(prisma.fiscalDocument.findFirst).not.toHaveBeenCalled();
+		expect(prisma.factura.findFirst).not.toHaveBeenCalled();
 	});
 
 	it('reintentarFiscalAction rechaza documentos que no están RECHAZADA', async () => {
