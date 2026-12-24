@@ -412,7 +412,11 @@ export const updatePlantillaAction = withAction(
     data.precioSugerido = calcularPrecioSugerido(costoTotal, Number(margen))
 
     const row = await prisma.productoCostSheetTemplate.update({
-      where: { id: input.plantillaId },
+      where: {
+        id: input.plantillaId, tenantId, updatedAt: existente.updatedAt,
+        costoMateriales: existente.costoMateriales, costoManoObra: existente.costoManoObra,
+        costoIndirectos: existente.costoIndirectos, margenObjetivo: existente.margenObjetivo,
+      },
       data,
     })
 
@@ -496,7 +500,7 @@ export const deletePlantillaAction = withAction(
     }
 
     await prisma.productoCostSheetTemplate.delete({
-      where: { id: input.plantillaId },
+      where: { id: input.plantillaId, tenantId, esActiva: false },
     })
 
     return toPlantillaCosto(plantilla)
@@ -519,52 +523,51 @@ export const aplicarPrecioSugeridoAction = withAction(
     requirePermission(user, 'inventario.ficha-costo.aplicar-precios', 'aplicar precio sugerido')
     requireFeature(user, 'productos', 'aplicar precio sugerido')
 
-    const plantilla = await prisma.productoCostSheetTemplate.findFirst({
-      where: {
-        id: input.plantillaId,
-        tenantId,
-        productoId: input.productoId,
-        esActiva: true,
-      },
-    })
-    if (!plantilla) {
-      throw new ActionError(
-        'Plantilla no encontrada o no está activa',
-        'NOT_FOUND',
-      )
-    }
-
-    const producto = await prisma.producto.findFirst({
-      where: { id: input.productoId, tenantId },
-      select: { id: true, precioVenta: true, precioCosto: true },
-    })
-    if (!producto) {
-      throw new ActionError('Producto no encontrado', 'NOT_FOUND')
-    }
-
-    const nuevoPrecio = Math.round(plantilla.precioSugerido)
-
-    const actualizado = await prisma.producto.update({
-      where: { id: input.productoId },
-      data: { precioVenta: nuevoPrecio },
-      select: { id: true, precioVenta: true },
-    })
-
-    // Auditoría
-    try {
-      await recordCostChange(prisma, {
-        productoId: producto.id,
-        oldPrecioCosto: producto.precioCosto,
-        newPrecioCosto: producto.precioCosto,
-        oldPrecioVenta: producto.precioVenta,
-        newPrecioVenta: nuevoPrecio,
-        reason: CostChangeReason.MANUAL_EDIT,
-        changedBy: user.userId || 'system',
-        notes: `Precio sugerido aplicado desde plantilla v${plantilla.version}`,
+    const actualizado = await prisma.$transaction(async (tx) => {
+      const plantilla = await tx.productoCostSheetTemplate.findFirst({
+        where: {
+          id: input.plantillaId,
+          tenantId,
+          productoId: input.productoId,
+          esActiva: true,
+        },
       })
-    } catch (err) {
-      console.error('Error registrando cost history (no bloqueante):', err)
-    }
+      if (!plantilla) {
+        throw new ActionError(
+          'Plantilla no encontrada o no está activa',
+          'NOT_FOUND',
+        )
+      }
+
+      const producto = await tx.producto.findFirst({
+        where: { id: input.productoId, tenantId },
+        select: { id: true, precioVenta: true, precioCosto: true },
+      })
+      if (!producto) {
+        throw new ActionError('Producto no encontrado', 'NOT_FOUND')
+      }
+
+      const nuevoPrecio = Math.round(plantilla.precioSugerido)
+
+      const actualizado = await tx.producto.update({
+        where: { id: input.productoId, tenantId, precioVenta: producto.precioVenta, precioCosto: producto.precioCosto },
+        data: { precioVenta: nuevoPrecio },
+        select: { id: true, precioVenta: true },
+      })
+
+      // Auditoría atómica con el precio.
+      await recordCostChange(tx, {
+          productoId: producto.id,
+          oldPrecioCosto: producto.precioCosto,
+          newPrecioCosto: producto.precioCosto,
+          oldPrecioVenta: producto.precioVenta,
+          newPrecioVenta: nuevoPrecio,
+          reason: CostChangeReason.MANUAL_EDIT,
+          changedBy: user.userId || 'system',
+          notes: `Precio sugerido aplicado desde plantilla v${plantilla.version}`,
+        })
+      return actualizado
+    }, { isolationLevel: 'Serializable' })
 
     revalidatePath(`/busy/ficha-costo/${input.productoId}`)
     revalidatePath('/busy/ficha-costo')

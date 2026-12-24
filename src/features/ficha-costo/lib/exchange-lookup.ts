@@ -29,15 +29,15 @@ export async function precargarTasas(
       monedaDestino,
       fechaVigencia: { lte: fechaMax },
     },
-    orderBy: { fechaVigencia: 'desc' },
+    orderBy: [{ fechaVigencia: 'desc' }, { createdAt: 'desc' }, { tasaId: 'desc' }],
   })
 
-  // Por cada moneda origen, la primera entrada es la más reciente.
-  const porMoneda = new Map<string, (typeof tasas)[number]>()
+  // Mantener las tasas ordenadas por vigencia para resolver cada documento.
+  const porMoneda = new Map<string, typeof tasas>()
   for (const t of tasas) {
-    if (!porMoneda.has(t.monedaOrigenId)) {
-      porMoneda.set(t.monedaOrigenId, t)
-    }
+    const lista = porMoneda.get(t.monedaOrigenId) ?? []
+    lista.push(t)
+    porMoneda.set(t.monedaOrigenId, lista)
   }
 
   return {
@@ -45,7 +45,7 @@ export async function precargarTasas(
       if (monedaOrigen === monedaDestino) {
         return { tasa: 1, fechaTasa: fecha }
       }
-      const t = porMoneda.get(monedaOrigen)
+      const t = porMoneda.get(monedaOrigen)?.find(rate => rate.fechaVigencia <= fecha)
       if (!t) return null
       return { tasa: Number(t.tasa), fechaTasa: t.fechaVigencia }
     },
