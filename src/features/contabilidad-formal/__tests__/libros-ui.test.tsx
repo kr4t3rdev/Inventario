@@ -31,9 +31,9 @@ vi.mock('@/features/contabilidad/actions-periodos', () => ({
 }));
 
 vi.mock('@/features/contabilidad-formal/actions-libros', () => ({
-	getLibroDiarioAction: vi.fn().mockResolvedValue({ success: true, data: { asientos: [], total: 0, page: 1, paginas: 1, limit: 50, totales: { debe: 0, haber: 0 } } }),
-	getLibroMayorAction: vi.fn().mockResolvedValue({ success: true, data: { cuenta: { codigo: '1.1.01', nombre: 'Caja general', tipo: 'ACTIVO', naturaleza: 'DEUDORA' }, saldoInicial: 0, movimientos: [], saldoFinal: 0, moneda: 'CUP', totales: { debe: 0, haber: 0 } } }),
-	getBalanceComprobacionAction: vi.fn().mockResolvedValue({ success: true, data: { filas: [], totales: { debe: 0, haber: 0, saldoDeudor: 0, saldoAcreedor: 0 } } }),
+	getLibroDiarioAction: vi.fn().mockResolvedValue({ success: true, data: { asientos: [], moneda: 'CUP', total: 0, page: 1, paginas: 1, limit: 50, totales: { debe: '0', haber: '0' } } }),
+	getLibroMayorAction: vi.fn().mockResolvedValue({ success: true, data: { cuenta: { codigo: '1.1.01', nombre: 'Caja general', tipo: 'ACTIVO', naturaleza: 'DEUDORA' }, saldoInicial: '0', movimientos: [], saldoFinal: '0', moneda: 'CUP', totales: { debe: '0', haber: '0' } } }),
+	getBalanceComprobacionAction: vi.fn().mockResolvedValue({ success: true, data: { filas: [], moneda: 'CUP', totales: { debe: '0', haber: '0', saldoDeudor: '0', saldoAcreedor: '0' } } }),
 	getConciliacionCruzadaAction: vi.fn().mockResolvedValue({ success: true, data: { monedaFuncional: 'CUP', generadoAt: new Date().toISOString(), rubros: [] } }),
 	getCuentasMayorablesAction: vi.fn().mockResolvedValue({ success: true, data: [] }),
 }));
@@ -93,25 +93,34 @@ describe('LibroDiarioTable date-only rendering', () => {
 						orden: 1,
 						cuentaCodigo: '1.1.02',
 						cuentaNombre: 'Bancos',
-						debe: 100000,
-						haber: 0,
+						debe: '100000',
+						haber: '0',
 						monedaOriginal: 'CUP',
-						montoOriginal: 100000,
+						montoOriginal: '100000',
 						referencia: 'Apertura QA',
 					}],
-					totalDebe: 100000,
-					totalHaber: 100000,
+					totalDebe: '100000',
+					totalHaber: '100000',
 				}],
+				moneda: 'USD',
 				total: 1,
 				page: 1,
 				paginas: 1,
 				limit: 50,
-				totales: { debe: 100000, haber: 100000 },
+				totales: { debe: '100000', haber: '100000' },
 			},
 		} as never);
 
 		render(<LibroDiarioTable periodoId="periodo-1" />);
 
 		expect(await screen.findByText('22/11/2026')).toBeInTheDocument();
+		expect(await screen.findByText('100.000,00 USD')).toBeInTheDocument();
 	});
+});
+
+it('R25 presenta importes exactos grandes sin redondeo binario ni perder cuatro decimales', async () => {
+ const { formatBookAmount } = await import('@/features/contabilidad-formal/lib/format-book-amount');
+ expect(formatBookAmount('99999999999999.0001', 'USD')).toBe('99.999.999.999.999,0001 USD');
+ expect(formatBookAmount('-0.0001', 'CUP')).toBe('-0,0001 CUP');
+ expect(formatBookAmount('0', 'XXX')).toBe('0,00 moneda no configurada');
 });

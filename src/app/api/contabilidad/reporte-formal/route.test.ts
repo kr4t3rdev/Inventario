@@ -101,3 +101,14 @@ describe('GET /api/contabilidad/reporte-formal', () => {
 		expect(reporteMock).not.toHaveBeenCalled();
 	});
 });
+
+it('R25 deniega CSV sin permiso antes de consultar', async () => {
+ vi.clearAllMocks();
+ reporteMock.mockResolvedValue(REPORTE);
+ const { GET } = await import('./route');
+ const response = await GET(new NextRequest('http://localhost/api/contabilidad/reporte-formal?periodoId=periodo-1'), {
+  ...USUARIO, permissions: new Set<string>(),
+ });
+ expect(response.status).toBe(403);
+ expect(reporteMock).not.toHaveBeenCalled();
+});

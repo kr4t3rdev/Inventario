@@ -35,7 +35,8 @@ vi.mock('@/lib/prisma', () => ({
   prisma: mockPrisma,
 }));
 
-vi.mock('@/lib/services/tenant-scope', () => ({
+vi.mock('@/lib/services/tenant-scope', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/services/tenant-scope')>()),
   requireTenant: vi.fn(() => 'tenant-mock-1'),
   requireFeature: vi.fn(),
 }));
@@ -44,20 +45,28 @@ vi.mock('@/lib/server-actions/get-current-user', () => ({
   getCurrentUser: vi.fn(() => Promise.resolve(mockUser)),
 }));
 
+import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { integrarArqueosEnPeriodoAction } from '../actions-periodos';
+
+function mockPeriodo(periodo: unknown, ancestor: unknown = null) {
+  mockPrisma.periodoContable.findFirst.mockImplementation(async ({ where }) =>
+    where.tipo?.in ? ancestor : periodo);
+}
 
 describe('integrarArqueosEnPeriodoAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
     mockPrisma.$transaction.mockImplementation(async (operation) => operation(mockPrisma));
     mockPrisma.arqueoCaja.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.$executeRaw.mockResolvedValue(1);
   });
 
   it('should integrate arqueos and update detalleJson', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue({
+    mockPeriodo({
       periodoId: 'periodo-1',
       tenantId: 'tenant-mock-1',
+      tipo: 'MENSUAL',
       estado: 'ABIERTO',
       fechaInicio: new Date('2026-01-01'),
       fechaFin: new Date('2026-01-31'),
@@ -116,9 +125,10 @@ describe('integrarArqueosEnPeriodoAction', () => {
   });
 
   it('must not manufacture a zero-balance opening when integrating without one', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue({
+    mockPeriodo({
       periodoId: 'periodo-1',
       tenantId: 'tenant-mock-1',
+      tipo: 'MENSUAL',
       estado: 'ABIERTO',
       fechaInicio: new Date('2026-01-01'),
       fechaFin: new Date('2026-01-31'),
@@ -134,9 +144,10 @@ describe('integrarArqueosEnPeriodoAction', () => {
   });
 
   it('should return 0 when no arqueos to integrate', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue({
+    mockPeriodo({
       periodoId: 'periodo-1',
       tenantId: 'tenant-mock-1',
+      tipo: 'MENSUAL',
       estado: 'ABIERTO',
       fechaInicio: new Date('2026-01-01'),
       fechaFin: new Date('2026-01-31'),
@@ -158,9 +169,10 @@ describe('integrarArqueosEnPeriodoAction', () => {
   });
 
   it('should not re-integrate already contabilizado arqueos', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue({
+    mockPeriodo({
       periodoId: 'periodo-1',
       tenantId: 'tenant-mock-1',
+      tipo: 'MENSUAL',
       estado: 'ABIERTO',
       fechaInicio: new Date('2026-01-01'),
       fechaFin: new Date('2026-01-31'),
@@ -184,7 +196,7 @@ describe('integrarArqueosEnPeriodoAction', () => {
   });
 
   it('should fail when periodo does not exist', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue(null);
+    mockPeriodo(null);
 
     const result = await integrarArqueosEnPeriodoAction('periodo-invalid');
 
@@ -194,7 +206,7 @@ describe('integrarArqueosEnPeriodoAction', () => {
     }
   });
   const fixturePeriodo = (detalleJson: unknown = null, estado = 'ABIERTO') => ({
-    periodoId: 'periodo-1', tenantId: 'tenant-mock-1', estado,
+    periodoId: 'periodo-1', tenantId: 'tenant-mock-1', tipo: 'MENSUAL', estado,
     fechaInicio: new Date('2026-01-01'), fechaFin: new Date('2026-01-31'),
     apertura: { aperturaId: 'ap-1', tenantId: 'tenant-mock-1', detalleJson },
   });
@@ -204,7 +216,7 @@ describe('integrarArqueosEnPeriodoAction', () => {
 
   it('#63 conserva la evidencia previa de apertura y todos los lotes de arqueo', async () => {
     const anterior = { arqueoId: 'arqueo-1', totalEfectivoCup: 400, evidencia: 'original' };
-    mockPrisma.periodoContable.findFirst.mockResolvedValue(fixturePeriodo({
+    mockPeriodo(fixturePeriodo({
       origen: 'APERTURA', evidencia: { hash: 'conservar' }, arqueos: [anterior],
     }));
     mockPrisma.arqueoCaja.findMany.mockResolvedValue([nuevoArqueo]);
@@ -219,7 +231,7 @@ describe('integrarArqueosEnPeriodoAction', () => {
   });
 
   it('#64 serializa el lote completo bajo transacción y no integra arqueos abiertos', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue(fixturePeriodo());
+    mockPeriodo(fixturePeriodo());
     mockPrisma.arqueoCaja.findMany.mockResolvedValue([nuevoArqueo]);
     mockPrisma.venta.findMany.mockResolvedValue([]);
     expect((await integrarArqueosEnPeriodoAction('periodo-1')).success).toBe(true);
@@ -234,7 +246,7 @@ describe('integrarArqueosEnPeriodoAction', () => {
   });
 
   it('#64 no modifica un periodo cerrado', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue(fixturePeriodo(null, 'CERRADO'));
+    mockPeriodo(fixturePeriodo(null, 'CERRADO'));
     mockPrisma.arqueoCaja.findMany.mockResolvedValue([nuevoArqueo]);
     mockPrisma.venta.findMany.mockResolvedValue([]);
     expect((await integrarArqueosEnPeriodoAction('periodo-1')).success).toBe(false);
@@ -242,8 +254,24 @@ describe('integrarArqueosEnPeriodoAction', () => {
     expect(mockPrisma.arqueoCaja.updateMany).not.toHaveBeenCalled();
   });
 
+  it('rechaza evidencia auxiliar en subperíodo reabierto si el padre está aprobado', async () => {
+    mockPeriodo(fixturePeriodo(null, 'REABIERTO'), { ...fixturePeriodo(null, 'APROBADO'),
+      periodoId: 'parent', tipo: 'ANUAL' });
+    expect((await integrarArqueosEnPeriodoAction('periodo-1')).success).toBe(false);
+    expect(mockPrisma.arqueoCaja.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.aperturaPeriodo.update).not.toHaveBeenCalled();
+    expect(mockPrisma.arqueoCaja.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('requiere permiso contable además de la funcionalidad del plan', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue({ ...mockUser, role: 'regularUser', tenantRole: 'dependiente',
+      permissions: new Set(), planFeatures: { contabilidad: true } });
+    expect(await integrarArqueosEnPeriodoAction('periodo-1')).toMatchObject({ success: false, error: { code: 'FORBIDDEN' } });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('#64 no confirma si el claim no actualiza todos los arqueos', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue(fixturePeriodo());
+    mockPeriodo(fixturePeriodo());
     mockPrisma.arqueoCaja.findMany.mockResolvedValue([nuevoArqueo]);
     mockPrisma.venta.findMany.mockResolvedValue([]);
     mockPrisma.arqueoCaja.updateMany.mockResolvedValue({ count: 0 });
@@ -251,7 +279,7 @@ describe('integrarArqueosEnPeriodoAction', () => {
   });
 
   it('#65 no incluye las ventas anuladas, borradas ni pedidos en el agregado', async () => {
-    mockPrisma.periodoContable.findFirst.mockResolvedValue(fixturePeriodo());
+    mockPeriodo(fixturePeriodo());
     mockPrisma.arqueoCaja.findMany.mockResolvedValue([nuevoArqueo]);
     mockPrisma.venta.findMany.mockImplementation(async ({ where }) => {
       const valid = { metodoPago: 'EFECTIVO', total: 500 };

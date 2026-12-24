@@ -6,6 +6,8 @@
  */
 
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
+import { bookDecimal, functionalBookCurrency, sumBookValues } from './book-reading-values';
 
 /** Filtros del libro diario. */
 export interface FiltrosLibroDiario {
@@ -21,10 +23,10 @@ export interface LineaDiario {
 	orden: number;
 	cuentaCodigo: string;
 	cuentaNombre: string;
-	debe: number;
-	haber: number;
+	debe: string;
+	haber: string;
 	monedaOriginal: string;
-	montoOriginal: number;
+	montoOriginal: string;
 	referencia: string | null;
 }
 
@@ -41,8 +43,8 @@ export interface AsientoDiario {
 	origenId: string;
 	estado: string;
 	lineas: LineaDiario[];
-	totalDebe: number;
-	totalHaber: number;
+	totalDebe: string;
+	totalHaber: string;
 }
 
 export interface ResultadoLibroDiario {
@@ -51,7 +53,8 @@ export interface ResultadoLibroDiario {
 	page: number;
 	paginas: number;
 	limit: number;
-	totales: { debe: number; haber: number };
+	moneda: string;
+	totales: { debe: string; haber: string };
 }
 
 const LIMIT_DEFAULT = 50;
@@ -67,6 +70,11 @@ export async function obtenerLibroDiario(
 	tenantId: string,
 	filtros: FiltrosLibroDiario,
 ): Promise<ResultadoLibroDiario> {
+	return prisma.$transaction((db) => leerLibroDiario(db, tenantId, filtros), { isolationLevel: 'RepeatableRead' });
+}
+
+async function leerLibroDiario(db: Prisma.TransactionClient, tenantId: string, filtros: FiltrosLibroDiario): Promise<ResultadoLibroDiario> {
+	const moneda = await functionalBookCurrency(db, tenantId);
 	const page = Math.max(1, filtros.page ?? 1);
 	const limit = Math.min(Math.max(1, filtros.limit ?? LIMIT_DEFAULT), LIMIT_MAX);
 
@@ -81,7 +89,7 @@ export async function obtenerLibroDiario(
 	}
 
 	const [filas, total] = await Promise.all([
-		prisma.asiento.findMany({
+		db.asiento.findMany({
 			where,
 			orderBy: [{ fecha: 'asc' }, { numero: 'asc' }],
 			skip: (page - 1) * limit,
@@ -96,7 +104,7 @@ export async function obtenerLibroDiario(
 				},
 			},
 		}),
-		prisma.asiento.count({ where }),
+		db.asiento.count({ where }),
 	]);
 
 	const asientos: AsientoDiario[] = filas.map((a) => {
@@ -104,10 +112,10 @@ export async function obtenerLibroDiario(
 			orden: l.orden,
 			cuentaCodigo: l.cuenta.codigo,
 			cuentaNombre: l.cuenta.nombre,
-			debe: Number(l.debe),
-			haber: Number(l.haber),
+			debe: bookDecimal(l.debe).toFixed(),
+			haber: bookDecimal(l.haber).toFixed(),
 			monedaOriginal: l.monedaOriginal,
-			montoOriginal: Number(l.montoOriginal),
+			montoOriginal: bookDecimal(l.montoOriginal).toFixed(),
 			referencia: l.referencia,
 		}));
 		return {
@@ -122,20 +130,21 @@ export async function obtenerLibroDiario(
 			origenId: a.origenId,
 			estado: a.estado,
 			lineas,
-			totalDebe: lineas.reduce((s, l) => s + l.debe, 0),
-			totalHaber: lineas.reduce((s, l) => s + l.haber, 0),
+			totalDebe: sumBookValues(lineas.map((l) => l.debe)),
+			totalHaber: sumBookValues(lineas.map((l) => l.haber)),
 		};
 	});
 
 	return {
 		asientos,
+		moneda,
 		total,
 		page,
 		paginas: Math.max(1, Math.ceil(total / limit)),
 		limit,
 		totales: {
-			debe: asientos.reduce((s, a) => s + a.totalDebe, 0),
-			haber: asientos.reduce((s, a) => s + a.totalHaber, 0),
+			debe: sumBookValues(asientos.map((a) => a.totalDebe)),
+			haber: sumBookValues(asientos.map((a) => a.totalHaber)),
 		},
 	};
 }

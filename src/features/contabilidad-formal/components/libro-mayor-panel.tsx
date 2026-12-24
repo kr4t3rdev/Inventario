@@ -18,7 +18,7 @@ import {
 	TableHeader,
 	TableRow,
 } from '@/components/ui/table';
-import { formatCurrency } from '@/lib/utils';
+import { formatBookAmount } from '@/features/contabilidad-formal/lib/format-book-amount';
 import {
 	getCuentasMayorablesAction,
 	getLibroMayorAction,
@@ -100,8 +100,8 @@ export function LibroMayorPanel({ fechaDesde, fechaHasta }: LibroMayorPanelProps
 				</Select>
 				{data ? (
 					<span className="text-sm text-muted-foreground">
-						Saldo inicial: {formatCurrency(data.saldoInicial, data.moneda)} · Saldo
-						final: {formatCurrency(data.saldoFinal, data.moneda)}
+						Saldo inicial: {formatBookAmount(data.saldoInicial, data.moneda)} · Saldo
+						final: {formatBookAmount(data.saldoFinal, data.moneda)}
 					</span>
 				) : null}
 			</div>
@@ -136,13 +136,13 @@ export function LibroMayorPanel({ fechaDesde, fechaHasta }: LibroMayorPanelProps
 								<TableCell>{new Date(m.fecha).toLocaleDateString('es-ES')}</TableCell>
 								<TableCell className="max-w-[240px] truncate">{m.descripcion}</TableCell>
 								<TableCell className="text-right tabular-nums">
-									{m.debe > 0 ? formatCurrency(m.debe, data.moneda) : ''}
+									{m.debe !== '0' ? formatBookAmount(m.debe, data.moneda) : ''}
 								</TableCell>
 								<TableCell className="text-right tabular-nums">
-									{m.haber > 0 ? formatCurrency(m.haber, data.moneda) : ''}
+									{m.haber !== '0' ? formatBookAmount(m.haber, data.moneda) : ''}
 								</TableCell>
 								<TableCell className="text-right tabular-nums font-medium">
-									{formatCurrency(m.saldoCorrido, data.moneda)}
+									{formatBookAmount(m.saldoCorrido, data.moneda)}
 								</TableCell>
 							</TableRow>
 						))}

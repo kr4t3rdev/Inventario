@@ -5,6 +5,9 @@
  */
 
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
+import { historicalPostedStatus } from './historical-posted-status';
+import { bookDecimal, functionalBookCurrency, sumBookValues } from './book-reading-values';
 
 /** Filtros del libro mayor (rango de fechas obligatorio). */
 export interface FiltrosLibroMayor {
@@ -20,9 +23,9 @@ export interface MovimientoMayor {
 	descripcion: string;
 	origenTipo: string;
 	origenId: string;
-	debe: number;
-	haber: number;
-	saldoCorrido: number;
+	debe: string;
+	haber: string;
+	saldoCorrido: string;
 }
 
 export interface ResultadoLibroMayor {
@@ -32,11 +35,11 @@ export interface ResultadoLibroMayor {
 		tipo: string;
 		naturaleza: string;
 	};
-	saldoInicial: number;
+	saldoInicial: string;
 	movimientos: MovimientoMayor[];
-	saldoFinal: number;
+	saldoFinal: string;
 	moneda: string;
-	totales: { debe: number; haber: number };
+	totales: { debe: string; haber: string };
 }
 
 /**
@@ -49,44 +52,40 @@ export async function obtenerLibroMayor(
 	tenantId: string,
 	filtros: FiltrosLibroMayor,
 ): Promise<ResultadoLibroMayor> {
-	const cuenta = await prisma.cuentaContable.findFirst({
+	return prisma.$transaction((db) => leerLibroMayor(db, tenantId, filtros), { isolationLevel: 'RepeatableRead' });
+}
+/** @internal El llamador debe proporcionar una transacción RepeatableRead. */
+export async function leerLibroMayor(db: Prisma.TransactionClient, tenantId: string, filtros: FiltrosLibroMayor): Promise<ResultadoLibroMayor> {
+	const cuenta = await db.cuentaContable.findFirst({
 		where: { cuentaContableId: filtros.cuentaId, tenantId },
 	});
 	if (!cuenta) {
 		throw new Error('Cuenta contable no encontrada');
 	}
 
-	const policy = await prisma.tenantAccountingPolicy.findUnique({
-		where: { tenantId },
-		select: { functionalCurrencyCode: true },
-	});
-	const monedaFuncional = policy?.functionalCurrencyCode?.trim().toUpperCase() ?? 'CUP';
+	const monedaFuncional = await functionalBookCurrency(db, tenantId);
 
 	const desde = new Date(filtros.fechaDesde);
 	const hasta = new Date(filtros.fechaHasta);
-	const estadosHistoricos = [
-		{ estado: 'CONTABILIZADO' as const },
-		{ estado: 'ANULADO' as const, revertidoPorId: { not: null } },
-	];
 
 	// Saldo inicial: agregado de todos los asientos anteriores al período.
-	const [agregadoPrevio] = await prisma.asientoLinea.groupBy({
+	const [agregadoPrevio] = await db.asientoLinea.groupBy({
 		by: ['cuentaId'],
 		where: {
 			cuentaId: cuenta.cuentaContableId,
-			asiento: { tenantId, fecha: { lt: desde }, OR: estadosHistoricos },
+			asiento: { tenantId, fecha: { lt: desde }, OR: historicalPostedStatus },
 		},
 		_sum: { debe: true, haber: true },
 	});
-	const debePrev = Number(agregadoPrevio?._sum.debe ?? 0);
-	const haberPrev = Number(agregadoPrevio?._sum.haber ?? 0);
+	const debePrev = bookDecimal(agregadoPrevio?._sum.debe);
+	const haberPrev = bookDecimal(agregadoPrevio?._sum.haber);
 	const saldoInicial =
-		cuenta.naturaleza === 'DEUDORA' ? debePrev - haberPrev : haberPrev - debePrev;
+		cuenta.naturaleza === 'DEUDORA' ? debePrev.sub(haberPrev) : haberPrev.sub(debePrev);
 
-	const lineas = await prisma.asientoLinea.findMany({
+	const lineas = await db.asientoLinea.findMany({
 		where: {
 			cuentaId: cuenta.cuentaContableId,
-			asiento: { tenantId, fecha: { gte: desde, lte: hasta }, OR: estadosHistoricos },
+			asiento: { tenantId, fecha: { gte: desde, lte: hasta }, OR: historicalPostedStatus },
 		},
 		orderBy: [{ asiento: { fecha: 'asc' } }, { asiento: { numero: 'asc' } }, { orden: 'asc' }],
 		include: {
@@ -106,9 +105,9 @@ export async function obtenerLibroMayor(
 
 	let corrido = saldoInicial;
 	const movimientos: MovimientoMayor[] = lineas.map((l) => {
-		const debe = Number(l.debe);
-		const haber = Number(l.haber);
-		corrido += cuenta.naturaleza === 'DEUDORA' ? debe - haber : haber - debe;
+		const debe = bookDecimal(l.debe);
+		const haber = bookDecimal(l.haber);
+		corrido = corrido.add(cuenta.naturaleza === 'DEUDORA' ? debe.sub(haber) : haber.sub(debe));
 		return {
 			asientoId: l.asiento.asientoId,
 			etiqueta: `${l.asiento.diario.codigo}-${l.asiento.numero}`,
@@ -116,14 +115,14 @@ export async function obtenerLibroMayor(
 			descripcion: l.asiento.descripcion,
 			origenTipo: l.asiento.origenTipo,
 			origenId: l.asiento.origenId,
-			debe,
-			haber,
-			saldoCorrido: Math.round(corrido * 10000) / 10000,
+			debe: debe.toFixed(),
+			haber: haber.toFixed(),
+			saldoCorrido: corrido.toFixed(),
 		};
 	});
 
-	const totalDebe = movimientos.reduce((s, m) => s + m.debe, 0);
-	const totalHaber = movimientos.reduce((s, m) => s + m.haber, 0);
+	const totalDebe = sumBookValues(movimientos.map((m) => m.debe));
+	const totalHaber = sumBookValues(movimientos.map((m) => m.haber));
 
 	return {
 		cuenta: {
@@ -132,9 +131,9 @@ export async function obtenerLibroMayor(
 			tipo: cuenta.tipo,
 			naturaleza: cuenta.naturaleza,
 		},
-		saldoInicial,
+		saldoInicial: saldoInicial.toFixed(),
 		movimientos,
-		saldoFinal: corrido,
+		saldoFinal: corrido.toFixed(),
 		moneda: monedaFuncional,
 		totales: { debe: totalDebe, haber: totalHaber },
 	};

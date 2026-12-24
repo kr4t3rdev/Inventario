@@ -389,7 +389,10 @@ export async function snapshotPeriodo(
 		sources.push({
 			identity: { sourceType: candidato.origenTipo, sourceId: candidato.origenId },
 			classification: omitted ? 'OMITIDO' : alreadyPosted ? 'YA_POSTEADO' : 'REPLAYABLE',
-			omissionCause: omitted ? cause : null,
+			// Conserva evidencia insuficiente del costo anterior sin reclasificar
+			// como omitido el asiento ya existente ni reconstruir importes.
+			omissionCause: omitted || (alreadyPosted && cause === 'DEVOLUCION_FIFO_NO_RECONSTRUIBLE' &&
+				functionalAmount === null) ? cause : null,
 			semantics: {
 				tipo: candidato.evento.tipo,
 				fecha: candidato.evento.fecha,
@@ -760,7 +763,7 @@ export async function ejecutarBackfillAutorizado(input: EjecutarBackfillAutoriza
 								origenId: source.identity.sourceId,
 							})),
 						},
-						include: { lineas: true },
+						include: { lineas: { include: { cuenta: { select: { roles: { select: { rol: true } } } } } } },
 					});
 					const reconciliation = reconcileReplaySnapshot(current, entries, run.replayRunId);
 					const status =

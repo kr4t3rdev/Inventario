@@ -8,7 +8,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import type { PeriodoContable, Prisma } from "@/generated/prisma/client";
+import type { PeriodoContable, Prisma, TipoPeriodo as PrismaTipoPeriodo } from "@/generated/prisma/client";
 import {
 	acquireAccountingTenantLock,
 } from "@/features/contabilidad/services/accounting-tenant-lock-service";
@@ -33,6 +33,9 @@ import {
 } from "./periodo-contable-types";
 
 export type PeriodoReadClient = Pick<typeof prisma, "periodoContable">;
+const PERIOD_HIERARCHY: PrismaTipoPeriodo[] = [TipoPeriodo.DIARIO, TipoPeriodo.MENSUAL, TipoPeriodo.TRIMESTRAL, TipoPeriodo.SEMESTRAL, TipoPeriodo.ANUAL];
+const BLOCKING_ANCESTOR_STATES = [EstadoPeriodo.EN_CIERRE, EstadoPeriodo.CERRADO, EstadoPeriodo.APROBADO];
+
 
 /**
  * @description Servicio de dominio para gestión de períodos contables.
@@ -40,6 +43,33 @@ export type PeriodoReadClient = Pick<typeof prisma, "periodoContable">;
  * Todos los métodos son estáticos para facilitar el uso sin instanciación.
  */
 export class PeriodoContableService {
+	/** Finds a closed larger period overlapping the date/range, including legacy hierarchy. */
+	private static async _bloqueoSuperior(
+		client: PeriodoReadClient, tenantId: string, tipo: TipoPeriodo, inicio: Date, fin: Date,
+	): Promise<PeriodoContable | null> {
+		const index = PERIOD_HIERARCHY.findIndex(value => value === tipo);
+		if (index < 0 || index === PERIOD_HIERARCHY.length - 1) return null;
+		const inicioDia = new Date(inicio);
+		inicioDia.setUTCHours(0, 0, 0, 0);
+		const tipos = PERIOD_HIERARCHY.slice(index + 1);
+		const bloqueo = await client.periodoContable.findFirst({
+			where: { tenantId, tipo: { in: tipos }, estado: { in: BLOCKING_ANCESTOR_STATES },
+				fechaInicio: { lte: fin }, fechaFin: { gte: inicioDia } },
+			orderBy: [{ fechaInicio: 'desc' }, { periodoId: 'asc' }],
+		});
+		return bloqueo && tipos.includes(bloqueo.tipo) &&
+			BLOCKING_ANCESTOR_STATES.includes(bloqueo.estado as EstadoPeriodo) ? bloqueo : null;
+	}
+
+	/** Validates a previously opened interval before auxiliary financial writes. */
+	static async assertJerarquiaWritable(client: PeriodoReadClient, periodo: Pick<PeriodoContable, 'tenantId' | 'tipo' | 'fechaInicio' | 'fechaFin'>): Promise<void> {
+		const bloqueo = await this._bloqueoSuperior(client, periodo.tenantId, periodo.tipo as TipoPeriodo, periodo.fechaInicio, periodo.fechaFin);
+		if (bloqueo) throw new PeriodoError(
+			'El período superior no admite escrituras de subperíodos.',
+			this._estadoToErrorCode(bloqueo.estado as EstadoPeriodo), toResumen(bloqueo),
+		);
+	}
+
 	// ── Queries ─────────────────────────────────────────────────────────────
 
 	/**
@@ -84,11 +114,15 @@ export class PeriodoContableService {
 			});
 
 			if (periodo) {
-				const resumen = toResumen(periodo);
+				const bloqueo = WRITABLE_STATES.includes(periodo.estado as EstadoPeriodo)
+					? await this._bloqueoSuperior(client, tenantId, periodo.tipo as TipoPeriodo, fecha, fecha)
+					: null;
+				const efectivo = bloqueo ?? periodo;
+				const resumen = toResumen(efectivo);
 				return {
 					periodo: resumen,
-					estado: periodo.estado as EstadoPeriodo,
-					esWritable: WRITABLE_STATES.includes(periodo.estado as EstadoPeriodo),
+					estado: efectivo.estado as EstadoPeriodo,
+					esWritable: WRITABLE_STATES.includes(efectivo.estado as EstadoPeriodo),
 				};
 			}
 		}
@@ -295,6 +329,12 @@ export class PeriodoContableService {
 			);
 		}
 
+		const bloqueo = await this._bloqueoSuperior(db, input.tenantId, input.tipo, input.fechaInicio, input.fechaFin);
+		if (bloqueo) throw new PeriodoError(
+			'El período superior no admite aperturas de subperíodos.',
+			this._estadoToErrorCode(bloqueo.estado as EstadoPeriodo), toResumen(bloqueo),
+		);
+
 		const codigo = this.generarCodigoPeriodo(input.tipo, input.fechaInicio);
 		const periodoPadreId = await this.resolverPeriodoPadre(
 			input.tenantId,
@@ -390,7 +430,7 @@ export class PeriodoContableService {
 		const hijosPorRelacion = await db.periodoContable.count({
 			where: {
 				periodoPadreId: periodoId,
-				estado: { in: [EstadoPeriodo.ABIERTO, EstadoPeriodo.EN_CIERRE] },
+				estado: { in: [...WRITABLE_STATES, EstadoPeriodo.EN_CIERRE] },
 			},
 		});
 
@@ -402,25 +442,26 @@ export class PeriodoContableService {
 			);
 		}
 
-		// Fallback: para períodos existentes sin jerarquía explícita, validar por fechas
+		// Validar todos los descendientes por fechas, también si su padre inmediato es otro subperíodo.
 		if (periodo.tipo !== TipoPeriodo.DIARIO) {
 			const tiposDescendientes = this._obtenerTiposDescendientes(
 				periodo.tipo as TipoPeriodo,
 			);
+			const finDia = new Date(periodo.fechaFin);
+			finDia.setUTCHours(23, 59, 59, 999);
 			const hijosLegacy = await db.periodoContable.count({
 				where: {
 					tenantId: periodo.tenantId,
-					periodoPadreId: null, // Solo períodos sin padre explícito (legacy)
 					tipo: { in: tiposDescendientes as any },
 					fechaInicio: { gte: periodo.fechaInicio },
-					fechaFin: { lte: periodo.fechaFin },
-					estado: { in: [EstadoPeriodo.ABIERTO, EstadoPeriodo.EN_CIERRE] },
+					fechaFin: { lte: finDia },
+					estado: { in: [...WRITABLE_STATES, EstadoPeriodo.EN_CIERRE] },
 				},
 			});
 
 			if (hijosLegacy > 0) {
 				throw new PeriodoError(
-					`No se puede cerrar el período porque tiene ${hijosLegacy} período(s) legacy(s) abiertos o en cierre.`,
+					`No se puede cerrar el período porque tiene ${hijosLegacy} período(s) descendientes abiertos o en cierre.`,
 					"HIJOS_ABIERTOS",
 					toResumen(periodo),
 				);
@@ -516,6 +557,12 @@ export class PeriodoContableService {
 				toResumen(periodo),
 			);
 		}
+
+		const bloqueo = await this._bloqueoSuperior(db, periodo.tenantId, periodo.tipo as TipoPeriodo, periodo.fechaInicio, periodo.fechaFin);
+		if (bloqueo) throw new PeriodoError(
+			'El período superior no admite reaperturas de subperíodos.',
+			this._estadoToErrorCode(bloqueo.estado as EstadoPeriodo), toResumen(bloqueo),
+		);
 
 		const reabierto = await db.periodoContable.update({
 			where: { periodoId },

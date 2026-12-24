@@ -130,11 +130,11 @@ describe('libros — aislamiento entre dos tenants (R6.3)', { timeout: 60_000 },
 	it('el balance de comprobación del tenant B no muestra las cuentas movidas del A', async () => {
 		const aBalance = await obtenerBalanceComprobacion(tenantA, { periodoId: periodoAId });
 		expect(aBalance.filas.length).toBeGreaterThan(0);
-		expect(aBalance.totales.debe).toBe(500);
-		expect(aBalance.totales.haber).toBe(500);
+		expect(aBalance.totales.debe).toBe('500');
+		expect(aBalance.totales.haber).toBe('500');
 
 		const bBalance = await obtenerBalanceComprobacion(tenantB, { periodoId: periodoBId });
 		expect(bBalance.filas).toHaveLength(0);
-		expect(bBalance.totales.debe).toBe(0);
+		expect(bBalance.totales.debe).toBe('0');
 	});
 });

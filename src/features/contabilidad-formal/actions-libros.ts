@@ -49,6 +49,7 @@ export const getLibroDiarioAction = withAction(
 	async (input: z.infer<typeof libroDiarioSchema>, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
 		requireFeature(user, FEATURE, 'consultar el libro diario');
+		requirePermission(user, 'financiero.contabilidad.acceder', 'consultar el libro diario');
 		const parsed = libroDiarioSchema.parse(input ?? {});
 		return obtenerLibroDiario(tenantId, {
 			periodoId: parsed.periodoId,
@@ -68,6 +69,7 @@ export const getLibroMayorAction = withAction(
 	async (input: z.infer<typeof libroMayorSchema>, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
 		requireFeature(user, FEATURE, 'consultar el libro mayor');
+		requirePermission(user, 'financiero.contabilidad.acceder', 'consultar el libro mayor');
 		const parsed = libroMayorSchema.parse(input);
 		return obtenerLibroMayor(tenantId, parsed);
 	},
@@ -80,6 +82,7 @@ export const getBalanceComprobacionAction = withAction(
 	async (input: z.infer<typeof comprobacionSchema>, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
 		requireFeature(user, FEATURE, 'consultar el balance de comprobación');
+		requirePermission(user, 'financiero.contabilidad.acceder', 'consultar el balance de comprobación');
 		const parsed = comprobacionSchema.parse(input ?? {});
 		return obtenerBalanceComprobacion(tenantId, {
 			periodoId: parsed.periodoId,
@@ -109,6 +112,7 @@ export const verificarCadenaAsientosAction = withAction(
 	async (_input: void, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
 		requireFeature(user, FEATURE, 'verificar la cadena de asientos');
+		requirePermission(user, 'financiero.contabilidad.acceder', 'verificar la cadena de asientos');
 		return verificarCadenaAsientos(tenantId);
 	},
 );
@@ -120,6 +124,7 @@ export const getCuentasMayorablesAction = withAction(
 	async (_input: void, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
 		requireFeature(user, FEATURE, 'consultar las cuentas del libro mayor');
+		requirePermission(user, 'financiero.contabilidad.acceder', 'consultar las cuentas del libro mayor');
 		const cuentas = await prisma.cuentaContable.findMany({
 			where: { tenantId, aceptaMovimiento: true, activa: true },
 			orderBy: { codigo: 'asc' },

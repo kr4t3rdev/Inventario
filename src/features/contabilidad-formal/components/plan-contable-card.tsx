@@ -23,7 +23,8 @@ import {
 export function PlanContableCard(): JSX.Element | null {
 	const { user } = useAuth();
 	const habilitado =
-		user?.role === 'admin' || user?.planFeatures?.['contabilidad-formal'] === true;
+		user?.role === 'admin' || (user?.planFeatures?.['contabilidad-formal'] === true &&
+			user.permissions?.includes('financiero.contabilidad.acceder') === true);
 
 	const [estado, setEstado] = useState<EstadoPlanContable | null>(null);
 	const [cargando, setCargando] = useState(true);
