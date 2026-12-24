@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * @param cuentaBancariaId 
  * @param tipoPagoId 
  * @param observaciones 
+ * @param idempotencyKey 
  */
 
 
@@ -40,7 +41,10 @@ data class CapitalPaymentRequest (
     val tipoPagoId: kotlin.String,
 
     @get:JsonProperty("observaciones")
-    val observaciones: kotlin.String? = null
+    val observaciones: kotlin.String? = null,
+
+    @get:JsonProperty("idempotencyKey")
+    val idempotencyKey: kotlin.String? = null
 
 ) {
 
