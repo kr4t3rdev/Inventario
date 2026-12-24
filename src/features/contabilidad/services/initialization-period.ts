@@ -54,6 +54,7 @@ export async function ensureCutoffPeriod(
     if (existing.estado !== EstadoPeriodo.ABIERTO) {
       throw new PeriodoError('El período de la fecha de corte no está abierto.', 'PERIODO_CERRADO');
     }
+    await PeriodoContableService.assertJerarquiaWritable(tx, existing);
     const apertura = await tx.aperturaPeriodo.findUnique({ where: { periodoId: existing.periodoId } });
     if (apertura) {
       throw new PeriodoError('El período ya tiene una apertura.', 'PERIODO_YA_ABIERTO');

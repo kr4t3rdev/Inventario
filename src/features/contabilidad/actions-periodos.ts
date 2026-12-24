@@ -73,6 +73,7 @@ import {
 
 function requirePeriodManagementAccess(user: AuthenticatedUser, action: string): void {
   requireFeature(user, 'contabilidad', action);
+  requirePermission(user, 'financiero.contabilidad.acceder', action);
 }
  
 
@@ -173,7 +174,7 @@ const solicitudIdSchema = z.object({ solicitudId: z.string().min(1) });
 export const listarSolicitudesAperturaManualAction = withAction(
 	async (_input: Record<string, never> = {}, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
-		requirePeriodManagementAccess(user, "consultar solicitudes de apertura manual");
+		requireFeature(user, "contabilidad", "consultar solicitudes de apertura manual");
 		const canReviewAll = hasPermission(user, "financiero.apertura.aprobar");
 		const solicitudes = await prisma.aperturaPeriodoSolicitud.findMany({
 			where: {
@@ -203,7 +204,7 @@ export const listarSolicitudesAperturaManualAction = withAction(
 export const obtenerSolicitudAperturaManualAction = withAction(
 	async (input: z.infer<typeof solicitudIdSchema>, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
-		requirePeriodManagementAccess(user, "revisar solicitud de apertura manual");
+		requireFeature(user, "contabilidad", "revisar solicitud de apertura manual");
 		const { solicitudId } = solicitudIdSchema.parse(input);
 		return prisma.$transaction(async (tx) => {
 		const solicitud = await tx.aperturaPeriodoSolicitud.findFirst({
@@ -464,7 +465,7 @@ async function validateOpeningBanks(db: PrismaTypes.TransactionClient, tenantId:
 export const solicitarAperturaManualAction = withAction(
 	async (input: z.infer<typeof solicitudAperturaSchema>, user: AuthenticatedUser) => {
 		const tenantId = requireTenant(user);
-		requirePeriodManagementAccess(user, "solicitar apertura contable manual");
+		requireFeature(user, "contabilidad", "solicitar apertura contable manual");
 		const parsed = solicitudAperturaSchema.parse(input);
 		if (new Date(parsed.fechaInicio) > new Date(parsed.fechaFin)) {
 			throw new ActionError("La fecha de inicio no puede ser posterior a la fecha de fin", "FECHAS_INVALIDAS");
@@ -1700,6 +1701,8 @@ export const integrarArqueosEnPeriodoAction = withAction(
 			if (!WRITABLE_STATES.includes(periodo.estado as EstadoPeriodo)) {
 				throw new ActionError("El período no permite escrituras contables", "PERIODO_BLOQUEADO");
 			}
+
+			await PeriodoContableService.assertJerarquiaWritable(tx, periodo);
 
 			// Los arqueos de turnos abiertos todavía pueden cambiar. Sólo integrar
 			// evidencia de turnos cerrados y pertenecientes al mismo tenant.
