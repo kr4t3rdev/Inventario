@@ -4,6 +4,7 @@
  * @module src/features/contabilidad-formal/services/libro-mayor-service
  */
 
+import { endOfDay } from '@/lib/date-range';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import { historicalPostedStatus } from './historical-posted-status';
@@ -66,7 +67,9 @@ export async function leerLibroMayor(db: Prisma.TransactionClient, tenantId: str
 	const monedaFuncional = await functionalBookCurrency(db, tenantId);
 
 	const desde = new Date(filtros.fechaDesde);
-	const hasta = new Date(filtros.fechaHasta);
+	const hasta = /^\d{4}-\d{2}-\d{2}$/.test(filtros.fechaHasta)
+		? endOfDay(filtros.fechaHasta)
+		: new Date(filtros.fechaHasta);
 
 	// Saldo inicial: agregado de todos los asientos anteriores al período.
 	const [agregadoPrevio] = await db.asientoLinea.groupBy({

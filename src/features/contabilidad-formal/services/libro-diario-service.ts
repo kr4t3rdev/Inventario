@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma/client';
+import { bookPeriodScope } from './book-period-scope';
 import { bookDecimal, functionalBookCurrency, sumBookValues } from './book-reading-values';
 
 /** Filtros del libro diario. */
@@ -78,15 +79,11 @@ async function leerLibroDiario(db: Prisma.TransactionClient, tenantId: string, f
 	const page = Math.max(1, filtros.page ?? 1);
 	const limit = Math.min(Math.max(1, filtros.limit ?? LIMIT_DEFAULT), LIMIT_MAX);
 
-	const where: Record<string, unknown> = { tenantId };
-	if (filtros.periodoId) where.periodoId = filtros.periodoId;
-	if (filtros.diarioId) where.diarioId = filtros.diarioId;
-	if (filtros.fechaDesde || filtros.fechaHasta) {
-		where.fecha = {
-			...(filtros.fechaDesde ? { gte: filtros.fechaDesde } : {}),
-			...(filtros.fechaHasta ? { lte: filtros.fechaHasta } : {}),
-		};
-	}
+	const where: Prisma.AsientoWhereInput = {
+		tenantId,
+		...await bookPeriodScope(db, tenantId, filtros),
+		...(filtros.diarioId ? { diarioId: filtros.diarioId } : {}),
+	};
 
 	const [filas, total] = await Promise.all([
 		db.asiento.findMany({

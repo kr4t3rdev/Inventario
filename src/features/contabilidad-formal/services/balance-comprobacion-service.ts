@@ -8,6 +8,7 @@
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import { historicalPostedStatus } from './historical-posted-status';
+import { bookPeriodScope } from './book-period-scope';
 import { bookDecimal, functionalBookCurrency, sumBookValues } from './book-reading-values';
 
 export interface FiltrosComprobacion {
@@ -53,17 +54,11 @@ export async function obtenerBalanceComprobacion(
 }
 async function leerBalanceComprobacion(db: Prisma.TransactionClient, tenantId: string, filtros: FiltrosComprobacion): Promise<ResultadoComprobacion> {
 	const moneda = await functionalBookCurrency(db, tenantId);
-	const whereAsiento: Record<string, unknown> = {
+	const whereAsiento: Prisma.AsientoWhereInput = {
 		tenantId,
 		OR: historicalPostedStatus,
+		...await bookPeriodScope(db, tenantId, filtros),
 	};
-	if (filtros.periodoId) whereAsiento.periodoId = filtros.periodoId;
-	if (filtros.fechaDesde || filtros.fechaHasta) {
-		whereAsiento.fecha = {
-			...(filtros.fechaDesde ? { gte: filtros.fechaDesde } : {}),
-			...(filtros.fechaHasta ? { lte: filtros.fechaHasta } : {}),
-		};
-	}
 
 	const agregados = await db.asientoLinea.groupBy({
 		by: ['cuentaId'],
