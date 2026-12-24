@@ -205,8 +205,7 @@ export async function calculateNominaHandler(
         }, forceRecalculate);
 
         payrollRecords.push(...payrolls);
-        if (!created) continue;
-        allExisting = false;
+        if (created) allExisting = false;
 
         if (includeVacationAccrual) {
           try {
@@ -245,6 +244,7 @@ export async function calculateNominaHandler(
 
     if (allExisting) return NextResponse.json({
       payrolls: payrollRecords,
+      vacationAccruals: vacationResults.length > 0 ? vacationResults : undefined,
       message: `Ya existe nómina calculada para este período con ${payrollRecords.length} registros`,
       existing: true,
     }, { status: 200 });
