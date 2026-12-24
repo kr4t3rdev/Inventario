@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware'
 import { syncOwnerAssets } from '@/lib/upload/cloudinary-admin'
 import type { CloudinaryAssetInput } from '@/lib/upload/cloudinary-asset'
 import { validateTenantOrderReferences } from './tenant-order-references'
+import { calculateRepairTotals, repairMaterialTotal } from './repair-totals'
 
 const db = prisma as any
 
@@ -301,7 +302,10 @@ export async function updateOrdenReparacion(
   const ctx = await getAuthenticatedContext()
   const tenantId = requireTenant(ctx)
 
-  const { items, materiales, fotoAssets, ...generalData } = data
+  const { items, materiales, fotoAssets, descuento, ...generalData } = data
+  delete generalData.subtotal
+  delete generalData.total
+  const changesTotals = items !== undefined || materiales !== undefined || descuento !== undefined || generalData.esGarantia !== undefined
 
   try {
     await db.$transaction(async (tx: any) => {
@@ -336,29 +340,22 @@ export async function updateOrdenReparacion(
               productoId: material.productoId,
               cantidad: material.cantidad,
               precioUnitario: material.precioUnitario,
-              total: material.total,
+              total: repairMaterialTotal(material.cantidad, material.precioUnitario),
             })),
           })
         }
       }
 
-      const currentItems = await tx.ordenReparacionItem.findMany({ where: { ordenId: id } })
-      const currentMaterials = await tx.ordenReparacionMaterial.findMany({ where: { ordenId: id } })
-      const subtotalItems = currentItems.reduce((sum: number, item: any) => sum + Number(item.precio || 0), 0)
-      const subtotalMaterials = currentMaterials.reduce((sum: number, material: any) => sum + Number(material.total || 0), 0)
-      const subtotal = subtotalItems + subtotalMaterials
-      const descuento = generalData.descuento !== undefined
-        ? Number(generalData.descuento)
-        : Number(ordenActual?.descuento || 0)
-
-      await tx.ordenReparacion.update({
-        where: { id },
-        data: {
-          subtotal,
-          descuento,
-          moneda: (items || materiales) ? 'USD' : undefined,
-        },
-      })
+      if (changesTotals) {
+        const currentItems = await tx.ordenReparacionItem.findMany({ where: { ordenId: id } })
+        const currentMaterials = await tx.ordenReparacionMaterial.findMany({ where: { ordenId: id } })
+        const totals = calculateRepairTotals(currentItems, currentMaterials,
+          descuento === undefined ? ordenActual.descuento : descuento, ordenActual.esGarantia)
+        await tx.ordenReparacion.update({
+          where: { id },
+          data: { ...totals, moneda: (items || materiales) ? 'USD' : undefined },
+        })
+      }
     })
 
     const orden = await db.ordenReparacion.findUnique({
