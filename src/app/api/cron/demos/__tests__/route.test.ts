@@ -76,6 +76,7 @@ describe('cron demos route', () => {
     );
     expect(prisma.tenantLicense.updateMany).toHaveBeenCalledWith({
       where: {
+        isDemo: true, activa: true, expiracion: { lt: expect.any(Date) },
         tenantLicenseId: {
           in: ['lic-demo-1', 'lic-demo-2'],
         },
