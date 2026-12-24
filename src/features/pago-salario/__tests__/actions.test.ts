@@ -125,8 +125,9 @@ describe('PagoSalario Server Actions', () => {
     it('elimina pago exitosamente', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
       const tx = {
-        $queryRaw: vi.fn().mockResolvedValue([]),
-        $executeRaw: vi.fn().mockResolvedValue(0),
+        $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        asiento: { findMany: vi.fn().mockResolvedValue([]) },
         pagosalario: {
           findFirst: vi.fn().mockResolvedValue({ pgId: 'pg-1' }),
           deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -152,8 +153,9 @@ describe('PagoSalario Server Actions', () => {
     it('revierte el saldo bancario enlazado antes de eliminar', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
       const tx = {
-        $queryRaw: vi.fn().mockResolvedValue([]),
-        $executeRaw: vi.fn().mockResolvedValue(0),
+        $queryRaw: vi.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('periodo_contable_versiones') ? [{ version: 0 }] : [])),
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        asiento: { findMany: vi.fn().mockResolvedValue([]) },
         pagosalario: {
           findFirst: vi.fn().mockResolvedValue({ pgId: 'pg-1' }),
           deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
