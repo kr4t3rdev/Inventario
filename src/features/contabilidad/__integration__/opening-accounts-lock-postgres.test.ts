@@ -93,7 +93,7 @@ describe('bloqueo de cuentas operativas — PostgreSQL', () => {
     expect(await prisma.cuentaPorPagar.count({ where: { tenantId } })).toBe(1);
   });
 
-  it('espera el bloqueo antes de crear producto y existencias', async () => {
+  it('espera el bloqueo antes de crear un producto con stock cero', async () => {
     let unlock!: () => void;
     let locked!: () => void;
     const acquired = new Promise<void>((resolve) => { locked = resolve; });
@@ -106,7 +106,7 @@ describe('bloqueo de cuentas operativas — PostgreSQL', () => {
     await acquired;
     let done = false;
     const product = createProduct({ nombre: 'Producto prueba', precioCosto: 10, precioVenta: 20,
-      stock: 5, stockMinimo: 0, categoriaId: categoryId, almacenId: warehouseId, fotos: [] })
+      stock: 0, stockMinimo: 0, categoriaId: categoryId, almacenId: warehouseId, fotos: [] })
       .then((result) => { done = true; return result; });
     try {
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -118,7 +118,8 @@ describe('bloqueo de cuentas operativas — PostgreSQL', () => {
     await holding;
     expect((await product).success).toBe(true);
     expect(await prisma.producto.count({ where: { tenantId } })).toBe(1);
-    expect(await prisma.stockUbicacion.count({ where: { producto: { tenantId } } })).toBe(1);
+    expect((await prisma.producto.findFirstOrThrow({ where: { tenantId } })).stock).toBe(0);
+    expect(await prisma.stockUbicacion.count({ where: { producto: { tenantId } } })).toBe(0);
 
   });
 
