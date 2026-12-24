@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mockPrisma = vi.hoisted(() => ({
+	devolucionVenta: { findMany: vi.fn() },
 	producto: {
 		count: vi.fn(),
 		findMany: vi.fn(),
@@ -82,6 +83,7 @@ describe("Dashboard Stats API - Minimum Stock Integration", () => {
 		mockPrisma.venta.findMany.mockResolvedValue([]);
 		mockPrisma.venta.groupBy.mockResolvedValue([]);
 		mockPrisma.ventaItem.findMany.mockResolvedValue([]);
+		mockPrisma.devolucionVenta.findMany.mockResolvedValue([]);
 		mockPrisma.ventaServicios.findMany.mockResolvedValue([]);
 		mockPrisma.merma.findMany.mockResolvedValue([]);
 		mockPrisma.gastosDE.findMany.mockResolvedValue([]);

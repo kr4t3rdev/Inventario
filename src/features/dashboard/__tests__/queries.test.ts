@@ -14,6 +14,7 @@ const mockPrisma = vi.hoisted(() => ({
   venta: {
     findMany: vi.fn(),
   },
+  devolucionVenta: { findMany: vi.fn() },
   ventaItem: {
     findMany: vi.fn(),
   },
@@ -46,6 +47,7 @@ vi.mock('@/lib/prisma', () => ({
 }))
 
 import { getDashboardStatsQuery } from '../queries'
+import { Prisma } from '@/generated/prisma/client'
 
 describe('getDashboardStatsQuery', () => {
   beforeEach(() => {
@@ -60,6 +62,7 @@ describe('getDashboardStatsQuery', () => {
       { productoId: 'prod-1', cantidad: 1, descuento: null, total: 100, createdAt: new Date('2026-06-22T09:00:00.000Z') },
       { productoId: 'prod-1', cantidad: 1, descuento: null, total: 50, createdAt: new Date('2026-06-21T09:00:00.000Z') },
     ] as never)
+    mockPrisma.devolucionVenta.findMany.mockResolvedValue([])
     vi.mocked(mockPrisma.ventaItem.findMany).mockResolvedValue([])
     vi.mocked(mockPrisma.ventaServicios.findMany).mockResolvedValue([
       { total: 40, cantidad: 2, createdAt: new Date('2026-06-22T10:00:00.000Z') },
@@ -156,6 +159,7 @@ describe('getDashboardStatsQuery', () => {
   it('incluye ventas de servicios en las métricas diarias y calcula compras mensuales reales', async () => {
     const stats = await getDashboardStatsQuery('tenant-1')
 
+    expect(stats).not.toHaveProperty('ingresosServiciosPorMoneda')
     expect(stats.ventasDiarias.ingresosHoy).toBe(140)
     expect(stats.ventasDiarias.ventasHoy).toBe(3)
     expect(stats.ventasDiarias.ingresosAyer).toBe(70)
@@ -285,5 +289,43 @@ describe('getDashboardStatsQuery', () => {
 
     // El flujo diario usa el total neto de la venta, no la suma por items
     expect(stats.ventasDiarias.ingresosHoy).toBe(240)
+  })
+
+  it('#165 nets a registered partial return in aggregate, month, week and day', async () => {
+    mockPrisma.devolucionVenta.findMany.mockResolvedValue([{ total: 20, createdAt: new Date('2026-06-22T10:00:00.000Z') }])
+    const stats = await getDashboardStatsQuery('tenant-1')
+    expect(stats.totalIngresos).toBe(190)
+    expect(stats.ventasDiarias.ingresosHoy).toBe(120)
+    expect(stats.datosPorMes.at(-1)?.ingresosVentas).toBe(130)
+    expect(stats.datosPorSemana.reduce((sum, row) => sum + row.ingresosVentas, 0)).toBe(130)
+  })
+
+  it('#166 scopes modern and legacy cost rows to effective parent sales', async () => {
+    await getDashboardStatsQuery('tenant-1')
+    const sale = { tenantId: 'tenant-1', estado: { in: ['ENTREGADA', 'FACTURADA'] }, ventaPadreId: null, deletedAt: null }
+    expect(mockPrisma.ventaItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ venta: expect.objectContaining(sale) }) }))
+    expect(mockPrisma.venta.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ ...sale, items: { none: {} } }) }))
+  })
+
+  it('#167 adds actual Prisma Decimal purchases numerically', async () => {
+    mockPrisma.gastoCompra.findMany.mockResolvedValue([
+      { total: new Prisma.Decimal('100.25'), createdAt: new Date('2026-06-05T12:00:00.000Z') },
+      { total: new Prisma.Decimal('200.5'), createdAt: new Date('2026-06-05T12:00:00.000Z') },
+    ])
+    const stats = await getDashboardStatsQuery('tenant-1')
+    expect(stats.datosPorMes.at(-1)?.gastosCompras).toBe(300.75)
+    expect(stats.datosPorSemana.reduce((sum, row) => sum + row.gastosCompras, 0)).toBe(300.75)
+  })
+
+  it('#168 excludes foreign nominal service amounts from CUP revenue and keeps breakdown', async () => {
+    mockPrisma.ventaServicios.findMany.mockResolvedValue([
+      { total: 100, moneda: 'CUP', cantidad: 1, createdAt: new Date('2026-06-22T10:00:00.000Z') },
+      { total: 100, moneda: 'USD', cantidad: 1, createdAt: new Date('2026-06-22T10:00:00.000Z') },
+    ])
+    const stats = await getDashboardStatsQuery('tenant-1', { includeServiceCurrencyBreakdown: true })
+    expect(stats.totalIngresos).toBe(250)
+    expect(stats.ventasDiarias.ingresosHoy).toBe(200)
+    expect(stats.ventasDiarias.ventasHoy).toBe(3) // cuenta también el servicio USD, sin sumar su importe
+    expect(stats).toMatchObject({ ingresosServiciosPorMoneda: { CUP: 100, USD: 100 } })
   })
 })

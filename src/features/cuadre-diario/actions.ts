@@ -11,6 +11,8 @@ import { prisma } from "@/lib/prisma";
 import { requireFeature, requireTenant } from "@/lib/services/tenant-scope";
 import { getReembolsosTurnoCup } from "@/lib/services/reembolsos-turno";
 import { getPayrollPaymentAmount } from "@/features/pago-salario/payroll-amounts";
+import { sumarServiciosPorMoneda } from '@/features/reportes-financieros/lib/venta-servicios-moneda';
+import type { Prisma } from '@/generated/prisma/client';
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 
 /**
@@ -47,6 +49,11 @@ export const getCuadreDiarioAction = withAction(
 	async (fecha: string, user: AuthenticatedUser) => {
 		requireFeature(user, 'cuadre-diario', 'gestionar cuadre diario');
 		const tenantId = requireTenant(user);
+		// El cuadre operativo está expresado en CUP, no es un informe de moneda funcional.
+		const ventaEfectiva: Prisma.VentaWhereInput = {
+			tenantId, ventaPadreId: null, deletedAt: null,
+			estado: { in: ['ENTREGADA', 'FACTURADA'] },
+		};
 
 		const ahora = new Date();
 		const f = fecha
@@ -72,7 +79,7 @@ export const getCuadreDiarioAction = withAction(
 		] = await Promise.all([
 			// Ventas del día (producto + punto de venta + cliente)
 			prisma.venta.findMany({
-				where: { createdAt: { gte: fechaInicio, lte: fechaFin }, tenantId },
+				where: { ...ventaEfectiva, createdAt: { gte: fechaInicio, lte: fechaFin } },
 				include: {
 					producto: { select: { nombre: true, precioVenta: true } },
 					puntoDeVenta: { select: { nombre: true } },
@@ -106,7 +113,7 @@ export const getCuadreDiarioAction = withAction(
 				where: { tenantId, fechaApertura: { gte: fechaInicio, lte: fechaFin } },
 				include: {
 					puntoDeVenta: { select: { nombre: true } },
-					arqueos: { orderBy: { createdAt: "desc" }, take: 1 },
+					arqueos: { where: { createdAt: { lte: fechaFin } }, orderBy: { createdAt: "desc" }, take: 1 },
 					_count: { select: { ventas: true } },
 				},
 			}),
@@ -118,7 +125,7 @@ export const getCuadreDiarioAction = withAction(
 			prisma.devolucionVenta.aggregate({
 				where: {
 					tenantId,
-					estado: 'REGISTRADA',
+					estado: 'REGISTRADA', moneda: 'CUP', venta: ventaEfectiva,
 					createdAt: { gte: fechaInicio, lte: fechaFin },
 				},
 				_sum: { total: true },
@@ -131,14 +138,12 @@ export const getCuadreDiarioAction = withAction(
 				sum + (v.total ?? v.cantidad * (v.producto?.precioVenta ?? 0)),
 			0,
 		);
-		const totalServicios = ventaServiciosDelDia.reduce(
-			(sum, v) => sum + (v.total ?? 0),
-			0,
-		);
+		const serviciosPorMoneda = sumarServiciosPorMoneda(ventaServiciosDelDia);
+		const totalServicios = serviciosPorMoneda.CUP ?? 0;
 		// DNC: ventas netas = ventas del período − devoluciones registradas en el período.
 		const totalDevoluciones = devolucionesDelDia._sum.total ?? 0;
 		const ventasNetas = totalVentas - totalDevoluciones;
-		const totalIngresos = totalVentas + totalServicios;
+		const totalIngresos = ventasNetas + totalServicios;
 
 		const totalGastosDE = gastosDEdelDia.reduce((sum, g) => sum + g.monto, 0);
 		const totalGastosSalarios = gastosSalariosDia.reduce(
@@ -171,12 +176,17 @@ export const getCuadreDiarioAction = withAction(
 			999,
 		);
 
-		const [ventasAyer, serviciosAyer] = await Promise.all([
+		const [ventasAyer, serviciosAyer, devolucionesAyer] = await Promise.all([
 			prisma.venta.findMany({
-				where: { createdAt: { gte: ayerInicio, lte: ayerFin }, tenantId },
+				where: { ...ventaEfectiva, createdAt: { gte: ayerInicio, lte: ayerFin } },
 			}),
 			prisma.ventaServicios.findMany({
 				where: { createdAt: { gte: ayerInicio, lte: ayerFin }, tenantId },
+			}),
+			prisma.devolucionVenta.aggregate({
+				where: { tenantId, estado: 'REGISTRADA', moneda: 'CUP', venta: ventaEfectiva,
+					createdAt: { gte: ayerInicio, lte: ayerFin } },
+				_sum: { total: true },
 			}),
 		]);
 
@@ -184,7 +194,7 @@ export const getCuadreDiarioAction = withAction(
 			ventasAyer.reduce((sum, v) => {
 				const monto = v.total ?? v.cantidad * ((v as any).precioVenta ?? 0);
 				return sum + monto;
-			}, 0) + serviciosAyer.reduce((sum, v) => sum + (v.total ?? 0), 0);
+			}, 0) + (sumarServiciosPorMoneda(serviciosAyer).CUP ?? 0) - (devolucionesAyer._sum.total ?? 0);
 
 		const variacionVentas = calcularVariacion(totalIngresos, ingresosAyer);
 
@@ -205,6 +215,7 @@ export const getCuadreDiarioAction = withAction(
 				total,
 				metodoPago,
 				esServicio: false,
+				moneda: "CUP",
 				puntoDeVenta: v.puntoDeVenta?.nombre ?? "",
 			});
 		}
@@ -221,6 +232,7 @@ export const getCuadreDiarioAction = withAction(
 				total: v.total ?? 0,
 				metodoPago,
 				esServicio: true,
+				moneda: v.moneda?.trim().toUpperCase() || "CUP",
 				puntoDeVenta: "",
 			});
 		}
@@ -280,6 +292,7 @@ export const getCuadreDiarioAction = withAction(
 		// ── Resumen por método de pago (como array) ──────────────────
 		const mapaMetodos: Record<string, { cantidad: number; total: number }> = {};
 		for (const op of ventas) {
+			if (op.moneda !== "CUP") continue;
 			const mp = op.metodoPago;
 			if (!mapaMetodos[mp]) {
 				mapaMetodos[mp] = { cantidad: 0, total: 0 };
@@ -304,47 +317,44 @@ export const getCuadreDiarioAction = withAction(
 		// ── Efectivo inicial / final ────────────────────────────────────
 		const efectivoInicial =
 			turnosDelDia.reduce((sum, t) => sum + t.fondoInicialCup, 0) / 100;
-		let efectivoFinal: number;
-		if (arqueosDelDia.length > 0) {
-			efectivoFinal =
-				arqueosDelDia.reduce((sum, a) => sum + a.totalEfectivoCup, 0) / 100;
-		} else {
-			// Fallback sin arqueo: fondo + ventas en efectivo − reembolsos del turno.
-			let efectivoFinalCentavos = 0;
-			for (const t of turnosDelDia) {
-				const ventasEfectivo = ventasDelDia
-					.filter(
-						(v) =>
-							v.turnoId === t.id &&
-							(v.metodoPago === "EFECTIVO" || v.metodoPago === "MIXTO"),
-					)
-					.reduce((s, v) => s + (v.montoEfectivo ?? 0), 0);
-				const reembolsos = await getReembolsosTurnoCup(t.id, tenantId);
-				efectivoFinalCentavos += t.fondoInicialCup + ventasEfectivo - reembolsos;
+		let efectivoFinalCentavos = 0;
+		for (const t of turnosDelDia) {
+			const arqueo = t.arqueos?.[0];
+			if (arqueo) {
+				efectivoFinalCentavos += arqueo.totalEfectivoCup;
+				continue;
 			}
-			efectivoFinal = efectivoFinalCentavos / 100;
+			const ventasEfectivo = ventasDelDia
+				.filter(v => v.turnoId === t.id && (v.metodoPago === "EFECTIVO" || v.metodoPago === "MIXTO"))
+				.reduce((sum, v) => sum + (v.montoEfectivo ?? 0), 0);
+			const reembolsos = await getReembolsosTurnoCup(t.id, tenantId);
+			efectivoFinalCentavos += t.fondoInicialCup + ventasEfectivo - reembolsos;
 		}
+		const efectivoFinal = efectivoFinalCentavos / 100;
 
 		// ── Response ─────────────────────────────────────────────────
 		return {
 			resumen: {
 				fecha: formatoFecha(f),
-				totalVentas,
-				totalDevoluciones,
-				ventasNetas,
-				totalServicios,
-				totalIngresos,
-				totalGastosDE,
-				totalGastosSalarios,
-				totalGastosCompra,
-				totalGastos,
-				diferencia,
+				totalVentas: totalVentas / 100,
+				totalDevoluciones: totalDevoluciones / 100,
+				ventasNetas: ventasNetas / 100,
+				totalServicios: totalServicios / 100,
+				serviciosPorMoneda: Object.fromEntries(Object.entries(serviciosPorMoneda).map(([moneda, total]) => [moneda, total / 100])),
+				totalIngresos: totalIngresos / 100,
+				totalGastosDE: totalGastosDE / 100,
+				totalGastosSalarios: totalGastosSalarios / 100,
+				totalGastosCompra: totalGastosCompra / 100,
+				totalGastos: totalGastos / 100,
+				diferencia: diferencia / 100,
 				variacionPorcentual: variacionVentas,
-				ingresosAyer,
+				ingresosAyer: ingresosAyer / 100,
 			},
-			ventas,
-			gastos,
-			resumenMetodosPago,
+			ventas: ventas.map(v => ({ ...v, total: v.total / 100 })),
+			gastos: gastos.map(g => ({ ...g, monto: g.monto / 100,
+				bonificaciones: g.bonificaciones == null ? null : g.bonificaciones / 100,
+				deducciones: g.deducciones == null ? null : g.deducciones / 100 })),
+			resumenMetodosPago: resumenMetodosPago.map(m => ({ ...m, total: m.total / 100 })),
 			totales: { efectivoInicial, efectivoFinal },
 			turnosDelDia: turnosDelDia.map((t) => ({
 				id: t.id,
