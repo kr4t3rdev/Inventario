@@ -1,7 +1,8 @@
 import { APPLIED_EXPENSE_RECONCILIATION_STATES } from '@/features/contabilidad/domain/expense-reconciliation-states'
-import type { Prisma } from '@/generated/prisma/client'
+import { Prisma } from '@/generated/prisma/client'
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service'
+import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts'
 import { normalizeAccountingAmount } from '@/features/contabilidad/domain/accounting-amount'
 import { emitirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service'
 
@@ -120,7 +121,18 @@ async function lockAndValidateReference(
 
   let source: { tenantId: string; deletedAt?: Date | null; estado?: string | null; isPagado?: string | null; numeroFactura?: string | null } | null = null
   if (params.tipoGasto === 'salario') {
-    source = await tx.pagosalario.findFirst({ where: { pgId: params.referenciaId, tenantId: params.tenantId }, select: { tenantId: true } })
+    const payroll = await tx.pagosalario.findFirst({
+      where: { pgId: params.referenciaId, tenantId: params.tenantId },
+      select: { tenantId: true, salario: true, bonificaciones: true, deducciones: true, montoHorasExtras: true },
+    })
+    source = payroll
+    if (payroll && params.estado !== 'PENDIENTE') {
+      const neto = getPayrollPaymentAmount(payroll)
+      const amount = new Prisma.Decimal(params.monto).mul(params.moneda.trim().toUpperCase() === 'CUP' ? 1 : params.tasaCambio!)
+      if (!Number.isFinite(neto) || neto <= 0 || params.estado === 'PARCIAL' || !amount.eq(neto)) {
+        throw createGastoWorkflowError(400, 'MONTO_NOMINA_INVALIDO', 'El pago directo debe liquidar exactamente el importe neto de la nómina')
+      }
+    }
   } else if (params.tipoGasto === 'gastoDE') {
     source = await tx.gastosDE.findFirst({ where: { gastosDEId: params.referenciaId, tenantId: params.tenantId }, select: { tenantId: true, isPagado: true } })
   } else if (params.tipoGasto === 'compra') {
@@ -327,7 +339,12 @@ function buildDistribucion(
 ): GastoWorkflowDistribucion[] {
   if (Array.isArray(params.distribucion) && params.distribucion.length > 0) {
     const sum = params.distribucion.reduce((acc, dist) => acc + Number(dist.monto || 0), 0)
-    if (Math.abs(sum - params.monto) > 0.01) {
+    const payrollExact = params.tipoGasto === 'salario' && params.estado !== 'PENDIENTE'
+    const invalidSplit = payrollExact
+      ? !params.distribucion.every(dist => Number.isFinite(dist.monto) && dist.monto > 0) ||
+        !params.distribucion.reduce((acc, dist) => acc.add(dist.monto), new Prisma.Decimal(0)).eq(params.monto)
+      : Math.abs(sum - params.monto) > 0.01
+    if (invalidSplit) {
       throw createGastoWorkflowError(
         400,
         'DISTRIBUCION_INVALIDA',
