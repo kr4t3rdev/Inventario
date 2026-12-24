@@ -12,7 +12,7 @@ import {
 	TableHeader,
 	TableRow,
 } from '@/components/ui/table';
-import { formatCurrency } from '@/lib/utils';
+import { formatBookAmount } from '@/features/contabilidad-formal/lib/format-book-amount';
 import { getBalanceComprobacionAction } from '@/features/contabilidad-formal/actions-libros';
 import type { ResultadoComprobacion } from '@/features/contabilidad-formal/services/balance-comprobacion-service';
 
@@ -79,13 +79,13 @@ export function ComprobacionTable({ periodoId }: ComprobacionTableProps): JSX.El
 					<TableRow key={f.cuentaId}>
 						<TableCell className="font-mono text-xs">{f.codigo}</TableCell>
 						<TableCell>{f.nombre}</TableCell>
-						<TableCell className="text-right tabular-nums">{formatCurrency(f.sumaDebe)}</TableCell>
-						<TableCell className="text-right tabular-nums">{formatCurrency(f.sumaHaber)}</TableCell>
+						<TableCell className="text-right tabular-nums">{formatBookAmount(f.sumaDebe, data.moneda)}</TableCell>
+						<TableCell className="text-right tabular-nums">{formatBookAmount(f.sumaHaber, data.moneda)}</TableCell>
 						<TableCell className="text-right tabular-nums">
-							{f.saldoDeudor > 0 ? formatCurrency(f.saldoDeudor) : ''}
+							{f.saldoDeudor !== '0' ? formatBookAmount(f.saldoDeudor, data.moneda) : ''}
 						</TableCell>
 						<TableCell className="text-right tabular-nums">
-							{f.saldoAcreedor > 0 ? formatCurrency(f.saldoAcreedor) : ''}
+							{f.saldoAcreedor !== '0' ? formatBookAmount(f.saldoAcreedor, data.moneda) : ''}
 						</TableCell>
 					</TableRow>
 				))}
@@ -93,10 +93,10 @@ export function ComprobacionTable({ periodoId }: ComprobacionTableProps): JSX.El
 			<TableFooter>
 				<TableRow className="font-semibold">
 					<TableCell colSpan={2}>Totales</TableCell>
-					<TableCell className="text-right tabular-nums">{formatCurrency(data.totales.debe)}</TableCell>
-					<TableCell className="text-right tabular-nums">{formatCurrency(data.totales.haber)}</TableCell>
-					<TableCell className="text-right tabular-nums">{formatCurrency(data.totales.saldoDeudor)}</TableCell>
-					<TableCell className="text-right tabular-nums">{formatCurrency(data.totales.saldoAcreedor)}</TableCell>
+					<TableCell className="text-right tabular-nums">{formatBookAmount(data.totales.debe, data.moneda)}</TableCell>
+					<TableCell className="text-right tabular-nums">{formatBookAmount(data.totales.haber, data.moneda)}</TableCell>
+					<TableCell className="text-right tabular-nums">{formatBookAmount(data.totales.saldoDeudor, data.moneda)}</TableCell>
+					<TableCell className="text-right tabular-nums">{formatBookAmount(data.totales.saldoAcreedor, data.moneda)}</TableCell>
 				</TableRow>
 			</TableFooter>
 		</Table>

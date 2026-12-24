@@ -12,7 +12,7 @@ import {
 	TableRow,
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
-import { formatCurrency } from '@/lib/utils';
+import { formatBookAmount } from '@/features/contabilidad-formal/lib/format-book-amount';
 import { getLibroDiarioAction } from '@/features/contabilidad-formal/actions-libros';
 import { formatCivilDate } from '@/features/contabilidad/lib/format-civil-date';
 import type { ResultadoLibroDiario } from '@/features/contabilidad-formal/services/libro-diario-service';
@@ -109,10 +109,10 @@ export function LibroDiarioTable({ periodoId }: LibroDiarioTableProps): JSX.Elem
 										{linea.cuentaCodigo} — {linea.cuentaNombre}
 									</TableCell>
 									<TableCell className="text-right tabular-nums">
-										{linea.debe > 0 ? formatCurrency(linea.debe) : ''}
+										{linea.debe !== '0' ? formatBookAmount(linea.debe, data.moneda) : ''}
 									</TableCell>
 									<TableCell className="text-right tabular-nums">
-										{linea.haber > 0 ? formatCurrency(linea.haber) : ''}
+										{linea.haber !== '0' ? formatBookAmount(linea.haber, data.moneda) : ''}
 									</TableCell>
 								</TableRow>
 							))}
