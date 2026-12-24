@@ -16,6 +16,7 @@ vi.mock('@/lib/prisma', () => ({
       updateMany: vi.fn(),
       delete: vi.fn(),
     },
+    $transaction: vi.fn(),
     puntoDeVenta: {
       count: vi.fn(),
     },
@@ -49,7 +50,7 @@ const mockListaRow = {
 };
 
 describe('ListasPrecios Server Actions', () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(prisma)); });
 
   describe('getListasPreciosAction', () => {
     it('retorna listas del tenant', async () => {
@@ -158,5 +159,21 @@ describe('ListasPrecios Server Actions', () => {
       expect(result.success).toBe(false);
       expect(expectActionFailure(result).error!.code).toBe('FEATURE_NOT_AVAILABLE');
     });
+  });
+});
+
+describe('R27 #160 reemplazo default', () => {
+  it('si falla crear default conserva el anterior por rollback', async () => {
+    vi.clearAllMocks();
+    vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
+    let oldDefault = true;
+    vi.mocked(prisma.listaPrecio.updateMany).mockImplementation(async () => { oldDefault = false; return { count: 1 }; });
+    vi.mocked(prisma.listaPrecio.create).mockRejectedValue(new Error('create failed'));
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
+      const before = oldDefault;
+      try { return await fn(prisma); } catch (error) { oldDefault = before; throw error; }
+    });
+    expect((await createListaPrecioAction({ nombre: 'Nueva', esDefault: true })).success).toBe(false);
+    expect(oldDefault).toBe(true);
   });
 });

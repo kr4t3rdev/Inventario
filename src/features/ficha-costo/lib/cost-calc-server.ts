@@ -47,13 +47,14 @@ export async function calcularCostoSimpleInterno(
       compraDocumento: {
         fechaCompra: { gte: hace12Meses },
         deletedAt: null,
+        estado: { not: 'ANULADA' },
       },
     },
     select: {
       compraDocumentoId: true,
       cantidad: true,
       precioUnitario: true,
-      compraDocumento: { select: { gastoCompraId: true, fechaCompra: true } },
+      compraDocumento: { select: { gastoCompraId: true, fechaCompra: true, moneda: true, total: true } },
     },
   })
 
@@ -64,67 +65,41 @@ export async function calcularCostoSimpleInterno(
   // Determinar la moneda base del tenant (CUP por defecto).
   const monedaBase = await obtenerMonedaBaseTenant(tenantId)
 
-  // Precargar tasas para todas las monedas distintas a la base que
-  // aparezcan en las compras. Como el schema actual no expone `moneda`
-  // en CompraDocumento, asumimos CUP por línea y este precargado queda
-  // listo para cuando se agregue el campo.
-  const monedas = ['USD'] // placeholder: cuando exista el campo, leer de cada línea
+  // El CPP analítico usa la tasa de catálogo vigente a la fecha de cada documento;
+  // no acredita la tasa de liquidación ni la valoración formal de una transacción.
+  const monedas = compras.map(c => c.compraDocumento.moneda).filter(m => m && m !== monedaBase)
   const cache = await precargarTasas(monedas, monedaBase)
   const lookup = lookupFromCache(cache)
 
-  const gastoIds = Array.from(
-    new Set(
-      compras
-        .map((c) => c.compraDocumento?.gastoCompraId)
-        .filter((id): id is string => Boolean(id)),
-    ),
-  )
+  // El gasto enlazado al documento de compra representa su principal financiero,
+  // ya incluido en las líneas. Una diferencia histórica no acredita gastos extra.
+  const gastoIds = [...new Set(compras.map(c => c.compraDocumento.gastoCompraId).filter((id): id is string => Boolean(id)))]
+  const gastos = gastoIds.length ? await prisma.gastoCompra.findMany({
+    where: { tenantId, gastoCompraId: { in: gastoIds } },
+    select: { gastoCompraId: true, total: true },
+  }) : []
+  const gastosPorId = new Map(gastos.map(g => [g.gastoCompraId, Number(g.total)]))
+  const advertidos = new Set<string>()
 
-  const gastos = gastoIds.length
-    ? await prisma.gastoCompra.findMany({
-        where: { tenantId, gastoCompraId: { in: gastoIds } },
-        select: { gastoCompraId: true, total: true, cantidad: true },
-      })
-    : []
-
-  const gastoPorDoc = new Map<string, { total: number; cantidad: number }>()
-  for (const c of compras) {
-    const docId = c.compraDocumentoId
-    const gastoId = c.compraDocumento?.gastoCompraId
-    if (!docId || !gastoId) continue
-    if (gastoPorDoc.has(docId)) continue
-    const g = gastos.find((x) => x.gastoCompraId === gastoId)
-    if (!g || !g.cantidad) continue
-    gastoPorDoc.set(docId, { total: Number(g.total), cantidad: g.cantidad })
-  }
-
-  const comprasInput: CompraInput[] = compras.map((c) => {
-    // Asumimos CUP por línea hasta que el schema agregue `moneda`.
-    const monedaLinea = 'CUP'
+  const comprasInput: CompraInput[] = compras.map(c => {
+    const documento = c.compraDocumento
+    const moneda = documento.moneda ?? monedaBase
     const normalizado = normalizarMoneda(
-      c.precioUnitario,
-      monedaLinea,
-      monedaBase,
-      lookup,
-      c.compraDocumento?.fechaCompra ?? new Date(),
+      c.precioUnitario, moneda, monedaBase, lookup, documento.fechaCompra,
     )
-    if (normalizado.nota === 'TASA_APROXIMADA') {
-      advertencias.push(
-        `Tasa de cambio aproximada aplicada a compra ${c.compraDocumentoId ?? ''}`.trim(),
-      )
+    if (normalizado.valor === null || !Number.isFinite(normalizado.valor) ||
+      (moneda !== monedaBase && (!normalizado.tasaUsada || normalizado.tasaUsada <= 0))) {
+      throw new ActionError(`Sin tasa histórica válida para la compra ${c.compraDocumentoId}; costo no disponible`, 'COSTO_SIN_TASA')
     }
-    if (normalizado.nota === 'SIN_TASA') {
-      advertencias.push(
-        `Sin tasa de cambio para la compra ${c.compraDocumentoId ?? ''}; se usa el precio original`.trim(),
-      )
+    if (moneda !== monedaBase) {
+      advertencias.push(`Valoración analítica con tasa de catálogo ${normalizado.fechaTasa} para compra ${c.compraDocumentoId}; no acredita liquidación`)
     }
-    const gastoDoc = c.compraDocumentoId ? gastoPorDoc.get(c.compraDocumentoId) : undefined
-    const gastoProp = gastoDoc ? (gastoDoc.total * c.cantidad) / gastoDoc.cantidad : 0
-    return {
-      cantidad: c.cantidad,
-      precioUnitario: normalizado.valor ?? c.precioUnitario,
-      gastoProporcional: gastoProp,
+    const gastoId = documento.gastoCompraId
+    if (gastoId && gastosPorId.get(gastoId) !== documento.total && !advertidos.has(c.compraDocumentoId)) {
+      advertencias.push(`Gasto vinculado a compra ${c.compraDocumentoId} sin evidencia de costo adicional; excluido del CPP`)
+      advertidos.add(c.compraDocumentoId)
     }
+    return { cantidad: c.cantidad, precioUnitario: normalizado.valor, gastoProporcional: 0 }
   })
 
   return { cpp: calcularCPP(comprasInput), advertencias }

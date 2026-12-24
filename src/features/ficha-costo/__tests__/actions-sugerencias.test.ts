@@ -71,9 +71,9 @@ describe('getSugerenciasPrecioAction', () => {
     const data = expectActionSuccess(await getSugerenciasPrecioAction({})).data
 
     expect(data).toHaveLength(2)
-    expect(data[0].precioSugerido).toBe(130) // 100 * 1.30
-    expect(data[1].precioSugerido).toBe(260) // 200 * 1.30
-    expect(data[0].diffPorcentaje).toBeCloseTo(8.33, 1) // (130-120)/120 * 100
+    expect(data[0].precioSugerido).toBe(143) // ceil(100 / 0.70)
+    expect(data[1].precioSugerido).toBe(286) // ceil(200 / 0.70)
+    expect(data[0].diffPorcentaje).toBeCloseTo(19.17, 1) // (143-120)/120 * 100
   })
 
   it('usa margenObjetivo de plantilla activa si existe', async () => {
@@ -86,7 +86,7 @@ describe('getSugerenciasPrecioAction', () => {
 
     const data = expectActionSuccess(await getSugerenciasPrecioAction({})).data
 
-    expect(data[0].precioSugerido).toBe(140) // 100 * 1.40
+    expect(data[0].precioSugerido).toBe(167) // ceil(100 / 0.60)
   })
 
   it('excluye productos sin precioCosto', async () => {
@@ -126,7 +126,7 @@ describe('aplicarSugerenciaPrecioAction', () => {
     vi.mocked(getCurrentUser).mockResolvedValue(nonManagerUser)
 
     const failure = expectActionFailure(
-      await aplicarSugerenciaPrecioAction({ productoIds: ['p1'] }),
+      await aplicarSugerenciaPrecioAction({ productoIds: ['p1'], propuestas: [{ productoId: 'p1', precioCosto: 100, precioVentaActual: 120, precioSugerido: 143, margenObjetivo: 0.30 }] }),
     )
     expect(failure.error.message).toContain('No tienes permisos')
 
@@ -150,7 +150,7 @@ describe('aplicarSugerenciaPrecioAction', () => {
     vi.mocked(getCurrentUser).mockResolvedValue(nonManagerBasicUser)
 
     const failure = expectActionFailure(
-      await aplicarSugerenciaPrecioAction({ productoIds: ['p1'] }),
+      await aplicarSugerenciaPrecioAction({ productoIds: ['p1'], propuestas: [{ productoId: 'p1', precioCosto: 100, precioVentaActual: 120, precioSugerido: 143, margenObjetivo: 0.30 }] }),
     )
     expect(failure.error).toMatchObject({ code: 'FEATURE_NOT_AVAILABLE' })
     expect(mockRequirePermission).not.toHaveBeenCalled()
@@ -165,10 +165,10 @@ describe('aplicarSugerenciaPrecioAction', () => {
       if (typeof fn === 'function') return fn(prisma)
       return fn
     })
-    vi.mocked(prisma.producto.update).mockResolvedValue({ id: 'p1', precioVenta: 130 } as any)
+    vi.mocked(prisma.producto.update).mockResolvedValue({ id: 'p1', precioVenta: 143 } as any)
 
     const data = expectActionSuccess(await aplicarSugerenciaPrecioAction(
-      { productoIds: ['p1'] },
+      { productoIds: ['p1'], propuestas: [{ productoId: 'p1', precioCosto: 100, precioVentaActual: 120, precioSugerido: 143, margenObjetivo: 0.30 }] },
     )).data
 
     expect(data.updated).toBe(1)
@@ -192,7 +192,7 @@ describe('aplicarSugerenciaPrecioAction', () => {
     vi.mocked(prisma.$transaction).mockRejectedValue(dbError)
 
     const data = expectActionSuccess(await aplicarSugerenciaPrecioAction(
-      { productoIds: ['p1'] },
+      { productoIds: ['p1'], propuestas: [{ productoId: 'p1', precioCosto: 100, precioVentaActual: 120, precioSugerido: 143, margenObjetivo: 0.30 }] },
     )).data
 
     expect(data.errors).toEqual([
@@ -203,5 +203,32 @@ describe('aplicarSugerenciaPrecioAction', () => {
       expect.objectContaining({ productoId: 'p1', tenantId: 'tenant-1', error: dbError }),
     )
     consoleError.mockRestore()
+  })
+})
+
+describe('R27 publicación de sugerencia', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getCurrentUser).mockResolvedValue(mockUser)
+    vi.mocked(prisma.productoCostSheetTemplate.findMany).mockResolvedValue([])
+  })
+  it('#158 margen bruto objetivo 30% produce 143 para costo 100', async () => {
+    vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 'p1', precioCosto: 100, precioVenta: 120 }] as any)
+    const data = expectActionSuccess(await getSugerenciasPrecioAction({})).data
+    expect(data[0].precioSugerido).toBe(143)
+  })
+  it('#162 no publica el precio recalculado si la propuesta aprobada cambió', async () => {
+    vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 'p1', precioCosto: 100, precioVenta: 120 }] as any)
+    const [preview] = expectActionSuccess(await getSugerenciasPrecioAction({})).data
+    vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 'p1', precioCosto: 200, precioVenta: 120 }] as any)
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(prisma))
+    vi.mocked(prisma.producto.update).mockResolvedValue({ id: 'p1', precioVenta: 260 } as any)
+    const data = expectActionSuccess(await aplicarSugerenciaPrecioAction({
+      productoIds: ['p1'], propuestas: [preview],
+    } as any)).data
+    expect(data.updated).toBe(0)
+    expect(data.errors).toHaveLength(1)
+    expect(prisma.producto.update).not.toHaveBeenCalled()
+    expect(recordCostChange).not.toHaveBeenCalled()
   })
 })

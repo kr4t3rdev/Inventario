@@ -37,6 +37,7 @@ const {
 }));
 
 const mockTx = {
+  asiento: { findFirst: vi.fn().mockResolvedValue(null) },
   ventaServicios: { create: vi.fn(), update: vi.fn(), findFirst: mockVentaFindFirst },
   cuentaPorCobrar: { create: vi.fn(), findFirst: mockCxcFindFirst, findMany: mockCxcFindMany, update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   factura: { findFirst: mockFacturaFindFirst },

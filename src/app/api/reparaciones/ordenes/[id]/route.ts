@@ -2,6 +2,8 @@ import { type NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { withAuth } from "@/lib/auth-middleware"
 import { notifyOrdenStatusChange } from "@/lib/notifications"
+import { calculateRepairTotals, repairMaterialTotal } from "@/lib/api/reparaciones/repair-totals"
+import { ServerActionError } from "@/lib/api/errors"
 
 // GET: Obtener detalles de una orden
 export const GET = withAuth(async (request: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
@@ -65,7 +67,10 @@ export const PUT = withAuth(async (request: NextRequest, { params }: { params: P
   const { id } = await params
   try {
     const data = await request.json()
-    const { items, materiales, ...generalData } = data
+    const { items, materiales, descuento, ...generalData } = data
+    delete generalData.subtotal
+    delete generalData.total
+    const changesTotals = items !== undefined || materiales !== undefined || descuento !== undefined || generalData.esGarantia !== undefined
 
     // 1. Actualizar datos generales (Estado, Diagnóstico, Fechas)
     const updateData: any = { ...generalData }
@@ -160,46 +165,22 @@ export const PUT = withAuth(async (request: NextRequest, { params }: { params: P
               productoId: mat.productoId,
               cantidad: mat.cantidad,
               precioUnitario: mat.precioUnitario,
-              total: mat.total
+              total: repairMaterialTotal(mat.cantidad, mat.precioUnitario)
             }))
           })
         }
       }
 
-      // Recalcular Totales de la Orden
-      const currentItems = await tx.ordenReparacionItem.findMany({ where: { ordenId: id } })
-      const currentMaterials = await tx.ordenReparacionMaterial.findMany({ where: { ordenId: id } })
-
-      const totalItems = currentItems.reduce((sum: number, item: { precio: number }) => sum + Number(item.precio), 0)
-      const totalMaterials = currentMaterials.reduce((sum: number, mat: { total: number }) => sum + Number(mat.total), 0)
-      
-      const subtotal = totalItems + totalMaterials
-      // Asumimos descuento viene en generalData o se mantiene
-      let descuento = updateData.descuento !== undefined ? Number(updateData.descuento) : 0
-      
-      // Si es garantía, el descuento es el total (costo cero para el cliente)
-      if (ordenActual.esGarantia) {
-        descuento = subtotal
+      if (changesTotals) {
+        const currentItems = await tx.ordenReparacionItem.findMany({ where: { ordenId: id } })
+        const currentMaterials = await tx.ordenReparacionMaterial.findMany({ where: { ordenId: id } })
+        const totals = calculateRepairTotals(currentItems, currentMaterials,
+          descuento === undefined ? ordenActual.descuento : descuento, ordenActual.esGarantia)
+        await tx.ordenReparacion.update({
+          where: { id },
+          data: { ...totals, moneda: (items || materiales) ? 'USD' : undefined }
+        })
       }
-      
-      const total = subtotal - descuento
-
-      // Preparar datos de actualización
-      const updateOrderData: any = {
-        subtotal,
-        descuento,
-        total
-      }
-
-      // Si se actualizaron items o materiales, asumir que los precios están en USD
-      if (items || materiales) {
-        updateOrderData.moneda = 'USD'
-      }
-
-      await tx.ordenReparacion.update({
-        where: { id },
-        data: updateOrderData
-      })
     })
 
     const ordenActualizada = await prisma.ordenReparacion.findUnique({
@@ -212,7 +193,7 @@ export const PUT = withAuth(async (request: NextRequest, { params }: { params: P
   } catch (error) {
     console.error("Error al actualizar orden:", error)
     const errorMessage = error instanceof Error ? error.message : "Error al actualizar orden"
-    return NextResponse.json({ error: errorMessage }, { status: 500 })
+    return NextResponse.json({ error: errorMessage }, { status: error instanceof ServerActionError ? error.status : 500 })
   }
 })
 

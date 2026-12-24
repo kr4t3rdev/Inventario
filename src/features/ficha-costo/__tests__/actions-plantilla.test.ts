@@ -30,6 +30,7 @@ vi.mock('@/lib/prisma', () => {
         return Promise.all(arg)
       }),
       producto: { findFirst: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
+      productoCostHistory: { create: vi.fn() },
       productoCostSheetTemplate: {
         findMany: vi.fn(),
         findFirst: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock('@/lib/prisma', () => {
         update: vi.fn(),
         updateMany: vi.fn(),
         delete: vi.fn(),
+        deleteMany: vi.fn(),
         count: vi.fn(),
       },
     },
@@ -733,6 +735,7 @@ describe('actions-plantilla', () => {
   })
 
   it('aplicarPrecioSugeridoAction: actualiza precioVenta del producto', async () => {
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(prisma))
     vi.mocked(getCurrentUser).mockResolvedValue(mockUser)
     vi.mocked(prisma.productoCostSheetTemplate.findFirst).mockResolvedValue({
       ...PLANTILLA_BASE,
@@ -752,6 +755,8 @@ describe('actions-plantilla', () => {
       precioVenta: 250,
     } as any)
 
+    vi.mocked(prisma.producto.findUnique).mockResolvedValue({ id: 'prod-1' } as any)
+    vi.mocked(prisma.productoCostHistory.create).mockResolvedValue({ id: 'h1', productoId: 'prod-1' } as any)
     const result = await aplicarPrecioSugeridoAction({
       plantillaId: 'tpl-1',
       productoId: 'prod-1',
@@ -774,5 +779,42 @@ describe('actions-plantilla', () => {
     const result = await getPlantillasAction({ productoId: 'prod-otro' })
     expect(result.success).toBe(false)
     if (!result.success) expect(result.error.code).toBe('NOT_FOUND')
+  })
+})
+
+describe('R27 integridad de plantilla', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getCurrentUser).mockResolvedValue(mockUser)
+  })
+  it('#159 fallo de historial no retorna éxito y no confirma precio', async () => {
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(prisma))
+    vi.mocked(prisma.productoCostSheetTemplate.findFirst).mockResolvedValue({ ...PLANTILLA_BASE, esActiva: true } as any)
+    vi.mocked(prisma.producto.findFirst).mockResolvedValue({ id: 'prod-1', precioCosto: 100, precioVenta: 200 } as any)
+    vi.mocked(prisma.producto.update).mockResolvedValue({ id: 'prod-1', precioVenta: 250 } as any)
+    vi.mocked(prisma.producto.findUnique).mockRejectedValue(new Error('fallo de evidencia'))
+    const result = await aplicarPrecioSugeridoAction({ plantillaId: 'tpl-1', productoId: 'prod-1' })
+    expect(result.success).toBe(false)
+    expect(prisma.$transaction).toHaveBeenCalled()
+    expect(prisma.producto.update).toHaveBeenCalled()
+    expect(prisma.producto.findUnique).toHaveBeenCalled()
+  })
+  it('#161 actualización de cálculo obsoleto debe fallar cuando cambió la revisión', async () => {
+    vi.mocked(prisma.productoCostSheetTemplate.findFirst).mockResolvedValue({ ...PLANTILLA_BASE, lineItems: LINE_ITEMS_BASE } as any)
+    vi.mocked(prisma.productoCostSheetTemplate.update).mockImplementation(async (args) => {
+      if ((args?.where as any)?.updatedAt) throw Object.assign(new Error('revision conflict'), { code: 'P2025' })
+      return PLANTILLA_BASE as any
+    })
+    const result = await updatePlantillaAction({ plantillaId: 'tpl-1', margenObjetivo: 0.4 })
+    expect(result.success).toBe(false)
+  })
+  it('#163 borrado falla si se activó entre consulta y borrado', async () => {
+    vi.mocked(prisma.productoCostSheetTemplate.findFirst).mockResolvedValue({ ...PLANTILLA_BASE, esActiva: false } as any)
+    vi.mocked(prisma.productoCostSheetTemplate.delete).mockImplementation(async (args) => {
+      if ((args?.where as any)?.esActiva === false) throw Object.assign(new Error('active conflict'), { code: 'P2025' })
+      return PLANTILLA_BASE as any
+    })
+    const result = await deletePlantillaAction({ plantillaId: 'tpl-1' })
+    expect(result.success).toBe(false)
   })
 })

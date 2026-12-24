@@ -77,12 +77,12 @@ describe('getComposicionCostoAction', () => {
     vi.mocked(prisma.compraDocumentoItem.findMany).mockImplementation((args: any) => {
       if (args.where.productoId === 'sub-1') {
         return Promise.resolve([
-          { cantidad: 10, precioUnitario: 100, compraDocumentoId: 'd-1' },
+          { cantidad: 10, precioUnitario: 100, compraDocumentoId: 'd-1', compraDocumento: { moneda: 'CUP', fechaCompra: new Date('2026-11-01'), gastoCompraId: null, total: 1000 } },
         ]) as any
       }
       if (args.where.productoId === 'sub-2') {
         return Promise.resolve([
-          { cantidad: 5, precioUnitario: 50, compraDocumentoId: 'd-2' },
+          { cantidad: 5, precioUnitario: 50, compraDocumentoId: 'd-2', compraDocumento: { moneda: 'CUP', fechaCompra: new Date('2026-11-01'), gastoCompraId: null, total: 250 } },
         ]) as any
       }
       return Promise.resolve([]) as any
@@ -130,7 +130,7 @@ describe('getComposicionCostoAction', () => {
     // sub-1 tiene CPP 100, sub-2 sin compras → []
     vi.mocked(prisma.compraDocumentoItem.findMany).mockImplementation((args: any) => {
       if (args.where.productoId === 'sub-1') {
-        return Promise.resolve([{ cantidad: 10, precioUnitario: 100, compraDocumentoId: 'd-1' }]) as any
+        return Promise.resolve([{ cantidad: 10, precioUnitario: 100, compraDocumentoId: 'd-1', compraDocumento: { moneda: 'CUP', fechaCompra: new Date('2026-11-01'), gastoCompraId: null, total: 1000 } }]) as any
       }
       return Promise.resolve([]) as any
     })

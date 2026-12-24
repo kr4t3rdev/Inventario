@@ -8,6 +8,7 @@
 import { revalidatePath } from 'next/cache';
 import { withAction, ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
+import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
 import { requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { listaPrecioSchema, listaPrecioUpdateSchema } from './schemas';
 import type { ListaPrecioInput, ListaPrecioUpdateInput } from './schemas';
@@ -56,13 +57,17 @@ export const createListaPrecioAction = withAction(async (input: ListaPrecioInput
   const tenantId = requireListasPreciosManager(user);
   const parsed = listaPrecioSchema.parse(input);
 
-  if (parsed.esDefault) {
-    await prisma.listaPrecio.updateMany({ where: { esDefault: true, tenantId }, data: { esDefault: false } });
-  }
-
-  const lista = await prisma.listaPrecio.create({
-    data: { nombre: parsed.nombre, descripcion: parsed.descripcion ?? null, esDefault: parsed.esDefault ?? false, tenantId },
-    select: LISTA_SELECT,
+  const lista = await prisma.$transaction(async tx => {
+    if (parsed.esDefault) {
+      await tx.listaPrecio.updateMany({ where: { esDefault: true, tenantId }, data: { esDefault: false } });
+    }
+    return tx.listaPrecio.create({
+      data: { nombre: parsed.nombre, descripcion: parsed.descripcion ?? null, esDefault: parsed.esDefault ?? false, tenantId },
+      select: LISTA_SELECT,
+    });
+  }, { isolationLevel: 'Serializable' }).catch(error => {
+    if (isTransactionWriteConflict(error)) throw new ActionError('Otra lista cambió. Recargue e intente de nuevo.', 'CONFLICT');
+    throw error;
   });
 
   revalidatePath('/busy/listas-precios');
@@ -74,21 +79,24 @@ export const updateListaPrecioAction = withAction(async (input: ListaPrecioUpdat
   const parsed = listaPrecioUpdateSchema.parse(input);
   const { id, ...data } = parsed;
 
-  const existing = await prisma.listaPrecio.findFirst({ where: { id, tenantId }, select: { id: true } });
-  if (!existing) throw new ActionError('Lista de precios no encontrada', 'NOT_FOUND');
-
-  if (data.esDefault) {
-    await prisma.listaPrecio.updateMany({ where: { esDefault: true, id: { not: id }, tenantId }, data: { esDefault: false } });
-  }
-
-  const lista = await prisma.listaPrecio.update({
-    where: { id },
-    data: {
-      ...(data.nombre !== undefined && { nombre: data.nombre }),
-      ...(data.descripcion !== undefined && { descripcion: data.descripcion }),
-      ...(data.esDefault !== undefined && { esDefault: data.esDefault }),
-    },
-    select: LISTA_SELECT,
+  const lista = await prisma.$transaction(async tx => {
+    const existing = await tx.listaPrecio.findFirst({ where: { id, tenantId }, select: { id: true } });
+    if (!existing) throw new ActionError('Lista de precios no encontrada', 'NOT_FOUND');
+    if (data.esDefault) {
+      await tx.listaPrecio.updateMany({ where: { esDefault: true, id: { not: id }, tenantId }, data: { esDefault: false } });
+    }
+    return tx.listaPrecio.update({
+      where: { id, tenantId },
+      data: {
+        ...(data.nombre !== undefined && { nombre: data.nombre }),
+        ...(data.descripcion !== undefined && { descripcion: data.descripcion }),
+        ...(data.esDefault !== undefined && { esDefault: data.esDefault }),
+      },
+      select: LISTA_SELECT,
+    });
+  }, { isolationLevel: 'Serializable' }).catch(error => {
+    if (isTransactionWriteConflict(error)) throw new ActionError('Otra lista cambió. Recargue e intente de nuevo.', 'CONFLICT');
+    throw error;
   });
 
   revalidatePath('/busy/listas-precios');

@@ -120,7 +120,7 @@ describe('getFichaCostoAction', () => {
     }
   })
 
-  it('prorratea los gastos por la cantidad de cada documento al calcular el CPP', async () => {
+  it('no agrega gastos vinculados sin evidencia de costo adicional', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(mockUser)
     vi.mocked(prisma.producto.findFirst).mockResolvedValue({
       id: 'prod-1',
@@ -161,11 +161,12 @@ describe('getFichaCostoAction', () => {
 
     expect(result.success).toBe(true)
     if (result.success) {
-      expect(result.data.costoCalculado.valor).toBe(110)
+      expect(result.data.costoCalculado.valor).toBe(100)
+      expect(result.data.advertencias.some(a => a.includes('sin evidencia de costo adicional'))).toBe(true)
     }
   })
 
-  it('asigna solo la proporción del gasto correspondiente al producto en un documento multiproducto', async () => {
+  it('no imputa un gasto vinculado como costo adicional de un documento multiproducto', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(mockUser)
     vi.mocked(prisma.producto.findFirst).mockResolvedValue({
       id: 'prod-1',
@@ -196,7 +197,7 @@ describe('getFichaCostoAction', () => {
 
     expect(result.success).toBe(true)
     if (result.success) {
-      expect(result.data.costoCalculado.valor).toBe(101)
+      expect(result.data.costoCalculado.valor).toBe(100)
     }
 
     vi.mocked(prisma.gastoCompra.findMany).mockResolvedValue([
@@ -403,5 +404,56 @@ describe('getFichaCostoAction', () => {
         ),
       ).toBe(true)
     }
+  })
+})
+
+describe('R27 costo documental', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(prisma.tasaCambio.findMany).mockResolvedValue([])
+  })
+  it('#155 no duplica el gasto que representa el principal documental', async () => {
+    const { calcularCostoSimpleInterno } = await import('../lib/cost-calc-server')
+    vi.mocked(prisma.compraDocumentoItem.findMany).mockResolvedValue([{
+      compraDocumentoId: 'doc-r27', cantidad: 1, precioUnitario: 100,
+      compraDocumento: { gastoCompraId: 'g-r27', fechaCompra: new Date(), moneda: 'CUP', total: 100 },
+    }] as any)
+    vi.mocked(prisma.gastoCompra.findMany).mockResolvedValue([{
+      gastoCompraId: 'g-r27', total: 100, cantidad: 1, descripcion: 'Compra #doc-r27',
+    }] as any)
+    expect((await calcularCostoSimpleInterno('p', 'tenant-A')).cpp).toBe(100)
+  })
+  it('#156 excluye los documentos anulados de la consulta elegible', async () => {
+    const { calcularCostoSimpleInterno } = await import('../lib/cost-calc-server')
+    vi.mocked(prisma.compraDocumentoItem.findMany).mockImplementation(async (args) => {
+      const where = args?.where?.compraDocumento as any
+      const rows = [
+        { cantidad: 1, precioUnitario: 100, compraDocumento: { estado: 'PAGADA', moneda: 'CUP', gastoCompraId: null } },
+        { cantidad: 1, precioUnitario: 300, compraDocumento: { estado: 'ANULADA', moneda: 'CUP', gastoCompraId: null } },
+      ]
+      return (where?.estado?.not === 'ANULADA' ? rows.slice(0, 1) : rows) as any
+    })
+    expect((await calcularCostoSimpleInterno('p', 'tenant-A')).cpp).toBe(100)
+  })
+  it('#157 valora USD con una tasa publicada aplicable al documento, nunca con la posterior', async () => {
+    const { calcularCostoSimpleInterno } = await import('../lib/cost-calc-server')
+    const fecha = new Date('2026-11-15')
+    vi.mocked(prisma.compraDocumentoItem.findMany).mockResolvedValue([{
+      compraDocumentoId: 'doc-fx', cantidad: 1, precioUnitario: 100,
+      compraDocumento: { moneda: 'USD', fechaCompra: fecha, gastoCompraId: null },
+    }] as any)
+    vi.mocked(prisma.tasaCambio.findMany).mockResolvedValue([
+      { monedaOrigenId: 'USD', tasa: '40', fechaVigencia: new Date('2026-12-01') },
+      { monedaOrigenId: 'USD', tasa: '25', fechaVigencia: new Date('2026-11-15') },
+    ] as any)
+    expect((await calcularCostoSimpleInterno('p', 'tenant-A')).cpp).toBe(2500)
+  })
+  it('#157 no publica como CUP una compra extranjera sin tasa histórica', async () => {
+    const { calcularCostoSimpleInterno } = await import('../lib/cost-calc-server')
+    vi.mocked(prisma.compraDocumentoItem.findMany).mockResolvedValue([{
+      compraDocumentoId: 'doc-fx', cantidad: 1, precioUnitario: 100,
+      compraDocumento: { moneda: 'USD', fechaCompra: new Date('2026-11-15'), gastoCompraId: null },
+    }] as any)
+    await expect(calcularCostoSimpleInterno('p', 'tenant-A')).rejects.toThrow(/tasa/i)
   })
 })

@@ -72,7 +72,7 @@ export default async function DashboardPage() {
     )
   }
 
-  const stats = await getDashboardStatsQuery(user.tenantId)
+  const stats = await getDashboardStatsQuery(user.tenantId, { includeServiceCurrencyBreakdown: true })
 
   return (
     <DashboardShell>
@@ -80,6 +80,7 @@ export default async function DashboardPage() {
       <SectionCards
         dashboardStats={{
           totalIngresos: stats.totalIngresos,
+          ingresosServiciosPorMoneda: stats.ingresosServiciosPorMoneda,
           totalBeneficio: stats.totalBeneficio,
           valorTotalInventario: stats.valorTotalInventario,
           totalProductos: stats.totalProductos,
