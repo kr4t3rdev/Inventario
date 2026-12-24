@@ -108,6 +108,8 @@ export interface EventoContableInput {
 	/** CAJA (default) o BANCOS: sustituye el rol CAJA_PRINCIPAL por BANCOS. */
 	medioCobro?: 'CAJA' | 'BANCOS';
 	cuentaBancariaId?: string;
+	/** Cuenta contable vinculada congelada por la fuente (no inferir históricos). */
+	cuentaContableVinculadaId?: string;
 	referencia?: string;
 	auxiliares?: AuxiliaresEvento;
 }
@@ -880,7 +882,7 @@ async function postEventoInterno(
 
 	const esBanco = evento.medioCobro === 'BANCOS';
 	const cuentaVinculada = evento.cuentaBancariaId ? await tx.cuentaBancaria.findFirst({
-		where: { tenantId: ctx.tenantId, cuentaId: evento.cuentaBancariaId, isActive: true },
+		where: { tenantId: ctx.tenantId, cuentaId: evento.cuentaBancariaId, ...(opciones?.omitirGuard && evento.cuentaContableVinculadaId ? {} : { isActive: true }) },
 		select: { moneda: true, cuentaContableInicial: true },
 	}) : null;
 	if (evento.cuentaBancariaId && (!esBanco || cuentaVinculada?.moneda !== evento.moneda ||
@@ -888,6 +890,11 @@ async function postEventoInterno(
 		cuentaVinculada.cuentaContableInicial.naturaleza !== 'DEUDORA')) {
 		throw new ActionError('La cuenta bancaria no tiene un vínculo contable válido', 'CUENTA_SIN_MAPEAR');
 	}
+  if (evento.cuentaContableVinculadaId && (esBanco
+    ? cuentaVinculada?.cuentaContableInicial?.cuentaContableId !== evento.cuentaContableVinculadaId
+    : rolACuenta.get('CAJA_PRINCIPAL')?.cuentaContableId !== evento.cuentaContableVinculadaId)) {
+    throw new ActionError('La cuenta contable vinculada cambió desde el registro original', 'CUENTA_SIN_MAPEAR');
+  }
 	if (cuentaVinculada?.cuentaContableInicial &&
 		cuentaVinculada.cuentaContableInicial.cuentaContableId !== rolACuenta.get('BANCOS')?.cuentaContableId) {
 		const cuentaId = cuentaVinculada.cuentaContableInicial.cuentaContableId;
@@ -899,9 +906,11 @@ async function postEventoInterno(
 		}
 	}
 	const lineas = lineasResueltas.map(({ linea, monto }, index) => {
-		const rol = (esBanco && linea.rolCuenta === 'CAJA_PRINCIPAL'
-			? 'BANCOS'
-			: linea.rolCuenta) as RolCuentaClave;
+    const ajusteEnCaja = evento.medioCobro === 'CAJA' &&
+      (evento.tipo === 'AJUSTE_BANCARIO_CARGO' || evento.tipo === 'AJUSTE_BANCARIO_ABONO');
+    const rol = (esBanco && linea.rolCuenta === 'CAJA_PRINCIPAL'
+      ? 'BANCOS'
+      : ajusteEnCaja && linea.rolCuenta === 'BANCOS' ? 'CAJA_PRINCIPAL' : linea.rolCuenta) as RolCuentaClave;
 		const cuenta = (rol === 'BANCOS' ? cuentaVinculada?.cuentaContableInicial : null) ??
 			rolACuenta.get(rol);
 		if (!cuenta) {

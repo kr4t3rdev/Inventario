@@ -5,6 +5,8 @@ import { withTestTenant } from '@/lib/db/tenant-context';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../../scripts/ci/disposable-database.mjs';
+import { seedPlanContable, seedPlantillasGlobales } from '@/features/contabilidad-formal/services/seed-plan-contable';
+import { recolectarCandidatos } from '@/features/contabilidad-formal/services/replay-source-collector';
 import { acquireAccountingTenantLock } from '../accounting-tenant-lock-service';
 import { AccountingOperationsMutationService as writer } from '../accounting-operations-mutation-service';
 
@@ -44,6 +46,21 @@ const period = (estado: 'ABIERTO' | 'CERRADO', at = date) => prisma.periodoConta
   tenantId, tipo: 'MENSUAL', estado, fechaInicio: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)),
   fechaFin: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1) - 1),
 } });
+async function formal(currency = 'CUP') {
+  process.env.CONTABILIDAD_FORMAL_MODE = 'enforce';
+  await prisma.moneda.createMany({ data: [{ codigo: 'CUP', nombre: 'CUP', simbolo: 'CUP' }, { codigo: 'USD', nombre: 'USD', simbolo: 'USD' }], skipDuplicates: true });
+  await prisma.tenantAccountingPolicy.update({ where: { tenantId }, data: { functionalCurrencyCode: currency, updatedBy: userId } });
+  await scoped(() => prisma.$transaction(tx => seedPlanContable(tx as never, tenantId)));
+  await seedPlantillasGlobales(prisma as never);
+  await prisma.tenantLicense.create({ data: { tenantId, activa: true, expiracion: new Date(Date.now() + 86400000), features: { 'contabilidad-formal': true } } });
+}
+async function candidate(sourceId: string) {
+  return (await scoped(() => recolectarCandidatos(tenantId))).find(row => row.origenId === sourceId);
+}
+async function debitLine(sourceId: string, ledgerId: string) {
+  const row = await prisma.asiento.findFirstOrThrow({ where: { tenantId, origenId: sourceId }, include: { lineas: true } });
+  return Number(row.lineas.find(line => line.cuentaId === ledgerId)?.debe);
+}
 async function waitBlocked(pid: number) {
   for (let attempt = 0; attempt < 120; attempt++) {
     const [{ n }] = await prisma.$queryRaw<Array<{ n: bigint }>>`
@@ -111,6 +128,24 @@ describe('R24 ajustes y capital PostgreSQL', () => {
     await expect(adjustment(id, {}, actor({ role: 'regularUser', ...grants }))).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|FEATURE_NOT_AVAILABLE/) });
     expect(await balance(id)).toBe(100);
   });
+  it.each(['adjustment', 'capital'] as const)('119 %s en efectivo debita CAJA y reproduce el mismo medio', async kind => {
+    await period('ABIERTO');
+    await formal();
+    const id = await bank('CUP', 100, 'EFECTIVO');
+    const source = kind === 'adjustment' ? (await adjustment(id)).ajuste.ajusteId : (await capital(id)).id;
+    const role = await prisma.cuentaRolTenant.findUniqueOrThrow({ where: { tenantId_rol: { tenantId, rol: 'CAJA_PRINCIPAL' } } });
+    expect(await debitLine(source, role.cuentaId)).toBe(30);
+    expect(await candidate(source)).toMatchObject({ evento: { medioCobro: 'CAJA' } });
+  });
+  it.each(['adjustment', 'capital'] as const)('119 %s usa mayor de banco vinculado y lo preserva en replay', async kind => {
+    await period('ABIERTO');
+    await formal();
+    const ledger = await prisma.cuentaContable.create({ data: { tenantId, codigo: 'R24.99', nombre: 'Cuenta exclusiva', tipo: 'ACTIVO', naturaleza: 'DEUDORA' } });
+    const id = await bank('CUP', 100, 'CORRIENTE', ledger.cuentaContableId);
+    const source = kind === 'adjustment' ? (await adjustment(id)).ajuste.ajusteId : (await capital(id)).id;
+    expect(await debitLine(source, ledger.cuentaContableId)).toBe(30);
+    expect(await candidate(source)).toMatchObject({ evento: { medioCobro: 'BANCOS', cuentaBancariaId: id } });
+  });
   it('120 no descuenta saldo CUP contra deuda USD sin tasa ni evidencia', async () => {
     await period('ABIERTO', now);
     const accountId = await bank('CUP', 5000), debtId = await debt(accountId, 'USD');
@@ -137,5 +172,19 @@ describe('R24 ajustes y capital PostgreSQL', () => {
     const result = await adjustment(id, { tipo: 'egreso', monto: 20, confirmarSaldoNegativo: true });
     expect(result.saldoNuevo).toBe(-5);
     expect(await balance(id)).toBe(-5);
+  });
+  it.each(['adjustment','capital'] as const)('125 %s CUP bajo política USD conserva tasa, valoración y replay', async kind => {
+    await period('ABIERTO');
+    await formal('USD');
+    const id = await bank();
+    const source = kind === 'adjustment' ? (await adjustment(id, { monto: 100, tasaCambio: 0.05 })).ajuste.ajusteId
+      : (await capital(id, { montoRecibido: 100, tasaCambio: 0.05 })).id;
+    const row = kind === 'adjustment' ? await prisma.ajusteBancario.findUniqueOrThrow({ where: { ajusteId: source } })
+      : await prisma.inyeccionCapital.findUniqueOrThrow({ where: { id: source } });
+    expect(Number(row.tasaCambio)).toBe(0.05);
+    expect(Number(row.montoConvertido)).toBe(5);
+    const event = (await candidate(source))?.evento;
+    expect(Number(event?.montoFuncional)).toBe(5);
+    expect(event?.monedaFuncional).toBe('USD');
   });
 });
