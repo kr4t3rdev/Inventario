@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma as PrismaNamespace } from '@/generated/prisma/client';
-import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../scripts/ci/disposable-database.mjs';
+import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }));

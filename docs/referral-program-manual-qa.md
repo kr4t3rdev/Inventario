@@ -11,22 +11,19 @@
    - un tenant activo referido
    - un usuario admin
 
-## Verificación automática contra Railway
+## Verificación automática en PostgreSQL de pruebas
 
-El test de integración real quedó desactivado por defecto para no volver flaky el suite normal.
-
-Ejecutarlo solo cuando exista conectividad estable con la BD remota:
+El test de integración real está en `__integration__`, fuera de la suite unitaria. Ejecutarlo únicamente contra una base desechable local ya migrada:
 
 ```bash
-export DATABASE_URL='postgresql://...'
+export ALLOW_DISPOSABLE_TEST_DB=1
+export DATABASE_URL='postgresql://postgres:test@127.0.0.1:5433/tcp_test_local'
+export DATABASE_URL_TEST="$DATABASE_URL"
 export DIRECT_URL="$DATABASE_URL"
 pnpm test:affiliate:railway
 ```
 
-Notas:
-- requiere `RUN_AFFILIATE_RAILWAY_TEST=1`, ya incluido en el script
-- usa timeouts altos porque la BD remota puede responder lento
-- si Railway/proxy está inestable, el test puede fallar por red aunque la lógica esté bien
+El nombre del script se conserva por compatibilidad. Activa el test opt-in (`RUN_AFFILIATE_RAILWAY_TEST=1`) y utiliza la configuración de integración dedicada; nunca se debe apuntar a producción.
 
 ## Caso 1 — Generación de código
 
