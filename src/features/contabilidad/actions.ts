@@ -122,6 +122,7 @@ export const createTransferenciaBancariaAction = withAction(
         descripcion?: string;
         tasaCambio?: number;
         monedaPrincipal?: string;
+        idempotencyKey: string;
       },
       user: AuthenticatedUser,
     ) => {

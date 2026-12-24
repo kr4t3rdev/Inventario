@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useRef } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
@@ -44,6 +44,14 @@ const transferenciaBancariaSchema = z.object({
 
 type TransferenciaBancariaFormData = z.infer<typeof transferenciaBancariaSchema>
 
+type TransferExecutionData = Omit<TransferenciaBancariaFormData, 'monto'> & {
+  monto: number; tasaCambio?: number; monedaPrincipal?: string;
+}
+
+function transferIntent(data: TransferenciaBancariaFormData | TransferExecutionData) {
+  return JSON.stringify([data.cuentaOrigenId, data.cuentaDestinoId, Number(data.monto), data.motivo, data.descripcion ?? ''])
+}
+
 interface TransferenciaBancariaFormProps {
   onSuccess?: () => void
   onCancel?: () => void
@@ -75,8 +83,11 @@ const outlineButtonClass = cn(
 export function TransferenciaBancariaForm({ onSuccess, onCancel }: TransferenciaBancariaFormProps) {
   const { cuentas: cuentasBancarias, isLoading: isLoadingCuentas } = useCuentasBancarias()
   const [showTasaDialog, setShowTasaDialog] = useState(false)
-  const [validacionData, setValidacionData] = useState<any>(null)
+  const [validacionData, setValidacionData] = useState<TransferExecutionData | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [pendingIntent, setPendingIntent] = useState<string | null>(null)
+  const pendingTransfer = useRef<{ intent: string; payload: string; key: string; data: TransferExecutionData } | null>(null)
+  const requestInFlight = useRef(false)
 
 
 
@@ -123,6 +134,13 @@ export function TransferenciaBancariaForm({ onSuccess, onCancel }: Transferencia
     cuentaOrigen.moneda !== cuentaDestino.moneda
 
   const handleValidarTransferencia = async (data: TransferenciaBancariaFormData) => {
+    // A lost response may have committed and changed the available balance.
+    // Retry the exact prior payload directly; the writer checks the key first.
+    if (requestInFlight.current) return
+    if (pendingTransfer.current?.intent === transferIntent(data)) {
+      await ejecutarTransferencia(pendingTransfer.current.data)
+      return
+    }
     try {
       const validacionRequest = {
         cuentaOrigenId: data.cuentaOrigenId,
@@ -142,26 +160,21 @@ export function TransferenciaBancariaForm({ onSuccess, onCancel }: Transferencia
 
       if (!response.success) throw new Error(response.error?.message || 'Error al validar')
 
-      const validacionDataOk = {
-        ...validacionRequest,
-        ...response,
-        cuentaOrigen,
-        cuentaDestino,
-      }
-
-      setValidacionData(validacionDataOk)
+      setValidacionData(validacionRequest)
 
       if (requiereConversion) {
         setShowTasaDialog(true)
       } else {
-        await ejecutarTransferencia(validacionDataOk)
+        await ejecutarTransferencia(validacionRequest)
       }
     } catch (error: any) {
       sileo.error({ title: error?.data?.error || 'Error al validar la transferencia' })
     }
   }
 
-  const ejecutarTransferencia = async (data: any) => {
+  const ejecutarTransferencia = async (data: TransferExecutionData) => {
+    if (requestInFlight.current) return
+    requestInFlight.current = true
     setIsSubmitting(true)
     try {
       const payload = {
@@ -174,16 +187,17 @@ export function TransferenciaBancariaForm({ onSuccess, onCancel }: Transferencia
         monedaPrincipal: data.monedaPrincipal
       }
 
-      await createTransferenciaBancariaAction({
-        cuentaOrigenId: data.cuentaOrigenId,
-        cuentaDestinoId: data.cuentaDestinoId,
-        montoOrigen: Number(data.monto),
-        motivo: data.motivo,
-        descripcion: data.descripcion,
-        ...(data.tasaCambio ? { tasaCambio: Number(data.tasaCambio) } : {}),
-        monedaPrincipal: data.monedaPrincipal
-      })
+      const intent = transferIntent(data)
+      const fingerprint = JSON.stringify(payload)
+      const idempotencyKey = pendingTransfer.current?.payload === fingerprint
+        ? pendingTransfer.current.key : crypto.randomUUID()
+      pendingTransfer.current = { intent, payload: fingerprint, key: idempotencyKey, data }
+      setPendingIntent(intent)
+      const result = await createTransferenciaBancariaAction({ ...payload, idempotencyKey })
+      if (!result.success) throw new Error(result.error?.message || 'Error al realizar la transferencia')
 
+      pendingTransfer.current = null
+      setPendingIntent(null)
       sileo.success({ title: 'Transferencia realizada exitosamente' })
       form.reset()
       setValidacionData(null)
@@ -191,12 +205,14 @@ export function TransferenciaBancariaForm({ onSuccess, onCancel }: Transferencia
     } catch (error: any) {
       sileo.error({ title: error?.data?.error || error?.message || 'Error al realizar la transferencia' })
     } finally {
+      requestInFlight.current = false
       setIsSubmitting(false)
     }
   }
 
   const handleConfirmarTasa = (tasaCambio: number) => {
     setShowTasaDialog(false)
+    if (!validacionData) return
     const data = { ...validacionData, tasaCambio }
     setValidacionData(data)
     ejecutarTransferencia(data)
@@ -394,7 +410,7 @@ export function TransferenciaBancariaForm({ onSuccess, onCancel }: Transferencia
               )}
               <Button 
                 type="submit" 
-                disabled={!form.formState.isValid || monto > Number(cuentaOrigen?.saldo || 0) || isSubmitting}
+                disabled={!form.formState.isValid || (monto > Number(cuentaOrigen?.saldo || 0) && pendingIntent !== transferIntent(form.watch())) || isSubmitting}
                 className="bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 transition-all shadow-md hover:shadow-lg"
               >
                 {isSubmitting ? (
