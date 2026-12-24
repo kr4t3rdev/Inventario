@@ -514,48 +514,51 @@ export async function createContratoVersionHandler(req: NextRequest, { params }:
           publicId: `${uploadPolicy.publicId}_${Date.now()}`,
         })
 
-    const version = await prisma.contratoVersion.create({
-      data: {
-        contratoId: id,
-        numeroVersion: nextVersionNum,
-        contenido: {
-          originalName: file.name,
-          mimeType: file.type,
-          size: file.size,
-          fileHash,
-          uploadKey: 'contratos.version',
-          storageProvider: uploadedAsset.provider,
-          publicId: uploadedAsset.publicId,
-          fileUrl: uploadedAsset.secureUrl,
+    const version = await prisma.$transaction(async (tx) => {
+      const version = await tx.contratoVersion.create({
+        data: {
+          contratoId: id,
+          numeroVersion: nextVersionNum,
+          contenido: {
+            originalName: file.name,
+            mimeType: file.type,
+            size: file.size,
+            fileHash,
+            uploadKey: 'contratos.version',
+            storageProvider: uploadedAsset.provider,
+            publicId: uploadedAsset.publicId,
+            fileUrl: uploadedAsset.secureUrl,
+          },
+          cambios: cambios || 'Actualización de documento',
+          creadoPor: user.userId,
         },
-        cambios: cambios || 'Actualización de documento',
-        creadoPor: user.userId,
-      },
-    })
-    const archivo = await prisma.contratoArchivo.create({
-      data: {
-        contratoId: id,
-        versionId: version.versionId,
-        tipo: 'CONTRATO_VERSION',
-        rutaArchivo: uploadedAsset.secureUrl,
-        nombreArchivo: file.name,
-        generadoPor: user.userId,
-      },
-    })
-    await recordOwnerAsset({
-      tenantId,
-      ownerType: 'contratoArchivo',
-      ownerId: archivo.archivoId,
-      slot: 'contract-version',
-      asset: {
-        uploadKey: 'contratos.version',
-        secureUrl: uploadedAsset.secureUrl,
-        publicId: uploadedAsset.publicId,
-        resourceType: 'raw',
-        bytes: file.size,
-        mimeType: file.type,
-        originalFilename: file.name,
-      },
+      })
+      const archivo = await tx.contratoArchivo.create({
+        data: {
+          contratoId: id,
+          versionId: version.versionId,
+          tipo: 'CONTRATO_VERSION',
+          rutaArchivo: uploadedAsset.secureUrl,
+          nombreArchivo: file.name,
+          generadoPor: user.userId,
+        },
+      })
+      await recordOwnerAsset({
+        tenantId,
+        ownerType: 'contratoArchivo',
+        ownerId: archivo.archivoId,
+        slot: 'contract-version',
+        asset: {
+          uploadKey: 'contratos.version',
+          secureUrl: uploadedAsset.secureUrl,
+          publicId: uploadedAsset.publicId,
+          resourceType: 'raw',
+          bytes: file.size,
+          mimeType: file.type,
+          originalFilename: file.name,
+        },
+      }, tx)
+      return version
     })
     return NextResponse.json(version)
   } catch (error) {

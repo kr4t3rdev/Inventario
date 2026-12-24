@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import type { Prisma } from '@/generated/prisma/client'
 import type { CloudinaryAssetInput } from './cloudinary-asset'
 
 export interface ReplaceOwnerAssetInput {
@@ -84,8 +85,11 @@ export async function replaceOwnerAsset(
   })
 }
 
-export async function recordOwnerAsset(input: RecordOwnerAssetInput): Promise<void> {
-  await prisma.cloudinaryAsset.create({
+export async function recordOwnerAsset(
+  input: RecordOwnerAssetInput,
+  db: Pick<Prisma.TransactionClient, 'cloudinaryAsset'> = prisma,
+): Promise<void> {
+  await db.cloudinaryAsset.create({
     data: {
       tenantId: input.tenantId,
       ownerType: input.ownerType,
