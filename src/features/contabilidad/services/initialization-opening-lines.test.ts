@@ -32,6 +32,12 @@ describe('líneas del asiento de apertura', () => {
     expect(result).toMatchObject({ totalDebeFuncional: '100000', totalHaberFuncional: '100000', balanced: true });
   });
 
+  it('R26 debita el rol de caja para efectivo sin alterar la contrapartida', () => {
+    const result = buildOpeningEntryLines({ cuentas: [{ ...capitalAccount, tipoCuenta: 'EFECTIVO' }], valued: [valued({})], monedaFuncional: 'CUP' });
+    expect(result.lines[0]).toMatchObject({ lado: 'DEBE', rolCuenta: 'CAJA_PRINCIPAL' });
+    expect(result.lines[1]).toMatchObject({ lado: 'HABER', rolCuenta: 'CAPITAL_SOCIAL' });
+  });
+
   it('convierte la moneda extranjera con la tasa valorada', () => {
     const usd = valued({ moneda: 'USD', saldoOriginal: '100', tasaCambio: 400, montoFuncional: 40000, sameCurrency: false });
     const result = buildOpeningEntryLines({

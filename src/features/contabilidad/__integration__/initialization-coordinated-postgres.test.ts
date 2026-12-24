@@ -15,7 +15,7 @@ const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => auth.user }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/services/audit-log-service', () => ({
-  AuditLogService: { log: vi.fn(), logStrict: vi.fn().mockResolvedValue({}) },
+  AuditLogService: { log: vi.fn().mockResolvedValue(undefined), logStrict: vi.fn().mockResolvedValue({}) },
 }));
 
 const previousFormalMode = process.env.CONTABILIDAD_FORMAL_MODE;
@@ -107,11 +107,95 @@ describe('inicialización coordinada de banco/caja — PostgreSQL', { timeout: 1
       await prisma.tipoPago.deleteMany({ where: { tenantId } });
       await prisma.tenantLicense.deleteMany({ where: { tenantId } });
       await prisma.vendor.deleteMany({ where: { tenantId } });
+      await prisma.shadowPosteoOutbox.deleteMany({ where: { tenantId } });
       await prisma.tenant.deleteMany({ where: { tenantId } });
     }
     if (!retainedInventory && cupCreated) await prisma.moneda.deleteMany({ where: { codigo: 'CUP' } });
     if (!retainedInventory && usdCreated) await prisma.moneda.deleteMany({ where: { codigo: 'USD' } });
     await prisma.$disconnect();
+  });
+
+  it('R26 #138 asigna EFECTIVO a CAJA y cada banco a BANCOS en toda la apertura', async () => {
+    const { tenantId } = await makeTenant();
+    const common = { nombreBanco: 'Banco QA', moneda: 'CUP' };
+    const result = await initialize({ idempotencyKey: 'r26-treasury', fechaCorte: '2026-11-01', monedaFuncional: 'CUP',
+      cuentas: [
+        { ...common, nombreCuenta: 'Caja capital', numeroCuenta: 'R26-C-1', tipoCuenta: 'EFECTIVO', saldoInicial: '100', origen: { tipo: 'CAPITAL_SOCIAL', tercero: 'QA' } },
+        { ...common, nombreCuenta: 'Caja sin origen', numeroCuenta: 'R26-C-2', tipoCuenta: 'EFECTIVO', saldoInicial: '40', origenNoDocumentado: true },
+        { ...common, nombreCuenta: 'Banco', numeroCuenta: 'R26-B-1', tipoCuenta: 'CORRIENTE', saldoInicial: '200', origenNoDocumentado: true },
+        { ...common, nombreCuenta: 'Caja anticipo', numeroCuenta: 'R26-C-3', tipoCuenta: 'EFECTIVO', saldoInicial: '30', origen: { tipo: 'ANTICIPO', tercero: 'QA', tipoPagoId: tipoPagoByTenant.get(tenantId)! } },
+      ],
+    });
+    expect(result).toMatchObject({ success: true });
+    const roles = await prisma.cuentaRolTenant.findMany({ where: { tenantId } });
+    const caja = roles.find(r => r.rol === 'CAJA_PRINCIPAL')!.cuentaId;
+    const banco = roles.find(r => r.rol === 'BANCOS')!.cuentaId;
+    const cuentas = await prisma.cuentaBancaria.findMany({ where: { tenantId } });
+    expect(cuentas.map(c => c.cuentaContableInicialId === (c.tipoCuenta === 'EFECTIVO' ? caja : banco))).toEqual([true, true, true, true]);
+    const sums = await prisma.asientoLinea.groupBy({ by: ['cuentaId'], where: { asiento: { tenantId } }, _sum: { debe: true } });
+    expect(sums.find(r => r.cuentaId === caja)?._sum.debe?.toString()).toBe('170');
+    expect(sums.find(r => r.cuentaId === banco)?._sum.debe?.toString()).toBe('200');
+    expect((await prisma.inyeccionCapital.findFirstOrThrow({ where: { tenantId } })).formalPostingEvidence).toMatchObject({ medium: 'CAJA', linkedLedgerId: caja });
+  });
+
+  it('R26 #139 reproduce la apertura histórica tras editar metadatos por la acción autorizada', async () => {
+    const { tenantId } = await makeTenant();
+    const request = { idempotencyKey: 'r26-rename', fechaCorte: '2026-11-01', monedaFuncional: 'CUP',
+      cuentas: [{ nombreCuenta: 'Original', nombreBanco: 'Banco QA', numeroCuenta: 'R26-ORIGINAL', tipoCuenta: 'CORRIENTE', moneda: 'CUP', saldoInicial: '100', origenNoDocumentado: true }] };
+    const first = await initialize(request);
+    expect(first.success).toBe(true);
+    const account = await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId } });
+    const { updateCuentaBancariaAction } = await import('@/features/contabilidad/actions-cuentas-bancarias');
+    expect(await updateCuentaBancariaAction({ cuentaId: account.cuentaId, nombreCuenta: 'Renombrada', numeroCuenta: 'R26-EDITADA' })).toMatchObject({ success: true });
+    const replay = await initialize(request);
+    expect(replay).toMatchObject({ success: true, data: { replayed: true } });
+    if (!first.success || !replay.success) throw new Error('La apertura histórica debe reproducirse');
+    expect(replay.data.resultado).toEqual(first.data.resultado);
+    expect(await prisma.cuentaBancaria.count({ where: { tenantId } })).toBe(1);
+    expect(await prisma.asiento.count({ where: { tenantId } })).toBe(1);
+    expect(await prisma.cuentaBancaria.findFirstOrThrow({ where: { tenantId } })).toMatchObject({ nombreCuenta: 'Renombrada', numeroCuenta: 'R26-EDITADA' });
+  });
+
+  it('R26 #140 rechaza dos tasas contradictorias antes de crear deuda o asiento', async () => {
+    const { tenantId } = await makeTenant();
+    const vendorId = (await prisma.vendor.create({ data: { tenantId, nombre: 'Prestamista QA' } })).vendorId;
+    const request = { idempotencyKey: 'r26-fx-conflict', fechaCorte: '2026-11-01', monedaFuncional: 'CUP', tasas: { USD: '2' },
+      cuentas: [{ nombreCuenta: 'Deuda USD', nombreBanco: 'QA', numeroCuenta: 'R26-FX', tipoCuenta: 'CORRIENTE', moneda: 'USD', saldoInicial: '100',
+        origen: { tipo: 'PRESTAMO' as const, tercero: 'QA', proveedorId: vendorId, tasaInteres: '0', tasaInteresMoratorio: '0', tasaCambio: '3' } }] };
+    const result = await initialize(request);
+    expect(result).toMatchObject({ success: false, error: { code: 'INITIALIZATION_FX_CONFLICT' } });
+    expect(await prisma.cuentaBancaria.count({ where: { tenantId } })).toBe(0);
+    expect(await prisma.asiento.count({ where: { tenantId } })).toBe(0);
+    expect(await prisma.cuentaPorPagar.count({ where: { tenantId } })).toBe(0);
+    expect(await prisma.inicializacionContable.count({ where: { tenantId } })).toBe(0);
+    const valid = await initialize({ ...request, cuentas: [{ ...request.cuentas[0], origen: { ...request.cuentas[0].origen, tasaCambio: '2.00' } }] });
+    expect(valid.success).toBe(true);
+    const debt = await prisma.cuentaPorPagar.findFirstOrThrow({ where: { tenantId } });
+    const journal = await prisma.asiento.findFirstOrThrow({ where: { tenantId }, include: { lineas: true } });
+    expect(debt.montoDeudaFuncional?.toString()).toBe('200');
+    expect(journal.lineas.find(l => l.debe.gt(0))?.debe.toString()).toBe('200');
+  });
+
+  it.each(['off', 'shadow'] as const)('R26 #141 no completa anticipo inicial sin asiento confirmado (%s)', async mode => {
+    const { tenantId } = await makeTenant();
+    const request = { idempotencyKey: 'r26-advance-gate', fechaCorte: '2026-11-01', monedaFuncional: 'CUP',
+      cuentas: [{ nombreCuenta: 'Anticipo', nombreBanco: 'QA', numeroCuenta: 'R26-ANT', tipoCuenta: 'EFECTIVO', moneda: 'CUP', saldoInicial: '100',
+        origen: { tipo: 'ANTICIPO' as const, tercero: 'QA', tipoPagoId: tipoPagoByTenant.get(tenantId)! } }] };
+    process.env.CONTABILIDAD_FORMAL_MODE = mode;
+    process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE = mode;
+    try {
+      expect(await initialize(request)).toMatchObject({ success: false, error: { code: 'INITIALIZATION_POSTING_NO_CONFIRMADO' } });
+      expect(await prisma.anticipo.count({ where: { tenantId } })).toBe(0);
+      expect(await prisma.cuentaBancaria.count({ where: { tenantId } })).toBe(0);
+      expect(await prisma.inicializacionContable.count({ where: { tenantId } })).toBe(0);
+      expect(await prisma.asiento.count({ where: { tenantId } })).toBe(0);
+    } finally {
+      process.env.CONTABILIDAD_FORMAL_MODE = 'enforce';
+      process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE = 'enforce';
+    }
+    const valid = await initialize(request);
+    expect(valid).toMatchObject({ success: true, data: { resultado: { asientos: [{ tipo: 'ANTICIPO', estado: 'CONTABILIZADO', asientoId: expect.any(String) }] } } });
+    expect(await initialize(request)).toMatchObject({ success: true, data: { replayed: true } });
   });
 
   it('abre banco y caja multimoneda con asiento de apertura y período', async () => {

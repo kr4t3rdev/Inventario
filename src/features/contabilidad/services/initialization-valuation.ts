@@ -1,3 +1,4 @@
+import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
 import { buildFunctionalValuation } from '@/features/contabilidad-formal/lib/functional-valuation';
 import type { InitializationData } from './initialization-contract';
@@ -16,10 +17,20 @@ export interface ValuedOpeningAccount {
 
 const EVIDENCE_SOURCE = 'INICIALIZACION_CONTABLE';
 
+/** Una declaración duplicada solo vale cuando ambas tasas son equivalentes. */
+export function resolveOpeningRate(moneda: string, funcional: string, mapped?: string, declared?: string): number | undefined {
+  if ((mapped !== undefined && declared !== undefined && !new Prisma.Decimal(mapped).eq(declared)) ||
+      (moneda === funcional && [mapped, declared].some(rate => rate !== undefined && !new Prisma.Decimal(rate).eq(1)))) {
+    throw new ActionError('Las tasas de apertura contradicen la valoración de ' + moneda, 'INITIALIZATION_FX_CONFLICT');
+  }
+  const rate = mapped ?? declared;
+  return rate === undefined ? undefined : Number(rate);
+}
+
 /**
  * @description Valora las cuentas de una apertura a la moneda funcional.
- * La tasa sale del mapa por moneda y, si la moneda no está en el mapa, de la
- * tasa declarada en el origen de la cuenta. Un saldo extranjero sin tasa
+ * La tasa sale del mapa por moneda o de la tasa declarada en el origen;
+ * si ambas están presentes deben coincidir. Un saldo extranjero sin tasa
  * falla cerrado; un saldo cero no exige tasa ni genera evidencia FX.
  */
 export function valueOpeningAccounts(
@@ -42,12 +53,7 @@ export function valueOpeningAccounts(
         sameCurrency: cuenta.moneda === input.monedaFuncional,
       };
     }
-    const rateFromMap = input.tasas?.[cuenta.moneda];
-    const rate = rateFromMap !== undefined
-      ? Number(rateFromMap)
-      : cuenta.origen?.tasaCambio !== undefined
-        ? Number(cuenta.origen.tasaCambio)
-        : undefined;
+    const rate = resolveOpeningRate(cuenta.moneda, input.monedaFuncional, input.tasas?.[cuenta.moneda], cuenta.origen?.tasaCambio);
     const valuation = buildFunctionalValuation({
       monto: saldo,
       moneda: cuenta.moneda,
