@@ -10,6 +10,7 @@ export interface EvidenceCounts {
   sales: number;
   services: number;
   expenses: number;
+  formalEntries: number;
 }
 
 export interface AccountingPolicyEvidenceResult {
@@ -24,6 +25,8 @@ export interface ProvisionAccountingPolicyInput {
   origin: AccountingPolicyOrigin;
   reason: string;
   correlationId: string;
+  /** Server-derived entitlement, revalidated at the locked write boundary. */
+  allowCurrencyChange?: boolean;
   expectedEvidence?: EvidenceClassification;
   manifestHash?: string;
   platformApproverUserId?: string;

@@ -29,6 +29,12 @@ function requireMultiCurrency(user: AuthenticatedUser, action: string): void {
   requireFeature(user, 'multi-moneda', action);
 }
 
+function requireGlobalCatalogAdmin(user: AuthenticatedUser): void {
+  if (user.role !== 'admin') {
+    throw new ActionError('Solo administración global puede gestionar el catálogo de monedas y tasas', 'FORBIDDEN');
+  }
+}
+
 function mapExchangeError(error: unknown): never {
   if (error instanceof ExchangeServiceError) {
     throw new ActionError(error.message, error.code);
@@ -102,7 +108,7 @@ export const createMonedaAction = withAction(
     input: { codigo: string; nombre: string; simbolo: string; esPrincipal?: boolean },
     user: AuthenticatedUser,
   ) => {
-    requireMultiCurrency(user, 'gestionar monedas');
+    requireGlobalCatalogAdmin(user);
     const existing = await prisma.moneda.findUnique({ where: { codigo: input.codigo.toUpperCase() } });
     if (existing) {
       throw new ActionError('Ya existe una moneda con ese código', 'DUPLICATE');
@@ -140,7 +146,7 @@ export const updateMonedaAction = withAction(
     input: { codigo: string; nombre?: string; simbolo?: string; esPrincipal?: boolean; isActive?: boolean },
     user: AuthenticatedUser,
   ) => {
-    requireMultiCurrency(user, 'gestionar monedas');
+    requireGlobalCatalogAdmin(user);
     const { codigo, ...data } = input;
     const existing = await prisma.moneda.findUnique({ where: { codigo } });
     if (!existing) {
@@ -207,6 +213,7 @@ export const cambiarMonedaPrincipalAction = withAction(
         functionalCurrencyCode: moneda.codigo,
         actorUserId: user.userId,
         origin: 'TENANT_UI',
+        allowCurrencyChange: true,
         reason: 'Cambio de moneda principal solicitado desde el exchange contable',
         correlationId: `exchange-${randomUUID()}`,
       });
@@ -241,7 +248,7 @@ export const updateTasaCambioAction = withAction(
     input: { monedaOrigenId: string; monedaDestino: string; tasa: number },
     user: AuthenticatedUser,
   ) => {
-    requireMultiCurrency(user, 'gestionar tasas de cambio');
+    requireGlobalCatalogAdmin(user);
 
     const monedaOrigen = await exchangeRateProvider.getCurrency(input.monedaOrigenId);
     if (!monedaOrigen) {

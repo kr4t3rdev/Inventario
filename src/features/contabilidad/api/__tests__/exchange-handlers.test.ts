@@ -6,6 +6,7 @@ const prismaMock = vi.hoisted(() => ({
     findUnique: vi.fn(),
     findFirst: vi.fn(),
     findMany: vi.fn(),
+    create: vi.fn(), update: vi.fn(), updateMany: vi.fn(),
   },
   tasaCambio: {
     findFirst: vi.fn(),
@@ -127,6 +128,27 @@ describe('exchange-handlers', () => {
     expect(prismaMock.moneda.findUnique).not.toHaveBeenCalled()
     expect(prismaMock.transaccionMoneda.create).not.toHaveBeenCalled()
     expect(exchangeProviderMock.exchangeRateProvider.getCurrency).not.toHaveBeenCalled()
+    expect(exchangeProviderMock.exchangeRateProvider.createRate).not.toHaveBeenCalled()
+  })
+
+  it('R26 #147 rechaza mutaciones globales legacy para manager de tenant', async () => {
+    const { authenticateUser } = await import('@/lib/auth-middleware')
+    vi.mocked(authenticateUser).mockResolvedValueOnce({ user: {
+      userId: 'manager', tenantId: 'tenant-1', role: 'user', tenantRole: 'manager', isActive: true,
+    } } as never).mockResolvedValueOnce({ user: { role: 'user', tenantRole: 'manager' } } as never)
+      .mockResolvedValueOnce({ user: { role: 'user', tenantRole: 'manager' } } as never)
+    prismaMock.moneda.findUnique.mockImplementation(async ({ where }) => where.codigo === 'EUR' ? null : { codigo: 'USD' })
+    prismaMock.moneda.create.mockResolvedValue({ codigo: 'EUR' })
+    prismaMock.moneda.update.mockResolvedValue({ codigo: 'USD', isActive: false })
+    exchangeProviderMock.exchangeRateProvider.getCurrency.mockResolvedValue({ codigo: 'USD', isActive: true })
+    exchangeProviderMock.exchangeRateProvider.getPrincipalCurrency.mockResolvedValue({ codigo: 'CUP' })
+    exchangeProviderMock.exchangeRateProvider.createRate.mockResolvedValue({ tasaId: 'rate' })
+    const handlers = await import('../exchange-handlers')
+    const request = (body: object) => new NextRequest('http://localhost/api/exchange', { method: 'POST', body: JSON.stringify(body) })
+    expect((await handlers.createMoneda(request({ codigo: 'EUR', nombre: 'Euro', simbolo: '€' }))).status).toBe(403)
+    expect((await handlers.updateMoneda(request({ isActive: false }), { params: Promise.resolve({ codigo: 'USD' }) })).status).toBe(403)
+    expect((await handlers.createTasa(request({ monedaOrigenId: 'USD', tasa: 500 }))).status).toBe(403)
+    expect(prismaMock.moneda.findUnique).not.toHaveBeenCalled()
     expect(exchangeProviderMock.exchangeRateProvider.createRate).not.toHaveBeenCalled()
   })
 

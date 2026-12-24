@@ -12,6 +12,7 @@ export interface EvidenceSourceCounts {
   sales?: number;
   services?: number;
   expenses?: number;
+  formalEntries?: number;
 }
 
 export interface AccountingPolicyPrismaMock {
@@ -26,6 +27,7 @@ export interface AccountingPolicyPrismaMock {
   reconciliacionVenta: { count: ReturnType<typeof vi.fn> };
   reconciliacionServicio: { count: ReturnType<typeof vi.fn> };
   reconciliacionGasto: { count: ReturnType<typeof vi.fn> };
+  asiento: { count: ReturnType<typeof vi.fn> };
   accountingPolicyTenantApproval: {
     findUnique: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
@@ -37,7 +39,7 @@ export interface AccountingPolicyPrismaMock {
 }
 
 /**
- * @description Construye un cliente mínimo con las cinco fuentes canónicas de
+ * @description Construye un cliente mínimo con las fuentes canónicas de
  *              evidencia contable para caracterizar clasificación y provisioning.
  * @param {EvidenceSourceCounts} counts - Cardinalidades por fuente canónica.
  * @returns {object} Cliente de prueba tenant-scoped.
@@ -59,6 +61,7 @@ export function createEvidenceClientMock(counts: EvidenceSourceCounts = {}) {
     reconciliacionGasto: {
       count: vi.fn().mockResolvedValue(counts.expenses ?? 0),
     },
+    asiento: { count: vi.fn().mockResolvedValue(counts.formalEntries ?? 0) },
   };
 }
 
@@ -87,6 +90,7 @@ export function createAccountingPolicyPrismaMock(
     reconciliacionVenta: evidence.reconciliacionVenta,
     reconciliacionServicio: evidence.reconciliacionServicio,
     reconciliacionGasto: evidence.reconciliacionGasto,
+    asiento: evidence.asiento,
     accountingPolicyTenantApproval: {
       findUnique: vi.fn().mockResolvedValue(null),
       update: vi.fn(),
