@@ -11,6 +11,7 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@/generated/prisma/client";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { addDays } from "@/lib/date-utils";
+import { acquireAccountingTenantLock } from "@/features/contabilidad/services/accounting-tenant-lock-service";
 import { createTenantForUser } from "@/lib/services/tenant-factory";
 import { resolveLicenseDurationDays } from "@/lib/services/license-duration";
 import {
@@ -27,7 +28,7 @@ import {
 } from "@/features/sales-agent/services/notification-service";
 import { hasPermission } from "@/lib/services/tenant-scope";
 import { computeAdminStatus, countEffectiveAdmins } from "@/lib/auth/last-admin-guard";
-import { confirmSalesAgentTenantPayment } from "@/features/sales-agent/services/payment-service";
+import { confirmSalesAgentTenantPaymentInTransaction } from "@/features/sales-agent/services/payment-service";
 import { confirmReferredTenantPaymentAction } from "@/features/affiliate/actions";
 import { createDemoTenantForPlan } from "@/lib/services/demo-tenant-factory";
 import { prismaPlatform as prisma } from "@/lib/db/platform-prisma";
@@ -1422,196 +1423,93 @@ export const renewLicenciaAction = withAction(
 
 		const parsed = renewLicenciaSchema.parse(input);
 
-		let referred = false;
-		let salesAgentReferred = false;
-		let affiliateReferred = false;
-		if (parsed.registerPayment) {
-			const peek = await prisma.tenantLicense.findUnique({
-				where: { tenantLicenseId: parsed.tenantLicenseId },
-				select: { tenantId: true },
-			});
-			if (peek) {
-				const [salesAgentRef, affiliateRef] = await Promise.all([
-					prisma.salesAgentReferral.findUnique({
-						where: { referredTenantId: peek.tenantId },
-						select: { salesAgentReferralId: true },
-					}),
-					prisma.affiliateReferral.findUnique({
-						where: { referredTenantId: peek.tenantId },
-						select: { referralId: true },
-					}),
-				]);
-				salesAgentReferred = Boolean(salesAgentRef);
-				affiliateReferred = Boolean(affiliateRef);
-				referred = salesAgentReferred || affiliateReferred;
-			}
-		}
-
-		const outcome = await prisma.$transaction(async (tx) => {
-			const [license, newPlan, activeMembership] = await Promise.all([
-				tx.tenantLicense.findUnique({
-					where: { tenantLicenseId: parsed.tenantLicenseId },
-					include: { plan: true },
-				}),
-				tx.plan.findUnique({ where: { planId: parsed.planId } }),
-				tx.tenantMembership.findFirst({
-					where: {
-						tenant: { licencias: { some: { tenantLicenseId: parsed.tenantLicenseId } } },
-						isActive: true,
-						user: { isActive: true },
-					},
-					select: { membershipId: true, userId: true, tenantId: true },
-				}),
-			]);
-
-			if (!license)
-				throw new ActionError("Licencia no encontrada", "NOT_FOUND");
-			if (!newPlan)
-				throw new ActionError("Plan no encontrado", "PLAN_NOT_FOUND");
-			if (!activeMembership)
-				throw new ActionError(
-					"El tenant no tiene miembros activos",
-					"TENANT_NOT_ACTIVE",
-				);
-
-			const now = new Date();
-			const baseExpiracion =
-				license.expiracion.getTime() > now.getTime()
-					? license.expiracion
-					: now;
-			const renewDurationDays = resolveLicenseDurationDays(
-				newPlan.duracionDias,
-			)!;
-			const newExpiracion = addDays(baseExpiracion, renewDurationDays);
-
-			const samePlan = newPlan.planId === license.planId;
-
-			const updated = await tx.tenantLicense.update({
-				where: { tenantLicenseId: license.tenantLicenseId },
-				data: {
-					planId: newPlan.planId,
-					expiracion: newExpiracion,
-					activa: true,
-					maxUsuarios: newPlan.maxUsuarios,
-					maxAlmacenes: newPlan.maxAlmacenes,
-					maxProductos: newPlan.maxProductos,
-					maxClientes: newPlan.maxClientes,
-					features: samePlan ? (license.features as Prisma.InputJsonValue) : Prisma.JsonNull,
-					featureOverrides: samePlan ? (license.featureOverrides ?? {}) : {},
-					...resolveLicensePricing(Number(newPlan.precio), referred, Number(newPlan.referralDiscountUsd)),
-				},
-			});
-
-			let registeredPaymentId: string | null = null;
-			let duplicate = false;
-
-			if (parsed.registerPayment && !salesAgentReferred) {
-				const expectedAmount = new Prisma.Decimal(
-					updated.finalPriceUsd ?? updated.listPriceUsd ?? newPlan.precio ?? 0,
-				).toDecimalPlaces(2);
-				const paidAmount = parsed.amountPaidUsd !== undefined
-					? new Prisma.Decimal(parsed.amountPaidUsd).toDecimalPlaces(2)
-					: expectedAmount;
-				if (!paidAmount.equals(expectedAmount)) {
-					throw new ActionError(
-						"El monto pagado no coincide con el monto exigible",
-						"PAYMENT_AMOUNT_MISMATCH",
-					);
-				}
-				const existingPayment = await tx.tenantLicensePayment.findUnique({
-					where: { idempotencyKey: parsed.idempotencyKey as string },
-					select: { tenantLicensePaymentId: true },
-				});
-				if (existingPayment) {
-					registeredPaymentId = existingPayment.tenantLicensePaymentId;
-					duplicate = true;
-				} else {
-					const payment = await tx.tenantLicensePayment.create({
-						data: {
-							tenantId: activeMembership.tenantId,
-							tenantLicenseId: updated.tenantLicenseId,
-							paymentKind: "renewal",
-							expectedAmountUsd: expectedAmount,
-							amountPaidUsd: paidAmount,
-							idempotencyKey: parsed.idempotencyKey as string,
-							immutableFingerprint: parsed.idempotencyKey as string,
-							paymentCycleEndsAt: newExpiracion,
-							licenseExpirationSnapshot: newExpiracion,
-							confirmedByAdminId: user.userId,
-							status: "confirmed",
-						},
-					});
-					registeredPaymentId = payment.tenantLicensePaymentId;
-				}
-			}
-
-			await AuditLogService.logStrict(
-				{
-					accion: "UPDATE",
-					entidad: "TENANT_LICENSE",
-					entidadId: updated.tenantLicenseId,
-					usuarioId: user.userId,
-					detalles: {
-						tenantId: activeMembership.tenantId,
-						previousExpiracion: license.expiracion.toISOString(),
-						newExpiracion: newExpiracion.toISOString(),
-						previousPlanId: license.planId,
-						newPlanId: newPlan.planId,
-						registerPayment: parsed.registerPayment,
-						registeredPaymentId,
-					},
-				},
-				tx,
-			);
-
-			return {
-				tenantLicenseId: updated.tenantLicenseId,
-				newExpiracion,
-				newPlanId: newPlan.planId,
-				registeredPaymentId,
-				duplicate,
-				previousExpiracion: license.expiracion,
-				previousPlanId: license.planId ?? null,
-			};
+		const identity = await prisma.tenantLicense.findUnique({
+			where: { tenantLicenseId: parsed.tenantLicenseId }, select: { tenantId: true },
 		});
+		if (!identity) throw new ActionError("Licencia no encontrada", "NOT_FOUND");
+		const outcome = await prisma.$transaction(async (tx) => {
+			await acquireAccountingTenantLock(tx, identity.tenantId);
+			const [license, newPlan, activeMembership, salesAgentRef, affiliateRef] = await Promise.all([
+				tx.tenantLicense.findUnique({ where: { tenantLicenseId: parsed.tenantLicenseId }, include: { plan: true } }),
+				tx.plan.findUnique({ where: { planId: parsed.planId } }),
+				tx.tenantMembership.findFirst({ where: { tenantId: identity.tenantId, isActive: true, user: { isActive: true } }, select: { membershipId: true, userId: true, tenantId: true } }),
+				tx.salesAgentReferral.findUnique({ where: { referredTenantId: identity.tenantId }, select: { salesAgentReferralId: true } }),
+				tx.affiliateReferral.findUnique({ where: { referredTenantId: identity.tenantId }, select: { referralId: true } }),
+			]);
+			if (!license) throw new ActionError("Licencia no encontrada", "NOT_FOUND");
+			if (!newPlan) throw new ActionError("Plan no encontrado", "PLAN_NOT_FOUND");
+			if (!activeMembership) throw new ActionError("El tenant no tiene miembros activos", "TENANT_NOT_ACTIVE");
+			const salesAgentReferred = Boolean(salesAgentRef);
+			const referred = salesAgentReferred || Boolean(affiliateRef);
 
-		let commissionCredited = false;
-		let duplicate = false;
+			if (parsed.registerPayment) {
+				const existing = await tx.tenantLicensePayment.findUnique({ where: { idempotencyKey: parsed.idempotencyKey! } });
+				if (existing) {
+					const log = await tx.auditLog.findFirst({ where: { entidad: "TENANT_LICENSE", entidadId: license.tenantLicenseId, accion: "UPDATE", detalles: { path: ["registeredPaymentId"], equals: existing.tenantLicensePaymentId } } });
+					const details = log?.detalles as { previousExpiracion?: string; previousPlanId?: string | null; newPlanId?: string; newExpiracion?: string } | null;
+					if (existing.tenantId !== identity.tenantId || existing.tenantLicenseId !== license.tenantLicenseId || existing.status !== "confirmed" ||
+						(parsed.amountPaidUsd !== undefined && !existing.amountPaidUsd.equals(new Prisma.Decimal(parsed.amountPaidUsd).toDecimalPlaces(2))) ||
+						details?.newPlanId !== newPlan.planId || details?.newExpiracion !== existing.licenseExpirationSnapshot.toISOString() ||
+						!details.previousExpiracion || !Number.isFinite(Date.parse(details.previousExpiracion))) {
+						throw new ActionError("El pago no coincide con una renovación confirmada", "IDEMPOTENCY_CONFLICT");
+					}
+					return { tenantLicenseId: license.tenantLicenseId, newExpiracion: existing.licenseExpirationSnapshot,
+						newPlanId: newPlan.planId, registeredPaymentId: existing.tenantLicensePaymentId, duplicate: true,
+						previousExpiracion: new Date(details.previousExpiracion), previousPlanId: details.previousPlanId ?? null,
+						commissionCredited: false, deliveryIds: [] as string[] };
+				}
+			}
+			const now = new Date();
+			const baseExpiracion = license.expiracion > now ? license.expiracion : now;
+			const newExpiracion = addDays(baseExpiracion, resolveLicenseDurationDays(newPlan.duracionDias)!);
+			const samePlan = newPlan.planId === license.planId;
+			const pricing = resolveLicensePricing(Number(newPlan.precio), referred, Number(newPlan.referralDiscountUsd));
+			const expectedAmount = new Prisma.Decimal(pricing.finalPriceUsd).toDecimalPlaces(2);
+			const paidAmount = parsed.amountPaidUsd !== undefined ? new Prisma.Decimal(parsed.amountPaidUsd).toDecimalPlaces(2) : expectedAmount;
+			if (parsed.registerPayment && !paidAmount.equals(expectedAmount))
+				throw new ActionError("El monto pagado no coincide con el monto exigible", "PAYMENT_AMOUNT_MISMATCH");
 
-		if (parsed.registerPayment && salesAgentReferred) {
-			const license = await prisma.tenantLicense.findUnique({
-				where: { tenantLicenseId: parsed.tenantLicenseId },
-				select: {
-					tenantId: true,
-					finalPriceUsd: true,
-					listPriceUsd: true,
-					plan: { select: { precio: true } },
-				},
-			});
-			const expectedAmount =
-				license?.finalPriceUsd ?? license?.listPriceUsd ?? license?.plan?.precio ?? 0;
-			const paidAmount =
-				parsed.amountPaidUsd !== undefined ? parsed.amountPaidUsd : Number(expectedAmount);
-
-			const paymentResult = await confirmSalesAgentTenantPayment({
-				tenantId: license?.tenantId ?? "",
-				tenantLicenseId: parsed.tenantLicenseId,
-				idempotencyKey: parsed.idempotencyKey as string,
-				amountPaidUsd: paidAmount,
-				confirmedByAdminId: user.userId,
-			});
-			commissionCredited = paymentResult.credited;
-			duplicate = paymentResult.duplicate;
-		}
+			const updated = await tx.tenantLicense.update({ where: { tenantLicenseId: license.tenantLicenseId }, data: {
+				planId: newPlan.planId, expiracion: newExpiracion, activa: true,
+				maxUsuarios: newPlan.maxUsuarios, maxAlmacenes: newPlan.maxAlmacenes, maxProductos: newPlan.maxProductos, maxClientes: newPlan.maxClientes,
+				features: samePlan && license.features !== null ? license.features as Prisma.InputJsonValue : Prisma.JsonNull,
+				featureOverrides: samePlan ? (license.featureOverrides ?? {}) : {}, ...pricing,
+			} });
+			let registeredPaymentId: string | null = null;
+			let commissionCredited = false;
+			let deliveryIds: string[] = [];
+			if (parsed.registerPayment) {
+				if (salesAgentReferred) {
+					const payment = await confirmSalesAgentTenantPaymentInTransaction(tx, {
+						tenantId: identity.tenantId, tenantLicenseId: updated.tenantLicenseId, idempotencyKey: parsed.idempotencyKey!,
+						amountPaidUsd: paidAmount, confirmedByAdminId: user.userId, expectedPaymentCycleEndsAt: newExpiracion.toISOString(),
+					});
+					commissionCredited = payment.result.credited;
+					deliveryIds = payment.deliveryIds;
+					registeredPaymentId = (await tx.tenantLicensePayment.findUniqueOrThrow({ where: { idempotencyKey: parsed.idempotencyKey! } })).tenantLicensePaymentId;
+				} else {
+					registeredPaymentId = (await tx.tenantLicensePayment.create({ data: {
+						tenantId: identity.tenantId, tenantLicenseId: updated.tenantLicenseId, paymentKind: "renewal",
+						expectedAmountUsd: expectedAmount, amountPaidUsd: paidAmount, idempotencyKey: parsed.idempotencyKey!,
+						immutableFingerprint: parsed.idempotencyKey!, paymentCycleEndsAt: newExpiracion,
+						licenseExpirationSnapshot: newExpiracion, confirmedByAdminId: user.userId, status: "confirmed",
+					} })).tenantLicensePaymentId;
+				}
+			}
+			await AuditLogService.logStrict({ accion: "UPDATE", entidad: "TENANT_LICENSE", entidadId: updated.tenantLicenseId, usuarioId: user.userId,
+				detalles: { tenantId: identity.tenantId, previousExpiracion: license.expiracion.toISOString(), newExpiracion: newExpiracion.toISOString(),
+					previousPlanId: license.planId, newPlanId: newPlan.planId, registerPayment: parsed.registerPayment, registeredPaymentId },
+			}, tx);
+			return { tenantLicenseId: updated.tenantLicenseId, newExpiracion, newPlanId: newPlan.planId, registeredPaymentId,
+				duplicate: false, previousExpiracion: license.expiracion, previousPlanId: license.planId ?? null, commissionCredited, deliveryIds };
+		}, { maxWait: 15000, timeout: 30000 });
+		const { deliveryIds, ...renewal } = outcome;
+		if (deliveryIds.length) await deliverSalesAgentEmails(deliveryIds);
 
 		revalidatePath("/admin/licencias");
 		revalidatePath("/admin");
 
-		return {
-			...outcome,
-			duplicate: Boolean(outcome.duplicate || duplicate),
-			commissionCredited,
-		};
+		return renewal;
 	},
 );
 
