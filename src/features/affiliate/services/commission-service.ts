@@ -1,3 +1,4 @@
+import { Prisma } from '@/generated/prisma/client';
 import { AFFILIATE_DEFAULT_CURRENCY } from '../constants';
 import { getAffiliateCommissionRate } from './tier-service';
 
@@ -17,7 +18,7 @@ export function calculateAffiliateCommission(input: {
   const commissionRate = getAffiliateCommissionRate(
     input.confirmedSalesCountAfterConfirmation,
   );
-  const commissionAmount = roundCurrency(input.basePlanPriceUsd * commissionRate);
+  const commissionAmount = new Prisma.Decimal(input.basePlanPriceUsd).mul(commissionRate).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 
   return {
     commissionRate,
@@ -32,5 +33,5 @@ export function calculateAffiliateCommission(input: {
  * @returns {number} Valor redondeado.
  */
 export function roundCurrency(value: number): number {
-  return Math.round(value * 100) / 100;
+  return new Prisma.Decimal(value).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 }

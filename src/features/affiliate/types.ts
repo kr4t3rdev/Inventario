@@ -55,6 +55,7 @@ export interface AffiliateSummary {
   currentTier: AffiliateTierId;
   currentRate: number;
   creditAvailableUsd: number;
+  creditReconciliationRequired?: boolean;
   totalPerkSlots: number;
   assignedPerksCount: number;
   pendingPerkSlots: number;
@@ -120,11 +121,12 @@ export interface AffiliateAdminSummaryRow {
   currentTier: AffiliateTierId;
   currentRate: number;
   availableCreditUsd: number;
+  creditReconciliationRequired?: boolean;
   lastAppliedCreditUsd: number;
   planName: string | null;
   currentLicenseId: string | null;
-  listPriceUsd: number;
-  finalPriceUsd: number;
+  listPriceUsd: number | null;
+  finalPriceUsd: number | null;
   pendingPerkSlots: number;
   assignedPerksCount: number;
   nextPendingPerkGrantId: string | null;
