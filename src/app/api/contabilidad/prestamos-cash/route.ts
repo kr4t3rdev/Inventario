@@ -5,10 +5,9 @@ import prisma from '@/lib/prisma'
 import { ActionError } from '@/lib/server-actions'
 import { withAuthGet, withAuthPost, type AuthenticatedUser } from '@/lib/auth-middleware'
 import { hasFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope'
-import { AuditLogService } from '@/lib/services/audit-log-service'
 import { validarEscrituraPeriodo, extraerFechaDeBody } from '@/lib/services/validate-period-write'
 import { calcularSaldoPendientePrestamo, normalizarEstadoPrestamoCash } from '@/lib/utils/prestamo-cash'
-import { buildPersistedAccountingAmount } from '@/features/contabilidad/services/accounting-reconciliation-service';
+import { AccountingCashOperationsMutationService } from '@/features/contabilidad/services/accounting-cash-operations-mutation-service';
 
 const querySchema = z.object({
   estado: z.enum(['ACTIVO', 'PAGADO', 'VENCIDO', 'CANCELADO']).optional(),
@@ -23,6 +22,7 @@ const createSchema = z.object({
   montoCapital: z.coerce.number().positive('El monto debe ser positivo'),
   moneda: z.string().optional().default('CUP'),
   tasaInteres: z.coerce.number().min(0).optional(),
+  tasaInteresMoratorio: z.coerce.number().min(0).optional(),
   tasaCambioAlCrear: z.coerce.number().positive().optional(),
   fechaVencimiento: z.string().optional(),
   observaciones: z.string().optional(),
@@ -163,111 +163,16 @@ export const POST = withAuthPost(async (request: NextRequest, _context: unknown,
       )
     }
 
-    const cuentaOrigen = await prisma.cuentaBancaria.findUnique({
-      where: { cuentaId: body.cuentaBancariaId },
-      select: { cuentaId: true, saldo: true, isActive: true }
-    })
-    if (!cuentaOrigen || !cuentaOrigen.isActive) {
-      return NextResponse.json({ error: 'Cuenta bancaria no encontrada o inactiva' }, { status: 400 })
-    }
-    if (cuentaOrigen.saldo < body.montoCapital) {
-      return NextResponse.json(
-        { error: `Saldo insuficiente en la cuenta. Disponible: ${cuentaOrigen.saldo}` },
-        { status: 400 }
-      )
-    }
-
-    const tipoPagoDesembolso =
-      (await prisma.tipoPago.findFirst({ where: { nombre: 'Transferencia', isActive: true, tenantId } })) ||
-      (await prisma.tipoPago.findFirst({ where: { nombre: 'Efectivo', isActive: true, tenantId } }))
-
-    if (!tipoPagoDesembolso) {
-      return NextResponse.json({ error: 'No existe un tipo de pago válido para registrar el desembolso' }, { status: 400 })
-    }
-
-    const prestamo = await prisma.$transaction(async (tx) => {
-      await tx.cuentaBancaria.update({
-        where: { cuentaId: body.cuentaBancariaId },
-        data: { saldo: { decrement: body.montoCapital } }
-      })
-
-      const montoDeuda = body.tasaInteres
-        ? Number((body.montoCapital * (1 + body.tasaInteres / 100)).toFixed(2))
-        : body.montoCapital
-
-      const cuentaPorCobrar = await tx.cuentaPorCobrar.create({
-        data: {
-          tenantId,
-          clienteId: body.clienteId,
-          montoDeuda,
-          montoPagado: 0,
-          tipoCuenta: 'PRESTAMO_CASH',
-          estado: 'PENDIENTE',
-          fechaVencimiento: body.fechaVencimiento ? new Date(body.fechaVencimiento) : undefined
-        }
-      })
-
-      const fechaReconciliacion = new Date();
-      const conversion = buildPersistedAccountingAmount(
-        Number(body.montoCapital),
-        body.moneda || 'CUP',
-        body.tasaCambioAlCrear ?? undefined,
-        fechaReconciliacion,
-      );
-      await tx.reconciliacionVenta.create({
-        data: {
-          tenantId,
-          cuentaId: body.cuentaBancariaId,
-          tipoPagoId: tipoPagoDesembolso.tipoId,
-          monto: body.montoCapital,
-          moneda: body.moneda,
-          ...(conversion.montoConvertido != null ? { montoConvertido: conversion.montoConvertido } : {}),
-          ...(conversion.tasaCambio != null ? { tasaCambio: conversion.tasaCambio } : {}),
-          fechaReconciliacion,
-          ...(conversion.fxEvidence ?? {}),
-          observaciones: body.observaciones || `Desembolso de préstamo cash para cliente ${body.clienteId}`,
-          reconciliadoPor: user.userId,
-          prestamoCashId: null,
-          tipoReconciliacion: 'PRESTAMO_CASH_DESEMBOLSO'
-        }
-      })
-
-      return tx.prestamoCash.create({
-        data: {
-          tenantId,
-          clienteId: body.clienteId,
-          cuentaPorCobrarId: cuentaPorCobrar.id,
-          montoCapital: body.montoCapital,
-          moneda: body.moneda,
-          tasaInteres: body.tasaInteres,
-          tasaCambioAlCrear: body.tasaCambioAlCrear,
-          fechaVencimiento: body.fechaVencimiento ? new Date(body.fechaVencimiento) : undefined,
-          observaciones: body.observaciones,
-          cuentaBancariaId: body.cuentaBancariaId,
-          createdById: user.userId
-        },
-        include: {
-          cliente: {
-            select: {
-              clienteId: true,
-              nombre: true
-            }
-          },
-          cuentaPorCobrar: true
-        }
-      })
-    })
-
-    await AuditLogService.log({
-      accion: 'CREATE',
-      entidad: 'PRESTAMO_CASH',
-      entidadId: prestamo.id,
-      usuarioId: user.userId,
-      detalles: {
-        clienteId: body.clienteId,
-        montoCapital: body.montoCapital,
-        moneda: body.moneda
-      }
+    // The canonical writer locks the tenant and verifies/debits the account
+    // inside the same transaction as the receivable, reconciliation and loan.
+    const prestamo = await AccountingCashOperationsMutationService.createCashLoan({
+      user,
+      operationDate: fechaOperacion,
+      input: {
+        ...body,
+        tasaInteres: body.tasaInteres ?? 0,
+        tasaInteresMoratorio: body.tasaInteresMoratorio ?? 0,
+      },
     })
 
     return NextResponse.json({ prestamo }, { status: 201 })
