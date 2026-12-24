@@ -28,6 +28,8 @@ vi.mock('@/lib/prisma', () => ({
 
 vi.mock('@/lib/services/tenant-scope', () => ({
   requireTenant: vi.fn(() => 'tenant-1'),
+  requireFeature: vi.fn(),
+  requirePermission: vi.fn(),
 }));
 
 vi.mock('@/lib/services/audit-log-service', () => ({
@@ -677,11 +679,12 @@ describe('transferencias bancarias aisladas', () => {
     const accountUpdate = vi.fn();
     transaction.mockImplementationOnce(async (callback) => callback({
       cuentaBancaria: { findFirst: accountLookup, update: accountUpdate },
+      transferenciaBancaria: { findUnique: vi.fn().mockResolvedValue(null) },
     }));
     const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
     await expect(AccountingOperationsMutationService.createBankTransfer({
-      input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
-      user: {} as never,
+      input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba', idempotencyKey: 'request-1' },
+      user: { role: 'admin' } as never,
     })).rejects.toThrow('Cuenta origen no encontrada');
     expect(acquireAccountingTenantLock).toHaveBeenCalledWith(expect.anything(), 'tenant-1');
     expect(accountLookup).toHaveBeenCalledWith({ where: { cuentaId: 'a', tenantId: 'tenant-1' } });
@@ -694,11 +697,12 @@ describe('transferencias bancarias aisladas', () => {
     const accountUpdate = vi.fn();
     transaction.mockImplementationOnce(async (callback) => callback({
       cuentaBancaria: { findFirst: accountLookup, update: accountUpdate },
+      transferenciaBancaria: { findUnique: vi.fn().mockResolvedValue(null) },
     }));
     const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
     await expect(AccountingOperationsMutationService.createBankTransfer({
-      input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
-      user: {} as never,
+      input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba', idempotencyKey: 'request-1' },
+      user: { role: 'admin' } as never,
     })).rejects.toThrow('Saldo insuficiente');
     expect(acquireAccountingTenantLock.mock.invocationCallOrder.at(-1))
       .toBeLessThan(accountLookup.mock.invocationCallOrder[0]);
@@ -712,7 +716,7 @@ it('valida transferencias únicamente contra cuentas del tenant autenticado', as
   const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
   await expect(AccountingOperationsMutationService.validateBankTransfer({
     cuentaOrigenId: 'ajena', cuentaDestinoId: 'propia', monto: 5, motivo: 'Prueba',
-  }, {} as never)).rejects.toThrow('Cuenta origen no encontrada');
+  }, { role: 'admin' } as never)).rejects.toThrow('Cuenta origen no encontrada');
   expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
     where: { cuentaId: 'ajena', tenantId: 'tenant-1' },
   }));
@@ -723,11 +727,11 @@ it('rechaza transferencia en período cerrado antes de alterar saldos', async ()
   const { guardAccountingWriteInTransaction } = await import('../period-close-write-guard');
   vi.mocked(guardAccountingWriteInTransaction).mockRejectedValueOnce(new Error('Período cerrado'));
   const write = vi.fn();
-  transaction.mockImplementationOnce(async (callback) => callback({ cuentaBancaria: { update: write } }));
+  transaction.mockImplementationOnce(async (callback) => callback({ cuentaBancaria: { update: write }, transferenciaBancaria: { findUnique: vi.fn().mockResolvedValue(null) } }));
   const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
   await expect(AccountingOperationsMutationService.createBankTransfer({
-    input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
-    user: { userId: 'u1' } as never,
+    input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba', idempotencyKey: 'request-1' },
+    user: { userId: 'u1', role: 'admin' } as never,
   })).rejects.toThrow('Período cerrado');
   expect(write).not.toHaveBeenCalled();
 });
@@ -744,12 +748,12 @@ it('devuelve el comprobante persistido al completar la transferencia', async () 
   const createTransfer = vi.fn().mockResolvedValue(created);
   transaction.mockImplementationOnce(async (callback) => callback({
     cuentaBancaria: { findFirst: accountLookup, update: vi.fn() },
-    transferenciaBancaria: { findFirst: vi.fn().mockResolvedValue(null), create: createTransfer },
+    transferenciaBancaria: { findUnique: vi.fn().mockResolvedValue(null), findFirst: vi.fn().mockResolvedValue(null), create: createTransfer },
   }));
   const { AccountingOperationsMutationService } = await import('../accounting-operations-mutation-service');
   const result = await AccountingOperationsMutationService.createBankTransfer({
-    input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba' },
-    user: { userId: 'u1' } as never,
+    input: { cuentaOrigenId: 'a', cuentaDestinoId: 'b', montoOrigen: 10, motivo: 'Prueba', idempotencyKey: 'request-1' },
+    user: { userId: 'u1', role: 'admin' } as never,
   });
   expect(result.numeroComprobante).toBe(created.numeroComprobante);
   expect(result.transferencia.transferenciaId).toBe('tr1');

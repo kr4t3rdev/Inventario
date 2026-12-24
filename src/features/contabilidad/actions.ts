@@ -2,7 +2,6 @@
 
 import { withAction } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
-import { withPeriodValidation } from '@/lib/services/with-period-validation';
 import { getReportCapabilities } from '@/features/contabilidad/lib/report-capabilities';
 import { AccountingOperationsMutationService } from '@/features/contabilidad/services/accounting-operations-mutation-service';
 import { AccountingOperationsReadService } from '@/features/contabilidad/services/accounting-operations-read-service';
@@ -98,7 +97,6 @@ export const validarTransferenciaAction = withAction(
     },
     user: AuthenticatedUser,
   ) => {
-    requireFeature(user, 'transferencias-bancarias', 'validar transferencias bancarias');
     return AccountingOperationsMutationService.validateBankTransfer(input, user);
   },
 );
@@ -110,24 +108,18 @@ export const validarTransferenciaAction = withAction(
  * @returns {Promise<unknown>} Transferencia creada.
  */
 export const createTransferenciaBancariaAction = withAction(
-  withPeriodValidation(
-    () => new Date(),
-    async (
-      input: {
-        cuentaOrigenId: string;
-        cuentaDestinoId: string;
-        montoOrigen: number;
-        montoDestino?: number;
-        motivo: string;
-        descripcion?: string;
-        tasaCambio?: number;
-        monedaPrincipal?: string;
-        idempotencyKey: string;
-      },
-      user: AuthenticatedUser,
-    ) => {
-      requireFeature(user, 'transferencias-bancarias', 'registrar transferencias bancarias');
-      return AccountingOperationsMutationService.createBankTransfer({ input, user });
+  async (
+    input: {
+      cuentaOrigenId: string;
+      cuentaDestinoId: string;
+      montoOrigen: number;
+      montoDestino?: number;
+      motivo: string;
+      descripcion?: string;
+      tasaCambio?: number;
+      monedaPrincipal?: string;
+      idempotencyKey: string;
     },
-  ),
+    user: AuthenticatedUser,
+  ) => AccountingOperationsMutationService.createBankTransfer({ input, user }),
 );
