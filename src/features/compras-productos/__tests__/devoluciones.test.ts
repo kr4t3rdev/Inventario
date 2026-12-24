@@ -41,6 +41,7 @@ const mockTx = {
   compraDocumento: { findFirst: vi.fn(), findMany: vi.fn() },
   compraDocumentoItem: { findFirst: vi.fn() },
   cuentaPorPagar: { update: vi.fn(), findFirst: vi.fn() },
+  tenantAccountingPolicy: { findUnique: vi.fn().mockResolvedValue({ functionalCurrencyCode: 'CUP' }) },
   pagoCuentaPorPagar: { findFirst: vi.fn() },
   producto: { findUnique: vi.fn(), findFirst: vi.fn() },
   purchaseAllocation: { aggregate: vi.fn(), groupBy: vi.fn() },
