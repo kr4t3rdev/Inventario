@@ -35,6 +35,7 @@ import {
 	ejecutarBackfillAutorizado,
 	planBackfillContable,
 } from '@/features/contabilidad-formal/services/replay-backfill-service';
+import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { aplicarBackfillVentaCostoFecha } from '@/features/contabilidad-formal/services/venta-costo-fecha-backfill';
 
 const auth = vi.hoisted(() => ({ user: null as AuthenticatedUser | null }));
@@ -473,6 +474,72 @@ describe('replay historico — integración PostgreSQL', { timeout: 120_000 }, (
 		}
 		return { ventaId: venta.ventaId };
 	}
+
+	it('R25 #135 concilia con PostgreSQL el costo de devolución de neto cero', async () => {
+		const fixture = await crearFixture();
+		const fechaAnterior = new Date('2026-02-20T12:00:00.000Z');
+		const { ventaId } = await crearVentaConCostoFifo(fixture, {
+			fechaCreacion: fechaAnterior, fechaDevengo: fechaAnterior,
+		});
+		const devolucion = await prisma.devolucionVenta.create({ data: {
+			tenantId: fixture.tenantId, ventaId, estado: 'REGISTRADA',
+			subtotal: 100, descuento: 100, total: 0, moneda: 'CUP',
+			costoFifoFuncional: 50, createdById: fixture.requesterId,
+			createdAt: new Date('2026-03-19T12:00:00.000Z'),
+		} });
+		const preflight = await crearPreflightBackfill(fixture.tenantId, fixture.periodoId, fixture.requesterId);
+		const approval = await aprobarPreflightBackfill(fixture.tenantId, preflight.replayPreflightId, fixture.approverId);
+		const result = await ejecutarBackfillAutorizado({ tenantId: fixture.tenantId,
+			replayPreflightId: preflight.replayPreflightId, replayApprovalId: approval.replayApprovalId,
+			actorId: fixture.approverId });
+		const entry = await prisma.asiento.findUniqueOrThrow({ where: { tenantId_origenTipo_origenId: {
+			tenantId: fixture.tenantId, origenTipo: 'devolucion_venta', origenId: devolucion.devolucionId,
+		} }, include: { lineas: true } });
+		expect(entry.lineas.map(l => [Number(l.debe), Number(l.haber)]).sort()).toEqual([[0, 50], [50, 0]]);
+		expect(result.reconciliation.status).toBe('CONFORME');
+		expect(result.status).toBe('COMPLETED');
+	});
+
+	it('R25 #136 concilia el costo previo realmente contabilizado por el escritor operativo', async () => {
+		const fixture = await crearFixture();
+		const fechaDevengo = new Date('2026-03-05T09:30:00.000Z');
+		const { ventaId } = await crearVentaConCostoFifo(fixture, {
+			fechaCreacion: new Date('2026-02-20T12:00:00.000Z'), fechaDevengo,
+		});
+		await prisma.periodoContable.update({ where: { periodoId: fixture.periodoId }, data: { estado: 'ABIERTO' } });
+		const posted = await prisma.$transaction(tx => emitirCostoVenta(tx, { tenantId: fixture.tenantId,
+			userId: fixture.requesterId }, { ventaId, fecha: fechaDevengo, costoFifo: 50, monedaFuncional: 'CUP' }));
+		expect(posted.estado).toBe('CONTABILIZADO');
+		await prisma.periodoContable.update({ where: { periodoId: fixture.periodoId }, data: { estado: 'CERRADO' } });
+		const preflight = await crearPreflightBackfill(fixture.tenantId, fixture.periodoId, fixture.requesterId);
+		const approval = await aprobarPreflightBackfill(fixture.tenantId, preflight.replayPreflightId, fixture.approverId);
+		const result = await ejecutarBackfillAutorizado({ tenantId: fixture.tenantId,
+			replayPreflightId: preflight.replayPreflightId, replayApprovalId: approval.replayApprovalId,
+			actorId: fixture.approverId });
+		expect(result.reconciliation.status).toBe('CONFORME');
+		expect(result.status).toBe('COMPLETED');
+		expect(await prisma.asiento.count({ where: { tenantId: fixture.tenantId,
+			origenTipo: 'venta_costo', origenId: ventaId } })).toBe(1);
+
+		// Tras una devolución posterior, la evidencia no permite certificar el costo
+		// inicial. No inventar el costo ni volver a escribir el asiento ya existente.
+		await prisma.devolucionVenta.create({ data: {
+			tenantId: fixture.tenantId, ventaId, estado: 'REGISTRADA',
+			subtotal: 100, descuento: 0, total: 100, moneda: 'CUP',
+			createdById: fixture.requesterId, createdAt: new Date('2026-04-01T12:00:00.000Z'),
+		} });
+		const after = await crearPreflightBackfill(fixture.tenantId, fixture.periodoId, fixture.requesterId);
+		const afterApproval = await aprobarPreflightBackfill(fixture.tenantId, after.replayPreflightId, fixture.approverId);
+		const audited = await ejecutarBackfillAutorizado({ tenantId: fixture.tenantId,
+			replayPreflightId: after.replayPreflightId, replayApprovalId: afterApproval.replayApprovalId,
+			actorId: fixture.approverId });
+		expect(audited.status).toBe('NO_CONFORME');
+		expect(audited.reconciliation.differences.filter(d => d.sourceId === ventaId)).toEqual([{
+			sourceType: 'venta_costo', sourceId: ventaId, cause: 'SOURCE_VALUATION_UNVERIFIABLE',
+		}]);
+		expect(await prisma.asiento.count({ where: { tenantId: fixture.tenantId,
+			origenTipo: 'venta_costo', origenId: ventaId } })).toBe(1);
+	});
 
 	it('lee una merma aplicada desde PostgreSQL para el replay', async () => {
 		const fixture = await crearFixture();

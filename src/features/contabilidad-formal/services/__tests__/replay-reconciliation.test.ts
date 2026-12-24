@@ -175,3 +175,53 @@ describe('reconcileReplaySnapshot', () => {
 		);
 	});
 });
+
+describe('replay FIFO R25', () => {
+	const base = snapshot.sources[0]!;
+	const fifo = { ...base, identity: { sourceType: 'venta_costo', sourceId: 'v1' },
+		classification: 'YA_POSTEADO', semantics: { ...base.semantics,
+			tipo: 'COSTO_VENTA_DEVENGADO', descripcion: 'Costo FIFO histórico de venta v1' },
+		valuation: { ...base.valuation, functionalAmount: '400', originalAmount: '400' } };
+	const line = (debe: number, haber: number, rol: string) => ({
+		...entrada().lineas[0]!, debe: new Prisma.Decimal(debe), haber: new Prisma.Decimal(haber),
+		montoOriginal: new Prisma.Decimal(debe || haber),
+		cuentaId: rol, cuenta: { roles: [{ rol }] },
+	});
+	const retorno = { ...base, identity: { sourceType: 'devolucion_venta', sourceId: 'd1' },
+		semantics: { ...base.semantics, tipo: 'DEVOLUCION_VENTA',
+			auxiliares: { ...base.semantics.auxiliares, costoFifo: '400' } },
+		valuation: { ...base.valuation, originalAmount: '0', functionalAmount: '0' } };
+	const retornoEntry = () => entrada({ origenTipo: 'devolucion_venta', origenId: 'd1',
+		lineas: [line(400, 0, 'INVENTARIOS'), line(0, 400, 'COSTO_VENTAS')] });
+	it('concilia devolución de importe cero con dos líneas FIFO legítimas', () => {
+		expect(reconcileReplaySnapshot({ ...snapshot, sources: [retorno] }, [retornoEntry()], 'run-1').status).toBe('CONFORME');
+	});
+	it.each([
+		[line(399, 0, 'INVENTARIOS'), line(0, 399, 'COSTO_VENTAS')],
+		[line(400, 0, 'COSTO_VENTAS'), line(0, 400, 'INVENTARIOS')],
+		[line(400, 0, 'CAJA_PRINCIPAL'), line(0, 400, 'COSTO_VENTAS')],
+	])('rechaza devolución FIFO sin coincidencia de montos o cuentas', (...lineas) => {
+		expect(reconcileReplaySnapshot({ ...snapshot, sources: [retorno] }, [
+			entrada({ ...retornoEntry(), lineas }),
+		], 'run-1').status).toBe('NO_CONFORME');
+	});
+	const costoEntry = () => entrada({ origenTipo: 'venta_costo', origenId: 'v1', replayRunId: null,
+		descripcion: 'Costo de venta devengado v1',
+		lineas: [line(400, 0, 'COSTO_VENTAS'), line(0, 400, 'INVENTARIOS')] });
+	it('reconoce la descripción exacta del escritor operativo del costo ya contabilizado', () => {
+		expect(reconcileReplaySnapshot({ ...snapshot, sources: [fifo] }, [costoEntry()], 'run-1').status).toBe('CONFORME');
+	});
+	it('no acepta descripciones arbitrarias del asiento FIFO', () => {
+		expect(reconcileReplaySnapshot({ ...snapshot, sources: [fifo] }, [
+			{ ...costoEntry(), descripcion: 'otro costo' },
+		], 'run-1').differences.map(d => d.cause)).toContain('ENTRY_SCOPE_OR_SEMANTICS_MISMATCH');
+	});
+	it('distingue evidencia histórica insuficiente de monto discrepante sin certificarlo', () => {
+		const unverifiable = { ...fifo, omissionCause: 'DEVOLUCION_FIFO_NO_RECONSTRUIBLE',
+			valuation: { ...fifo.valuation, originalAmount: '0', functionalAmount: null } };
+		const result = reconcileReplaySnapshot({ ...snapshot, sources: [unverifiable] }, [costoEntry()], 'run-1');
+		expect(result.status).toBe('NO_CONFORME');
+		expect(result.matchedCount).toBe(0);
+		expect(result.differences.map(d => d.cause)).toEqual(['SOURCE_VALUATION_UNVERIFIABLE']);
+	});
+});

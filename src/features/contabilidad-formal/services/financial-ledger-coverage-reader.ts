@@ -100,7 +100,7 @@ export async function readCoverageEvidence(
 			tenantId: params.tenantId, periodoId: params.periodoId,
 			OR: [{ estado: 'CONTABILIZADO' }, { estado: 'ANULADO', revertidoPorId: { not: null } }],
 		},
-		include: { lineas: true },
+		include: { lineas: { include: { cuenta: { select: { roles: { select: { rol: true } } } } } } },
 	}) : [];
 	const actual = run?.preflight ? await snapshotPeriodo(
 		db, params.tenantId, params.periodoId, params.contexto,
