@@ -119,7 +119,7 @@ export async function getComisionEmpleado({
 			estado: { in: ['ENTREGADA', 'FACTURADA'] },
 			createdAt: { gte: desde, lte: hasta },
 		},
-		select: { empleadoId: true, total: true, estado: true, deletedAt: true },
+		select: { ventaId: true, empleadoId: true, total: true, estado: true, deletedAt: true },
 	});
 	// Normalización Prisma → regla pura: el where garantiza empleadoId no nulo;
 	// un total null cae a 0.
@@ -130,15 +130,16 @@ export async function getComisionEmpleado({
 		deletedAt: v.deletedAt,
 	}));
 
-	const devoluciones = await prisma.devolucionVenta.findMany({
+	// El informe es derivado (no liquidado): toda devolución vigente del
+	// conjunto de ventas elegido reduce esa misma cohorte, incluso posterior.
+	const devoluciones = ventasRaw.length ? await prisma.devolucionVenta.findMany({
 		where: {
 			tenantId,
 			estado: 'REGISTRADA',
-			createdAt: { gte: desde, lte: hasta },
-			venta: { empleadoId },
+			ventaId: { in: ventasRaw.map(v => v.ventaId) },
 		},
 		select: { total: true },
-	});
+	}) : [];
 
 	return calcularComisionReport({
 		ventas,

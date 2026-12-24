@@ -15,6 +15,7 @@ const { mockEmpleados, mockUpdate, mockAggregate } = vi.hoisted(() => ({
 
 vi.mock('@/lib/prisma', () => ({
 	prisma: {
+		$transaction: vi.fn(),
 		empleado: { findFirst: mockEmpleados.findFirst, findMany: mockEmpleados.findMany, update: mockEmpleados.update },
 		venta: { findMany: vi.fn().mockResolvedValue([]) },
 		devolucionVenta: { findMany: vi.fn().mockResolvedValue([]) },
@@ -24,6 +25,8 @@ vi.mock('@/lib/services/audit-log-service', () => ({
 	AuditLogService: { logStrict: vi.fn() },
 }));
 
+import { prisma } from '@/lib/prisma';
+import { AuditLogService } from '@/lib/services/audit-log-service';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import {
 	updateComisionEmpleadoAction,
@@ -40,7 +43,10 @@ const manager = {
 } as const;
 
 describe('actions de comisiones (CMV-T3)', () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(prisma));
+	});
 
 	it('updateComisionEmpleadoAction exige sesión', async () => {
 		vi.mocked(getCurrentUser).mockResolvedValue(null);
@@ -66,7 +72,7 @@ describe('actions de comisiones (CMV-T3)', () => {
 		expect(r.success).toBe(true);
 		expect(mockEmpleados.update).toHaveBeenCalledWith(
 			expect.objectContaining({
-				where: { empleadoId: 'e-1' },
+				where: { empleadoId: 'e-1', tenantId: 'tenant-1' },
 				data: { comisionPct: 10, metaMensual: 50000 },
 			}),
 		);
@@ -81,4 +87,20 @@ describe('actions de comisiones (CMV-T3)', () => {
 		expect(r.success).toBe(false);
 		expect(expectActionFailure(r).error?.code).toBe('FORBIDDEN');
 	});
+});
+
+it('#184 fallo de auditoría revierte comisión y meta', async () => {
+  vi.clearAllMocks();
+  vi.mocked(getCurrentUser).mockResolvedValue(manager as never);
+  let config = { comisionPct: 10, metaMensual: 100 };
+  mockEmpleados.findFirst.mockResolvedValue({ empleadoId: 'e-1', ...config });
+  mockEmpleados.update.mockImplementation(async ({ data }) => { config = data; return { empleadoId: 'e-1', ...data }; });
+  vi.mocked(AuditLogService.logStrict).mockRejectedValueOnce(new Error('audit unavailable'));
+  vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
+    const before = config;
+    try { return await fn(prisma); } catch (error) { config = before; throw error; }
+  });
+  const result = await updateComisionEmpleadoAction({ empleadoId: 'e-1', comisionPct: 20, metaMensual: 200 });
+  expect(result.success).toBe(false);
+  expect(config).toEqual({ comisionPct: 10, metaMensual: 100 });
 });
