@@ -30,6 +30,8 @@ describe('generarAsientoCierre', () => {
 
 	function crearTxMock(overrides: Record<string, unknown> = {}) {
 		return {
+			$executeRaw: vi.fn().mockResolvedValue(1),
+			auditoriaPeriodo: { count: vi.fn().mockResolvedValue(0) },
 			asiento: { findFirst: vi.fn().mockResolvedValue(null) },
 			periodoContable: {
 				findUnique: vi.fn().mockResolvedValue({
@@ -102,6 +104,15 @@ describe('generarAsientoCierre', () => {
 			generarAsientoCierre(tx as unknown as CierreTx, params),
 		).resolves.toEqual({ estado: 'YA_EXISTENTE', asientoId: 'asiento-cierre-1' });
 
+		expect(insertarAsientoConNumeracion).not.toHaveBeenCalled();
+	});
+
+	it('falla cerrado cuando una reapertura histórica no tiene auditoría de ciclo', async () => {
+		const tx = crearTxMock();
+		const periodo = await tx.periodoContable.findUnique();
+		tx.periodoContable.findUnique.mockResolvedValue({ ...periodo, fechaReapertura: new Date() });
+		await expect(generarAsientoCierre(tx as unknown as CierreTx, params))
+			.rejects.toMatchObject({ code: 'CIERRE_FORMAL_REAPERTURA_NO_VERIFICABLE' });
 		expect(insertarAsientoConNumeracion).not.toHaveBeenCalled();
 	});
 
