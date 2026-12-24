@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
 
 const REFERRAL_DISCOUNT_BY_PLAN_NAME: Record<string, number> = {
   'básico': 5,
@@ -65,13 +66,13 @@ export function resolveLicensePricing(
  * @param {string} tenantId - ID del tenant.
  * @returns {Promise<boolean>} true si el tenant tiene una atribución activa.
  */
-export async function isTenantReferred(tenantId: string): Promise<boolean> {
+export async function isTenantReferred(tenantId: string, db: Pick<Prisma.TransactionClient, 'affiliateReferral' | 'salesAgentReferral'> = prisma): Promise<boolean> {
   const [affiliateReferral, salesAgentReferral] = await Promise.all([
-    prisma.affiliateReferral.findUnique({
+    db.affiliateReferral.findUnique({
       where: { referredTenantId: tenantId },
       select: { referralId: true },
     }),
-    prisma.salesAgentReferral.findUnique({
+    db.salesAgentReferral.findUnique({
       where: { referredTenantId: tenantId },
       select: { salesAgentReferralId: true },
     }),

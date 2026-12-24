@@ -68,6 +68,7 @@ describe('confirmSalesAgentTenantPayment', () => {
     });
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) =>
       callback({
+        $executeRaw: vi.fn().mockResolvedValue(0),
         salesAgentReferral: {
           findUnique: vi.fn().mockResolvedValue({
             salesAgentReferralId: 'referral-1',
@@ -150,6 +151,7 @@ describe('confirmSalesAgentTenantPayment', () => {
   it('returns an idempotent duplicate only for the same immutable fingerprint', async () => {
     paymentFindUnique.mockResolvedValue({
       tenantLicensePaymentId: 'payment-existing',
+      paymentCycleEndsAt: new Date('2030-01-01T00:00:00.000Z'),
       commissionLedger: { salesAgentCommissionLedgerId: 'ledger-existing' },
       immutableFingerprint:
         'tenant-referred|license-current|2030-01-01T00:00:00.000Z|100.00',
@@ -163,9 +165,36 @@ describe('confirmSalesAgentTenantPayment', () => {
     expect(paymentCreate).not.toHaveBeenCalled();
   });
 
+  it('R29 #211 returns the previously confirmed exact payment after expiry', async () => {
+    tenantLicenseFindFirst.mockResolvedValue(null);
+    paymentFindUnique.mockResolvedValue({
+      paymentCycleEndsAt: new Date('2030-01-01T00:00:00.000Z'),
+      commissionLedger: { salesAgentCommissionLedgerId: 'ledger-existing' },
+      immutableFingerprint:
+        'tenant-referred|license-current|2030-01-01T00:00:00.000Z|100.00',
+    });
+
+    await expect(confirmSalesAgentTenantPayment(input)).resolves.toEqual({
+      credited: false, duplicate: true, ledgerId: 'ledger-existing',
+    });
+    expect(paymentCreate).not.toHaveBeenCalled();
+    expect(balanceUpsert).not.toHaveBeenCalled();
+    expect(deliverSalesAgentEmails).not.toHaveBeenCalled();
+  });
+
+  it('R29 #212 rejects a fresh confirmation for a no longer selected cycle', async () => {
+    const stale = { ...input, expectedPaymentCycleEndsAt: '2029-01-01T00:00:00.000Z' };
+    await expect(confirmSalesAgentTenantPayment(stale)).rejects.toMatchObject({
+      code: 'PAYMENT_CYCLE_CHANGED',
+    });
+    expect(paymentCreate).not.toHaveBeenCalled();
+    expect(balanceUpsert).not.toHaveBeenCalled();
+  });
+
   it('rejects the same idempotency key with a different fingerprint', async () => {
     paymentFindUnique.mockResolvedValue({
       tenantLicensePaymentId: 'payment-existing',
+      paymentCycleEndsAt: new Date('2030-01-01T00:00:00.000Z'),
       commissionLedger: { salesAgentCommissionLedgerId: 'ledger-existing' },
       immutableFingerprint:
         'tenant-referred|other-license|2030-01-01T00:00:00.000Z|100.00',
@@ -177,6 +206,7 @@ describe('confirmSalesAgentTenantPayment', () => {
   it('derives the canonical amount before replaying a request without amount', async () => {
     paymentFindUnique.mockResolvedValue({
       tenantLicensePaymentId: 'payment-existing',
+      paymentCycleEndsAt: new Date('2030-01-01T00:00:00.000Z'),
       commissionLedger: { salesAgentCommissionLedgerId: 'ledger-existing' },
       immutableFingerprint:
         'tenant-referred|license-current|2030-01-01T00:00:00.000Z|99.00',
@@ -211,6 +241,7 @@ describe('confirmSalesAgentTenantPayment', () => {
   it('allows a future renewal cycle on the same tenant license', async () => {
     vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) =>
       callback({
+        $executeRaw: vi.fn().mockResolvedValue(0),
         salesAgentReferral: {
           findUnique: vi.fn().mockResolvedValue({
             salesAgentReferralId: 'referral-1',
@@ -313,6 +344,8 @@ describe('confirmSalesAgentTenantPayment', () => {
   it('rejects an inactive or invalid sales-agent owner', async () => {
     vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) =>
       callback({
+        $executeRaw: vi.fn().mockResolvedValue(0),
+        tenantLicensePayment: { findUnique: paymentFindUnique },
         salesAgentReferral: { findUnique: vi.fn().mockResolvedValue({
           status: 'attributed',
           salesAgent: { isActive: false, role: 'salesAgent', salesAgentProfile: { status: 'active' } },
@@ -326,6 +359,8 @@ describe('confirmSalesAgentTenantPayment', () => {
   it('rejects a selected license that is not the current active license', async () => {
     vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) =>
       callback({
+        $executeRaw: vi.fn().mockResolvedValue(0),
+        tenantLicensePayment: { findUnique: paymentFindUnique },
         salesAgentReferral: { findUnique: vi.fn().mockResolvedValue({
           salesAgentReferralId: 'referral-1',
           salesAgentUserId: 'agent-1',

@@ -39,7 +39,7 @@
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:debug": "playwright test --debug",
     "test:e2e:report": "playwright show-report",
-    "test:affiliate:railway": "RUN_AFFILIATE_RAILWAY_TEST=1 vitest run --pool forks src/features/affiliate/actions.integration.test.ts",
+    "test:affiliate:railway": "RUN_AFFILIATE_RAILWAY_TEST=1 vitest run --config vitest.integration.config.mjs --pool forks src/features/affiliate/__integration__/actions.integration.test.ts",
     "remotion:preview": "remotion preview remotion/index.ts",
     "remotion:render": "remotion render remotion/index.ts Battle-Short out/battle-short.mp4",
     "remotion:render-404": "remotion render remotion/index.ts NotFoundAnimation out/404-animation.mp4",

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ActionError } from '@/lib/server-actions';
 import { prisma } from '@/lib/prisma';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { clearEan13Codes, resetProductsForEan13 } from '@/lib/ean13-reset';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { cloudinaryAssetSchema } from '@/lib/upload/cloudinary-asset';
@@ -66,72 +67,76 @@ export async function upsertMiEmpresa({
 }): Promise<{ data: unknown; message: string }> {
   const tenantId = requireTenant(user);
   const data = miEmpresaUpsertSchema.parse(input);
-  const current = await prisma.miEmpresa.findUnique({ where: { tenantId } });
+  const { miEmpresa, isTogglingOn, isTogglingOff } = await prisma.$transaction(async tx => {
+    await acquireAccountingTenantLock(tx, tenantId);
+    const current = await tx.miEmpresa.findUnique({ where: { tenantId } });
 
-  const isTogglingOn = !current?.usaCodigoEan13 && data.usaCodigoEan13 === true;
-  const isTogglingOff = current?.usaCodigoEan13 && data.usaCodigoEan13 === false;
+    const isTogglingOn = !current?.usaCodigoEan13 && data.usaCodigoEan13 === true;
+    const isTogglingOff = current?.usaCodigoEan13 && data.usaCodigoEan13 === false;
 
-  if (isTogglingOn) {
-    requireFeature(user, 'mi-empresa-ean13', 'generación de códigos EAN-13');
-    if (!data.confirmReset) {
-      throw new ActionError(
-        'Activating EAN-13 will delete all existing products. Please confirm by sending confirmReset: true',
-        'CONFIRMATION_REQUIRED',
-      );
+    if (isTogglingOn) {
+      requireFeature(user, 'mi-empresa-ean13', 'generación de códigos EAN-13');
+      if (!data.confirmReset) {
+        throw new ActionError(
+          'Activating EAN-13 will delete all existing products. Please confirm by sending confirmReset: true',
+          'CONFIRMATION_REQUIRED',
+        );
+      }
+      await resetProductsForEan13(tenantId, tx);
     }
-    await resetProductsForEan13(tenantId);
-  }
 
-  if (isTogglingOff) {
-    await clearEan13Codes(tenantId);
-  }
+    if (isTogglingOff) {
+      await clearEan13Codes(tenantId, tx);
+    }
 
-  const updateData: Record<string, unknown> = {};
-  if (data.nombre !== undefined) updateData.nombre = data.nombre;
-  if (data.propietario !== undefined) updateData.propietario = data.propietario;
-  if (data.direccion !== undefined) updateData.direccion = data.direccion;
-  if (data.telefono !== undefined) updateData.telefono = data.telefono;
-  if (data.email !== undefined) updateData.email = data.email;
-  if (data.carnetIdentidad !== undefined) updateData.carnetIdentidad = data.carnetIdentidad;
-  if (data.nit !== undefined) updateData.nit = data.nit;
-  if (data.licenciaOperacion !== undefined) updateData.licenciaOperacion = data.licenciaOperacion;
-  if (data.logoUrl !== undefined) updateData.logoUrl = data.logoUrl;
-  if (data.cuentaBancariaId !== undefined) updateData.cuentaBancariaId = data.cuentaBancariaId;
-  if (data.usaCodigoEan13 !== undefined) updateData.usaCodigoEan13 = data.usaCodigoEan13;
-  if (data.diasAlertaVencimientoLotes !== undefined) {
-    updateData.diasAlertaVencimientoLotes = data.diasAlertaVencimientoLotes;
-  }
+    const updateData: Record<string, unknown> = {};
+    if (data.nombre !== undefined) updateData.nombre = data.nombre;
+    if (data.propietario !== undefined) updateData.propietario = data.propietario;
+    if (data.direccion !== undefined) updateData.direccion = data.direccion;
+    if (data.telefono !== undefined) updateData.telefono = data.telefono;
+    if (data.email !== undefined) updateData.email = data.email;
+    if (data.carnetIdentidad !== undefined) updateData.carnetIdentidad = data.carnetIdentidad;
+    if (data.nit !== undefined) updateData.nit = data.nit;
+    if (data.licenciaOperacion !== undefined) updateData.licenciaOperacion = data.licenciaOperacion;
+    if (data.logoUrl !== undefined) updateData.logoUrl = data.logoUrl;
+    if (data.cuentaBancariaId !== undefined) updateData.cuentaBancariaId = data.cuentaBancariaId;
+    if (data.usaCodigoEan13 !== undefined) updateData.usaCodigoEan13 = data.usaCodigoEan13;
+    if (data.diasAlertaVencimientoLotes !== undefined) {
+      updateData.diasAlertaVencimientoLotes = data.diasAlertaVencimientoLotes;
+    }
 
-  const miEmpresa = await prisma.miEmpresa.upsert({
-    where: { tenantId },
-    create: {
-      tenantId,
-      nombre: data.nombre ?? 'Mi Empresa',
-      propietario: data.propietario ?? null,
-      direccion: data.direccion ?? null,
-      telefono: data.telefono ?? null,
-      email: data.email ?? null,
-      carnetIdentidad: data.carnetIdentidad ?? null,
-      nit: data.nit ?? null,
-      licenciaOperacion: data.licenciaOperacion ?? null,
-      logoUrl: data.logoUrl ?? null,
-      cuentaBancariaId: data.cuentaBancariaId ?? null,
-      usaCodigoEan13: data.usaCodigoEan13 ?? false,
-      diasAlertaVencimientoLotes: data.diasAlertaVencimientoLotes ?? 30,
-    },
-    update: updateData,
-    include: {
-      cuentaBancaria: {
-        select: {
-          cuentaId: true,
-          nombreBanco: true,
-          numeroCuenta: true,
-          moneda: true,
-          tipoCuenta: true,
-          isActive: true,
+    const miEmpresa = await tx.miEmpresa.upsert({
+      where: { tenantId },
+      create: {
+        tenantId,
+        nombre: data.nombre ?? 'Mi Empresa',
+        propietario: data.propietario ?? null,
+        direccion: data.direccion ?? null,
+        telefono: data.telefono ?? null,
+        email: data.email ?? null,
+        carnetIdentidad: data.carnetIdentidad ?? null,
+        nit: data.nit ?? null,
+        licenciaOperacion: data.licenciaOperacion ?? null,
+        logoUrl: data.logoUrl ?? null,
+        cuentaBancariaId: data.cuentaBancariaId ?? null,
+        usaCodigoEan13: data.usaCodigoEan13 ?? false,
+        diasAlertaVencimientoLotes: data.diasAlertaVencimientoLotes ?? 30,
+      },
+      update: updateData,
+      include: {
+        cuentaBancaria: {
+          select: {
+            cuentaId: true,
+            nombreBanco: true,
+            numeroCuenta: true,
+            moneda: true,
+            tipoCuenta: true,
+            isActive: true,
+          },
         },
       },
-    },
+    });
+    return { miEmpresa, isTogglingOn, isTogglingOff };
   });
 
   if (data.logoAsset) {

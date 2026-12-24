@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { calculatePayoutCup } from '../services/commission-service';
 import { confirmSalesAgentPayoutAction } from '@/features/sales-agent/actions';
 
 export interface SalesAgentPayoutTarget {
@@ -43,7 +44,14 @@ export function SalesAgentPayoutDialog({
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const idempotencyKeyRef = useRef<string | null>(null);
-  const preview = useMemo(() => Number(amountUsd) * Number(rate) || 0, [amountUsd, rate]);
+  const preview = useMemo(() => {
+    if (!amountUsd || !rate) return 0;
+    try {
+      return calculatePayoutCup(amountUsd, rate).toNumber();
+    } catch {
+      return 0;
+    }
+  }, [amountUsd, rate]);
   const amountExceedsBalance = Number(amountUsd) > (agent?.availableUsd ?? 0);
 
   useEffect(() => {
@@ -131,7 +139,7 @@ export function SalesAgentPayoutDialog({
         </div>
         <DialogFooter>
           <Button onClick={submit}
-            disabled={submitting || Number(amountUsd) <= 0 || Number(rate) <= 0 || amountExceedsBalance}>
+            disabled={submitting || Number(amountUsd) <= 0 || Number(rate) <= 0 || !Number.isFinite(preview) || preview <= 0 || amountExceedsBalance}>
             {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             Confirmar pago
           </Button>

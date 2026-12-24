@@ -5,7 +5,8 @@ import { revalidatePath } from 'next/cache';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import { AuditLogService } from '@/lib/services/audit-log-service';
-import { getReferralPrice, isTenantReferred } from '@/lib/services/plan-pricing';
+import type { Prisma } from '@/generated/prisma/client';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { ActionError, withAction } from '@/lib/server-actions';
 
 import { AFFILIATE_DEFAULT_CURRENCY, AFFILIATE_TIER_DEFINITIONS } from './constants';
@@ -127,27 +128,38 @@ function toNumber(value: unknown): number {
   return Number(value ?? 0);
 }
 
-async function getAvailableCreditForTenant(tenantId: string): Promise<number> {
-  const balance = await prisma.affiliateCreditBalance.findUnique({ where: { tenantId } });
+type CreditReader = Pick<Prisma.TransactionClient, 'affiliateCreditBalance' | 'affiliateCommissionLedger'>;
 
-  if (balance) {
-    return roundCurrency(toNumber(balance.availableCredit));
-  }
+function reconcileCredit(ledgerTotal: number, balanceTotal: number | null) {
+  const availableCreditUsd = roundCurrency(ledgerTotal);
+  return { availableCreditUsd, creditReconciliationRequired: balanceTotal !== null && roundCurrency(balanceTotal) !== availableCreditUsd };
+}
 
-  const ledger = await prisma.affiliateCommissionLedger.findMany({
-    where: {
-      referrerTenantId: tenantId,
-      status: 'available',
-    },
-    select: { commissionAmount: true, status: true },
-  });
+async function getAvailableCreditForTenant(tenantId: string, client?: CreditReader) {
+  const read = async (db: CreditReader) => {
+    const [balance, ledger] = await Promise.all([
+      db.affiliateCreditBalance.findUnique({ where: { tenantId } }),
+      db.affiliateCommissionLedger.findMany({ where: { referrerTenantId: tenantId, status: 'available' }, select: { commissionAmount: true, status: true } }),
+    ]);
+    return reconcileCredit(sumAvailableAffiliateCredit(ledger.map(row => ({ commissionAmount: toNumber(row.commissionAmount), status: row.status }))), balance ? toNumber(balance.availableCredit) : null);
+  };
+  // Compare both documentary sources at one database snapshot to avoid a false historical divergence.
+  return client ? read(client) : prisma.$transaction(read, { isolationLevel: 'RepeatableRead' });
+}
 
-  return sumAvailableAffiliateCredit(
-    ledger.map((row) => ({
-      commissionAmount: toNumber(row.commissionAmount),
-      status: row.status,
-    })),
-  );
+async function getReferredTenantIds(tenantIds: string[], client: Pick<Prisma.TransactionClient, 'affiliateReferral' | 'salesAgentReferral'> = prisma): Promise<Set<string>> {
+  const where = { referredTenantId: { in: tenantIds } };
+  const [affiliates, agents] = await Promise.all([
+    client.affiliateReferral.findMany({ where, select: { referredTenantId: true } }),
+    client.salesAgentReferral.findMany({ where, select: { referredTenantId: true } }),
+  ]);
+  return new Set([...affiliates, ...agents].map(row => row.referredTenantId));
+}
+
+function getDocumentaryListPrice(license: { listPriceUsd: unknown } | null): number | null {
+  if (!license || license.listPriceUsd == null) return null;
+  const price = toNumber(license.listPriceUsd);
+  return Number.isFinite(price) && price >= 0 ? price : null;
 }
 
 async function getAssignedPerksCount(tenantId: string): Promise<number> {
@@ -160,7 +172,7 @@ async function buildAffiliateSummaryForTenant(
   tenantId: string,
   origin: string,
 ): Promise<AffiliateSummary> {
-  const [profile, activeLicense, referrals, perkGrants, customRequests, ledgerRows] = await Promise.all([
+  const [profile, activeLicense, referrals, perkGrants, customRequests, credit, referredTenantIds] = await Promise.all([
     ensureAffiliateProfile(tenantId),
     getActiveTenantLicense(tenantId),
     prisma.affiliateReferral.findMany({
@@ -178,27 +190,22 @@ async function buildAffiliateSummaryForTenant(
       where: { tenantId },
       orderBy: { createdAt: 'desc' },
     }),
-    prisma.affiliateCommissionLedger.findMany({
-      where: { referrerTenantId: tenantId },
-      select: { commissionAmount: true, status: true },
-    }),
+    getAvailableCreditForTenant(tenantId),
+    getReferredTenantIds([tenantId]),
   ]);
 
   const confirmedSalesCount = referrals.filter((referral) =>
     referral.status === 'confirmed' || referral.status === 'credited',
   ).length;
   const progress = calculateAffiliateTierProgress(confirmedSalesCount);
-  const availableCreditUsd = sumAvailableAffiliateCredit(
-    ledgerRows.map((row) => ({
-      commissionAmount: toNumber(row.commissionAmount),
-      status: row.status,
-    })),
-  );
   const assignedPerksCount = perkGrants.filter((grant) => grant.status === 'assigned').length;
-  const nextLicensePreview = activeLicense?.plan
+  const { availableCreditUsd, creditReconciliationRequired } = credit;
+  const listPriceUsd = getDocumentaryListPrice(activeLicense);
+  const nextLicensePreview = listPriceUsd !== null && !creditReconciliationRequired
     ? buildAffiliateCreditSnapshot({
-        listPriceUsd: toNumber(activeLicense.plan.precio),
+        listPriceUsd,
         availableCreditUsd,
+        referralDiscountUsd: referredTenantIds.has(tenantId) ? toNumber(activeLicense?.plan?.referralDiscountUsd) : 0,
       })
     : null;
 
@@ -209,6 +216,7 @@ async function buildAffiliateSummaryForTenant(
     currentTier: progress.currentTier.id,
     currentRate: progress.currentRate,
     creditAvailableUsd: availableCreditUsd,
+    creditReconciliationRequired,
     totalPerkSlots: progress.totalPerkSlots,
     assignedPerksCount,
     pendingPerkSlots: Math.max(progress.totalPerkSlots - assignedPerksCount, 0),
@@ -339,6 +347,10 @@ export const confirmReferredTenantPaymentAction = withAction(
         throw new ActionError('Referencia no encontrada', 'REFERRAL_NOT_FOUND');
       }
 
+      for (const tenantId of [...new Set([referral.referrerTenantId, referral.referredTenantId])].sort()) {
+        await acquireAccountingTenantLock(tx, tenantId);
+      }
+
       const sourceLicense = await tx.tenantLicense.findUnique({
         where: { tenantLicenseId: parsed.sourceTenantLicenseId },
         include: { plan: true },
@@ -354,6 +366,11 @@ export const confirmReferredTenantPaymentAction = withAction(
 
       if (!sourceLicense.activa || sourceLicense.expiracion.getTime() <= Date.now()) {
         throw new ActionError('La licencia del referido no está vigente', 'LICENSE_NOT_CURRENT');
+      }
+
+      const basePlanPriceUsd = getDocumentaryListPrice(sourceLicense);
+      if (basePlanPriceUsd === null) {
+        throw new ActionError('La licencia no conserva un precio base documentado; requiere revisión', 'LICENSE_PRICE_EVIDENCE_MISSING');
       }
 
       const claim = await tx.affiliateReferral.updateMany({
@@ -382,16 +399,16 @@ export const confirmReferredTenantPaymentAction = withAction(
         throw new ActionError('Esta licencia ya generó una comisión', 'LICENSE_ALREADY_CREDITED');
       }
 
-      const previousConfirmedCount = await tx.affiliateReferral.count({
+      const nextConfirmedCount = await tx.affiliateReferral.count({
         where: {
           referrerTenantId: referral.referrerTenantId,
           status: { in: ['confirmed', 'credited'] },
         },
       });
-      const nextConfirmedCount = previousConfirmedCount + 1;
+      const previousConfirmedCount = nextConfirmedCount - 1;
       const commission = calculateAffiliateCommission({
         confirmedSalesCountAfterConfirmation: nextConfirmedCount,
-        basePlanPriceUsd: toNumber(sourceLicense.plan?.precio ?? 0),
+        basePlanPriceUsd,
       });
 
       const previousMilestones = new Set(getGrantedMilestones(previousConfirmedCount));
@@ -418,7 +435,7 @@ export const confirmReferredTenantPaymentAction = withAction(
           referrerTenantId: referral.referrerTenantId,
           referralId: referral.referralId,
           sourceTenantLicenseId: sourceLicense.tenantLicenseId,
-          basePlanPrice: toNumber(sourceLicense.plan?.precio ?? 0),
+          basePlanPrice: basePlanPriceUsd,
           commissionRate: commission.commissionRate,
           commissionAmount: commission.commissionAmount,
           currency: AFFILIATE_DEFAULT_CURRENCY,
@@ -590,12 +607,12 @@ export const getAffiliateAdminSummaryAction = withAction(async (_input: void, us
   }
 
   const now = new Date();
-  const [referrals, activeLicenses, balances, grants, ledgerRows] = await Promise.all([
-    prisma.affiliateReferral.findMany({
+  const [referrals, activeLicenses, balances, grants, ledgerRows, referredTenantIds] = await prisma.$transaction(tx => Promise.all([
+    tx.affiliateReferral.findMany({
       where: { referrerTenantId: { in: tenantIds } },
       select: { referrerTenantId: true, status: true },
     }),
-    prisma.tenantLicense.findMany({
+    tx.tenantLicense.findMany({
       where: {
         tenantId: { in: tenantIds },
         activa: true,
@@ -604,18 +621,19 @@ export const getAffiliateAdminSummaryAction = withAction(async (_input: void, us
       include: { plan: true },
       orderBy: [{ inicio: 'desc' }, { createdAt: 'desc' }],
     }),
-    prisma.affiliateCreditBalance.findMany({
+    tx.affiliateCreditBalance.findMany({
       where: { tenantId: { in: tenantIds } },
     }),
-    prisma.affiliatePerkGrant.findMany({
+    tx.affiliatePerkGrant.findMany({
       where: { tenantId: { in: tenantIds } },
       select: { perkGrantId: true, tenantId: true, status: true },
     }),
-    prisma.affiliateCommissionLedger.findMany({
+    tx.affiliateCommissionLedger.findMany({
       where: { referrerTenantId: { in: tenantIds }, status: 'available' },
       select: { referrerTenantId: true, commissionAmount: true },
     }),
-  ]);
+    getReferredTenantIds(tenantIds, tx),
+  ]), { isolationLevel: 'RepeatableRead' });
 
   const licenseByTenant = new Map<string, (typeof activeLicenses)[number]>();
   for (const license of activeLicenses) {
@@ -659,9 +677,7 @@ export const getAffiliateAdminSummaryAction = withAction(async (_input: void, us
     const balance = balanceByTenant.get(profile.tenantId) ?? null;
     const tenantGrants = grantsByTenant.get(profile.tenantId) ?? [];
 
-    const availableCreditUsd = balance
-      ? roundCurrency(toNumber(balance.availableCredit))
-      : roundCurrency(ledgerByTenant.get(profile.tenantId) ?? 0);
+    const { availableCreditUsd, creditReconciliationRequired } = reconcileCredit(ledgerByTenant.get(profile.tenantId) ?? 0, balance ? toNumber(balance.availableCredit) : null);
     const assignedPerksCount = tenantGrants.filter((grant) => grant.status === 'assigned').length;
     const totalPerkSlots = calculateAffiliateTierProgress(confirmedSalesCount).totalPerkSlots;
     const nextPendingPerkGrantId =
@@ -677,8 +693,10 @@ export const getAffiliateAdminSummaryAction = withAction(async (_input: void, us
       lastAppliedCreditUsd: balance ? roundCurrency(toNumber(balance.appliedCredit)) : 0,
       planName: activeLicense?.plan?.nombre ?? null,
       currentLicenseId: activeLicense?.tenantLicenseId ?? null,
-      listPriceUsd: toNumber(activeLicense?.plan?.precio ?? 0),
+      listPriceUsd: getDocumentaryListPrice(activeLicense),
+      referralDiscountUsd: referredTenantIds.has(profile.tenantId) ? toNumber(activeLicense?.plan?.referralDiscountUsd) : 0,
       availableLedgerRows: [{ commissionAmount: availableCreditUsd, status: 'available' }],
+      creditReconciliationRequired,
       pendingPerkSlots: Math.max(totalPerkSlots - assignedPerksCount, 0),
       assignedPerksCount,
       nextPendingPerkGrantId,
@@ -689,64 +707,50 @@ export const getAffiliateAdminSummaryAction = withAction(async (_input: void, us
 export const applyAffiliateCreditsToLicensePreviewAction = withAction(
   async (input: ApplyAffiliateCreditsToLicensePreviewInput, user) => {
     const parsed = applyAffiliateCreditsToLicensePreviewSchema.parse(input);
-    const tenantLicense = await prisma.tenantLicense.findUnique({
-      where: { tenantLicenseId: parsed.tenantLicenseId },
-      include: { plan: true },
-    });
+    const result = await prisma.$transaction(async tx => {
+      const identity = await tx.tenantLicense.findUnique({ where: { tenantLicenseId: parsed.tenantLicenseId }, select: { tenantId: true } });
+      if (!identity) throw new ActionError('Licencia no encontrada', 'LICENSE_NOT_FOUND');
+      if (user.role !== 'admin' && user.tenantId !== identity.tenantId) {
+        throw new ActionError('Acceso restringido', 'FORBIDDEN');
+      }
+      await acquireAccountingTenantLock(tx, identity.tenantId);
+      const tenantLicense = await tx.tenantLicense.findUnique({ where: { tenantLicenseId: parsed.tenantLicenseId }, include: { plan: true } });
+      if (!tenantLicense) throw new ActionError('Licencia no encontrada', 'LICENSE_NOT_FOUND');
+      const listPriceUsd = getDocumentaryListPrice(tenantLicense);
+      if (listPriceUsd === null) throw new ActionError('La licencia no conserva un precio base documentado; requiere revisión', 'LICENSE_PRICE_EVIDENCE_MISSING');
 
-    if (!tenantLicense) {
-      throw new ActionError('Licencia no encontrada', 'LICENSE_NOT_FOUND');
-    }
+      const { availableCreditUsd, creditReconciliationRequired } = await getAvailableCreditForTenant(tenantLicense.tenantId, tx);
+      if (creditReconciliationRequired) throw new ActionError('El crédito no coincide con su historial contable; requiere conciliación', 'AFFILIATE_CREDIT_RECONCILIATION_REQUIRED');
+      const referredTenantIds = await getReferredTenantIds([tenantLicense.tenantId], tx);
+      const snapshot = buildAffiliateCreditSnapshot({
+        listPriceUsd,
+        availableCreditUsd,
+        referralDiscountUsd: referredTenantIds.has(tenantLicense.tenantId) ? toNumber(tenantLicense.plan?.referralDiscountUsd) : 0,
+      });
 
-    if (user.role !== 'admin' && user.tenantId !== tenantLicense.tenantId) {
-      throw new ActionError('Acceso restringido', 'FORBIDDEN');
-    }
-
-    const availableCreditUsd = await getAvailableCreditForTenant(tenantLicense.tenantId);
-    const referred = await isTenantReferred(tenantLicense.tenantId);
-    const listPriceUsd = referred
-      ? getReferralPrice(
-          toNumber(tenantLicense.plan?.precio ?? 0),
-          toNumber(tenantLicense.plan?.referralDiscountUsd ?? 0),
-        )
-      : toNumber(tenantLicense.plan?.precio ?? 0);
-    const snapshot = buildAffiliateCreditSnapshot({
-      listPriceUsd,
-      availableCreditUsd,
-    });
-
-    const updated = await prisma.tenantLicense.update({
-      where: { tenantLicenseId: tenantLicense.tenantLicenseId },
-      data: {
-        listPriceUsd: snapshot.listPriceUsd,
-        creditAppliedUsd: snapshot.creditAppliedUsd,
-        finalPriceUsd: snapshot.finalPriceUsd,
-        creditSnapshotUsd: snapshot.creditSnapshotUsd,
-      },
-    });
-
-    await AuditLogService.logStrict({
-      accion: 'UPDATE',
-      entidad: 'TENANT_LICENSE',
-      entidadId: updated.tenantLicenseId,
-      usuarioId: user.userId,
-      detalles: {
-        tenantId: updated.tenantId,
-        listPriceUsd: snapshot.listPriceUsd,
-        creditAppliedUsd: snapshot.creditAppliedUsd,
-        finalPriceUsd: snapshot.finalPriceUsd,
-        creditSnapshotUsd: snapshot.creditSnapshotUsd,
-      },
+      await tx.tenantLicense.update({
+        where: { tenantLicenseId: tenantLicense.tenantLicenseId },
+        data: {
+          creditAppliedUsd: snapshot.creditAppliedUsd,
+          finalPriceUsd: snapshot.finalPriceUsd,
+          creditSnapshotUsd: snapshot.creditSnapshotUsd,
+        },
+      });
+      await AuditLogService.logStrict({
+        accion: 'UPDATE',
+        entidad: 'TENANT_LICENSE',
+        entidadId: tenantLicense.tenantLicenseId,
+        usuarioId: user.userId,
+        detalles: { tenantId: tenantLicense.tenantId, ...snapshot },
+      }, tx);
+      return { tenantLicenseId: tenantLicense.tenantLicenseId, ...snapshot };
     });
 
     revalidatePath('/admin/referidos');
     revalidatePath('/admin/licencias');
     revalidatePath('/busy/referidos');
 
-    return {
-      tenantLicenseId: updated.tenantLicenseId,
-      ...snapshot,
-    };
+    return result;
   },
 );
 
@@ -759,31 +763,27 @@ export const assignReferralPerkAction = withAction(
     const parsed = assignReferralPerkSchema.parse(input);
     const featureKey = assertReferralFeatureKey(parsed.featureKey);
 
-    const [grant, tenantLicense] = await Promise.all([
-      prisma.affiliatePerkGrant.findUnique({
-        where: { perkGrantId: parsed.perkGrantId },
-      }),
-      prisma.tenantLicense.findUnique({
-        where: { tenantLicenseId: parsed.tenantLicenseId },
-      }),
-    ]);
-
-    if (!grant) {
-      throw new ActionError('Grant no encontrado', 'PERK_GRANT_NOT_FOUND');
-    }
-    if (!tenantLicense || tenantLicense.tenantId !== grant.tenantId) {
-      throw new ActionError('La licencia no coincide con el tenant del perk', 'LICENSE_MISMATCH');
-    }
-    if (grant.status === 'assigned') {
-      throw new ActionError('Este perk ya fue asignado', 'PERK_ALREADY_ASSIGNED');
-    }
-
-    const currentOverrides =
-      tenantLicense.featureOverrides && typeof tenantLicense.featureOverrides === 'object'
-        ? (tenantLicense.featureOverrides as Record<string, boolean>)
-        : {};
-
     const updated = await prisma.$transaction(async (tx) => {
+      const identity = await tx.affiliatePerkGrant.findUnique({ where: { perkGrantId: parsed.perkGrantId }, select: { tenantId: true } });
+      if (!identity) throw new ActionError('Grant no encontrado', 'PERK_GRANT_NOT_FOUND');
+      await acquireAccountingTenantLock(tx, identity.tenantId);
+      const [grant, tenantLicense] = await Promise.all([
+        tx.affiliatePerkGrant.findUnique({ where: { perkGrantId: parsed.perkGrantId } }),
+        tx.tenantLicense.findUnique({ where: { tenantLicenseId: parsed.tenantLicenseId } }),
+      ]);
+      if (!grant) throw new ActionError('Grant no encontrado', 'PERK_GRANT_NOT_FOUND');
+      if (!tenantLicense || tenantLicense.tenantId !== grant.tenantId) {
+        throw new ActionError('La licencia no coincide con el tenant del perk', 'LICENSE_MISMATCH');
+      }
+      if (grant.status !== 'pending_manual_assignment') {
+        throw new ActionError('Este perk ya fue asignado', 'PERK_ALREADY_ASSIGNED');
+      }
+
+      const currentOverrides =
+        tenantLicense.featureOverrides && typeof tenantLicense.featureOverrides === 'object' && !Array.isArray(tenantLicense.featureOverrides)
+          ? (tenantLicense.featureOverrides as Record<string, boolean>)
+          : {};
+
       const nextOverrides = {
         ...currentOverrides,
         [featureKey]: true,

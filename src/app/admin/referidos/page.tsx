@@ -88,13 +88,13 @@ export default function AdminReferidosPage() {
   const handleApplyCredit = async (row: AffiliateAdminSummaryRow) => {
     const tenantLicenseId = row.currentLicenseId;
     if (!tenantLicenseId) {
-      toast.error('No se encontró licencia vigente para aplicar el crédito');
+      toast.error('No se encontró licencia vigente para previsualizar el crédito');
       return;
     }
 
     const result = await applyAffiliateCreditsToLicensePreviewAction({ tenantLicenseId });
     if (!result.success) {
-      toast.error(result.error?.message ?? 'No se pudo aplicar el crédito');
+      toast.error(result.error?.message ?? 'No se pudo previsualizar el crédito');
       return;
     }
 
@@ -172,19 +172,19 @@ export default function AdminReferidosPage() {
                   <TableCell className="font-mono text-xs">{row.referralCode}</TableCell>
                   <TableCell>{row.confirmedSalesCount}</TableCell>
                   <TableCell>{Math.round(row.currentRate * 100)}%</TableCell>
-                  <TableCell>USD {row.availableCreditUsd.toFixed(2)}</TableCell>
+                  <TableCell>{row.creditReconciliationRequired ? 'Historial por conciliar: ' : ''}USD {row.availableCreditUsd.toFixed(2)}</TableCell>
                   <TableCell>{row.planName ?? '—'}</TableCell>
-                  <TableCell>USD {row.finalPriceUsd.toFixed(2)}</TableCell>
+                  <TableCell>{row.creditReconciliationRequired ? 'Requiere conciliación' : row.finalPriceUsd === null ? 'Sin precio documentado' : `USD ${row.finalPriceUsd.toFixed(2)}`}</TableCell>
                   <TableCell>{row.pendingPerkSlots}</TableCell>
                   <TableCell>
                     <div className="flex flex-col gap-2">
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={!row.currentLicenseId}
+                        disabled={!row.currentLicenseId || row.listPriceUsd === null || row.creditReconciliationRequired}
                         onClick={() => setConfirmAction({ kind: 'credit', row })}
                       >
-                        Aplicar crédito
+                        Previsualizar crédito
                       </Button>
                       {row.pendingPerkSlots > 0 ? (
                         <>
@@ -280,12 +280,12 @@ export default function AdminReferidosPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {confirmAction?.kind === 'payment' ? 'Confirmar pago del referido' : 'Aplicar crédito'}
+              {confirmAction?.kind === 'payment' ? 'Confirmar pago del referido' : 'Previsualizar crédito'}
             </DialogTitle>
             <DialogDescription>
               {confirmAction?.kind === 'payment'
                 ? `Se acreditará la comisión del tenant referido ${confirmAction.referral.referredTenantName} a ${confirmAction.referral.referrerTenantName}.`
-                : `Se aplicará el crédito disponible sobre la licencia vigente de ${confirmAction?.row.tenantName}. Esta acción modifica el precio final de la licencia.`}
+                : `Se guardará una estimación del precio final con el crédito disponible de ${confirmAction?.row.tenantName}. No se consume ni liquida el crédito.`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -298,7 +298,7 @@ export default function AdminReferidosPage() {
                 else if (confirmAction?.kind === 'credit') void handleApplyCredit(confirmAction.row);
               }}
             >
-              {confirmAction?.kind === 'payment' ? 'Confirmar' : 'Aplicar crédito'}
+              {confirmAction?.kind === 'payment' ? 'Confirmar' : 'Previsualizar crédito'}
             </Button>
           </DialogFooter>
         </DialogContent>
