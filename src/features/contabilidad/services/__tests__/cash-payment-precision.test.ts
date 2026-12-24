@@ -38,6 +38,7 @@ vi.mock('@/features/contabilidad-formal/services/posting-engine', () => ({
   postEvento: postEventoMock,
 }));
 
+import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { AccountingCashOperationsMutationService } from '../accounting-cash-operations-mutation-service';
 
 function versionedInterestSnapshot() {
@@ -376,8 +377,12 @@ describe('cash payment precision', () => {
   );
 
   it.each(['debt', 'loan'] as const)(
-    'accumulates exact functional currency for a %s payment',
+    'preserves actual cash and historical carrying value for a %s payment',
     async (kind) => {
+      const date = new Date();
+      const evidence = buildAppliedFxEvidence({ originalAmount: 1, originalCurrency: 'USD',
+        functionalCurrency: 'CUP', exchangeRate: 10, convertedAmount: 10,
+        rateEffectiveAt: date, source: 'test-origination' });
       const obligation = {
         montoDeuda: 1,
         montoPagado: 0,
@@ -385,10 +390,12 @@ describe('cash payment precision', () => {
         montoPagadoFuncional: 0,
         monedaOriginal: 'USD',
         monedaFuncional: 'CUP',
+        ...evidence, tasaCambio: 10, rateEffectiveAt: date,
       };
       if (kind === 'debt') {
         tx.deudaCash.findFirst.mockResolvedValue({
           ...versionedInterestSnapshot(),
+          montoCapital: 1,
           id: 'debt-1',
           tenantId: 'tenant-1',
           estado: 'ACTIVO',
@@ -399,6 +406,7 @@ describe('cash payment precision', () => {
       } else {
         tx.prestamoCash.findFirst.mockResolvedValue({
           ...versionedInterestSnapshot(),
+          montoCapital: 1,
           id: 'loan-1',
           tenantId: 'tenant-1',
           estado: 'ACTIVO',
@@ -436,7 +444,7 @@ describe('cash payment precision', () => {
           fxEvidenceVersion: 1,
         });
         expect(tx.cuentaPorPagar.update.mock.calls.at(-1)?.[0].data.montoPagadoFuncional.toString())
-          .toBe('3.69');
+          .toBe('0.123');
         expect(tx.cuentaBancaria.update.mock.calls.at(-1)?.[0].data.saldo.decrement)
           .toBe(3.69);
       } else {
@@ -461,7 +469,7 @@ describe('cash payment precision', () => {
           fxEvidenceVersion: 1,
         });
         expect(tx.cuentaPorCobrar.updateMany.mock.calls.at(-1)?.[0].data.montoPagadoFuncional.toString())
-          .toBe('3.69');
+          .toBe('0.123');
         expect(tx.cuentaBancaria.update.mock.calls.at(-1)?.[0].data.saldo.increment)
           .toBe(3.69);
       }

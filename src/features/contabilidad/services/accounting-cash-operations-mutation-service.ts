@@ -9,6 +9,7 @@ import { getRequiredTenantAccountingPolicy } from './tenant-accounting-policy-se
 import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { resolveCashDebtCurrencyAmounts } from '@/features/contabilidad/services/cash-debt-payment-valuation';
 import { buildCashPaymentEvent } from '@/features/contabilidad-formal/lib/cash-payment-event-builder';
+import { calculateCashFxSettlement, type CashFxSettlement } from '@/features/contabilidad-formal/lib/cash-fx-settlement';
 import { cashPaymentAllocationFingerprint } from '@/features/contabilidad-formal/lib/cash-payment-allocation-fingerprint';
 import { calculateCashObligationPaymentAllocation } from '@/features/contabilidad-formal/lib/cash-obligation-payment-allocation';
 import { postEvento } from '@/features/contabilidad-formal/services/posting-engine';
@@ -127,6 +128,7 @@ function buildCashInterestAllocationRecord(input: {
   principalFunctional: Prisma.Decimal;
   functionalCurrency: string;
   fxEvidenceFingerprint: string | null;
+  settlement?: CashFxSettlement;
 }) {
   const { interestAllocation: calculation } = input;
   const record = {
@@ -163,7 +165,7 @@ function buildCashInterestAllocationRecord(input: {
     functionalCurrency: input.functionalCurrency,
     fxEvidenceFingerprint: input.fxEvidenceFingerprint,
   };
-  return { ...record, eventFingerprint: cashPaymentAllocationFingerprint(record) };
+  return { ...record, eventFingerprint: cashPaymentAllocationFingerprint(record, input.settlement) };
 }
 
 export function validateCashPaymentAmount(amount: number): Prisma.Decimal {
@@ -839,22 +841,8 @@ export const AccountingCashOperationsMutationService = {
         interestAllocation.moratoryAccruedThisPeriod,
       );
       const nuevoTotalDeuda = totalDeuda.plus(interesOrdinarioRegistrado).plus(interesMoratorioRegistrado);
-      const totalFuncional = prestamo.cuentaPorCobrar.montoDeudaFuncional;
-      const pagadoFuncional = prestamo.cuentaPorCobrar.montoPagadoFuncional;
-      if (
-        pagadoFuncional == null ||
-        prestamo.cuentaPorCobrar.montoDeudaFuncional == null ||
-        String(prestamo.cuentaPorCobrar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion
-      ) {
+      if (String(prestamo.cuentaPorCobrar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion) {
         throw new ActionError('La valuación funcional histórica no está disponible', 'FX_EVIDENCE_REQUIRED');
-      }
-      const interesFuncional = interesOrdinarioRegistrado.plus(interesMoratorioRegistrado)
-        .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      const nuevoTotalFuncional = new Prisma.Decimal(totalFuncional).plus(interesFuncional);
-      const nuevoPagadoFuncional = new Prisma.Decimal(pagadoFuncional)
-        .plus(montoFuncional).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      if (nuevoPagadoFuncional.gt(nuevoTotalFuncional)) {
-        throw new ActionError('El pago excede el saldo funcional pendiente', 'VALIDATION_ERROR');
       }
       const moratoryFunctional = interestAllocation.allocation.allocated.moratoryInterest
         .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
@@ -864,6 +852,15 @@ export const AccountingCashOperationsMutationService = {
       if (principalFunctional.isNegative()) {
         throw new ActionError('La distribución funcional del pago no conserva el total', 'FX_EVIDENCE_REQUIRED');
       }
+      const fx = calculateCashFxSettlement({
+        kind: 'loan', account: prestamo.cuentaPorCobrar, capital: prestamo.montoCapital,
+        originalCurrency: monedaObligacion, functionalCurrency: monedaFuncional,
+        principalBefore: interestAllocation.principalBefore, principalAfter: interestAllocation.principalAfter,
+        principalCash: principalFunctional, totalAfter: nuevoTotalDeuda,
+        paidAfter: new Prisma.Decimal(prestamo.cuentaPorCobrar.montoPagado).plus(paymentAmount),
+      });
+      const nuevoTotalFuncional = fx.total;
+      const nuevoPagadoFuncional = fx.paid;
       const fechaReconciliacion = paymentOperationDate;
       const evidenciaFxPago = buildAppliedFxEvidence({
         originalAmount: paymentAmount.toNumber(),
@@ -897,6 +894,7 @@ export const AccountingCashOperationsMutationService = {
           functionalCurrency: monedaFuncional,
           exchangeRate: tasaAplicada.toFixed(10),
           rateEffectiveAt: fechaReconciliacion.toISOString(),
+          ...(fx.settlement ? { cashSettlement: fx.settlement } : {}),
         },
         fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
         fxEvidenceVersion: evidenciaFxPago.fxEvidenceVersion,
@@ -974,8 +972,9 @@ export const AccountingCashOperationsMutationService = {
         functionalCurrency: reconciliacion.functionalCurrency ?? monedaFuncional,
         exchangeRate: reconciliacion.tasaCambio,
         fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-        interest: interestAllocation.allocation.allocated.ordinaryInterest,
-        moratoryInterest: interestAllocation.allocation.allocated.moratoryInterest,
+        interest: ordinaryFunctional,
+        moratoryInterest: moratoryFunctional,
+        differenceFx: fx.settlement?.differenceFx,
         treasuryAccountType: cuentaBancaria.tipoCuenta,
         fecha: reconciliacion.fechaReconciliacion,
         reference: idempotencyKey ?? reconciliacion.reconciliacionId,
@@ -994,6 +993,7 @@ export const AccountingCashOperationsMutationService = {
           principalFunctional,
           functionalCurrency: monedaFuncional,
           fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
+          settlement: fx.settlement,
         }),
       });
       return { reconciliacion, replayed: false };
@@ -1560,22 +1560,8 @@ export const AccountingCashOperationsMutationService = {
         interestAllocation.moratoryAccruedThisPeriod,
       );
       const nuevoTotalDeuda = totalDeuda.plus(interesOrdinarioRegistrado).plus(interesMoratorioRegistrado);
-      const totalFuncional = deuda.cuentaPorPagar.montoDeudaFuncional;
-      const pagadoFuncional = deuda.cuentaPorPagar.montoPagadoFuncional;
-      if (
-        pagadoFuncional == null ||
-        deuda.cuentaPorPagar.montoDeudaFuncional == null ||
-        String(deuda.cuentaPorPagar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion
-      ) {
+      if (String(deuda.cuentaPorPagar.monedaOriginal ?? '').trim().toUpperCase() !== monedaObligacion) {
         throw new ActionError('La valuación funcional histórica no está disponible', 'FX_EVIDENCE_REQUIRED');
-      }
-      const interesFuncional = interesOrdinarioRegistrado.plus(interesMoratorioRegistrado)
-        .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      const nuevoTotalFuncional = new Prisma.Decimal(totalFuncional).plus(interesFuncional);
-      const nuevoPagadoFuncional = new Prisma.Decimal(pagadoFuncional)
-        .plus(montoFuncional).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-      if (nuevoPagadoFuncional.gt(nuevoTotalFuncional)) {
-        throw new ActionError('El pago excede el saldo funcional pendiente', 'VALIDATION_ERROR');
       }
       const moratoryFunctional = interestAllocation.allocation.allocated.moratoryInterest
         .mul(tasaAplicada).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
@@ -1585,6 +1571,15 @@ export const AccountingCashOperationsMutationService = {
       if (principalFunctional.isNegative()) {
         throw new ActionError('La distribución funcional del pago no conserva el total', 'FX_EVIDENCE_REQUIRED');
       }
+      const fx = calculateCashFxSettlement({
+        kind: 'debt', account: deuda.cuentaPorPagar, capital: deuda.montoCapital,
+        originalCurrency: monedaObligacion, functionalCurrency: monedaFuncional,
+        principalBefore: interestAllocation.principalBefore, principalAfter: interestAllocation.principalAfter,
+        principalCash: principalFunctional, totalAfter: nuevoTotalDeuda,
+        paidAfter: new Prisma.Decimal(deuda.cuentaPorPagar.montoPagado).plus(paymentAmount),
+      });
+      const nuevoTotalFuncional = fx.total;
+      const nuevoPagadoFuncional = fx.paid;
       const fechaReconciliacion = paymentOperationDate;
       const evidenciaFxPago = buildAppliedFxEvidence({
         originalAmount: paymentAmount.toNumber(),
@@ -1618,6 +1613,7 @@ export const AccountingCashOperationsMutationService = {
             functionalCurrency: monedaFuncional,
             exchangeRate: tasaAplicada.toFixed(10),
             rateEffectiveAt: fechaReconciliacion.toISOString(),
+            ...(fx.settlement ? { cashSettlement: fx.settlement } : {}),
           },
           fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
           fxEvidenceVersion: evidenciaFxPago.fxEvidenceVersion,
@@ -1683,8 +1679,9 @@ export const AccountingCashOperationsMutationService = {
         functionalCurrency: reconciliacion.functionalCurrency ?? monedaFuncional,
         exchangeRate: reconciliacion.tasaCambio,
         fxEvidenceFingerprint: reconciliacion.fxEvidenceFingerprint,
-        interest: interestAllocation.allocation.allocated.ordinaryInterest,
-        moratoryInterest: interestAllocation.allocation.allocated.moratoryInterest,
+        interest: ordinaryFunctional,
+        moratoryInterest: moratoryFunctional,
+        differenceFx: fx.settlement?.differenceFx,
         treasuryAccountType: cuentaBancaria.tipoCuenta,
         fecha: reconciliacion.fechaReconciliacion,
         reference: idempotencyKey ?? reconciliacion.reconciliacionId,
@@ -1703,6 +1700,7 @@ export const AccountingCashOperationsMutationService = {
           principalFunctional,
           functionalCurrency: monedaFuncional,
           fxEvidenceFingerprint: evidenciaFxPago.fxEvidenceFingerprint,
+          settlement: fx.settlement,
         }),
       });
       return { reconciliacion, replayed: false };

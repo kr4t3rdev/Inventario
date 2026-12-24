@@ -27,6 +27,7 @@
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { FORMA_PAGO_ANTICIPO_PAGO } from '@/lib/constants/anticipos';
+import { readCashFxSettlement, verifyCashFxSettlement } from '../lib/cash-fx-settlement';
 import { resolveAppliedReconciliationAmount } from '@/features/contabilidad/domain/applied-reconciliation-amount';
 import { verifyAppliedFxEvidence } from '@/features/contabilidad/domain/fx-evidence';
 import { exchangeRateProvider } from '@/features/contabilidad/services/exchange-rate-provider';
@@ -1004,6 +1005,7 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		if (!esDeuda && !esPrestamo) continue;
 		const origenTipo = esDeuda ? 'reconciliacion_gasto' : 'reconciliacion_venta';
 		const asignacion = pago.cashInterestAllocation;
+		const liquidacion = readCashFxSettlement(pago.fxEvidenceJson);
 		const obligacion = esDeuda
 			? deudasCash.find((item) => item.id === pago.deudaCashId)
 			: prestamosCash.find((item) => item.id === pago.prestamoCashId);
@@ -1034,13 +1036,15 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 				.equals(asignacion.paymentAmount) &&
 			asignacion.moratoryFunctional.plus(asignacion.ordinaryFunctional).plus(asignacion.principalFunctional)
 				.equals(asignacion.functionalAmount) && asientoValido &&
-			cashPaymentAllocationFingerprint(asignacion) === asignacion.eventFingerprint);
+			liquidacion !== null && (!liquidacion || verifyCashFxSettlement(liquidacion, esDeuda ? 'debt' : 'loan', asignacion)) &&
+			cashPaymentAllocationFingerprint(asignacion, liquidacion) === asignacion.eventFingerprint);
 		const evento = buildCashPaymentEvent({
 			obligation: esDeuda ? 'debt' : 'loan', reconciliationId: pago.reconciliacionId,
 			amount: pago.monto, currency: pago.moneda, functionalAmount: pago.montoConvertido ?? 0,
 			functionalCurrency: pago.functionalCurrency ?? '', exchangeRate: pago.tasaCambio,
-			fxEvidenceFingerprint: pago.fxEvidenceFingerprint, interest: asignacion?.ordinaryAllocated,
-			moratoryInterest: asignacion?.moratoryAllocated, treasuryAccountType: tipoCuenta,
+			fxEvidenceFingerprint: pago.fxEvidenceFingerprint, interest: liquidacion ? asignacion?.ordinaryFunctional : asignacion?.ordinaryAllocated,
+			moratoryInterest: liquidacion ? asignacion?.moratoryFunctional : asignacion?.moratoryAllocated,
+			differenceFx: liquidacion?.differenceFx, treasuryAccountType: tipoCuenta,
 			fecha: pago.fechaReconciliacion, reference: pago.idempotencyKey ?? pago.reconciliacionId,
 		});
 		candidatos.push({
