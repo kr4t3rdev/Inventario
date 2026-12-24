@@ -22,6 +22,7 @@
  */
 import { Prisma } from '@/generated/prisma/client';
 import { ActionError } from '@/lib/server-actions';
+import { endOfDay } from '@/lib/date-range';
 import { decimalFuncional } from '@/features/contabilidad-formal/services/decimal-contable';
 import {
 	insertarAsientoConNumeracion,
@@ -73,6 +74,7 @@ export interface ResultadoCierreFormal {
  * @param {'DEBE' | 'HABER'} lado - Lado contable de la línea.
  * @param {number} orden - Número de orden de la línea.
  * @param {string} referencia - Referencia legible de la línea.
+ * @param {string | undefined} monedaFuncional - Moneda de la política contable.
  * @returns {LineaAsientoResuelta} Línea lista para persistir.
  */
 function lineaDeLado(
@@ -81,14 +83,21 @@ function lineaDeLado(
 	lado: 'DEBE' | 'HABER',
 	orden: number,
 	referencia: string,
+	monedaFuncional: string | undefined,
 ): LineaAsientoResuelta {
+	if (!monedaFuncional) {
+		throw new ActionError(
+			'El tenant no tiene moneda funcional configurada en su política contable',
+			'MONEDA_FUNCIONAL_INCONSISTENTE',
+		);
+	}
 	const valor = decimalFuncional(String(monto));
 	return {
 		orden,
 		cuentaId,
 		debe: lado === 'DEBE' ? valor : new Prisma.Decimal(0),
 		haber: lado === 'HABER' ? valor : new Prisma.Decimal(0),
-		monedaOriginal: 'CUP',
+		monedaOriginal: monedaFuncional,
 		montoOriginal: valor,
 		tasaCambio: null,
 		fxEvidenceFingerprint: null,
@@ -204,6 +213,12 @@ export async function generarAsientoCierre(
 		: [];
 	const tipoPorCuenta = new Map(cuentas.map((cuenta) => [cuenta.cuentaContableId, cuenta.tipo]));
 
+	const policy = saldos.length ? await tx.tenantAccountingPolicy.findUnique({
+		where: { tenantId: params.tenantId },
+		select: { functionalCurrencyCode: true },
+	}) : null;
+	const monedaFuncional = policy?.functionalCurrencyCode?.trim().toUpperCase();
+
 	let neto = new Prisma.Decimal(0);
 	const lineas: LineaAsientoResuelta[] = [];
 	for (const suma of saldos) {
@@ -227,6 +242,7 @@ export async function generarAsientoCierre(
 				ladoCierre,
 				lineas.length + 1,
 				'Cierre',
+				monedaFuncional,
 			),
 		);
 		neto = tipo === 'INGRESO' ? neto.plus(saldo) : neto.minus(saldo);
@@ -245,6 +261,7 @@ export async function generarAsientoCierre(
 				neto.gt(0) ? 'HABER' : 'DEBE',
 				lineas.length + 1,
 				'Resultado del período',
+				monedaFuncional,
 			),
 		);
 	}
@@ -278,8 +295,9 @@ export async function generarAsientoCierre(
 	// El cierre pertenece al período que cierra: si se aprueba con posterioridad
 	// a su fin, se fecha el último día del período.
 	const hoy = params.fecha ?? new Date();
+	const finCivil = endOfDay(periodo.fechaFin.toISOString());
 	const fechaContable =
-		hoy < periodo.fechaInicio || hoy > periodo.fechaFin ? periodo.fechaFin : hoy;
+		hoy < periodo.fechaInicio || hoy > finCivil ? finCivil : hoy;
 
 	const resultado = await insertarAsientoConNumeracion(
 		tx,
