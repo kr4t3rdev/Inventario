@@ -12,6 +12,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { withAction, ActionError } from "@/lib/server-actions";
 import { addDays } from "@/lib/date-utils";
 import { acquireAccountingTenantLock } from "@/features/contabilidad/services/accounting-tenant-lock-service";
+import { deleteAffiliateHistorySafeLicense } from "@/features/affiliate/services/license-history-service";
 import { createTenantForUser } from "@/lib/services/tenant-factory";
 import { resolveLicenseDurationDays } from "@/lib/services/license-duration";
 import {
@@ -1588,9 +1589,7 @@ export const deleteLicenciaAction = withAction(
 	async (id: string, user: AuthenticatedUser) => {
 		if (user.role !== "admin")
 			throw new ActionError("Acceso restringido", "FORBIDDEN");
-		await prisma.tenantLicense.delete({
-			where: { tenantLicenseId: id },
-		});
+		await prisma.$transaction(tx => deleteAffiliateHistorySafeLicense(tx, id));
 		revalidatePath("/admin");
 		return { success: true };
 	},

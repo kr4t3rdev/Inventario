@@ -1277,6 +1277,9 @@ describe('Admin Server Actions', () => {
 
     it('deleteLicenciaAction usa tenantLicenseId', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
+      const lockClient = { ...prisma, $executeRaw: vi.fn() };
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (cb: any) => cb(lockClient));
+      vi.mocked(prisma.tenantLicense.findUnique).mockResolvedValue({ tenantLicenseId: 'lic-1', tenantId: 'tenant-1', _count: { confirmedAffiliateReferrals: 0, sourceAffiliateCommissions: 0, appliedAffiliateCommissions: 0 } } as never);
       vi.mocked(prisma.tenantLicense.delete).mockResolvedValue({
         tenantLicenseId: 'lic-1',
       } as any);
