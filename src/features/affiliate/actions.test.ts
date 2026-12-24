@@ -55,6 +55,7 @@ vi.mock('@/lib/prisma', () => {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
+    $executeRaw: vi.fn().mockResolvedValue(1),
     $transaction: vi.fn(async (input: any) => {
       if (Array.isArray(input)) {
         return Promise.all(input);
@@ -211,10 +212,11 @@ describe('affiliate actions', () => {
       isDemo: false,
       activa: true,
       expiracion: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      listPriceUsd: 75,
       plan: { precio: 75 },
     } as never);
     vi.mocked(prisma.affiliateCommissionLedger.findFirst).mockResolvedValue(null as never);
-    vi.mocked(prisma.affiliateReferral.count).mockResolvedValue(10 as never);
+    vi.mocked(prisma.affiliateReferral.count).mockResolvedValue(11 as never);
     vi.mocked(prisma.affiliateReferral.updateMany).mockResolvedValue({ count: 1 } as never);
     vi.mocked(prisma.affiliateReferral.update).mockResolvedValue({ referralId: 'ref-1' } as never);
     vi.mocked(prisma.affiliateCommissionLedger.create).mockResolvedValue({ ledgerId: 'ledger-1' } as never);

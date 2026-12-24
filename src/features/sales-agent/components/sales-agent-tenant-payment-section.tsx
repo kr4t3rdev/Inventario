@@ -76,6 +76,7 @@ export function SalesAgentTenantPaymentSection({
       tenantId: selected.tenantId,
       tenantLicenseId: selected.tenantLicenseId,
       amountPaidUsd: selected.amountUsd ? Number(selected.amountUsd) : undefined,
+      expectedPaymentCycleEndsAt: new Date(selected.cycleEndsAt).toISOString(),
       idempotencyKey: `sales-agent:${selected.tenantLicenseId}:${selected.cycleEndsAt}`,
     });
     setSubmitting(false);

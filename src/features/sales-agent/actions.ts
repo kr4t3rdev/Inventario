@@ -18,6 +18,7 @@ const confirmPaymentSchema = z.object({
   tenantLicenseId: z.string().min(1),
   idempotencyKey: z.string().min(1).max(191),
   amountPaidUsd: z.coerce.number().positive().optional(),
+  expectedPaymentCycleEndsAt: z.iso.datetime().optional(),
 }).strict();
 
 const dashboardSchema = z.object({
@@ -131,6 +132,7 @@ export const getAdminSalesAgentPayoutsAction = withAction(
             salesAgentReferralId: true,
             referredTenant: {
               select: {
+                _count: { select: { memberships: { where: { isActive: true, user: { isActive: true } } } } },
                 licencias: {
                   where: {
                     activa: true,
@@ -163,7 +165,7 @@ export const getAdminSalesAgentPayoutsAction = withAction(
       const tier = calculateSalesAgentTier(
         agent.salesAgentReferrals.map((referral) => ({
           tenantId: referral.salesAgentReferralId,
-          referralIsActive: true,
+          referralIsActive: referral.referredTenant._count.memberships > 0,
           licenses: referral.referredTenant.licencias.map((license) => ({
             active: true,
             expiresAt: license.expiracion,
@@ -286,10 +288,10 @@ export const getSalesAgentDashboardAction = withAction(
           referredTenant: {
             select: {
               nombre: true,
+              _count: { select: { memberships: { where: { isActive: true, user: { isActive: true } } } } },
               licencias: {
                 where: { isDemo: false, isAdminTest: false },
                 orderBy: { expiracion: 'desc' },
-                take: 1,
                 select: {
                   activa: true,
                   expiracion: true,
@@ -362,19 +364,20 @@ export const getSalesAgentDashboardAction = withAction(
     const now = new Date();
     const tier = calculateSalesAgentTier(
       referrals.map((referral) => {
-        const license = referral.referredTenant.licencias[0];
         return {
           tenantId: referral.salesAgentReferralId,
-          referralIsActive: referral.status === 'attributed',
-          licenses: license
-            ? [{ active: license.activa, expiresAt: license.expiracion }]
-            : [],
+          referralIsActive: referral.status === 'attributed' && referral.referredTenant._count.memberships > 0,
+          licenses: referral.referredTenant.licencias.map((license) => ({
+            active: license.activa, expiresAt: license.expiracion,
+          })),
         };
       }),
       now,
     );
     const normalizedReferrals = referrals.map((referral) => {
-      const license = referral.referredTenant.licencias[0] ?? null;
+      const activeLicense = referral.referredTenant.licencias.find((license) =>
+        license.activa && license.expiracion > now);
+      const license = activeLicense ?? referral.referredTenant.licencias[0] ?? null;
       return {
         salesAgentReferralId: referral.salesAgentReferralId,
         status: referral.status,
@@ -383,7 +386,7 @@ export const getSalesAgentDashboardAction = withAction(
           commercialName: referral.referredTenant.nombre,
           plan: license?.plan?.nombre ?? null,
           licenseStatus:
-            license?.activa && license.expiracion > now
+            activeLicense && referral.referredTenant._count.memberships > 0
               ? 'active'
               : license
                 ? 'inactive'

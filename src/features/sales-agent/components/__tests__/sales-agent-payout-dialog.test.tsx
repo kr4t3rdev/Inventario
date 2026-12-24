@@ -54,6 +54,15 @@ describe('SalesAgentPayoutDialog', () => {
     expect(screen.getByRole('button', { name: 'Confirmar pago' })).toBeVisible();
   });
 
+  it('R29 #214 shows the same half-cent rounding as the settlement calculator', () => {
+    render(<SalesAgentPayoutDialog open
+      agent={{ userId: 'agent-1', name: 'Ana', availableUsd: 0.03, phone: null }}
+      onOpenChange={vi.fn()} onConfirmed={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /usar saldo total/i }));
+    fireEvent.change(screen.getByLabelText(/tasa cup\/usd/i), { target: { value: '300.5' } });
+    expect(screen.getByText(/9.02 CUP/)).toBeInTheDocument();
+  });
+
   it('reuses one idempotency key for double submit and retry after a lost response', async () => {
     let rejectFirstRequest: ((reason?: unknown) => void) | undefined;
     vi.mocked(confirmSalesAgentPayoutAction)

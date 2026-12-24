@@ -71,6 +71,7 @@ vi.mock('@/lib/prisma', () => {
       update: vi.fn(),
       delete: vi.fn(),
       updateMany: vi.fn(),
+      updateManyAndReturn: vi.fn(),
     },
     auditLog: { create: vi.fn() },
   };
@@ -1276,6 +1277,9 @@ describe('Admin Server Actions', () => {
 
     it('deleteLicenciaAction usa tenantLicenseId', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
+      const lockClient = { ...prisma, $executeRaw: vi.fn() };
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (cb: any) => cb(lockClient));
+      vi.mocked(prisma.tenantLicense.findUnique).mockResolvedValue({ tenantLicenseId: 'lic-1', tenantId: 'tenant-1', _count: { confirmedAffiliateReferrals: 0, sourceAffiliateCommissions: 0, appliedAffiliateCommissions: 0 } } as never);
       vi.mocked(prisma.tenantLicense.delete).mockResolvedValue({
         tenantLicenseId: 'lic-1',
       } as any);
@@ -1302,8 +1306,10 @@ describe('Admin Server Actions', () => {
           expiracion: new Date('2026-01-02T00:00:00.000Z'),
         },
       ] as any);
-      vi.mocked(prisma.tenantLicense.updateMany).mockResolvedValue({ count: 2 } as any);
-
+      vi.mocked(prisma.tenantLicense.updateManyAndReturn).mockResolvedValue([
+        { tenantLicenseId: 'lic-exp-1', tenantId: 'tenant-1', expiracion: new Date('2026-01-01T00:00:00.000Z') },
+        { tenantLicenseId: 'lic-exp-2', tenantId: 'tenant-2', expiracion: new Date('2026-01-02T00:00:00.000Z') },
+      ] as never);
       const r = await cleanupExpiredDemoLicenciasAction({} as any);
 
       expect(r.success).toBe(true);
@@ -1321,13 +1327,13 @@ describe('Admin Server Actions', () => {
           },
         }),
       );
-      expect(prisma.tenantLicense.updateMany).toHaveBeenCalledWith({
+      expect(prisma.tenantLicense.updateManyAndReturn).toHaveBeenCalledWith({
         where: {
-          tenantLicenseId: {
-            in: ['lic-exp-1', 'lic-exp-2'],
-          },
+          isDemo: true, activa: true, expiracion: { lt: expect.any(Date) },
+          tenantLicenseId: { in: ['lic-exp-1', 'lic-exp-2'] },
         },
         data: { activa: false },
+        select: { tenantLicenseId: true, tenantId: true, expiracion: true },
       });
       expect(expectActionSuccess(r).data).toEqual(
         expect.objectContaining({
@@ -1339,6 +1345,7 @@ describe('Admin Server Actions', () => {
 
     it('convertDemoToPaidPlanAction convierte la demo sin perder el tenant', async () => {
       vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (cb: any) => cb({ ...prisma, $executeRaw: vi.fn() }));
       vi.mocked(prisma.tenantLicense.findUnique).mockResolvedValue({
         tenantLicenseId: 'lic-demo',
         tenantId: 'tenant-demo',
@@ -1379,7 +1386,7 @@ describe('Admin Server Actions', () => {
       });
       expect(prisma.tenantLicense.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { tenantLicenseId: 'lic-demo' },
+          where: { tenantLicenseId: 'lic-demo', isDemo: true },
           data: expect.objectContaining({
             isDemo: false,
             activa: true,

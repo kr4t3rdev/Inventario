@@ -15,9 +15,9 @@ vi.mock('@/lib/services/plan-pricing', () => ({
   isTenantReferred: vi.fn().mockResolvedValue(false),
 }));
 vi.mock('@/features/sales-agent/services/payment-service', () => ({
-  confirmSalesAgentTenantPayment: vi
+  confirmSalesAgentTenantPaymentInTransaction: vi
     .fn()
-    .mockResolvedValue({ credited: true, duplicate: false, ledgerId: 'ledger-1' }),
+    .mockResolvedValue({ result: { credited: true, duplicate: false, ledgerId: 'ledger-1' }, deliveryIds: [] }),
 }));
 vi.mock('@/features/affiliate/actions', () => ({
   confirmReferredTenantPaymentAction: vi
@@ -51,7 +51,7 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { renewLicenciaAction } from '@/features/admin/actions';
-import { confirmSalesAgentTenantPayment } from '@/features/sales-agent/services/payment-service';
+import { confirmSalesAgentTenantPaymentInTransaction } from '@/features/sales-agent/services/payment-service';
 
 const adminUser: AuthenticatedUser = {
   userId: 'admin-1',
@@ -93,6 +93,9 @@ const planPro = {
 
 function buildTx(overrides: Record<string, unknown> = {}): any {
   return {
+    $executeRaw: vi.fn().mockResolvedValue(0),
+    salesAgentReferral: prisma.salesAgentReferral,
+    affiliateReferral: prisma.affiliateReferral,
     tenantLicense: {
       findUnique: vi.fn().mockResolvedValue(licenseActive),
       update: vi.fn().mockResolvedValue({ ...licenseActive, expiracion: new Date('2026-04-11T00:00:00.000Z'), planId: 'plan-basic' }),
@@ -103,8 +106,9 @@ function buildTx(overrides: Record<string, unknown> = {}): any {
     tenantLicensePayment: {
       create: vi.fn().mockResolvedValue({ tenantLicensePaymentId: 'pay-1' }),
       findUnique: vi.fn().mockResolvedValue(null),
+      findUniqueOrThrow: vi.fn().mockResolvedValue({ tenantLicensePaymentId: 'pay-1' }),
     },
-    auditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }) },
+    auditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }), findFirst: vi.fn() },
     ...overrides,
   };
 }
@@ -115,8 +119,6 @@ describe('renewLicenciaAction', () => {
     vi.setSystemTime(now);
     vi.clearAllMocks();
     vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
-    // default peek para el chequeo de referido: el admin action consulta
-    // salesAgentReferral/affiliateReferral fuera de tx antes de actualizar
     vi.mocked(prisma.tenantLicense.findUnique).mockResolvedValue({
       tenantId: 'tenant-1',
     } as never);
@@ -147,7 +149,7 @@ describe('renewLicenciaAction', () => {
     expect(tx.user.updateMany).not.toHaveBeenCalled();
     expect(tx.auditLog.create).toHaveBeenCalledOnce();
     expect(tx.tenantLicensePayment.create).not.toHaveBeenCalled();
-    expect(confirmSalesAgentTenantPayment).not.toHaveBeenCalled();
+    expect(confirmSalesAgentTenantPaymentInTransaction).not.toHaveBeenCalled();
     expect(expectActionSuccess(result).data).toEqual(expect.objectContaining({
       tenantLicenseId: 'lic-1',
       newPlanId: 'plan-basic',
@@ -229,32 +231,32 @@ describe('renewLicenciaAction', () => {
       }),
     }));
     expect(expectActionSuccess(result).data?.registeredPaymentId).toBe('pay-1');
-    expect(confirmSalesAgentTenantPayment).not.toHaveBeenCalled();
+    expect(confirmSalesAgentTenantPaymentInTransaction).not.toHaveBeenCalled();
   });
 
-  it('invoca confirmSalesAgentTenantPayment fuera de tx cuando registerPayment y referido por gestor', async () => {
+  it('invoca confirmSalesAgentTenantPaymentInTransaction dentro de tx cuando registerPayment y referido por gestor', async () => {
     vi.mocked(prisma.salesAgentReferral.findUnique).mockResolvedValue({
       salesAgentReferralId: 'sar-1',
     } as never);
     const tx = buildTx();
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb(tx));
-    vi.mocked(confirmSalesAgentTenantPayment).mockResolvedValue({ credited: true, duplicate: false, ledgerId: 'ledger-referred' });
+    vi.mocked(confirmSalesAgentTenantPaymentInTransaction).mockResolvedValue({ result: { credited: true, duplicate: false, ledgerId: 'ledger-referred' }, deliveryIds: [] });
 
     const result = await renewLicenciaAction({
       tenantLicenseId: 'lic-1',
       planId: 'plan-basic',
       registerPayment: true,
-      amountPaidUsd: 40,
+      amountPaidUsd: 35,
       idempotencyKey: 'renewal:tenant-1:2026-04',
     });
 
     expect(result.success).toBe(true);
     expect(tx.tenantLicensePayment.create).not.toHaveBeenCalled();
-    expect(confirmSalesAgentTenantPayment).toHaveBeenCalledWith(expect.objectContaining({
+    expect(confirmSalesAgentTenantPaymentInTransaction).toHaveBeenCalledWith(tx, expect.objectContaining({
       tenantId: 'tenant-1',
       tenantLicenseId: 'lic-1',
       idempotencyKey: 'renewal:tenant-1:2026-04',
-      amountPaidUsd: 40,
+      amountPaidUsd: new Prisma.Decimal(35),
       confirmedByAdminId: 'admin-1',
     }));
     expect(expectActionSuccess(result).data?.commissionCredited).toBe(true);
@@ -281,8 +283,12 @@ describe('renewLicenciaAction', () => {
     const tx = buildTx({
       tenantLicensePayment: {
         create: vi.fn().mockResolvedValue({ tenantLicensePaymentId: 'pay-1' }),
-        findUnique: vi.fn().mockResolvedValue({ tenantLicensePaymentId: 'pay-existing' }),
+        findUnique: vi.fn().mockResolvedValue({
+          tenantLicensePaymentId: 'pay-existing', tenantId: 'tenant-1', tenantLicenseId: 'lic-1',
+          status: 'confirmed', amountPaidUsd: new Prisma.Decimal(40), licenseExpirationSnapshot: new Date('2026-04-11T00:00:00.000Z'),
+        }),
       },
+      auditLog: { findFirst: vi.fn().mockResolvedValue({ detalles: { previousExpiracion: currentExpiracion.toISOString(), previousPlanId: 'plan-basic', newPlanId: 'plan-basic', newExpiracion: '2026-04-11T00:00:00.000Z' } }) },
     });
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb(tx));
 
@@ -298,6 +304,7 @@ describe('renewLicenciaAction', () => {
     expect(tx.tenantLicensePayment.create).not.toHaveBeenCalled();
     expect(expectActionSuccess(result).data?.duplicate).toBe(true);
     expect(expectActionSuccess(result).data?.registeredPaymentId).toBe('pay-existing');
+    expect(tx.tenantLicense.update).not.toHaveBeenCalled();
   });
 
   it('registra pago sin comisión cuando el tenant es referido por afiliado', async () => {
@@ -311,13 +318,13 @@ describe('renewLicenciaAction', () => {
       tenantLicenseId: 'lic-1',
       planId: 'plan-basic',
       registerPayment: true,
-      amountPaidUsd: 40,
+      amountPaidUsd: 35,
       idempotencyKey: 'renewal:tenant-1:2026-04',
     });
 
     expect(result.success).toBe(true);
     expect(tx.tenantLicensePayment.create).toHaveBeenCalled();
-    expect(confirmSalesAgentTenantPayment).not.toHaveBeenCalled();
+    expect(confirmSalesAgentTenantPaymentInTransaction).not.toHaveBeenCalled();
     expect(expectActionSuccess(result).data?.commissionCredited).toBe(false);
   });
 

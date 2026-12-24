@@ -90,6 +90,16 @@ describe('confirmSalesAgentPayout', () => {
     expect(deliverSalesAgentEmails).toHaveBeenCalledWith(['delivery-1']);
   });
 
+  it('R29 #215 does not settle a payout with no CUP value', async () => {
+    await expect(confirmSalesAgentPayout({
+      userId: 'agent-1', amountUsd: 0.01, exchangeRateCupPerUsd: 0.0001,
+      idempotencyKey: 'rounds-zero', processedByAdminId: 'admin-1',
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(updateBalance).not.toHaveBeenCalled();
+    expect(createPayout).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
   it('allows a full payout', async () => {
     await expect(confirmSalesAgentPayout({
       userId: 'agent-1',

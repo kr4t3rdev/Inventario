@@ -1,6 +1,7 @@
 import { Prisma } from '@/generated/prisma/client';
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma';
 import { ActionError } from '@/lib/server-actions';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 
 import { calculateRecurringCommission } from './commission-service';
@@ -17,6 +18,7 @@ export interface ConfirmSalesAgentTenantPaymentInput {
   tenantLicenseId: string;
   idempotencyKey: string;
   amountPaidUsd?: string | number | Prisma.Decimal;
+  expectedPaymentCycleEndsAt?: string;
   confirmedByAdminId: string;
 }
 
@@ -39,7 +41,36 @@ export async function confirmSalesAgentTenantPayment(
     : new Prisma.Decimal(input.amountPaidUsd).toDecimalPlaces(2);
 
   try {
-    const transactionResult = await prisma.$transaction(async (tx) => {
+    const transactionResult = await prisma.$transaction(
+      (tx) => confirmSalesAgentTenantPaymentInTransaction(tx, input),
+      { maxWait: 15_000, timeout: 30_000 },
+    );
+    if (transactionResult.deliveryIds.length) {
+      await deliverSalesAgentEmails(transactionResult.deliveryIds);
+    }
+    return transactionResult.result;
+  } catch (error) {
+    if (!isUniqueCollision(error)) throw error;
+    return resolvePaymentCollision(input, claimedAmount);
+  }
+}
+
+/** Persist payment, commission and notification intent in the caller's transaction. */
+export async function confirmSalesAgentTenantPaymentInTransaction(
+  tx: Prisma.TransactionClient,
+  input: ConfirmSalesAgentTenantPaymentInput,
+): Promise<{ result: ConfirmSalesAgentTenantPaymentResult; deliveryIds: string[] }> {
+      await acquireAccountingTenantLock(tx, input.tenantId);
+      const claimedAmount = input.amountPaidUsd === undefined
+        ? undefined
+        : new Prisma.Decimal(input.amountPaidUsd).toDecimalPlaces(2);
+      const existingByKey = await tx.tenantLicensePayment.findUnique({
+        where: { idempotencyKey: input.idempotencyKey },
+        select: paymentReplaySelect,
+      });
+      if (existingByKey && claimedAmount !== undefined) {
+        return { result: replayExplicitPayment(existingByKey, input, claimedAmount), deliveryIds: [] };
+      }
       const referral = await tx.salesAgentReferral.findUnique({
         where: { referredTenantId: input.tenantId },
         select: {
@@ -101,16 +132,13 @@ export async function confirmSalesAgentTenantPayment(
         throw new ActionError('El monto pagado no coincide con el monto exigible', 'PAYMENT_AMOUNT_MISMATCH');
       }
       const paymentCycleEndsAt = license.expiracion;
+      if (input.expectedPaymentCycleEndsAt !== undefined &&
+          input.expectedPaymentCycleEndsAt !== paymentCycleEndsAt.toISOString()) {
+        throw new ActionError('El ciclo de licencia cambió; actualiza la información', 'PAYMENT_CYCLE_CHANGED');
+      }
       const fingerprint = buildFingerprint(input, paymentCycleEndsAt, paidAmount.toFixed(2));
-      const existingByKey = await tx.tenantLicensePayment.findUnique({
-        where: { idempotencyKey: input.idempotencyKey },
-        select: {
-          immutableFingerprint: true,
-          commissionLedger: { select: { salesAgentCommissionLedgerId: true } },
-        },
-      });
       if (existingByKey) {
-        return resolveDuplicate(existingByKey, fingerprint, true);
+        return { result: resolveDuplicate(existingByKey, fingerprint, true), deliveryIds: [] };
       }
       const existingCycle = await tx.tenantLicensePayment.findUnique({
         where: {
@@ -125,7 +153,7 @@ export async function confirmSalesAgentTenantPayment(
         },
       });
       if (existingCycle) {
-        return resolveDuplicate(existingCycle, fingerprint, false);
+        return { result: resolveDuplicate(existingCycle, fingerprint, false), deliveryIds: [] };
       }
 
       const activeReferredTenants = await tx.salesAgentReferral.count({
@@ -248,19 +276,25 @@ export async function confirmSalesAgentTenantPayment(
         },
         deliveryIds,
       };
-    }, {
-      maxWait: 15_000,
-      timeout: 30_000,
-    });
-    if ('result' in transactionResult) {
-      await deliverSalesAgentEmails(transactionResult.deliveryIds);
-      return transactionResult.result;
-    }
-    return transactionResult;
-  } catch (error) {
-    if (!isUniqueCollision(error)) throw error;
-    return resolvePaymentCollision(input, claimedAmount);
+}
+
+/** Exact persisted cycle, never derived from the current license on explicit replay. */
+const paymentReplaySelect = {
+  immutableFingerprint: true,
+  paymentCycleEndsAt: true,
+  commissionLedger: { select: { salesAgentCommissionLedgerId: true } },
+} satisfies Prisma.TenantLicensePaymentSelect;
+
+function replayExplicitPayment(
+  existing: ExistingPayment & { paymentCycleEndsAt: Date },
+  input: ConfirmSalesAgentTenantPaymentInput,
+  amount: Prisma.Decimal,
+) {
+  if (input.expectedPaymentCycleEndsAt !== undefined &&
+      input.expectedPaymentCycleEndsAt !== existing.paymentCycleEndsAt.toISOString()) {
+    throw new ActionError('El pago no coincide con el evento confirmado', 'IDEMPOTENCY_CONFLICT');
   }
+  return resolveDuplicate(existing, buildFingerprint(input, existing.paymentCycleEndsAt, amount.toFixed(2)), true);
 }
 
 /**
@@ -324,6 +358,14 @@ async function resolvePaymentCollision(
   claimedAmount: Prisma.Decimal | undefined,
 ): Promise<ConfirmSalesAgentTenantPaymentResult> {
   return prisma.$transaction(async (tx) => {
+    await acquireAccountingTenantLock(tx, input.tenantId);
+    const winnerByKey = await tx.tenantLicensePayment.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      select: paymentReplaySelect,
+    });
+    if (winnerByKey && claimedAmount !== undefined) {
+      return replayExplicitPayment(winnerByKey, input, claimedAmount);
+    }
     const license = await tx.tenantLicense.findFirst({
       where: {
         tenantId: input.tenantId,
@@ -345,14 +387,11 @@ async function resolvePaymentCollision(
     if (!paidAmount.equals(expectedAmount)) {
       throw new ActionError('El monto pagado no coincide con el monto exigible', 'PAYMENT_AMOUNT_MISMATCH');
     }
+    if (input.expectedPaymentCycleEndsAt !== undefined &&
+        input.expectedPaymentCycleEndsAt !== license.expiracion.toISOString()) {
+      throw new ActionError('El ciclo de licencia cambió; actualiza la información', 'PAYMENT_CYCLE_CHANGED');
+    }
     const fingerprint = buildFingerprint(input, license.expiracion, paidAmount.toFixed(2));
-    const winnerByKey = await tx.tenantLicensePayment.findUnique({
-      where: { idempotencyKey: input.idempotencyKey },
-      select: {
-        immutableFingerprint: true,
-        commissionLedger: { select: { salesAgentCommissionLedgerId: true } },
-      },
-    });
     if (winnerByKey) return resolveDuplicate(winnerByKey, fingerprint, true);
     const winnerByCycle = await tx.tenantLicensePayment.findUnique({
       where: {

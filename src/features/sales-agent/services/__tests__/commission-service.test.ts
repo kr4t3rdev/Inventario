@@ -94,6 +94,12 @@ describe('calculateSalesAgentPayout', () => {
     },
   );
 
+  it('R29 #215 rejects positive USD whose CUP conversion rounds to zero', () => {
+    expect(() => calculateSalesAgentPayout({
+      amountUsd: '0.01', availableBalanceUsd: '1', exchangeRateCupPerUsd: '0.0001',
+    })).toThrow('CUP payout must be greater than zero after rounding');
+  });
+
   it('rejects a payout above the available balance', () => {
     expect(() =>
       calculateSalesAgentPayout({
