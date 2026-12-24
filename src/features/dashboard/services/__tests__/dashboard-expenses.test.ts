@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prisma = vi.hoisted(() => Object.fromEntries([
-  'producto', 'almacen', 'puntoDeVenta', 'venta', 'ventaItem', 'ventaServicios',
+  'producto', 'almacen', 'puntoDeVenta', 'venta', 'ventaItem', 'ventaServicios', 'devolucionVenta',
   'merma', 'gastosDE', 'pagosalario', 'transferencia', 'gastoCompra',
   'stockUbicacion', 'compraServicio',
 ].map((model) => [model, { count: vi.fn(), findMany: vi.fn() }])));
