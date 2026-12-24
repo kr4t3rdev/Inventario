@@ -21,6 +21,7 @@ vi.mock('@/lib/services/with-period-validation', async () => {
 vi.mock('@/lib/services/audit-log-service', () => ({
   AuditLogService: { log: vi.fn(), logStrict: vi.fn() },
 }));
+vi.mock('@/features/contabilidad/services/period-close-write-guard', () => ({ guardAccountingWriteInTransaction: vi.fn() }));
 vi.mock('@/features/contabilidad-formal/services/capital-adjustment-posting-service', () => ({
   emitirInyeccionCapital: vi.fn().mockResolvedValue({ estado: 'CONTABILIZADO', asientoId: 'as-cap-1' }),
 }));
@@ -306,11 +307,12 @@ describe('Cuentas Bancarias Actions', () => {
     it('crea la contrapartida de capital social dentro de la transacción', async () => {
       const created = { ...mockCuenta, cuentaId: 'capital-account', saldo: 1000 };
       txClient.cuentaBancaria.create.mockResolvedValue(created);
-      txClient.inyeccionCapital.create.mockResolvedValue({ id: 'capital-1' });
+      txClient.inyeccionCapital.create.mockImplementationOnce(async ({ data }) => ({ id: 'capital-1', ...data }));
 
       const result = await createCuentaBancariaAction({
         ...validInput,
         saldo: 1000,
+        tasaCambio: 25,
         fuenteSaldoInicial: 'CAPITAL_SOCIAL',
         socio: 'Socio fundador',
       });
@@ -344,11 +346,12 @@ describe('Cuentas Bancarias Actions', () => {
     it('crea la contrapartida de deuda externa dentro de la transacción', async () => {
       const created = { ...mockCuenta, cuentaId: 'debt-account', saldo: 2500 };
       txClient.cuentaBancaria.create.mockResolvedValue(created);
-      txClient.inyeccionCapital.create.mockResolvedValue({ id: 'debt-1' });
+      txClient.inyeccionCapital.create.mockImplementationOnce(async ({ data }) => ({ id: 'debt-1', ...data }));
 
       const result = await createCuentaBancariaAction({
         ...validInput,
         saldo: 2500,
+        tasaCambio: 25,
         fuenteSaldoInicial: 'DEUDA_EXTERNA',
         entidadPrestamista: 'Financiera externa',
       });
