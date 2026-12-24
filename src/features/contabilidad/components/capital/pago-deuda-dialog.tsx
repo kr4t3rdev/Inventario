@@ -33,7 +33,7 @@ import { showErrorToast } from "../toast-notifications"
 import { registrarPagoCapitalAction } from "@/features/contabilidad/actions-capital"
 import { getCuentasBancariasAction } from "@/features/contabilidad/actions-cuentas-bancarias"
 import { InyeccionCapital } from "@/app/models/model"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Textarea } from "@/components/ui/textarea"
 
 const pagoSchema = z.object({
@@ -55,6 +55,7 @@ interface PagoDeudaDialogProps {
 export function PagoDeudaDialog({ inyeccion, open, onOpenChange, onSuccess }: PagoDeudaDialogProps) {
   const [isLoading, setIsLoading] = useState(false)
   const [cuentas, setCuentas] = useState<any[]>([])
+  const pendingPayment = useRef<{ debtId: string; key: string } | null>(null)
 
   useEffect(() => {
     getCuentasBancariasAction().then(r => { if (r.success) setCuentas(r.data?.cuentas ?? []) })
@@ -88,21 +89,29 @@ export function PagoDeudaDialog({ inyeccion, open, onOpenChange, onSuccess }: Pa
     if (!inyeccion) return
 
     try {
+      setIsLoading(true)
+      if (pendingPayment.current?.debtId !== inyeccion.id) {
+        pendingPayment.current = { debtId: inyeccion.id, key: crypto.randomUUID() }
+      }
       const result = await registrarPagoCapitalAction({
         inyeccionId: inyeccion.id,
         monto: data.montoPagado,
         cuentaBancariaId: data.cuentaId,
         tipoPagoId: 'default',
         observaciones: data.observaciones,
+        idempotencyKey: pendingPayment.current.key,
       })
       if (!result.success) throw new Error(result.error?.message || 'Error al registrar pago')
       
+      pendingPayment.current = null
       toast.success('Pago registrado exitosamente')
       onOpenChange(false)
       onSuccess?.()
     } catch (error: any) {
       console.error('Error al registrar pago:', error)
       showErrorToast.generic(error.data?.error || "Error al registrar el pago")
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -157,7 +166,7 @@ export function PagoDeudaDialog({ inyeccion, open, onOpenChange, onSuccess }: Pa
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {cuentas.map((c) => (
+                      {cuentas.filter(c => c.moneda === inyeccion.moneda && c.isActive !== false).map((c) => (
                         <SelectItem key={c.cuentaId} value={c.cuentaId}>
                           {c.nombreBanco} ({c.moneda}) - Saldo: {c.saldo.toLocaleString()}
                         </SelectItem>
