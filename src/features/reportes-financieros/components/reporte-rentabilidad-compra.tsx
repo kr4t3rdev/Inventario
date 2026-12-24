@@ -31,6 +31,7 @@ interface CompraInfo {
 	numeroFactura: string;
 	fechaCompra: string;
 	total: number;
+	monedaOrigen: string;
 	estado: string;
 	formaPago: string;
 	proveedor?: { vendorId: string; nombre: string } | null;
@@ -136,7 +137,7 @@ export function ReporteRentabilidadCompra() {
 					</div>
 					<p className="text-muted-foreground pl-11">
 						Selecciona una compra para analizar su rentabilidad: ingresos,
-						costos, márgenes y días para vender.
+						costos, márgenes y días para vender. Los importes del análisis se expresan en CUP.
 					</p>
 				</div>
 			</motion.div>
