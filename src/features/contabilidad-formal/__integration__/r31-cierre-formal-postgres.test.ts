@@ -33,7 +33,7 @@ afterEach(() => {
   }
 });
 
-async function closeRevenue(currency: 'CUP' | 'USD', fechaFin: Date) {
+async function closeRevenue(currency: 'CUP' | 'USD', fechaFin: Date, approval = new Date('2025-11-01T09:00:00.000Z')) {
   await prisma.moneda.createMany({ data: [{ codigo: currency, nombre: currency, simbolo: currency }], skipDuplicates: true });
   await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: currency, updatedBy: userId } });
   await withTestTenant(tenantId, () => prisma.$transaction(tx => seedPlanContable(tx, tenantId)));
@@ -51,7 +51,7 @@ async function closeRevenue(currency: 'CUP' | 'USD', fechaFin: Date) {
   expect(source.fecha).toEqual(originalDate);
   const result = await withTestTenant(tenantId, () => prisma.$transaction(async tx => {
     await PeriodoContableService.cerrarPeriodo(period.periodoId, userId, undefined, true, tx);
-    return generarAsientoCierre(tx, { tenantId, actorId: userId, periodoId: period.periodoId, fecha: new Date('2025-11-01T09:00:00.000Z') });
+    return generarAsientoCierre(tx, { tenantId, actorId: userId, periodoId: period.periodoId, fecha: approval });
   }));
   expect(result.estado).toBe('CONTABILIZADO');
   const closure = await prisma.asiento.findUniqueOrThrow({ where: { asientoId: result.asientoId! }, include: { lineas: true } });
@@ -77,6 +77,11 @@ describe('R31 cierre formal funcional y civil en PostgreSQL', () => {
     const closure = await closeRevenue('CUP', new Date('2025-10-31T00:00:00.000Z'));
     expect(closure.fecha).toEqual(civilEnd);
     expect(closure.fecha.getTime()).toBeGreaterThan(originalDate.getTime());
+  });
+  it('228 respeta un corte exacto intradía aprobado más tarde el mismo día', async () => {
+    const cutoff = new Date('2025-10-31T16:30:00.123Z');
+    const closure = await closeRevenue('CUP', cutoff, new Date('2025-10-31T18:00:00.000Z'));
+    expect(closure.fecha).toEqual(cutoff);
   });
   it('control CUP con fin civil moderno conserva la fecha y moneda documental', async () => {
     const closure = await closeRevenue('CUP', civilEnd);

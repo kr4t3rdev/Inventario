@@ -190,6 +190,17 @@ describe('generarAsientoCierre', () => {
 		expect(insertarAsientoConNumeracion).not.toHaveBeenCalled();
 	});
 
+	it('228 limita el cierre al instante exacto intradía antes de la aprobación', async () => {
+		const tx = crearTxMock();
+		const fechaFin = new Date('2026-10-31T14:20:10.123Z');
+		const periodo = await tx.periodoContable.findUnique();
+		tx.periodoContable.findUnique.mockResolvedValue({ ...periodo, fechaFin });
+		await generarAsientoCierre(tx as unknown as CierreTx, {
+			...params, fecha: new Date('2026-10-31T16:00:00.000Z'),
+		});
+		expect(vi.mocked(insertarAsientoConNumeracion).mock.calls[0]![2].fecha).toEqual(fechaFin);
+	});
+
 	it('respeta hora de aprobación dentro del día final civil', async () => {
 		const tx = crearTxMock();
 		const fecha = new Date('2026-10-31T16:00:00.000Z');
