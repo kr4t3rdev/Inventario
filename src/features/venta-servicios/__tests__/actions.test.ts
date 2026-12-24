@@ -52,9 +52,10 @@ const {
 }));
 
 const mockTx = {
+	asiento: { findFirst: vi.fn().mockResolvedValue(null) },
 	ventaServicios: { create: vi.fn(), findMany: mockVentaFindMany, findFirst: mockVentaFindFirst, update: vi.fn(), delete: vi.fn() },
 	cuentaPorCobrar: { create: vi.fn(), findFirst: mockCxcFindFirst, findMany: mockCxcFindMany, update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
-	factura: { findFirst: mockFacturaFindFirst, create: vi.fn(), updateMany: vi.fn() },
+	factura: { findFirst: mockFacturaFindFirst, count: mockFacturaCount, create: vi.fn(), updateMany: vi.fn() },
 	cliente: { findFirst: mockClienteFindFirst },
 	reconciliacionServicio: { create: vi.fn(), count: mockReconciliacionCount },
 	$executeRaw: vi.fn(),
@@ -904,7 +905,7 @@ describe("VentaServicios Server Actions", () => {
 
 			expect(result.success).toBe(false);
 			expect(expectActionFailure(result).error!.code).toBe("HAS_REFERENCES");
-			expect(prisma.ventaServicios.delete).not.toHaveBeenCalled();
+			expect(mockTx.ventaServicios.delete).not.toHaveBeenCalled();
 		});
 	});
 
@@ -1033,7 +1034,8 @@ describe("delete con protección de CxC (C-5)", () => {
 		expect(result.success).toBe(false);
   if (result.success) throw new Error("Expected action failure");
 		expect(result.error?.code).toBe("VENTA_CON_CXC_ACTIVA");
-		expect(prisma.$transaction).not.toHaveBeenCalled();
+		expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+		expect(mockTx.cuentaPorCobrar.deleteMany).not.toHaveBeenCalled();
 		expect(mockTx.ventaServicios.delete).not.toHaveBeenCalled();
 	});
 

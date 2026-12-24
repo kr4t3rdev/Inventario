@@ -18,20 +18,25 @@ const {
 	mockVentaFindFirst,
 	mockFacturaFindFirst,
 	mockCxcFindFirst,
+  mockFacturaCount,
+  mockReconciliacionCount,
 } = vi.hoisted(() => ({
 	mockVentaFindFirst: vi.fn(),
 	mockFacturaFindFirst: vi.fn(),
 	mockCxcFindFirst: vi.fn(),
+  mockFacturaCount: vi.fn(),
+  mockReconciliacionCount: vi.fn(),
 }));
 
 const mockTx = {
+  reconciliacionServicio: { count: mockReconciliacionCount },
   serieFacturacion: {
     findFirst: vi.fn().mockResolvedValue({ serieId: 'serie-1', prefijo: 'FV', consecutivo: 3 }),
     create: vi.fn(),
     update: vi.fn().mockResolvedValue({ serieId: 'serie-1', consecutivo: 4 }),
   },
   ventaServicios: { findFirst: mockVentaFindFirst },
-  factura: { create: vi.fn(), findFirst: mockFacturaFindFirst, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+  factura: { count: mockFacturaCount, create: vi.fn(), findFirst: mockFacturaFindFirst, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   cuentaPorCobrar: { findFirst: mockCxcFindFirst, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   $executeRaw: vi.fn(),
   auditLog: { create: vi.fn() },
@@ -40,10 +45,10 @@ const mockTx = {
 vi.mock('@/lib/prisma', () => {
   const prismaMock = {
     ventaServicios: { findFirst: mockVentaFindFirst },
-    factura: { findFirst: mockFacturaFindFirst, count: vi.fn() },
+    factura: { findFirst: mockFacturaFindFirst, count: mockFacturaCount },
     cliente: { findFirst: vi.fn() },
     cuentaPorCobrar: { findMany: vi.fn(), findFirst: mockCxcFindFirst },
-    reconciliacionServicio: { count: vi.fn() },
+    reconciliacionServicio: { count: mockReconciliacionCount },
     $transaction: vi.fn((cb: any) => cb(mockTx)),
   };
   return { prisma: prismaMock, default: prismaMock };
