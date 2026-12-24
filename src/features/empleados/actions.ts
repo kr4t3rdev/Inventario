@@ -13,6 +13,7 @@ import { empleadoSchema, empleadoUpdateSchema } from "./schemas";
 import type { EmpleadoInput, EmpleadoUpdateInput } from "./schemas";
 import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import { Prisma } from '@/generated/prisma/client';
+import { createVacationRequest, canonicalVacation, vacationStatusFilter } from './vacation-requests';
 import { z } from "zod";
 import { createOrGetPayroll } from "./payroll-generation";
 import {
@@ -488,9 +489,9 @@ export const getVacacionesAction = withAction(
 		const tenantId = requireTenant(user);
 		const where: any = { employee: { tenantId } };
 		if (input.employeeId) where.employeeId = input.employeeId;
-		if (input.status) where.status = input.status;
+		if (input.status) where.status = vacationStatusFilter(input.status);
 
-		return prisma.vacationRequest.findMany({
+		return (await prisma.vacationRequest.findMany({
 			where,
 			include: {
 				employee: {
@@ -506,7 +507,7 @@ export const getVacacionesAction = withAction(
 				},
 			},
 			orderBy: { createdAt: "desc" },
-		});
+		})).map(canonicalVacation);
 	},
 );
 
@@ -531,61 +532,7 @@ export const createVacacionAction = withAction(
 		const tenantId = requireTenant(user);
 		const parsed = createVacacionSchema.parse(input);
 
-		const empleado = await prisma.empleado.findFirst({
-			where: { empleadoId: parsed.employeeId, tenantId },
-			select: {
-				vacationDaysAccrued: true,
-				vacationDaysUsed: true,
-				fechaContratacion: true,
-				diasVacacionesAnuales: true,
-				nombre: true,
-				apellido: true,
-			},
-		});
-
-		if (!empleado) throw new ActionError("Empleado no encontrado", "NOT_FOUND");
-		if (!empleado.fechaContratacion) {
-			throw new ActionError(
-				"El empleado debe tener fecha de contratación configurada",
-				"BAD_REQUEST",
-			);
-		}
-
-		const start = new Date(parsed.startDate);
-		const end = new Date(parsed.endDate);
-		const daysRequested =
-			Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-		const daysAvailable =
-			empleado.vacationDaysAccrued - empleado.vacationDaysUsed;
-
-		if (daysRequested > daysAvailable) {
-			throw new ActionError(
-				`Días solicitados (${daysRequested}) exceden días disponibles (${daysAvailable})`,
-				"BAD_REQUEST",
-			);
-		}
-
-		return prisma.vacationRequest.create({
-			data: {
-				employeeId: parsed.employeeId,
-				startDate: start,
-				endDate: end,
-				daysRequested,
-				reason: parsed.reason ?? null,
-				status: "PENDING",
-			},
-			include: {
-				employee: {
-					select: {
-						nombre: true,
-						apellido: true,
-						cargo: true,
-						vacationDaysAccrued: true,
-						vacationDaysUsed: true,
-					},
-				},
-			},
-		});
+		return createVacationRequest(tenantId, parsed);
 	},
 );
 
