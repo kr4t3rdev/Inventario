@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 
+vi.mock('@/features/contabilidad/services/accounting-tenant-lock-service', () => ({ acquireAccountingTenantLock: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: vi.fn() }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: vi.fn(),
     almacen: { findFirst: vi.fn() },
     ubicacion: {
       findMany: vi.fn(),
@@ -39,6 +41,7 @@ const manager: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>> = {
 describe('getUbicacionesHijasAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.$transaction).mockImplementation((async (cb: (tx: typeof prisma) => unknown) => cb(prisma)) as never);
     vi.mocked(getCurrentUser).mockResolvedValue(manager);
     vi.mocked(prisma.almacen.findFirst).mockResolvedValue({ almacenId: 'alm-1' } as never);
     vi.mocked(prisma.ubicacion.findMany).mockResolvedValue([

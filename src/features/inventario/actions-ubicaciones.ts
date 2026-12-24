@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@/generated/prisma/client';
+import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { ActionError, withAction } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
@@ -29,14 +31,17 @@ const updateUbicacionSchema = z.object({
  * @param {string} parentId - ID del padre solicitado.
  * @returns {Promise<{ id: string; parentId: string | null }>} Padre validado.
  */
-async function requireRootParent(tenantId: string, almacenId: string, parentId: string) {
-  const parent = await prisma.ubicacion.findFirst({
+async function requireRootParent(tx: Prisma.TransactionClient, tenantId: string, almacenId: string, parentId: string) {
+  const parent = await tx.ubicacion.findFirst({
     where: { id: parentId, tenantId, almacenId },
-    select: { id: true, parentId: true },
+    select: { id: true, parentId: true, _count: { select: { stockDetalles: true, movimientos: true, ajustes: true, conteos: true, reglasPutaway: true } } },
   });
   if (!parent) throw new ActionError('Ubicación padre no encontrada en el almacén', 'NOT_FOUND');
   if (parent.parentId) {
     throw new ActionError('Las ubicaciones admiten un solo nivel hijo', 'UBICACION_NIVEL_MAXIMO');
+  }
+  if (Object.values(parent._count).some(count => count > 0)) {
+    throw new ActionError('No se puede convertir una hoja con inventario o referencias en una ubicación padre.', 'UBICACION_EN_USO');
   }
   return parent;
 }
@@ -75,21 +80,25 @@ export const createUbicacionAction = withAction(
     const parsed = ubicacionSchema.parse(input);
     const tenantId = requireTenant(user);
     requireFeature(user, 'ubicaciones-avanzadas', 'gestionar ubicaciones avanzadas');
-    const almacen = await prisma.almacen.findFirst({
-      where: { tenantId, almacenId: parsed.almacenId },
-      select: { almacenId: true },
-    });
-    if (!almacen) throw new ActionError('Almacén no encontrado', 'NOT_FOUND');
-    if (parsed.parentId) await requireRootParent(tenantId, parsed.almacenId, parsed.parentId);
+    const ubicacion = await prisma.$transaction(async tx => {
+      await acquireAccountingTenantLock(tx, tenantId);
+      const almacen = await tx.almacen.findFirst({
+        where: { tenantId, almacenId: parsed.almacenId },
+        select: { almacenId: true },
+      });
+      if (!almacen) throw new ActionError('Almacén no encontrado', 'NOT_FOUND');
+      if (parsed.parentId) await requireRootParent(tx, tenantId, parsed.almacenId, parsed.parentId);
 
-    const ubicacion = await prisma.ubicacion.create({
-      data: {
-        tenantId,
-        almacenId: parsed.almacenId,
-        parentId: parsed.parentId ?? null,
-        nombre: parsed.nombre,
-        tipo: parsed.tipo,
-      },
+      const ubicacion = await tx.ubicacion.create({
+        data: {
+          tenantId,
+          almacenId: parsed.almacenId,
+          parentId: parsed.parentId ?? null,
+          nombre: parsed.nombre,
+          tipo: parsed.tipo,
+        },
+      });
+      return ubicacion;
     });
     revalidatePath('/busy/inventario');
     return ubicacion;
@@ -107,28 +116,32 @@ export const updateUbicacionAction = withAction(
     const parsed = updateUbicacionSchema.parse(input);
     const tenantId = requireTenant(user);
     requireFeature(user, 'ubicaciones-avanzadas', 'gestionar ubicaciones avanzadas');
-    const current = await prisma.ubicacion.findFirst({
-      where: { id: parsed.id, tenantId },
-      select: { id: true, almacenId: true, parentId: true, _count: { select: { children: true } } },
+    const ubicacion = await prisma.$transaction(async tx => {
+      await acquireAccountingTenantLock(tx, tenantId);
+      const current = await tx.ubicacion.findFirst({
+        where: { id: parsed.id, tenantId },
+        select: { id: true, almacenId: true, parentId: true, _count: { select: { children: true } } },
+      });
+      if (!current) throw new ActionError('Ubicación no encontrada', 'NOT_FOUND');
+
+      if (parsed.parentId !== undefined && parsed.parentId !== current.parentId) {
+        if (parsed.parentId === parsed.id) {
+          throw new ActionError('Una ubicación no puede ser su propio padre', 'UBICACION_NIVEL_MAXIMO');
+        }
+        if (parsed.parentId) await requireRootParent(tx, tenantId, current.almacenId, parsed.parentId);
+        if (parsed.parentId && current._count.children > 0) {
+          throw new ActionError('Una ubicación con hijos no puede convertirse en hoja', 'UBICACION_NIVEL_MAXIMO');
+        }
+      }
+
+      const data = {
+        ...(parsed.nombre !== undefined ? { nombre: parsed.nombre } : {}),
+        ...(parsed.tipo !== undefined ? { tipo: parsed.tipo } : {}),
+        ...(parsed.parentId !== undefined ? { parentId: parsed.parentId } : {}),
+      };
+      const ubicacion = await tx.ubicacion.update({ where: { id: current.id }, data });
+      return ubicacion;
     });
-    if (!current) throw new ActionError('Ubicación no encontrada', 'NOT_FOUND');
-
-    if (parsed.parentId !== undefined) {
-      if (parsed.parentId === parsed.id) {
-        throw new ActionError('Una ubicación no puede ser su propio padre', 'UBICACION_NIVEL_MAXIMO');
-      }
-      if (parsed.parentId) await requireRootParent(tenantId, current.almacenId, parsed.parentId);
-      if (parsed.parentId && current._count.children > 0) {
-        throw new ActionError('Una ubicación con hijos no puede convertirse en hoja', 'UBICACION_NIVEL_MAXIMO');
-      }
-    }
-
-    const data = {
-      ...(parsed.nombre !== undefined ? { nombre: parsed.nombre } : {}),
-      ...(parsed.tipo !== undefined ? { tipo: parsed.tipo } : {}),
-      ...(parsed.parentId !== undefined ? { parentId: parsed.parentId } : {}),
-    };
-    const ubicacion = await prisma.ubicacion.update({ where: { id: current.id }, data });
     revalidatePath('/busy/inventario');
     return ubicacion;
   },

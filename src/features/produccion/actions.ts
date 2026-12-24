@@ -372,42 +372,54 @@ export const setIngredientesRecetaProduccionAction = withAction(
 		requireFeature(user, 'produccion', 'gestionar producción');
 		const tenantId = requireTenant(user);
 
-		// Verify recipe exists
-		const receta = await prisma.receta.findFirst({
-			where: { recetaId: input.recetaId, tenantId },
-		});
-		if (!receta) throw new ActionError("Receta no encontrada", "NOT_FOUND");
-
-		// Delete existing ingredients
-		await prisma.recetaIngrediente.deleteMany({
-			where: { recetaId: input.recetaId, tenantId },
-		});
-
-		// Create new ingredients
-		if (input.ingredientes.length > 0) {
-			await prisma.recetaIngrediente.createMany({
-				data: input.ingredientes.map((ing) => ({
-					// `RecetaIngrediente.id` y `updatedAt` no tienen valor por
-					// defecto en el esquema: sin ellos la escritura falla.
-					id: crypto.randomUUID(),
-					recetaId: input.recetaId,
-					productoId: ing.productoId,
-					cantidad: ing.cantidad,
-					unidadSimbolo: ing.unidad,
-					desperdicio: ing.desperdicio,
-					tenantId,
-					updatedAt: new Date(),
-				})),
+		const updated = await prisma.$transaction(async tx => {
+			// Verify recipe exists
+			const receta = await tx.receta.findFirst({
+				where: { recetaId: input.recetaId, tenantId },
 			});
-		}
+			if (!receta) throw new ActionError("Receta no encontrada", "NOT_FOUND");
 
-		const updated = await prisma.receta.findUnique({
-			where: { recetaId: input.recetaId },
-			include: {
-				Producto: true,
-				RecetaIngrediente: { include: { Producto: true } },
-			},
-		});
+			const productIds = [...new Set(input.ingredientes.map(ing => ing.productoId))];
+			if (input.ingredientes.some(ing => !Number.isFinite(ing.cantidad) || ing.cantidad <= 0 ||
+				!Number.isFinite(ing.desperdicio) || ing.desperdicio < 0 || ing.desperdicio > 1)) {
+				throw new ActionError("Cantidad o desperdicio de ingrediente inválido", "VALIDATION_ERROR");
+			}
+			if (productIds.length && await tx.producto.count({ where: { tenantId, id: { in: productIds } } }) !== productIds.length) {
+				throw new ActionError("Ingrediente no encontrado", "NOT_FOUND");
+			}
+
+			// Delete existing ingredients
+			await tx.recetaIngrediente.deleteMany({
+				where: { recetaId: input.recetaId, tenantId },
+			});
+
+			// Create new ingredients
+			if (input.ingredientes.length > 0) {
+				await tx.recetaIngrediente.createMany({
+					data: input.ingredientes.map((ing) => ({
+						// `RecetaIngrediente.id` y `updatedAt` no tienen valor por
+						// defecto en el esquema: sin ellos la escritura falla.
+						id: crypto.randomUUID(),
+						recetaId: input.recetaId,
+						productoId: ing.productoId,
+						cantidad: ing.cantidad,
+						unidadSimbolo: ing.unidad,
+						desperdicio: ing.desperdicio,
+						tenantId,
+						updatedAt: new Date(),
+					})),
+				});
+			}
+
+			const updated = await tx.receta.findUnique({
+				where: { recetaId: input.recetaId },
+				include: {
+					Producto: true,
+					RecetaIngrediente: { include: { Producto: true } },
+				},
+			});
+			return updated;
+		}, { isolationLevel: 'Serializable' });
 		revalidatePath("/busy/produccion");
 		return updated;
 	},
