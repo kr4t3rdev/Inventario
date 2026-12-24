@@ -17,6 +17,7 @@ import type { AuthenticatedUser } from "@/lib/auth-middleware";
 import { prismaPlatform as prisma } from "@/lib/db/platform-prisma";
 import { addDays } from "@/lib/date-utils";
 import { acquireAccountingTenantLock } from "@/features/contabilidad/services/accounting-tenant-lock-service";
+import { deleteAffiliateHistorySafeLicense } from "@/features/affiliate/services/license-history-service";
 import { isTenantReferred, resolveLicensePricing } from "@/lib/services/plan-pricing";
 function resolveLicenseDurationDays(planDurationDays: number | null | undefined, overrideDays: number | null | undefined) {
   const resolved = overrideDays ?? planDurationDays;
@@ -1742,22 +1743,12 @@ export async function deleteAdminLicense(
   assertPlatformAdmin(user);
   const parsed = adminLicenciaIdSchema.parse(input ?? {});
 
-  const license = await prisma.tenantLicense.findUnique({
-    where: { tenantLicenseId: parsed.tenantLicenseId },
-    select: { tenantLicenseId: true, tenantId: true },
-  });
-  if (!license) throw new ActionError("Licencia no encontrada", "NOT_FOUND");
-
-  await AuditLogService.logStrict({
-    accion: "DELETE",
-    entidad: "TENANT_LICENSE",
-    entidadId: license.tenantLicenseId,
-    usuarioId: user.userId,
-    detalles: { tenantId: license.tenantId, via: "mobile-admin" },
-  });
-
-  await prisma.tenantLicense.delete({
-    where: { tenantLicenseId: parsed.tenantLicenseId },
+  await prisma.$transaction(async tx => {
+    const license = await deleteAffiliateHistorySafeLicense(tx, parsed.tenantLicenseId);
+    await AuditLogService.logStrict({
+      accion: "DELETE", entidad: "TENANT_LICENSE", entidadId: license.tenantLicenseId,
+      usuarioId: user.userId, detalles: { tenantId: license.tenantId, via: "mobile-admin" },
+    }, tx);
   });
 
   revalidatePath("/admin");
