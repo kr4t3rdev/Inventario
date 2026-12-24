@@ -24,7 +24,7 @@ export function SugerenciasPrecioTable() {
   const [isLoading, setIsLoading] = useState(true)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [result, setResult] = useState<{ updated: number; skipped: number } | null>(null)
+  const [result, setResult] = useState<{ updated: number; skipped: number; errors: Array<{ productoId: string; message: string }> } | null>(null)
 
   useEffect(() => {
     getSugerenciasPrecioAction({}).then((d) => {
@@ -35,7 +35,7 @@ export function SugerenciasPrecioTable() {
 
   async function handleApply(ids: string[]) {
     setIsSubmitting(true)
-    const res = await aplicarSugerenciaPrecioAction({ productoIds: ids })
+    const res = await aplicarSugerenciaPrecioAction({ productoIds: ids, propuestas: items.filter(item => ids.includes(item.productoId)) })
     if (res.success) {
       setResult(res.data)
       setSelected(new Set())
@@ -52,6 +52,17 @@ export function SugerenciasPrecioTable() {
           <p className="text-muted-foreground text-sm">
             {result.updated} productos actualizados
           </p>
+          {result.errors.map(error => (
+            <p key={error.productoId} className="text-destructive">{error.message}</p>
+          ))}
+          {result.errors.length > 0 && <Button onClick={() => {
+            setResult(null)
+            setIsLoading(true)
+            getSugerenciasPrecioAction({}).then(d => {
+              if (d.success) setItems(d.data)
+              setIsLoading(false)
+            })
+          }}>Recargar propuestas</Button>}
         </CardContent>
       </Card>
     )

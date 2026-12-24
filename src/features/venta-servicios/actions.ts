@@ -666,6 +666,17 @@ export const createVentaServicioAction = withAction<
  * @throws {ActionError} NOT_FOUND, HAS_REFERENCES, VENTA_FACTURADA_INMUTABLE,
  * CXC_PAGADA, CREDITO_EXCEDIDO, CXC_ESTADO_CAMBIO, VALIDATION_ERROR.
  */
+async function requireUnrecognizedServiceSale(tx: Prisma.TransactionClient, tenantId: string, ventaServicioId: string) {
+  const asiento = await tx.asiento.findFirst({
+    where: { tenantId, origenTipo: 'venta_servicio', origenId: ventaServicioId },
+    select: { asientoId: true },
+  });
+  if (asiento) throw new ActionError(
+    'La venta de servicio ya tiene reconocimiento contable; requiere una corrección contable explícita',
+    'VENTA_SERVICIO_CONTABILIZADA',
+  );
+}
+
 export const updateVentaServicioAction = withAction(async (input: VentaServicioUpdateInput, user: AuthenticatedUser) => {
   const parsed = updateVentaServicioSchema.parse(input);
   const { ventaServicioId, ...data } = parsed;
@@ -751,6 +762,8 @@ export const updateVentaServicioAction = withAction(async (input: VentaServicioU
         );
       }
     }
+
+    if (cambiaCantidad || cambiaCliente) await requireUnrecognizedServiceSale(tx, tenantId, ventaServicioId);
 
     if (cxcActiva && cambiaTotal && cxcActiva.estado === 'PAGADA') {
       throw new ActionError(
@@ -861,54 +874,37 @@ export const deleteVentaServicioAction = withAction(async (id: string, user: Aut
   const tenantId = requireTenant(user);
   requireFeature(user, 'servicios', 'eliminar servicios');
   requirePermission(user, 'ventas.servicios.eliminar', 'eliminar ventas de servicios');
-  const existing = await prisma.ventaServicios.findFirst({
-    where: { ventaServicioId: id, tenantId },
-    select: { ventaServicioId: true },
-  });
-  if (!existing) throw new ActionError('Venta de servicio no encontrada', 'NOT_FOUND');
+  await prisma.$transaction(async (tx) => {
+    const anchor = await tx.ventaServicios.findFirst({
+      where: { ventaServicioId: id, tenantId }, select: { createdAt: true },
+    });
+    if (!anchor) throw new ActionError('Venta de servicio no encontrada', 'NOT_FOUND');
+    await guardAccountingWriteInTransaction({
+      client: tx, tenantId, businessDate: anchor.createdAt, actorId: user.userId,
+    });
+    await lockDocumentoServicio(tx, id);
+    if (!await tx.ventaServicios.findFirst({
+      where: { ventaServicioId: id, tenantId }, select: { ventaServicioId: true },
+    })) throw new ActionError('Venta de servicio no encontrada', 'NOT_FOUND');
 
-  // Guarded deletion: las reconciliaciones contables referencian la venta con
-  // FK restrict; bloquear antes de intentar el delete.
-  const reconciliacionesCount = await prisma.reconciliacionServicio.count({
-    where: { ventaServicioId: id },
-  });
-  if (reconciliacionesCount > 0) {
-    throw new ActionError(
-      `No se puede eliminar la venta: tiene ${reconciliacionesCount} reconciliación(es) asociada(s)`,
-      'HAS_REFERENCES',
+    const reconciliacionesCount = await tx.reconciliacionServicio.count({ where: { ventaServicioId: id } });
+    if (reconciliacionesCount > 0) throw new ActionError(
+      `No se puede eliminar la venta: tiene ${reconciliacionesCount} reconciliación(es) asociada(s)`, 'HAS_REFERENCES',
     );
-  }
-
-  // C-6: con factura emitida la venta es documento fiscal; no se elimina.
-  const facturasCount = await prisma.factura.count({
-    where: { ventaServicioId: id },
-  });
-  if (facturasCount > 0) {
-    throw new ActionError(
-      'No se puede eliminar la venta: tiene una factura emitida; anula primero la factura',
-      'VENTA_CON_FACTURA',
+    const facturasCount = await tx.factura.count({ where: { ventaServicioId: id } });
+    if (facturasCount > 0) throw new ActionError(
+      'No se puede eliminar la venta: tiene una factura emitida; anula primero la factura', 'VENTA_CON_FACTURA',
     );
-  }
-
-  // C-5: una CxC activa protege la venta del borrado — anularla es un acto
-  // explícito y auditable, no un efecto colateral del delete.
-  const cxcActiva = await prisma.cuentaPorCobrar.findFirst({
-    where: { ventaServicioId: id, estado: { not: 'ANULADA' } },
-    select: { id: true },
-  });
-  if (cxcActiva) {
-    throw new ActionError(
+    const cxcActiva = await tx.cuentaPorCobrar.findFirst({
+      where: { ventaServicioId: id, estado: { not: 'ANULADA' } }, select: { id: true },
+    });
+    if (cxcActiva) throw new ActionError(
       'No se puede eliminar la venta: tiene una cuenta por cobrar activa; anula primero la cuenta por cobrar',
       'VENTA_CON_CXC_ACTIVA',
     );
-  }
-
-  // C-5: con la FK en Restrict, las CxC ANULADA que aún referencien la venta
-  // se eliminan junto a ella en la misma transacción.
-  await prisma.$transaction(async (tx) => {
-    await tx.cuentaPorCobrar.deleteMany({
-      where: { ventaServicioId: id, estado: 'ANULADA' },
-    });
+    await requireUnrecognizedServiceSale(tx, tenantId, id);
+    // Sin reconocimiento previo ni referencias activas, se permite eliminar.
+    await tx.cuentaPorCobrar.deleteMany({ where: { ventaServicioId: id, estado: 'ANULADA' } });
     await tx.ventaServicios.delete({ where: { ventaServicioId: id } });
   });
   revalidatePath('/busy/servicios');

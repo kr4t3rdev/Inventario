@@ -7,6 +7,8 @@
 import { prisma } from '@/lib/prisma'
 import { startOfDay, endOfDay, format, subMonths, subDays } from 'date-fns'
 import { es } from 'date-fns/locale'
+import type { Prisma } from '@/generated/prisma/client'
+import { sumarServiciosPorMoneda } from '@/features/reportes-financieros/lib/venta-servicios-moneda'
 import { getPayrollPaymentAmount } from '@/features/pago-salario/payroll-amounts'
 
 const ULTIMOS_DIAS = 60
@@ -62,6 +64,8 @@ interface ProductoData {
 export interface DashboardStatsQueryFilters {
   ubicacionId?: string | null
   tipoUbicacion?: string | null
+  /** Sólo la página web; los endpoints conservan el contrato OpenAPI. */
+  includeServiceCurrencyBreakdown?: boolean
 }
 
 interface MermaData {
@@ -120,6 +124,7 @@ export interface DashboardStats {
   totalMermas: number
   totalTransferencias: number
   totalIngresos: number
+  ingresosServiciosPorMoneda?: Record<string, number>
   totalGastosMermas: number
   totalGastos: number
   totalBeneficio: number
@@ -149,10 +154,14 @@ export async function getDashboardStatsQuery(
   filters: DashboardStatsQueryFilters = {},
 ): Promise<DashboardStats> {
   const { ubicacionId, tipoUbicacion } = filters
+  const ventaEfectiva: Prisma.VentaWhereInput = {
+    tenantId, ventaPadreId: null, deletedAt: null,
+    estado: { in: ['ENTREGADA', 'FACTURADA'] },
+  }
 
   const [
     totalProductos, totalAlmacenes, totalPuntosVenta,
-    ventasData, ventaItemsData, ventasLegacyData, ventaServiciosData,
+    ventasData, ventaItemsData, ventasLegacyData, ventaServiciosDataTodos, devolucionesData,
     mermasData, gastosDERecords, salariosData,
     transferenciasData, productosDataRaw, gastosCompraData, stockUbicacionesData, compraServiciosData,
   ] = await Promise.all([
@@ -163,31 +172,30 @@ export async function getDashboardStatsQuery(
     // Incluye ventas con items (productoId null) y legacy (productoId set);
     // excluye pedidos no entregados y anuladas (la anulación escribe ANULADA + deletedAt).
     prisma.venta.findMany({
-      where: {
-        tenantId,
-        ventaPadreId: null,
-        deletedAt: null,
-        estado: { in: ['ENTREGADA', 'FACTURADA'] },
-      },
+      where: ventaEfectiva,
       select: { productoId: true, cantidad: true, descuento: true, total: true, createdAt: true },
     }),
     prisma.ventaItem.findMany({
-      where: { producto: { tenantId } },
+      where: { producto: { tenantId }, venta: ventaEfectiva },
       select: { productoId: true, cantidad: true, total: true, producto: { select: { precioCosto: true, precioVenta: true, nombre: true } } },
     }),
     prisma.venta.findMany({
       where: {
+        ...ventaEfectiva,
         producto: { tenantId },
         productoId: { not: null },
-        ventaPadreId: null,
         items: { none: {} },
       },
       select: { productoId: true, cantidad: true },
     }),
     prisma.ventaServicios.findMany({
       where: { tenantId },
-      select: { total: true, cantidad: true, createdAt: true },
+      select: { total: true, cantidad: true, createdAt: true, moneda: true },
       orderBy: { createdAt: 'desc' },
+    }),
+    prisma.devolucionVenta.findMany({
+      where: { tenantId, estado: 'REGISTRADA', moneda: 'CUP', venta: ventaEfectiva },
+      select: { total: true, createdAt: true },
     }),
     prisma.merma.findMany({
       where: { tenantId },
@@ -256,6 +264,11 @@ export async function getDashboardStatsQuery(
     }),
   ])
 
+  // El dashboard operativo mantiene su base CUP; otras monedas se informan aparte
+  // sin inferir tasas ni presentarlas como moneda funcional contable.
+  const ingresosServiciosPorMoneda = sumarServiciosPorMoneda(ventaServiciosDataTodos)
+  const esServicioCup = (v: { moneda?: string | null }) => (v.moneda?.trim().toUpperCase() || 'CUP') === 'CUP'
+  const ventaServiciosData = ventaServiciosDataTodos.filter(esServicioCup)
   // El dashboard operativo agrupa por fecha de registro, no por período contable.
   // Los servicios comprados son gastos de explotación, no compras de inventario.
   const gastosDEData: GastoDEData[] = [
@@ -290,7 +303,8 @@ export async function getDashboardStatsQuery(
   // La suma por items se eliminó: duplicaba ventas con descuento y perdía ventas huérfanas.
   const totalIngresos =
     ventasData.reduce((sum, venta) => sum + ingresoDeVenta(venta), 0) +
-    ventaServiciosData.reduce((sum, servicio) => sum + Number(servicio.total || 0), 0)
+    ventaServiciosData.reduce((sum, servicio) => sum + Number(servicio.total || 0), 0) -
+    devolucionesData.reduce((sum, devolucion) => sum + devolucion.total, 0)
   const totalGastosMermas = mermasData.reduce((s: number, m: MermaData) => s + (m.cantidad * (m.producto?.precioCosto ?? 0)), 0)
   const totalGastos = gastosDEData.reduce((s: number, g: GastoDEData) => s + g.monto, 0)
     + salariosData.reduce((s: number, p: SalarioData) => s + getPayrollPaymentAmount(p), 0)
@@ -485,17 +499,18 @@ export async function getDashboardStatsQuery(
     const fFin = endOfDay(new Date(mes.getFullYear(), mes.getMonth() + 1, 0))
     return {
       mes: format(mes, 'MMM', { locale: es }),
-      ingresosVentas: (ventasData as any[]).filter((v: any) => v.createdAt >= fInicio && v.createdAt <= fFin).reduce((s: number, v: any) => s + ingresoDeVenta(v), 0),
+      ingresosVentas: (ventasData as any[]).filter((v: any) => v.createdAt >= fInicio && v.createdAt <= fFin).reduce((s: number, v: any) => s + ingresoDeVenta(v), 0) -
+        devolucionesData.filter(d => d.createdAt >= fInicio && d.createdAt <= fFin).reduce((sum, d) => sum + d.total, 0),
       ingresosServicios: (ventaServiciosData as any[]).filter((v: any) => v.createdAt >= fInicio && v.createdAt <= fFin).reduce((s: number, v: any) => s + (v.total ?? 0), 0),
       gastosMermas: (mermasData as any[]).filter((m: any) => m.createdAt >= fInicio && m.createdAt <= fFin).reduce((s: number, m: any) => s + (m.cantidad * (m.producto?.precioCosto ?? 0)), 0),
       gastosDeExplotacion: (gastosDEData as any[]).filter((g: any) => g.createdAt >= fInicio && g.createdAt <= fFin).reduce((s: number, g: any) => s + g.monto, 0),
       gastosDeExplotacionCantidad: (gastosDEData as any[]).filter((g: any) => g.createdAt >= fInicio && g.createdAt <= fFin).length,
-      gastosCompras: (gastosCompraData as any[]).filter((c: any) => c.createdAt >= fInicio && c.createdAt <= fFin).reduce((s: number, c: any) => s + c.total, 0),
+      gastosCompras: (gastosCompraData as any[]).filter((c: any) => c.createdAt >= fInicio && c.createdAt <= fFin).reduce((s: number, c: any) => s + Number(c.total ?? 0), 0),
       gastosComprasCantidad: (gastosCompraData as any[]).filter((c: any) => c.createdAt >= fInicio && c.createdAt <= fFin).length,
       gastosSalarios: (salariosData as any[]).filter((p: any) => p.createdAt >= fInicio && p.createdAt <= fFin).reduce((s: number, p: any) => s + getPayrollPaymentAmount(p), 0),
       gastosSalariosCantidad: (salariosData as any[]).filter((p: any) => p.createdAt >= fInicio && p.createdAt <= fFin).length,
       ventasCantidad: (ventasData as any[]).filter((v: any) => v.createdAt >= fInicio && v.createdAt <= fFin).length,
-      ventasServiciosCantidad: (ventaServiciosData as any[]).filter((v: any) => v.createdAt >= fInicio && v.createdAt <= fFin).length,
+      ventasServiciosCantidad: (ventaServiciosDataTodos as any[]).filter((v: any) => v.createdAt >= fInicio && v.createdAt <= fFin).length,
       mermasCantidad: (mermasData as any[]).filter((m: any) => m.createdAt >= fInicio && m.createdAt <= fFin).length,
     }
   })
@@ -533,8 +548,12 @@ export async function getDashboardStatsQuery(
     cantidad: (venta) => venta.cantidad,
   })
 
-  const serviciosAgrupadosPorSemana = createWeeklyAggregation(ventaServiciosData, {
-    ingresos: (servicio) => Number(servicio.total || 0),
+  const devolucionesAgrupadasPorSemana = createWeeklyAggregation(devolucionesData, {
+    importe: (devolucion) => devolucion.total,
+  })
+
+  const serviciosAgrupadosPorSemana = createWeeklyAggregation(ventaServiciosDataTodos, {
+    ingresos: (servicio) => esServicioCup(servicio) ? Number(servicio.total || 0) : 0,
     cantidad: (servicio) => servicio.cantidad,
   })
 
@@ -560,6 +579,7 @@ export async function getDashboardStatsQuery(
 
   const semanasCompletas = Array.from(new Set([
     ...Object.keys(ventasAgrupadasPorSemana),
+    ...Object.keys(devolucionesAgrupadasPorSemana),
     ...Object.keys(serviciosAgrupadosPorSemana),
     ...Object.keys(mermasAgrupadasPorSemana),
     ...Object.keys(gastosDEAgrupadosPorSemana),
@@ -570,7 +590,7 @@ export async function getDashboardStatsQuery(
     .slice(-12)
     .map((semana) => ({
       semana,
-      ingresosVentas: ventasAgrupadasPorSemana[semana]?.ingresos || 0,
+      ingresosVentas: (ventasAgrupadasPorSemana[semana]?.ingresos || 0) - (devolucionesAgrupadasPorSemana[semana]?.importe || 0),
       ingresosServicios: serviciosAgrupadosPorSemana[semana]?.ingresos || 0,
       gastosMermas: mermasAgrupadasPorSemana[semana]?.gastos || 0,
       gastosDeExplotacion: gastosDEAgrupadosPorSemana[semana]?.gastosE || 0,
@@ -590,10 +610,13 @@ export async function getDashboardStatsQuery(
       cantidad: venta.cantidad,
       total: ingresoDeVenta(venta),
     })),
-    ...ventaServiciosData.map((servicio) => ({
+    ...devolucionesData.map(devolucion => ({
+      createdAt: devolucion.createdAt, cantidad: 0, total: -devolucion.total,
+    })),
+    ...ventaServiciosDataTodos.map((servicio) => ({
       createdAt: servicio.createdAt,
       cantidad: servicio.cantidad,
-      total: servicio.total,
+      total: esServicioCup(servicio) ? servicio.total : 0,
     })),
   ]
 
@@ -667,7 +690,7 @@ export async function getDashboardStatsQuery(
     totalVentas: ventasData.length,
     totalMermas: mermasData.length,
     totalTransferencias: transferenciasData.length,
-    totalIngresos, totalGastosMermas, totalGastos, totalBeneficio, valorTotalInventario,
+    totalIngresos, ...(filters.includeServiceCurrencyBreakdown ? { ingresosServiciosPorMoneda } : {}), totalGastosMermas, totalGastos, totalBeneficio, valorTotalInventario,
     datosPorMes, datosPorSemana: semanasCompletas,
     ventasDiarias, productosMasVendidos, productosStockBajo,
     distribucionStock, transferenciasStats,

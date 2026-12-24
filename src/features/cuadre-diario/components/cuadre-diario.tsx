@@ -96,7 +96,7 @@ export function CuadreDiarioFinanciero({
   }
 
   const formatCurrency = (amount: number, currency: string = "CUP") => {
-    const symbol = currency === "USD" ? "$" : currency === "EUR" ? "€" : "CUP"
+    const symbol = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency
     return `${symbol} ${amount.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   }
 
@@ -218,7 +218,9 @@ export function CuadreDiarioFinanciero({
     const resumenData = [
       {
         fecha: resumen.fecha,
-        totalVentas: formatCurrency(resumen.totalVentas),
+        totalVentas: formatCurrency(resumen.ventasNetas),
+        devoluciones: formatCurrency(resumen.totalDevoluciones),
+        serviciosOtrasMonedas: Object.entries(resumen.serviciosPorMoneda ?? {}).filter(([moneda]) => moneda !== "CUP").map(([moneda, total]) => formatCurrency(Number(total), moneda)).join(", "),
         totalServicios: formatCurrency(resumen.totalServicios),
         totalIngresos: formatCurrency(resumen.totalIngresos),
         totalGastos: formatCurrency(resumen.totalGastos),
@@ -234,7 +236,7 @@ export function CuadreDiarioFinanciero({
       cantidad: v.cantidad,
       tipo: v.esServicio ? "Servicio" : "Venta",
       metodoPago: v.metodoPago,
-      total: formatCurrency(v.total),
+      total: formatCurrency(v.total, v.moneda),
     }))
 
     const gastosData = gastos.map((g: any) => ({
@@ -351,8 +353,11 @@ export function CuadreDiarioFinanciero({
               className="mt-2.5 flex flex-col border-green-700 text-xs text-green-600 dark:text-green-400"
               variant="outline"
             >
-              <p> Ventas: {formatCurrency(resumen.totalVentas)}</p>
+              <p> Ventas netas: {formatCurrency(resumen.ventasNetas)}</p>
               <p> Servicios: {formatCurrency(resumen.totalServicios)}</p>
+              {Object.entries(resumen.serviciosPorMoneda ?? {}).filter(([moneda]) => moneda !== "CUP").map(([moneda, total]) => (
+                <p key={moneda}> Servicios aparte: {formatCurrency(Number(total), moneda)}</p>
+              ))}
             </Badge>
           </CardContent>
         </Card>
@@ -546,7 +551,7 @@ export function CuadreDiarioFinanciero({
                               {getMetodoPagoBadge(venta.metodoPago)}
                             </TableCell>
                             <TableCell className="text-right font-medium">
-                              {formatCurrency(venta.total)}
+                              {formatCurrency(venta.total, venta.moneda)}
                             </TableCell>
                           </TableRow>
                         ))
@@ -560,10 +565,10 @@ export function CuadreDiarioFinanciero({
                     transacciones
                   </p>
                   <div className="text-right">
-                    <p className="text-sm font-medium">Total mostrado:</p>
+                    <p className="text-sm font-medium">Total mostrado (CUP):</p>
                     <p className="text-lg font-bold text-green-600">
                       {formatCurrency(
-                        ventasFiltradas.reduce((acc: any, v: any) => acc + v.total, 0),
+                        ventasFiltradas.filter((v: any) => v.moneda === "CUP").reduce((acc: any, v: any) => acc + v.total, 0),
                       )}
                     </p>
                   </div>
@@ -711,7 +716,7 @@ export function CuadreDiarioFinanciero({
                 </div>
                 <div className="mt-4 rounded-lg bg-slate-50/80 p-4 dark:bg-slate-900/60">
                   <div className="flex items-center justify-between">
-                    <span className="font-medium">Gran Total</span>
+                    <span className="font-medium">Gran Total (CUP)</span>
                     <span className="text-2xl font-bold text-green-600">
                       {formatCurrency(
                         resumenMetodosPago.reduce((acc: any, m: any) => acc + m.total, 0),

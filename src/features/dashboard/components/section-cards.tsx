@@ -12,6 +12,7 @@ import { cn, formatCurrency } from '@/lib/utils'
 
 interface SectionCardsDashboardStats {
   totalIngresos: number
+  ingresosServiciosPorMoneda?: Record<string, number>
   totalBeneficio: number
   valorTotalInventario: number
   totalProductos: number
@@ -63,7 +64,10 @@ export function SectionCards({ dashboardStats }: SectionCardsProps): React.JSX.E
             <TrendingUp className="h-3 w-3" />{margen.toFixed(1)}% margen
           </Badge>
         ),
-        description: 'Ventas netas y servicios registrados (histórico); margen sobre costo de ventas',
+        description: ['Ventas netas y servicios en CUP (histórico); margen sobre costo de ventas',
+          ...Object.entries(dashboardStats.ingresosServiciosPorMoneda ?? {}).filter(([moneda]) => moneda !== 'CUP')
+            .map(([moneda, total]) => `Servicios aparte: ${moneda} ${(total / 100).toFixed(2)}`),
+        ].join(' · '),
       },
       {
         title: 'Valor Inventario',
