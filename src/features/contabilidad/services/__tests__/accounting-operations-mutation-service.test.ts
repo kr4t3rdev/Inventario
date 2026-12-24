@@ -14,6 +14,7 @@ const inyeccionFindFirst = vi.fn();
 const inyeccionUpdate = vi.fn();
 const deudaCashFindFirst = vi.fn();
 const pagoCreate = vi.fn();
+const pagoFindUnique = vi.fn();
 const auditLogCreate = vi.fn();
 const policyFindUnique = vi.fn();
 const postEvento = vi.hoisted(() => vi.fn().mockResolvedValue({ estado: 'OMITIDO' }));
@@ -89,11 +90,13 @@ describe('AccountingOperationsMutationService', () => {
       id: 'inyeccion-1',
       tipo: 'DEUDA_EXTERNA',
       saldoPendiente: 1100,
+      moneda: 'CUP',
       cuentaId: 'account-1',
       pagos: [],
     });
     inyeccionUpdate.mockResolvedValue({ id: 'inyeccion-1' });
     pagoCreate.mockResolvedValue({ id: 'pago-1' });
+    pagoFindUnique.mockResolvedValue(null);
     transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
       ajusteBancario: { create, findUnique: adjustmentFindUnique },
       cuentaBancaria: { findFirst, update, updateMany: update },
@@ -103,7 +106,7 @@ describe('AccountingOperationsMutationService', () => {
         findUnique: capitalFindUnique,
         update: inyeccionUpdate,
       },
-      pagoDeuda: { create: pagoCreate },
+      pagoDeuda: { create: pagoCreate, findUnique: pagoFindUnique },
       deudaCash: { findFirst: deudaCashFindFirst },
       auditLog: { create: auditLogCreate },
       tenantAccountingPolicy: { findUnique: policyFindUnique },
@@ -548,6 +551,7 @@ describe('AccountingOperationsMutationService', () => {
         monto: 300,
         cuentaBancariaId: 'account-1',
         tipoPagoId: 'tipo-1',
+        idempotencyKey: 'payment-key',
         observaciones: 'Primera cuota',
       },
       user: { userId: 'user-1', tenantId: 'tenant-1' } as never,
@@ -557,29 +561,32 @@ describe('AccountingOperationsMutationService', () => {
     // La inyección se escopa por la cuenta bancaria referenciada (no tiene tenantId propio).
     expect(inyeccionFindFirst).toHaveBeenCalledWith({
       where: { id: 'inyeccion-1', cuentaBancaria: { tenantId: 'tenant-1' } },
-      select: { id: true, tipo: true, saldoPendiente: true, pagos: { select: { id: true } } },
+      select: { id: true, tipo: true, saldoPendiente: true, moneda: true, pagos: { select: { id: true } } },
     });
     // Escribe solo columnas reales del modelo PagoDeuda.
     const pagoData = pagoCreate.mock.calls[0][0].data as Record<string, unknown>;
     expect(pagoData).toMatchObject({
       tenantId: 'tenant-1',
       inyeccionId: 'inyeccion-1',
-      montoPagado: 300,
+      montoPagado: expect.anything(),
       cuentaId: 'account-1',
       numeroCuota: 1,
       observaciones: 'Primera cuota',
     });
+    expect(String(pagoData.montoPagado)).toBe('300');
     expect(pagoData).not.toHaveProperty('monto');
     expect(pagoData).not.toHaveProperty('cuentaBancariaId');
     expect(pagoData).not.toHaveProperty('tipoPagoId');
     // Descuenta saldo de cuenta y saldo pendiente de la deuda.
     expect(update).toHaveBeenCalledWith({
       where: { cuentaId: 'account-1' },
-      data: { saldo: { decrement: 300 } },
+      data: { saldo: { decrement: expect.anything() } },
     });
+    expect(String(update.mock.calls[0][0].data.saldo.decrement)).toBe('300');
+    expect(String(inyeccionUpdate.mock.calls[0][0].data.saldoPendiente.decrement)).toBe('300');
     expect(inyeccionUpdate).toHaveBeenCalledWith({
       where: { id: 'inyeccion-1' },
-      data: expect.objectContaining({ saldoPendiente: { decrement: 300 } }),
+      data: expect.objectContaining({ saldoPendiente: { decrement: expect.anything() } }),
     });
   });
 
@@ -593,6 +600,7 @@ describe('AccountingOperationsMutationService', () => {
         monto: 300,
         cuentaBancariaId: 'account-1',
         tipoPagoId: 'tipo-1',
+        idempotencyKey: 'payment-key',
       },
       user: { userId: 'user-1', tenantId: 'tenant-1' } as never,
     })).rejects.toMatchObject({ code: 'PAGO_DEUDA_CASH_REQUERIDO' });
@@ -612,6 +620,7 @@ describe('AccountingOperationsMutationService', () => {
         monto: 100,
         cuentaBancariaId: 'account-1',
         tipoPagoId: 'tipo-1',
+        idempotencyKey: 'payment-key',
       },
       user: { userId: 'user-1', tenantId: 'tenant-1' } as never,
     })).rejects.toMatchObject({ code: 'NOT_FOUND' });

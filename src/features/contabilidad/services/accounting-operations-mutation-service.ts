@@ -4,7 +4,7 @@ import { Prisma, type InyeccionCapital } from '@/generated/prisma/client';
 import { createHash } from 'node:crypto';
 import { ActionError } from '@/lib/server-actions';
 import { AuditLogService } from '@/lib/services/audit-log-service';
-import { requireTenant, requirePermission } from '@/lib/services/tenant-scope';
+import { requireTenant, requirePermission, requireFeature } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { canAccessAccountingItem } from '@/lib/plan-access';
 import {
@@ -303,8 +303,24 @@ const registerCapitalPaymentSchema = z.object({
   cuentaBancariaId: z.string().min(1),
   tipoPagoId: z.string().min(1),
   observaciones: z.string().optional(),
+  idempotencyKey: z.string().trim().min(1).max(64),
 });
 
+
+function requireCapitalAccess(user: AuthenticatedUser): string {
+  const tenantId = requireTenant(user);
+  requireFeature(user, 'inyeccion-capital', 'gestionar inyecciones de capital');
+  requirePermission(user, 'financiero.capital-inyecciones.gestionar', 'gestionar inyecciones de capital');
+  return tenantId;
+}
+
+function capitalPaymentFingerprint(parsed: z.infer<typeof registerCapitalPaymentSchema>): string {
+  return createHash('sha256').update(canonicalIdempotencyValue({
+    inyeccionId: parsed.inyeccionId, cuentaBancariaId: parsed.cuentaBancariaId,
+    monto: new Prisma.Decimal(parsed.monto), tipoPagoId: parsed.tipoPagoId,
+    observaciones: parsed.observaciones ?? null,
+  }), 'utf8').digest('hex');
+}
 
 function requireBankTransferAccess(user: AuthenticatedUser): string {
   const tenantId = requireTenant(user);
@@ -913,15 +929,25 @@ export const AccountingOperationsMutationService = {
     user: AuthenticatedUser;
   }) {
     const parsed = registerCapitalPaymentSchema.parse(input);
-    const tenantId = requireTenant(user);
+    const tenantId = requireCapitalAccess(user);
+    const payloadFingerprint = capitalPaymentFingerprint(parsed);
+    const fechaPago = new Date();
 
     const pago = await prisma.$transaction(async (tx: any) => {
       await acquireAccountingTenantLock(tx, tenantId);
+      const existing = await tx.pagoDeuda.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: parsed.idempotencyKey } },
+      });
+      if (existing) {
+        if (existing.payloadFingerprint !== payloadFingerprint) throw idempotencyConflict();
+        return existing;
+      }
+      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaPago, actorId: user.userId });
 
       // InyeccionCapital tiene tenantId propio (AS-05 ola 3); se busca también por cuenta bancaria como defensa.
       const inyeccion = await tx.inyeccionCapital.findFirst({
         where: { id: parsed.inyeccionId, cuentaBancaria: { tenantId } },
-        select: { id: true, tipo: true, saldoPendiente: true, pagos: { select: { id: true } } },
+        select: { id: true, tipo: true, moneda: true, saldoPendiente: true, pagos: { select: { id: true } } },
       });
 
       if (!inyeccion) {
@@ -943,7 +969,7 @@ export const AccountingOperationsMutationService = {
 
       const cuenta = await tx.cuentaBancaria.findFirst({
         where: { cuentaId: parsed.cuentaBancariaId, tenantId },
-        select: { cuentaId: true, isActive: true },
+        select: { cuentaId: true, isActive: true, moneda: true },
       });
       if (!cuenta) {
         throw new ActionError('Cuenta bancaria no encontrada', 'NOT_FOUND');
@@ -952,8 +978,12 @@ export const AccountingOperationsMutationService = {
         throw new ActionError('La cuenta bancaria está inactiva', 'VALIDATION_ERROR');
       }
 
-      const saldoPendiente = Number(inyeccion.saldoPendiente ?? 0);
-      if (parsed.monto > saldoPendiente) {
+      if (cuenta.moneda.trim().toUpperCase() !== inyeccion.moneda.trim().toUpperCase()) {
+        throw new ActionError('La cuenta del pago debe tener la misma moneda que la deuda', 'VALIDATION_ERROR');
+      }
+      const saldoPendiente = new Prisma.Decimal(inyeccion.saldoPendiente ?? 0);
+      const monto = new Prisma.Decimal(parsed.monto);
+      if (monto.gt(saldoPendiente)) {
         throw new ActionError('El pago excede el saldo pendiente de la deuda', 'VALIDATION_ERROR');
       }
 
@@ -963,7 +993,10 @@ export const AccountingOperationsMutationService = {
         data: {
           tenantId,
           inyeccionId: parsed.inyeccionId,
-          montoPagado: parsed.monto,
+          idempotencyKey: parsed.idempotencyKey,
+          payloadFingerprint,
+          fechaPago,
+          montoPagado: monto,
           cuentaId: parsed.cuentaBancariaId,
           numeroCuota: inyeccion.pagos.length + 1,
           observaciones: parsed.observaciones,
@@ -972,14 +1005,14 @@ export const AccountingOperationsMutationService = {
 
       await tx.cuentaBancaria.update({
         where: { cuentaId: parsed.cuentaBancariaId },
-        data: { saldo: { decrement: parsed.monto } },
+        data: { saldo: { decrement: monto } },
       });
 
       await tx.inyeccionCapital.update({
         where: { id: parsed.inyeccionId },
         data: {
-          saldoPendiente: { decrement: parsed.monto },
-          ...(parsed.monto >= saldoPendiente ? { estado: 'PAGADA' as const } : {}),
+          saldoPendiente: { decrement: monto },
+          ...(monto.gte(saldoPendiente) ? { estado: 'PAGADA' as const } : {}),
         },
       });
 
