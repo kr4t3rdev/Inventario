@@ -66,7 +66,7 @@ function actor(): AuthenticatedUser {
 		tenantId,
 		tenantRole: 'manager',
 		planFeatures: { contabilidad: true },
-		permissions: new Set(['financiero.apertura.aprobar']),
+		permissions: new Set(['financiero.apertura.aprobar', 'financiero.contabilidad.acceder']),
 	};
 }
 
