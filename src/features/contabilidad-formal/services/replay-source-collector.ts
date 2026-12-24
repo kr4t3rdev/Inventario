@@ -297,6 +297,7 @@ export async function recolectarCandidatos(
 				fxProvenanceSource: true,
 				fxCatalogRateId: true,
 				fxEvidenceVersion: true,
+				fxEvidenceJson: true,
 				fechaReconciliacion: true,
 				createdAt: true,
 				observaciones: true,
@@ -938,14 +939,26 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 		const mismoMonto = desembolso && monto.equals(desembolso.monto);
 		const mismaMoneda = desembolso && moneda === desembolso.moneda.trim().toUpperCase();
 		const valor = desembolso?.montoConvertido;
-		const descripcionGuardada = desembolso?.observaciones;
-		const descripcionAmbigua = !descripcionGuardada || descripcionGuardada === deuda.textoPredeterminado;
+		const snapshot = desembolso?.fxEvidenceJson;
+		const medioGuardado = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+			? snapshot.cashDisbursementMedium : undefined;
+		// Desembolsos antiguos emitían BANCOS, incluso si la cuenta actual es EFECTIVO.
+		// Reconstruir ese hecho, no reclasificar historia usando configuración mutable.
+		const medioValido = medioGuardado === undefined || medioGuardado === 'CAJA' || medioGuardado === 'BANCOS';
+		const medioCobro = medioGuardado === 'CAJA' ? 'CAJA' : 'BANCOS';
+		const descripcionSnapshot = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+			? snapshot.cashDisbursementDescription : undefined;
+		const descripcionExplicita = typeof descripcionSnapshot === 'string' && descripcionSnapshot.trim().length > 0;
+		const descripcionGuardada = descripcionExplicita ? descripcionSnapshot : desembolso?.observaciones;
+		const descripcionAmbigua = descripcionSnapshot !== undefined ? !descripcionExplicita
+			: !descripcionGuardada || descripcionGuardada === deuda.textoPredeterminado;
 		const fxValido = funcional && funcional === monedaFuncional && desembolso &&
 			resolveAppliedReconciliationAmount(desembolso) !== null;
 		const causa = deuda.tenantId !== tenantId || deuda.deletedAt ? 'DEUDA_NO_VERIFICABLE' :
 			desembolsos.length > 1 ? 'IDENTIDAD_AMBIGUA' :
 			!desembolso || !monto.greaterThan(0) || !mismoMonto || !mismaMoneda ? 'DESEMBOLSO_NO_VERIFICABLE' :
 			!fxValido ? 'VALORACION_FUNCIONAL_NO_VERIFICABLE' :
+			!medioValido ? 'DESEMBOLSO_NO_VERIFICABLE' :
 			descripcionAmbigua ? 'DESCRIPCION_NO_VERIFICABLE' : undefined;
 		const fecha = desembolso?.fechaReconciliacion ?? deuda.fechaAlternativa;
 		candidatos.push({
@@ -956,7 +969,7 @@ function snapshotFuenteEsInicial(fifoEvidenciaFx: string | null): boolean {
 				origen: { tipo: deuda.tipoOrigen, id: deuda.id }, monto: deuda.montoCapital, moneda,
 				montoFuncional: valor ?? null, monedaFuncional: funcional,
 				tasaCambio: desembolso?.tasaCambio ?? null,
-				fxEvidenceFingerprint: desembolso?.fxEvidenceFingerprint ?? null, medioCobro: 'BANCOS',
+				fxEvidenceFingerprint: desembolso?.fxEvidenceFingerprint ?? null, medioCobro,
 				...(deuda.tipoOrigen === 'prestamo_cash' && desembolso
 					? { referencia: desembolso.idempotencyKey ?? desembolso.reconciliacionId } : {}),
 			},

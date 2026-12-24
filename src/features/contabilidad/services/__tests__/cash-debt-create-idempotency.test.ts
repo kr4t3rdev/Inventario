@@ -112,7 +112,7 @@ describe('cash-debt create tenant safety and idempotency', () => {
       callback(tx()),
     );
     mocks.reconciliationFindUnique.mockResolvedValue(null);
-    mocks.accountFindFirst.mockResolvedValue({ cuentaId: 'account-1', isActive: true, moneda: 'CUP' });
+    mocks.accountFindFirst.mockResolvedValue({ cuentaId: 'account-1', isActive: true, moneda: 'CUP', tipoCuenta: 'CORRIENTE' });
     mocks.accountUpdateMany.mockResolvedValue({ count: 1 });
     mocks.vendorFindFirst.mockResolvedValue({ vendorId: 'vendor-1', nombre: 'Vendor' });
     mocks.paymentTypeFindFirst.mockResolvedValue({ tipoId: 'payment-type-1' });
@@ -270,7 +270,7 @@ describe('cash-debt create tenant safety and idempotency', () => {
     mocks.transaction.mockImplementation(async (callback: (client: unknown) => unknown) =>
       callback(tx()),
     );
-    mocks.accountFindFirst.mockResolvedValue({ cuentaId: 'account-1', isActive: true, moneda: 'CUP' });
+    mocks.accountFindFirst.mockResolvedValue({ cuentaId: 'account-1', isActive: true, moneda: 'CUP', tipoCuenta: 'CORRIENTE' });
     mocks.accountUpdateMany.mockResolvedValue({ count: 1 });
     mocks.vendorFindFirst.mockResolvedValue({ vendorId: 'vendor-1', nombre: 'Vendor' });
     mocks.paymentTypeFindFirst.mockResolvedValue({ tipoId: 'payment-type-1' });
