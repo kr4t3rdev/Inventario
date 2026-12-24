@@ -17,6 +17,8 @@ vi.mock('@/lib/vacation-accrual-service', () => ({
 }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: vi.fn(),
+    $executeRaw: vi.fn(),
     pagosalario: {
       findMany: vi.fn(),
       create: vi.fn(),
@@ -57,6 +59,7 @@ const attendanceRows = (totalHours: number, days: number) =>
 describe('calculateNominaAction — horas extras (B-05)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.$transaction).mockImplementation((async (callback: any) => callback(prisma)) as never);
     vi.mocked(getCurrentUser).mockResolvedValue(mockUser);
     vi.mocked(prisma.pagosalario.findMany).mockResolvedValue([]);
     vi.mocked(prisma.empleado.findMany).mockResolvedValue([empleado] as never);

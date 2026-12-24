@@ -17,6 +17,12 @@ export interface RawSqlAllowlistEntry {
  */
 export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
   {
+    file: 'src/features/pago-salario/payroll-mutation-guard.ts',
+    occurrences: 1,
+    reason: 'Lock de documento de nómina posterior al lock contable, común a edición y reversión web/API.',
+    tenantGuarantee: 'WHERE incluye pgId y tenantId autenticado.',
+  },
+  {
     file: 'src/features/turnos-pos/shift-lock.ts',
     occurrences: 1,
     reason: 'Serializa las mutaciones y el cierre del turno con un lock de fila.',
@@ -210,12 +216,6 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Los tres WHERE parametrizan tenantId; venta y cupón además por ID, programa canónico activo por tenant. Se valida cliente, vigencia y conversión antes del canje.',
   },
   {
-    file: 'src/features/empleados/api/nomina.ts',
-    occurrences: 1,
-    reason: 'Lock FOR UPDATE al eliminar/revertir nómina.',
-    tenantGuarantee: 'WHERE incluye id y tenantId autenticado.',
-  },
-  {
     file: 'src/features/empleados/payroll-reversal.ts',
     occurrences: 2,
     reason: 'Locks de cuentas y cuentas por pagar para reversión atómica.',
@@ -262,12 +262,6 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     occurrences: 1,
     reason: 'Agregado mensual de mermas.',
     tenantGuarantee: 'WHERE incluye tenantId de requireTenant y fecha parametrizados.',
-  },
-  {
-    file: 'src/features/pago-salario/actions.ts',
-    occurrences: 1,
-    reason: 'Lock FOR UPDATE para reversión de pago salarial.',
-    tenantGuarantee: 'WHERE incluye id y tenantId de requireTenant.',
   },
   {
     file: 'src/features/ventas/services/venta-lifecycle-service.ts',
