@@ -44,7 +44,7 @@ function actor(): AuthenticatedUser {
 		tenantId: activeTenantId,
 		tenantRole: 'manager',
 		planFeatures: { contabilidad: true, 'multi-moneda': multiCurrencyEnabled },
-		permissions: new Set(['financiero.apertura.aprobar']),
+		permissions: new Set(['financiero.apertura.aprobar', 'financiero.contabilidad.acceder']),
 	};
 }
 
