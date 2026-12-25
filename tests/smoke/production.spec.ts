@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { runDeploymentSmoke } from '../../scripts/ci/deployment-smoke.mjs';
 
 const expectedDeploymentEnvironment = process.env.EXPECTED_DEPLOYMENT_ENVIRONMENT;
 const expectedDeploymentSha = process.env.EXPECTED_DEPLOYMENT_SHA;
@@ -9,28 +10,25 @@ if (!expectedDeploymentEnvironment || !expectedDeploymentSha) {
   );
 }
 
-test('deployment identity matches the expected release', async ({ request }) => {
-  const response = await request.get('/api/health');
-
-  expect(response.status()).toBe(200);
-
-  const body = (await response.json()) as {
-    deploymentEnvironment?: string;
-    deploymentSha?: string;
-    status?: string;
-  };
-
-  expect(body.status).toBe('healthy');
-  expect(body.deploymentEnvironment).toBe(expectedDeploymentEnvironment);
-  expect(body.deploymentSha).toBe(expectedDeploymentSha);
-});
-
-// HTTP-only public checks: no browser scripts, login, storage state or mutations.
-for (const path of ['/', '/login']) {
-  test(`public smoke GET ${path}`, async ({ request }) => {
-    const response = await request.get(path, { maxRedirects: 0 });
-    expect(response.status()).toBe(200);
-    expect(response.headers()['content-type']).toContain('text/html');
-    expect(await response.text()).toMatch(/<html/i);
+test('deployment identity matches before public smoke GET checks', async ({ request }) => {
+  await runDeploymentSmoke({
+    expectedEnvironment: expectedDeploymentEnvironment,
+    expectedSha: expectedDeploymentSha,
+    maxAttempts: 3,
+    attemptTimeoutMs: 5000,
+    intervalMs: 1000,
+    readHealth: async () => {
+      const response = await request.get('/api/health', { maxRedirects: 0, timeout: 4000 });
+      return { statusCode: response.status(), body: await response.json() };
+    },
+    // HTTP-only public checks: no browser scripts, login, storage state or mutations.
+    readPublic: async (path) => {
+      await test.step(`public smoke GET ${path}`, async () => {
+        const response = await request.get(path, { maxRedirects: 0, timeout: 5000 });
+        expect(response.status()).toBe(200);
+        expect(response.headers()['content-type']).toContain('text/html');
+        expect(await response.text()).toMatch(/<html/i);
+      });
+    },
   });
-}
+});
