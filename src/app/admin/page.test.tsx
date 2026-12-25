@@ -1,6 +1,6 @@
 import React from 'react';
 import { Prisma } from '@/generated/prisma/browser';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/features/admin', () => ({
@@ -147,6 +147,47 @@ describe('/admin dashboard: lecturas independientes', () => {
     expect(screen.getByText(/subconjunto de marcadas activas; no se suma/i)).toBeInTheDocument();
     expect(screen.getByText(/no acredita vigencia ni cobro/i)).toBeInTheDocument();
     expect(screen.getByText('2 licencias marcadas activas están por vencer en los próximos 30 días')).toBeInTheDocument();
+  });
+
+  it('describe las empresas consultadas, membresías y vigencia sin inventar datos', async () => {
+    vi.mocked(getAdminTenantsAction).mockResolvedValueOnce({
+      success: true, data: [
+        { tenantId: 'a', nombre: 'Empresa A', totalUsers: 0, licenseActive: true, plan: 'Profesional' },
+        { tenantId: 'b', nombre: 'Empresa B', totalUsers: 2, licenseActive: false, plan: null },
+        { tenantId: 'c', nombre: 'Empresa C', licenseActive: true, plan: null },
+        { tenantId: 'd', nombre: 'Empresa D', totalUsers: 1 },
+      ],
+    });
+    render(<AdminDashboardPage />);
+    await screen.findByText('Empresa A');
+    expect(screen.getByText('Empresas con alguna licencia no demo')).toBeInTheDocument();
+    expect(screen.getByText(/membresías registradas, no usuarios únicos/i)).toBeInTheDocument();
+    const row = (name: string) => within(screen.getByText(name).parentElement!);
+    expect(row('Empresa A').getByText('0 membresías registradas')).toBeInTheDocument();
+    expect(row('Empresa A').getByText('Profesional · licencia no demo vigente')).toBeInTheDocument();
+    expect(row('Empresa B').getByText('2 membresías registradas')).toBeInTheDocument();
+    expect(row('Empresa B').getByText('Sin licencia no demo vigente')).toBeInTheDocument();
+    expect(row('Empresa C').getByText('Membresías no informadas')).toBeInTheDocument();
+    expect(row('Empresa C').getByText('Licencia no demo vigente · plan no informado')).toBeInTheDocument();
+    expect(row('Empresa D').getByText('1 membresía registrada')).toBeInTheDocument();
+    expect(row('Empresa D').getByText('Vigencia no informada')).toBeInTheDocument();
+  });
+
+  it('distingue lista vacía confirmada de lectura fallida sin limitarla a planes activos', async () => {
+    vi.mocked(getAdminTenantsAction)
+      .mockResolvedValueOnce({ success: true, data: [] })
+      .mockResolvedValueOnce(failure);
+    render(<AdminDashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByText('No hay empresas con licencia no demo en la consulta')).toBeInTheDocument();
+      expect(screen.getByText(/Empresas: última lectura recibida/i)).toBeInTheDocument();
+      expect(screen.queryByText('No hay empresas reales con plan activo para mostrar')).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Empresas: lectura anterior/i)).toBeInTheDocument();
+      expect(screen.getByText('No hay empresas con licencia no demo en la consulta')).toBeInTheDocument();
+    });
   });
 
   it('no cambia la hora de la fuente fallida en una actualización parcial', async () => {
