@@ -53,6 +53,11 @@ docker run --rm --network none --entrypoint bash \
 
 `verify.sh` crea un clúster temporal sin TCP y lo destruye al salir. Solo comprueba
 restauración sin propietarios ni privilegios y lectura de migraciones y empresas.
+El evento `backup status=restore_smoke_ok sha256=… migrations=… tenants=…`
+acredita el digest verificado y dos conteos observados en ese ensayo aislado;
+no acredita todos los datos ni el RPO/RTO. Si faltan los conteos, no emite éxito.
+La prueba de contrato `bash test-evidence.sh` usa exclusivamente dobles locales,
+no ejecuta PostgreSQL real y no necesita Docker ni red.
 Para certificar recuperación se deben verificar además extensiones y roles necesarios,
 conteos y saldos de referencia, aplicación sobre la copia, fecha de datos, RPO y RTO.
 Registrar resultado y evidencias sin datos personales. No apuntar a producción.

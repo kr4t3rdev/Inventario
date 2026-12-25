@@ -14,7 +14,10 @@ initdb -D "$dir/db" -U postgres --auth-local=trust --auth-host=reject >/dev/null
 pg_ctl -D "$dir/db" -o "-h '' -k $dir" -w start >/dev/null
 age -d -i "$identity" "$archive" |
   pg_restore -h "$dir" -U postgres -d postgres --exit-on-error --no-owner --no-privileges
-psql -X -h "$dir" -U postgres -d postgres -v ON_ERROR_STOP=1 -c \
-  'SELECT count(*) AS migrations FROM public._prisma_migrations;
-   SELECT count(*) AS tenants FROM public.tenants;'
-echo 'backup status=restore_smoke_ok'
+counts=$(psql -X -A -t -F '|' -h "$dir" -U postgres -d postgres -v ON_ERROR_STOP=1 -c \
+  'SELECT (SELECT count(*) FROM public._prisma_migrations),
+          (SELECT count(*) FROM public.tenants);')
+pattern='^([0-9]+)\|([0-9]+)$'
+[[ $counts =~ $pattern ]] || { echo 'invalid restore counts' >&2; exit 1; }
+printf 'backup status=restore_smoke_ok sha256=%s migrations=%s tenants=%s\n' \
+  "$expected" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"

@@ -41,8 +41,7 @@ result=$(bash run.sh)
 [[ $result == 'backup status=readback_ok '* ]] || exit 1
 pg_ctl -D "$dir/db" -m fast -w stop >/dev/null
 output=$(bash verify.sh "$dir/remote" "$dir/id" "${result##*sha256=}")
-grep -Eq '^ +2 *$' <<< "$output"
-grep -q 'restore_smoke_ok' <<< "$output"
+grep -Fqx "backup status=restore_smoke_ok sha256=${result##*sha256=} migrations=0 tenants=2" <<< "$output"
 printf x >> "$dir/remote"
 if bash verify.sh "$dir/remote" "$dir/id" "${result##*sha256=}"; then exit 1; fi
 echo PASS
