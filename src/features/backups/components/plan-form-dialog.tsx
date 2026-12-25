@@ -26,7 +26,7 @@ interface PlanFormDialogProps {
   error: string | null
   initial?: CreatePlanInput
   tenants?: BackupTenantOption[]
-  onSubmit: (input: CreatePlanInput) => Promise<void>
+  onSubmit: (input: CreatePlanInput) => Promise<boolean>
 }
 
 const SCHEDULE_OPTIONS = [
@@ -77,8 +77,7 @@ export function PlanFormDialog({
       retention,
     }
 
-    await onSubmit(payload)
-    onOpenChange(false)
+    if (await onSubmit(payload)) onOpenChange(false)
   }
 
   return (
