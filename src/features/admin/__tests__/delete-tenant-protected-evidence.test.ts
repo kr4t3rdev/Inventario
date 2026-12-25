@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '@/lib/auth-middleware';
 const db = vi.hoisted(() => ({
   tenant: { findUnique: vi.fn(), delete: vi.fn() },
   temporalDocumentMoneySnapshot: { findFirst: vi.fn() },
+  temporalOrderMoneyEvidence: { findFirst: vi.fn() },
 }));
 vi.mock('@/lib/db/platform-prisma', () => ({ prismaPlatform: db }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -16,6 +17,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   db.tenant.findUnique.mockResolvedValue({ tenantId: input.tenantId, nombre: 'Empresa' });
   db.temporalDocumentMoneySnapshot.findFirst.mockResolvedValue(null);
+  db.temporalOrderMoneyEvidence.findFirst.mockResolvedValue(null);
   db.tenant.delete.mockResolvedValue({ tenantId: input.tenantId });
 });
 
@@ -25,6 +27,15 @@ describe('definitive tenant deletion preserves candidate documentary evidence', 
     await expect(deleteAdminTenant(input, actor)).rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('evidencia documental protegida') });
     expect(db.temporalDocumentMoneySnapshot.findFirst).toHaveBeenCalledWith({
       where: { tenantId: input.tenantId }, select: { snapshotId: true },
+    });
+    expect(db.tenant.delete).not.toHaveBeenCalled();
+  });
+
+  it('also blocks when only pending-order documentary evidence exists', async () => {
+    db.temporalOrderMoneyEvidence.findFirst.mockResolvedValueOnce({ evidenceId: 'order-evidence-1' });
+    await expect(deleteAdminTenant(input, actor)).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(db.temporalOrderMoneyEvidence.findFirst).toHaveBeenCalledWith({
+      where: { tenantId: input.tenantId }, select: { evidenceId: true },
     });
     expect(db.tenant.delete).not.toHaveBeenCalled();
   });

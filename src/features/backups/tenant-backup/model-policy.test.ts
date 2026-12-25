@@ -16,7 +16,7 @@ const schemaModelNames = [...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map((matc
 
 describe('tenant backup model policy contract', () => {
   it('classifies every current schema model exactly once and rejects unknown additions', () => {
-    expect(schemaModelNames).toHaveLength(211);
+    expect(schemaModelNames).toHaveLength(212);
     for (const model of ['Account', 'Session', 'Verification']) {
       expect(getModelPolicy(model)?.kind).toBe('excluded');
     }
@@ -32,7 +32,7 @@ describe('tenant backup model policy contract', () => {
       return counts;
     }, {});
     expect(classificationCounts).toEqual({
-      'tenant-direct': 138,
+      'tenant-direct': 139,
       'tenant-child': 17,
       excluded: 45,
       'reference-only': 11,
@@ -56,6 +56,13 @@ describe('tenant backup model policy contract', () => {
     expect(TENANT_BACKUP_BUSINESS_MANIFEST.some(
       ({ model }) => model === 'TemporalDocumentMoneySnapshot',
     )).toBe(false);
+  });
+
+  it('classifies pending-order evidence as protected without enabling tenant export or restore', () => {
+    const policy = getModelPolicy('TemporalOrderMoneyEvidence');
+    expect(policy).toMatchObject({ kind: 'tenant-direct', ownerPath: 'tenantId', protectedEvidenceCandidate: true });
+    expect(policy?.rationale).toContain('export and restore remain gated');
+    expect(TENANT_BACKUP_BUSINESS_MANIFEST.some(({ model }) => model === 'TemporalOrderMoneyEvidence')).toBe(false);
   });
 
   it('requires idempotency receipts in the tenant backup policy without enabling export or restore', () => {

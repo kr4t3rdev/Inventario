@@ -122,6 +122,7 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   FinancialAuxiliaryCheckpoint: SCOPED('Checkpoint auxiliar contable por tenant.'),
   FxEvidence: SCOPED('Evidencia FX por tenant (clave única incluye tenantId).'),
   TemporalDocumentMoneySnapshot: SCOPED('Evidencia documental temporal por tenant, append-only.'),
+  TemporalOrderMoneyEvidence: SCOPED('Evidencia comercial previa al hecho de venta PVE por tenant, append-only.'),
   EventoRecuperacionBancaria: SCOPED('Evento append-only de revisión del expediente por tenant.'),
   GastoCompra: SCOPED(),
   GastoRecurrente: SCOPED('Plantilla de gasto recurrente con referencias opcionales dentro del tenant.'),

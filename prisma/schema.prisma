@@ -261,6 +261,7 @@ model Tenant {
   tenantLicensePayments          TenantLicensePayment[]
   expedientesRecuperacionBancaria ExpedienteRecuperacionBancaria[]
   temporalDocumentMoneySnapshots TemporalDocumentMoneySnapshot[]
+  temporalOrderMoneyEvidence TemporalOrderMoneyEvidence[]
   ajustesBancarios               AjusteBancario[]
   almacenes                      Almacen[]
   anticipos                      Anticipo[]
@@ -5582,4 +5583,37 @@ model TemporalDocumentMoneySnapshot {
   @@unique([tenantId, kind, documentId, evidenceFingerprint], map: "temporal_money_evidence_uq")
   @@index([tenantId, documentEffectiveAt], map: "temporal_money_date_idx")
   @@map("temporal_document_money_snapshots")
+}
+
+
+/// Protected commercial evidence for a pending PVE order; not a sale or FX event.
+model TemporalOrderMoneyEvidence {
+  evidenceId String @id @default(cuid())
+  tenantId String
+  orderId String
+  contractVersion Int
+  revision Int
+  source String
+  sourceRecordedAt DateTime
+  capturedAt DateTime
+  originalCurrency String
+  originalScale Int
+  totalMinor Decimal @db.Decimal(38, 0)
+  merchandiseSubtotalMinor Decimal @db.Decimal(38, 0)
+  combinedDiscountMinor Decimal @db.Decimal(38, 0)
+  taxMinor Decimal @db.Decimal(38, 0)
+  transportMinor Decimal @db.Decimal(38, 0)
+  lineFingerprint String
+  evidenceFingerprint String
+  supersedesId String?
+  supersedesRevision Int?
+  supersedesRecordedAt DateTime?
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict, onUpdate: Restrict, map: "temporal_order_money_tenant_fk")
+  supersedes TemporalOrderMoneyEvidence? @relation("TemporalOrderMoneyHistory", fields: [tenantId, orderId, supersedesId, supersedesRevision, supersedesRecordedAt], references: [tenantId, orderId, evidenceId, revision, sourceRecordedAt], onDelete: Restrict, onUpdate: Restrict, map: "temporal_order_money_previous_fk")
+  successors TemporalOrderMoneyEvidence[] @relation("TemporalOrderMoneyHistory")
+
+  @@unique([tenantId, orderId, revision], map: "temporal_order_money_revision_uq")
+  @@unique([tenantId, orderId, evidenceId, revision, sourceRecordedAt], map: "temporal_order_money_parent_uq")
+  @@unique([tenantId, orderId, evidenceFingerprint], map: "temporal_order_money_evidence_uq")
+  @@map("temporal_order_money_evidence")
 }
