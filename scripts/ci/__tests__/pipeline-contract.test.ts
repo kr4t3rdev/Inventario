@@ -181,3 +181,24 @@ it('reports only known dependency states without claiming a missing check succee
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('measures only the PostgreSQL phase without weakening its existing steps', () => {
+  const workflow = read('.github/workflows/integration.yml');
+  const pg = workflowJob(workflow, 'integration');
+  const start = pg.indexOf('      - name: Start measured PostgreSQL phase');
+  const first = pg.indexOf('      - name: Install dependencies');
+  const last = pg.indexOf('      - name: Inventory reconciliation (PostgreSQL)');
+  const finish = pg.indexOf('      - name: Summarize measured PostgreSQL phase');
+  expect(start).toBeGreaterThan(pg.indexOf('      - name: Set up Node.js'));
+  expect(first).toBeGreaterThan(start);
+  expect(last).toBeGreaterThan(first);
+  expect(finish).toBeGreaterThan(last);
+  expect(pg.slice(start, first)).toContain('continue-on-error: true');
+  expect(pg.slice(start, first)).toContain('run: node scripts/ci/pg-phase-timing.mjs start');
+  expect(pg.slice(first, finish)).not.toContain('continue-on-error');
+  expect(pg.slice(finish)).toContain('if: always()');
+  expect(pg.slice(finish)).toContain('continue-on-error: true');
+  expect(pg.slice(finish)).toContain('CI_PG_PHASE_RESULT: ${{ job.status }}');
+  expect(pg.slice(finish)).toContain('run: node scripts/ci/pg-phase-timing.mjs finish');
+  expect(workflowJob(workflow, 'e2e')).not.toContain('pg-phase-timing');
+});
