@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectSalesOutcome } from './sales-outcome';
 
 /**
  * E2E LP-1.4: una venta en POS con un cliente con lista asignada cobra el
@@ -95,7 +96,7 @@ test.describe('POS — lista de precios del cliente (LP-1.4)', () => {
 
 		// La venta queda persistida por el precio de la lista del cliente, no por
 		// la default: el server habría rechazado cualquier otro precio (PRICE_MISMATCH).
-		await expect(page.getByRole('heading', { name: 'FACTURA' })).toBeVisible({ timeout: 20_000 });
+		await expectSalesOutcome(page, page.getByRole('heading', { name: 'FACTURA' }), 20_000);
 		await expect(page.getByText('E2E Cliente Lista')).toBeVisible();
 		const ventaRegistrada = page
 			.getByRole('row')
