@@ -5,7 +5,7 @@
  * @module features/backups/__tests__/components.test
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import { BackupTriggerDialog } from '../components/backup-trigger-dialog'
@@ -193,7 +193,7 @@ describe('BackupHistoryTable', () => {
 
   it('shows empty', () => {
     render(<BackupHistoryTable logs={[]} isLoading={false} total={0} {...base} />)
-    expect(screen.getByText('No se encontraron copias de seguridad')).toBeDefined()
+    expect(screen.getByText('No se encontraron copias de seguridad en esta consulta')).toBeDefined()
   })
 })
 
@@ -207,14 +207,14 @@ describe('PlanFormDialog', () => {
   })
 
   it('calls onSubmit', async () => {
-    const fn = vi.fn().mockResolvedValue(undefined)
+    const fn = vi.fn().mockResolvedValue(true)
     render(<PlanFormDialog open={true} onOpenChange={vi.fn()} isSaving={false} error={null} onSubmit={fn} />)
     await userEvent.click(screen.getByText('Crear plan'))
     expect(fn).toHaveBeenCalled()
   })
 
   it('submits selected tenant for tenant plan', async () => {
-    const fn = vi.fn().mockResolvedValue(undefined)
+    const fn = vi.fn().mockResolvedValue(true)
     render(
       <PlanFormDialog
         open={true}
@@ -230,6 +230,36 @@ describe('PlanFormDialog', () => {
     await userEvent.selectOptions(screen.getByLabelText('Tenant'), 'tenant-1')
     await userEvent.click(screen.getByText('Crear plan'))
     expect(fn).toHaveBeenCalledWith(expect.objectContaining({ type: 'tenant', tenantId: 'tenant-1' }))
+  })
+
+  it('conserva el formulario y sus campos si el callback confirma fallo', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(false)
+    function Harness() {
+      const [open, setOpen] = React.useState(true)
+      const [error, setError] = React.useState<string | null>(null)
+      return <PlanFormDialog open={open} onOpenChange={setOpen} isSaving={false} error={error}
+        onSubmit={async (input) => {
+          const result = await onSubmit(input)
+          setError('No se pudo guardar el formulario')
+          return result
+        }} />
+    }
+    render(<Harness />)
+    const input = screen.getByRole('spinbutton')
+    fireEvent.change(input, { target: { value: '12' } })
+    await userEvent.click(screen.getByText('Crear plan'))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ retention: 12 }))
+    expect(await screen.findByText('No se pudo guardar el formulario')).toBeInTheDocument()
+    expect(screen.getByRole('spinbutton')).toHaveValue(12)
+    expect(screen.getByText('Crear plan')).toBeInTheDocument()
+  })
+
+  it('solicita cierre al recibir éxito confirmado del callback simulado', async () => {
+    const close = vi.fn()
+    render(<PlanFormDialog open={true} onOpenChange={close} isSaving={false} error={null}
+      onSubmit={vi.fn().mockResolvedValue(true)} />)
+    await userEvent.click(screen.getByText('Crear plan'))
+    expect(close).toHaveBeenCalledWith(false)
   })
 
   it('shows error', () => {

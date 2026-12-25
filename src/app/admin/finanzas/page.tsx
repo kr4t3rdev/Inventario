@@ -42,10 +42,6 @@ export default function FinanzasPage() {
     void loadFinance()
   }, [loadFinance])
 
-  const netIncome = finance
-    ? Number(finance.revenue.totalIngresos) - Number(finance.gastos.totalMonto)
-    : 0
-
   return (
     <PageTransition className="flex flex-1 flex-col gap-4 p-4 lg:p-6">
       <div className="flex items-center gap-3">
@@ -54,7 +50,7 @@ export default function FinanzasPage() {
         </div>
         <div className="flex-1">
           <h1 className="text-2xl font-bold">Finanzas Globales</h1>
-          <p className="text-muted-foreground text-sm">Consolidación financiera de tenants reales</p>
+          <p className="text-muted-foreground text-sm">Resumen de registros de empresas con alguna licencia no demo</p>
         </div>
         <Button
           onClick={() => { void loadFinance() }}
@@ -77,29 +73,33 @@ export default function FinanzasPage() {
         </div>
       ) : finance ? (
         <>
+          <p role="status" className="rounded-lg border p-3 text-sm text-muted-foreground">
+            La fuente no identifica moneda ni unidad de los importes; no permite consolidar valores ni determinar un resultado contable.
+            Conteos de filas en empresas con alguna licencia no demo. Sin período delimitado ni recuento de documentos únicos. No acredita transacciones confirmadas ni cobros.
+          </p>
           {/* KPI row */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="rounded-xl border bg-card/80 backdrop-blur-sm shadow-sm">
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">Ingresos Totales</CardTitle>
+                <CardTitle className="text-sm font-medium text-muted-foreground">Registros de venta</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-                  ${Number(finance.revenue.totalIngresos).toLocaleString()}
+                  No disponible
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {finance.revenue.totalVentas + finance.revenue.totalVentasServicios} transacciones
+                  {finance.revenue.totalVentas + finance.revenue.totalVentasServicios} registros de venta
                 </p>
               </CardContent>
             </Card>
 
             <Card className="rounded-xl border bg-card/80 backdrop-blur-sm shadow-sm">
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">Gastos Totales</CardTitle>
+                <CardTitle className="text-sm font-medium text-muted-foreground">Registros de gasto</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">
-                  ${Number(finance.gastos.totalMonto).toLocaleString()}
+                  No disponible
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">{finance.gastos.totalGastos} registros</p>
               </CardContent>
@@ -107,15 +107,13 @@ export default function FinanzasPage() {
 
             <Card className="rounded-xl border bg-card/80 backdrop-blur-sm shadow-sm">
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">Resultado Neto</CardTitle>
+                <CardTitle className="text-sm font-medium text-muted-foreground">Resultado contable</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className={`text-2xl font-bold ${netIncome >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-                  ${Math.abs(netIncome).toLocaleString()}
+                <p className="text-2xl font-bold text-muted-foreground">
+                  No disponible
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {netIncome >= 0 ? "Ganancia" : "Pérdida"}
-                </p>
+                <p className="text-xs text-muted-foreground mt-1">Requiere valoración contable comparable</p>
               </CardContent>
             </Card>
 
@@ -125,7 +123,7 @@ export default function FinanzasPage() {
               </CardHeader>
               <CardContent>
                 <p className="text-2xl font-bold">{finance.tenantCount}</p>
-                <p className="text-xs text-muted-foreground mt-1">Empresas reales con licencia paga</p>
+                <p className="text-xs text-muted-foreground mt-1">Empresas con alguna licencia no demo</p>
               </CardContent>
             </Card>
           </div>
@@ -136,24 +134,24 @@ export default function FinanzasPage() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <TrendingUp className="h-4 w-4 text-emerald-600" />
-                  Desglose de Ingresos
+                  Desglose de ventas
                 </CardTitle>
-                <CardDescription>Ventas y servicios agregados de tenants reales</CardDescription>
+                <CardDescription>Registros de ventas de productos y servicios</CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="space-y-3">
                   <div className="flex items-center justify-between rounded-lg border p-3">
                     <span className="text-sm font-medium">Ventas de Productos</span>
                     <div className="text-right">
-                      <p className="text-sm font-semibold">${Number(finance.revenue.totalVentasMonto).toLocaleString()}</p>
-                      <p className="text-xs text-muted-foreground">{finance.revenue.totalVentas} transacciones</p>
+                      <p className="text-sm font-semibold">No disponible</p>
+                      <p className="text-xs text-muted-foreground">{finance.revenue.totalVentas} {finance.revenue.totalVentas === 1 ? 'registro' : 'registros'}</p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between rounded-lg border p-3">
                     <span className="text-sm font-medium">Ventas de Servicios</span>
                     <div className="text-right">
-                      <p className="text-sm font-semibold">${Number(finance.revenue.totalServiciosMonto).toLocaleString()}</p>
-                      <p className="text-xs text-muted-foreground">{finance.revenue.totalVentasServicios} transacciones</p>
+                      <p className="text-sm font-semibold">No disponible</p>
+                      <p className="text-xs text-muted-foreground">{finance.revenue.totalVentasServicios} {finance.revenue.totalVentasServicios === 1 ? 'registro' : 'registros'}</p>
                     </div>
                   </div>
                 </div>
@@ -166,7 +164,7 @@ export default function FinanzasPage() {
                   <TrendingDown className="h-4 w-4 text-amber-600" />
                   Cuentas por Cobrar / Pagar
                 </CardTitle>
-                <CardDescription>Saldo pendiente agregado</CardDescription>
+                <CardDescription>Conteos de cuentas; saldo consolidado no disponible</CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="space-y-3">
@@ -174,7 +172,7 @@ export default function FinanzasPage() {
                     <span className="text-sm font-medium">Cuentas por Cobrar</span>
                     <div className="text-right">
                       <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                        ${Number(finance.cuentasPorCobrar.saldoPendiente).toLocaleString()}
+                        No disponible
                       </p>
                       <p className="text-xs text-muted-foreground">{finance.cuentasPorCobrar.total} cuentas</p>
                     </div>
@@ -183,7 +181,7 @@ export default function FinanzasPage() {
                     <span className="text-sm font-medium">Cuentas por Pagar</span>
                     <div className="text-right">
                       <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
-                        ${Number(finance.cuentasPorPagar.saldoPendiente).toLocaleString()}
+                        No disponible
                       </p>
                       <p className="text-xs text-muted-foreground">{finance.cuentasPorPagar.total} cuentas</p>
                     </div>
