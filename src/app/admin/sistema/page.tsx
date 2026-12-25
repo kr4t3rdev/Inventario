@@ -1,21 +1,40 @@
 'use client'
 
 import { Activity, Shield, Clock, Loader2, RefreshCw } from "lucide-react"
-import { LazyMotion, m as motion } from "framer-motion"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { PageTransition } from "@/components/ui/animations"
-import { useEffect, useState } from "react"
-import { getAdminSystemHealthAction } from "@/features/admin"
+import { useCallback, useEffect, useState } from "react"
+import { getAdminSystemHealthAction, type AdminSystemHealth } from "@/features/admin"
 
 export const dynamic = 'force-dynamic'
 
 export default function SistemaPage() {
-  const [system, setSystem] = useState<any>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const safeSystem = system ?? { users: { total: 0, byRole: [] }, tenants: { total: 0 }, sessions: { active: 0 }, licenses: { total: 0, active: 0, expiringSoon: 0 } }
-  const refetch = () => { getAdminSystemHealthAction().then(r => { if(r.success) setSystem(r.data) }) }
-  useEffect(() => { setIsLoading(true); getAdminSystemHealthAction().then(r => { if(r.success) setSystem(r.data); setIsLoading(false) }) }, [])
+  const [system, setSystem] = useState<AdminSystemHealth | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
+  const [lastReceived, setLastReceived] = useState<Date | null>(null);
+  const safeSystem = system;
+
+  const refetch = useCallback(async () => {
+    setIsLoading(true);
+    setHasError(false);
+    try {
+      const result = await getAdminSystemHealthAction();
+      if (!result.success || !result.data) {
+        setHasError(true);
+        return;
+      }
+      setSystem(result.data as unknown as AdminSystemHealth);
+      setLastReceived(new Date());
+    } catch {
+      setHasError(true);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void refetch(); }, [refetch]);
 
   return (
     <PageTransition className="flex flex-1 flex-col gap-4 p-4 lg:p-6">
@@ -26,6 +45,14 @@ export default function SistemaPage() {
         <div className="flex-1">
           <h1 className="text-2xl font-bold">Salud del Sistema</h1>
           <p className="text-muted-foreground text-sm">Métricas de usuarios reales, licencias reales y sesiones activas</p>
+          <p className="text-muted-foreground text-xs">Fuente: métricas internas de uso de la plataforma</p>
+          <p className="text-muted-foreground text-xs">Hora de medición del servidor: no informada</p>
+          <p className="text-muted-foreground text-xs">Disponibilidad externa: no medida</p>
+          {lastReceived && (
+            <p className="text-muted-foreground text-xs">
+              Última lectura recibida en el navegador: {lastReceived.toLocaleString('es')}
+            </p>
+          )}
         </div>
         <Button
           onClick={refetch}
@@ -38,7 +65,17 @@ export default function SistemaPage() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {hasError && (
+        <p role="alert" className="rounded-lg border p-3 text-sm">
+          No se pudieron cargar las métricas.{' '}
+          {system ? 'Mostrando la lectura anterior.' : 'Inténtalo de nuevo.'}
+        </p>
+      )}
+      {isLoading && !system && (
+        <p role="status" className="text-sm text-muted-foreground">Cargando métricas…</p>
+      )}
+
+      {safeSystem && <><div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="rounded-xl border bg-card/80 backdrop-blur-sm shadow-sm">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Usuarios Totales</CardTitle>
@@ -57,7 +94,7 @@ export default function SistemaPage() {
 
         <Card className="rounded-xl border bg-card/80 backdrop-blur-sm shadow-sm">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Sesiones Activas</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Registros de sesión activos</CardTitle>
           </CardHeader>
           <CardContent>
             {isLoading ? (
@@ -65,13 +102,13 @@ export default function SistemaPage() {
             ) : (
               <p className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">{safeSystem.sessions.active}</p>
             )}
-            <p className="text-xs text-muted-foreground mt-1">Sesiones reales activas en este momento</p>
+            <p className="text-xs text-muted-foreground mt-1">Registros activos en la lectura; no representan personas únicas</p>
           </CardContent>
         </Card>
 
         <Card className="rounded-xl border bg-card/80 backdrop-blur-sm shadow-sm">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Licencias Activas</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Licencias marcadas activas</CardTitle>
           </CardHeader>
           <CardContent>
             {isLoading ? (
@@ -85,7 +122,7 @@ export default function SistemaPage() {
 
         <Card className="rounded-xl border bg-card/80 backdrop-blur-sm shadow-sm">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Por Vencer</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Marcadas activas por vencer</CardTitle>
           </CardHeader>
           <CardContent>
             {isLoading ? (
@@ -95,7 +132,7 @@ export default function SistemaPage() {
                   {safeSystem.licenses.expiringSoon}
                 </p>
             )}
-            <p className="text-xs text-muted-foreground mt-1">Licencias reales en próximos 30 días</p>
+            <p className="text-xs text-muted-foreground mt-1">Subconjunto de marcadas activas en próximos 30 días</p>
           </CardContent>
         </Card>
       </div>
@@ -116,7 +153,7 @@ export default function SistemaPage() {
               </div>
             ) : (
               <div className="space-y-3">
-                {safeSystem.users.byRole.map((r: any) => {
+                {safeSystem.users.byRole.map((r) => {
                   const pct = safeSystem.users.total > 0
                     ? Math.round((r.count / safeSystem.users.total) * 100)
                     : 0
@@ -149,9 +186,9 @@ export default function SistemaPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Clock className="h-4 w-4 text-amber-600" />
-              Estado de Licencias
+              Estado registrado de licencias
             </CardTitle>
-            <CardDescription>Resumen de licencias reales en la plataforma</CardDescription>
+            <CardDescription>Por vencer es un subconjunto de marcadas activas; no se suma a los estados. El estado registrado no acredita vigencia ni cobro.</CardDescription>
           </CardHeader>
           <CardContent>
             {isLoading ? (
@@ -161,9 +198,9 @@ export default function SistemaPage() {
             ) : (
               <div className="space-y-3">
                 {[
-                  { label: "Activas", value: safeSystem.licenses.active, color: "bg-emerald-500", total: safeSystem.licenses.total },
-                  { label: "Por vencer (30d)", value: safeSystem.licenses.expiringSoon, color: "bg-amber-500", total: safeSystem.licenses.total },
-                  { label: "Inactivas", value: safeSystem.licenses.total - safeSystem.licenses.active, color: "bg-rose-500", total: safeSystem.licenses.total },
+                  { label: "Marcadas activas", value: safeSystem.licenses.active, color: "bg-emerald-500", total: safeSystem.licenses.total },
+                  { label: "Marcadas activas por vencer (30d)", value: safeSystem.licenses.expiringSoon, color: "bg-amber-500", total: safeSystem.licenses.total },
+                  { label: "Marcadas inactivas", value: safeSystem.licenses.total - safeSystem.licenses.active, color: "bg-rose-500", total: safeSystem.licenses.total },
                 ].map((item) => {
                   const pct = item.total > 0 ? Math.round((item.value / item.total) * 100) : 0
                   return (
@@ -185,7 +222,7 @@ export default function SistemaPage() {
             )}
           </CardContent>
         </Card>
-      </div>
+      </div></>}
     </PageTransition>
   )
 }

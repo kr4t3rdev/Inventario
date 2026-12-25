@@ -1,0 +1,104 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/features/admin', () => ({ getAdminSystemHealthAction: vi.fn() }));
+
+import { getAdminSystemHealthAction } from '@/features/admin';
+import SistemaPage from './page';
+
+const health = {
+  users: { total: 37, byRole: [] },
+  tenants: { total: 3 },
+  sessions: { active: 19 },
+  licenses: { total: 9, active: 8, expiringSoon: 2 },
+  usersTrend: [],
+  usersComparison: { current7DaysUsers: 0, previous7DaysUsers: 0 },
+};
+
+const success = (data = health) => ({ success: true as const, data });
+const failure = {
+  success: false as const,
+  error: { message: 'Error de consulta', code: 'INTERNAL_ERROR' },
+};
+
+describe('/admin/sistema estados de consulta', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('distingue un fallo inicial de métricas válidas a cero', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(failure);
+    render(<SistemaPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar');
+    expect(screen.queryAllByText('0')).toHaveLength(0);
+    expect(screen.queryByText(/Última lectura recibida/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actualizar' })).toBeEnabled();
+  });
+
+  it('finaliza la carga también cuando la consulta rechaza', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockRejectedValueOnce(new Error('transitorio'));
+    render(<SistemaPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar');
+    expect(screen.getByRole('button', { name: 'Actualizar' })).toBeEnabled();
+  });
+
+  it('acepta un cero confirmado por una respuesta exitosa', async () => {
+    const empty = {
+      ...health,
+      users: { total: 0, byRole: [] },
+      sessions: { active: 0 },
+      licenses: { total: 0, active: 0, expiringSoon: 0 },
+    };
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success(empty));
+    render(<SistemaPage />);
+    await waitFor(() => expect(screen.queryAllByText('0').length).toBeGreaterThanOrEqual(4));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toBeInTheDocument();
+  });
+
+  it('declara la fuente de uso y los límites de medición sin inferir disponibilidad', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success());
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    expect(screen.getByText('Fuente: métricas internas de uso de la plataforma')).toBeInTheDocument();
+    expect(screen.getByText('Hora de medición del servidor: no informada')).toBeInTheDocument();
+    expect(screen.getByText('Disponibilidad externa: no medida')).toBeInTheDocument();
+  });
+
+  it('explica los estados registrados de licencia y el subconjunto de vencimiento sin alterar conteos', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success());
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    expect(screen.getByText('Licencias marcadas activas')).toBeInTheDocument();
+    const card = within(screen.getByText('Estado registrado de licencias').closest('[data-slot="card"]') as HTMLElement);
+    expect(card.getByText('Marcadas activas')).toBeInTheDocument();
+    expect(card.getByText('8')).toBeInTheDocument();
+    expect(card.getByText('Marcadas activas por vencer (30d)')).toBeInTheDocument();
+    expect(card.getByText('2')).toBeInTheDocument();
+    expect(card.getByText('Marcadas inactivas')).toBeInTheDocument();
+    expect(card.getByText('1')).toBeInTheDocument();
+    expect(card.getByText(/subconjunto de marcadas activas; no se suma/i)).toBeInTheDocument();
+    expect(card.getByText(/no acredita vigencia ni cobro/i)).toBeInTheDocument();
+    expect(screen.getByText('Registros de sesión activos')).toBeInTheDocument();
+    expect(screen.getByText('19')).toBeInTheDocument();
+    expect(screen.getByText(/no representan personas únicas/i)).toBeInTheDocument();
+  });
+
+  it('identifica la lectura anterior tras un refresh fallido y permite recuperarse', async () => {
+    vi.mocked(getAdminSystemHealthAction)
+      .mockResolvedValueOnce(success())
+      .mockResolvedValueOnce(failure)
+      .mockResolvedValueOnce(success({ ...health, users: { total: 38, byRole: [] } }));
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    const previousReceipt = screen.getByText(/Última lectura recibida/i).textContent;
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar');
+    expect(screen.getByText(/lectura anterior/i)).toBeInTheDocument();
+    expect(screen.getByText('37')).toBeInTheDocument();
+    expect(screen.getByText(/Última lectura recibida/i)).toHaveTextContent(previousReceipt!);
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(await screen.findByText('38')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/lectura anterior/i)).not.toBeInTheDocument();
+  });
+});
