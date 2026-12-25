@@ -1,0 +1,35 @@
+name: Backup QA (synthetic)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'infra/postgres-backup/**'
+      - '.github/workflows/backup-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  backup-qa:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/admin-backup-github-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Synthetic evidence contract
+        shell: bash
+        run: |
+          cd infra/postgres-backup
+          for script in run.sh verify.sh test.sh test-evidence.sh; do bash -n "$script"; done
+          bash test-evidence.sh
+      - name: Build QA image with official PostgreSQL and age packages
+        run: docker build --pull -t fin-mdm-backup-qa infra/postgres-backup
+      - name: Synthetic backup and restore without network
+        run: >-
+          docker run --rm --network none --memory 512m --cpus 1
+          --entrypoint bash fin-mdm-backup-qa /opt/backup/test.sh
