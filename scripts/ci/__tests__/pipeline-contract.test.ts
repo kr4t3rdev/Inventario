@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const read = (path: string) => readFileSync(path, 'utf8');
 
 const workflowJob = (workflow: string, jobName: string) => {
@@ -133,5 +136,48 @@ it.each([
   expect(generate).toBeGreaterThan(install);
   for (const command of commands) {
     expect(job.indexOf(`run: ${command}`)).toBeGreaterThan(generate);
+  }
+});
+
+it('reports dependency results after, and independently of, the required gate', () => {
+  const job = workflowJob(read('.github/workflows/ci.yml'), 'required-checks');
+  const gate = job.indexOf('run: node scripts/ci/required-checks.mjs');
+  const report = job.indexOf('      - name: Summarize dependency results');
+  expect(gate).toBeGreaterThan(-1);
+  expect(report).toBeGreaterThan(gate);
+  expect(job.slice(0, report)).not.toContain('continue-on-error');
+  const step = job.slice(report);
+  expect(step).toContain('if: always()');
+  expect(step).toContain('continue-on-error: true');
+  expect(step).toContain('REQUIRED_RESULTS: ${{ toJSON(needs) }}');
+  expect(step).toContain('run: node scripts/ci/report-required-results.mjs');
+});
+
+it('reports only known dependency states without claiming a missing check succeeded', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-summary-'));
+  const output = join(dir, 'summary.md');
+  try {
+    execFileSync(process.execPath, ['scripts/ci/report-required-results.mjs'], {
+      env: {
+        GITHUB_STEP_SUMMARY: output,
+        GITHUB_RUN_ID: '12345',
+        GITHUB_RUN_ATTEMPT: '2',
+        REQUIRED_RESULTS: JSON.stringify({
+          lint: { result: 'failure' }, typecheck: { result: 'success' },
+          test: { result: 'cancelled' }, coverage: { result: 'skipped' },
+          integration: { result: 'unexpected raw value' },
+        }),
+      },
+    });
+    const summary = read(output);
+    expect(summary).toContain('Run 12345, attempt 2');
+    for (const row of ['lint | failure', 'typecheck | success', 'test | cancelled',
+      'coverage | skipped', 'integration | unknown', 'build | missing']) {
+      expect(summary).toContain(`| ${row} |`);
+    }
+    expect(summary).not.toContain('unexpected raw value');
+    expect(summary).not.toContain('All checks passed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

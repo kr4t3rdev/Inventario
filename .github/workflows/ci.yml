@@ -216,3 +216,10 @@ jobs:
         env:
           REQUIRED_RESULTS: ${{ toJSON(needs) }}
         run: node scripts/ci/required-checks.mjs
+
+      - name: Summarize dependency results
+        if: always()
+        continue-on-error: true
+        env:
+          REQUIRED_RESULTS: ${{ toJSON(needs) }}
+        run: node scripts/ci/report-required-results.mjs
