@@ -564,6 +564,13 @@ export async function run(): Promise<E2EFixtureOwnership> {
             isActive: true,
           },
         })
+
+        // La caja principal exige turno abierto para facturar pedidos o cobrar POS.
+        // Es el mismo turno NORMAL de los escenarios CRM, sin duplicarlo.
+        await prisma.turnoPuntoVenta.create({ data: {
+          tenantId: E2E_TENANT_ID, puntoDeVentaId: E2E_FIXTURES.pvListaId,
+          estado: 'ABIERTO', tipo: 'NORMAL', fondoInicialCup: 0, fondoInicialUsd: 0,
+        } })
       }
 
       /**
@@ -590,9 +597,6 @@ export async function run(): Promise<E2EFixtureOwnership> {
         await prisma.compraDocumentoItem.create({ data: {
           compraDocumentoId, tenantId, productoId: E2E_FIXTURES.productoAceiteId,
           cantidad: 50, precioUnitario: 120, totalLinea: 6000,
-        } });
-        await prisma.turnoPuntoVenta.create({ data: {
-          tenantId, puntoDeVentaId: E2E_FIXTURES.pvListaId, estado: 'ABIERTO',
         } });
         await prisma.programaLealtad.create({ data: {
           tenantId, programaId, nombre: 'E2E Lealtad', puntosPorPeso: 1,
