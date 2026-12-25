@@ -523,9 +523,9 @@ export default function AdminDashboardPage(): React.JSX.Element {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Globe className="h-4 w-4 text-purple" />
-                  Distribución de Tenants por Plan
+                  Empresas con alguna licencia no demo
                 </CardTitle>
-                <CardDescription>Distribución de empresas reales por plan activo</CardDescription>
+                <CardDescription>Membresías registradas, no usuarios únicos. Vigencia según estado y vencimiento consultados; no acredita cobro.</CardDescription>
               </CardHeader>
               <CardContent>
                 {isLoading ? (
@@ -534,19 +534,33 @@ export default function AdminDashboardPage(): React.JSX.Element {
                   </div>
                 ) : safeTenants.length > 0 ? (
                   <div className="space-y-3">
-                    {safeTenants.map((t) => (
-                      <div key={t.tenantId} className="flex items-center justify-between rounded-lg border p-2.5 text-sm">
-                        <span className="font-medium truncate flex-1">{t.nombre}</span>
-                        <span className="text-xs text-muted-foreground mx-2">{t.totalUsers ?? 0} usuarios</span>
-                        <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${t.licenseActive ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" : "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400"}`}>
-                          {t.plan || "Sin plan"}
-                        </span>
-                      </div>
-                    ))}
+                    {safeTenants.map((t) => {
+                      const memberships = Number.isSafeInteger(t.totalUsers) && t.totalUsers >= 0
+                        ? `${t.totalUsers} ${t.totalUsers === 1 ? "membresía registrada" : "membresías registradas"}`
+                        : "Membresías no informadas"
+                      const plan = typeof t.plan === "string" && t.plan.trim() ? t.plan.trim() : null
+                      const license = t.licenseActive === true
+                        ? (plan ? `${plan} · licencia no demo vigente` : "Licencia no demo vigente · plan no informado")
+                        : t.licenseActive === false ? "Sin licencia no demo vigente" : "Vigencia no informada"
+                      const licenseColor = t.licenseActive === true
+                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+                        : t.licenseActive === false
+                          ? "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400"
+                          : "bg-muted text-muted-foreground"
+                      return (
+                        <div key={t.tenantId} className="flex items-center justify-between rounded-lg border p-2.5 text-sm">
+                          <span className="font-medium truncate flex-1">{t.nombre}</span>
+                          <span className="text-xs text-muted-foreground mx-2">{memberships}</span>
+                          <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${licenseColor}`}>
+                            {license}
+                          </span>
+                        </div>
+                      )
+                    })}
                   </div>
                 ) : (
                   <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                    {receipts.Empresas.lastReceived ? "No hay empresas reales con plan activo para mostrar" : "Lectura de empresas no disponible"}
+                    {receipts.Empresas.lastReceived ? "No hay empresas con licencia no demo en la consulta" : "Lectura de empresas no disponible"}
                   </div>
                 )}
               </CardContent>
