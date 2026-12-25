@@ -42,8 +42,18 @@ it('keeps exact-deployment smoke manual, pinned and strict', () => {
   expect(smoke).toContain('EXPECTED_DEPLOYMENT_ENVIRONMENT: ${{ inputs.target_environment }}');
   expect(smoke).toContain('EXPECTED_DEPLOYMENT_SHA: ${{ inputs.expected_sha }}');
   expect(productionTest).toContain('EXPECTED_DEPLOYMENT_ENVIRONMENT y EXPECTED_DEPLOYMENT_SHA son obligatorios.');
-  expect(productionTest).toContain('body.deploymentEnvironment).toBe(expectedDeploymentEnvironment)');
-  expect(productionTest).toContain('body.deploymentSha).toBe(expectedDeploymentSha)');
+  expect(productionTest).toContain('await runDeploymentSmoke({');
+  expect(productionTest).toContain('expectedEnvironment: expectedDeploymentEnvironment');
+  expect(productionTest).toContain('expectedSha: expectedDeploymentSha');
+  const identity = read('scripts/ci/deployment-identity.mjs');
+  expect(identity).toContain('reply?.statusCode !== 200');
+  expect(identity).toContain("body?.status !== 'healthy'");
+  expect(identity).toContain('observedEnvironment !== expectedEnvironment || observedSha !== expectedSha');
+  const orderedSmoke = read('scripts/ci/deployment-smoke.mjs');
+  expect(orderedSmoke.indexOf('await waitForDeploymentIdentity(')).toBeGreaterThan(-1);
+  expect(orderedSmoke.indexOf('await readPublic(path)')).toBeGreaterThan(
+    orderedSmoke.indexOf('await waitForDeploymentIdentity('),
+  );
 });
 it('keeps Vercel builds isolated from staging preflight and production database credentials', () => {
   const vercel = JSON.parse(read('vercel.json')) as Record<string, unknown> & { buildCommand: string };
