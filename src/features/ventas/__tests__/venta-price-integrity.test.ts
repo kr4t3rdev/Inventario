@@ -8,6 +8,9 @@ import { Prisma } from "@/generated/prisma/client";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 
+vi.mock('@/features/reportes-financieros/lib/temporal-money-snapshot-capture', () => ({
+  captureCurrentMoneySnapshot: vi.fn().mockResolvedValue({ status: 'CREATED', snapshotId: 'snapshot-1' }),
+}));
 vi.mock("@/lib/server-actions/get-current-user");
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/services/fifo-allocation", () => ({
@@ -62,6 +65,7 @@ vi.mock("@/lib/prisma", () => ({
 	},
 }));
 
+import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
 import { getCurrentUser } from "@/lib/server-actions/get-current-user";
 import { prisma } from "@/lib/prisma";
 import { AuditLogService } from "@/lib/services/audit-log-service";
@@ -172,6 +176,10 @@ describe("integridad de precios en createVentaAction", () => {
 		});
 
 		expect(expectActionSuccess(result).data).toBeDefined();
+		expect(captureCurrentMoneySnapshot).toHaveBeenCalledExactlyOnceWith(mockTx, expect.objectContaining({
+			tenantId: 'tenant-test', kind: 'SALE', id: 'venta-1', saleId: 'venta-1',
+			currency: 'CUP', scale: 2, totalMinor: '1700',
+		}));
 		expect(mockTx.venta.create).toHaveBeenCalledWith(expect.objectContaining({
 			data: expect.objectContaining({
 				items: { create: expect.arrayContaining([
