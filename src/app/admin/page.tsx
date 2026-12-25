@@ -2,7 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import {
   Building2,
@@ -24,6 +24,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { PageTransition, StaggerContainer, StaggerItem, AnimatedCard } from "@/components/ui/animations"
 import { getAdminTenantsAction, getAdminFinanceAction, getAdminSystemHealthAction } from "@/features/admin"
+
+type Source = 'Empresas' | 'Finanzas' | 'Salud'
+type Receipt = { lastReceived: Date | null; failed: boolean }
+const initialReceipt: Receipt = { lastReceived: null, failed: false }
 
 interface SystemAlert {
   id: string
@@ -63,13 +67,46 @@ export default function AdminDashboardPage(): React.JSX.Element {
   const [finance, setFinance] = useState<any>(null)
   const [system, setSystem] = useState<any>(null)
   const [isLoading, setIsLoading] = useState(true)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+  const [receipts, setReceipts] = useState<Record<Source, Receipt>>({
+    Empresas: initialReceipt, Finanzas: initialReceipt, Salud: initialReceipt,
+  })
 
-  useEffect(() => { setIsLoading(true); Promise.all([getAdminTenantsAction(), getAdminFinanceAction(), getAdminSystemHealthAction()]).then(([r1,r2,r3]) => { if(r1.success) setTenants(r1.data??[]); if(r2.success) setFinance(r2.data); if(r3.success) setSystem(r3.data); setLastUpdated(new Date()); setIsLoading(false) }) }, [])
+  const handleRefresh = useCallback(async () => {
+    setIsLoading(true)
+    async function read<T>(
+      source: Source,
+      query: () => Promise<import('@/lib/server-actions/types').ActionResponse<T>>,
+      setData: (data: T) => void,
+    ) {
+      try {
+        const result = await query()
+        if (result.success && result.data != null) {
+          const lastReceived = new Date()
+          setData(result.data)
+          setReceipts(prev => ({ ...prev, [source]: { lastReceived, failed: false } }))
+          return
+        }
+      } catch {
+        // Keep the previous successful reading if this source is unavailable.
+      }
+      setReceipts(prev => ({ ...prev, [source]: { ...prev[source], failed: true } }))
+    }
+    try {
+      await Promise.all([
+        read('Empresas', getAdminTenantsAction, setTenants),
+        read('Finanzas', getAdminFinanceAction, setFinance),
+        read('Salud', getAdminSystemHealthAction, setSystem),
+      ])
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void handleRefresh() }, [handleRefresh])
   const safeTenants = tenants ?? []
   const loading = isLoading
   const safeFinance = finance
-  const safeSystem = system ?? { users: { total: 0, byRole: [] }, tenants: { total: 0 }, sessions: { active: 0 }, licenses: { total: 0, active: 0, expiringSoon: 0 }, usersTrend: [], usersComparison: { current7DaysUsers: 0, previous7DaysUsers: 0 } }
+  const safeSystem = system
   const calculateTrend = (current: number, previous: number) => {
     if (previous === 0) return null;
     const change = ((current - previous) / previous) * 100;
@@ -95,7 +132,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
   const kpiCards = [
     {
       title: "Total Tenants",
-      value: safeSystem?.tenants.total ?? safeTenants.length,
+      value: safeSystem?.tenants.total ?? "Sin datos",
       loading: isLoading,
       trend: null,
       description: "Empresas reales registradas en la plataforma",
@@ -105,7 +142,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
     },
     {
       title: "Usuarios del Sistema",
-      value: safeSystem?.users.total ?? 0,
+      value: safeSystem?.users.total ?? "Sin datos",
       loading: isLoading,
       trend: usersTrendData,
       description: "Usuarios reales registrados",
@@ -115,7 +152,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
     },
     {
       title: "Sesiones Activas",
-      value: safeSystem?.sessions.active ?? 0,
+      value: safeSystem?.sessions.active ?? "Sin datos",
       loading: isLoading,
       trend: null,
       description: "Sesiones activas no expiradas",
@@ -135,7 +172,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
     },
     {
       title: "Licencias por Vencer",
-      value: safeSystem?.licenses.expiringSoon ?? 0,
+      value: safeSystem?.licenses.expiringSoon ?? "Sin datos",
       loading: isLoading,
       trend: null,
       description: "Licencias reales en próximos 30 días",
@@ -145,10 +182,10 @@ export default function AdminDashboardPage(): React.JSX.Element {
     },
     {
       title: "Licencias Activas",
-      value: safeSystem?.licenses.active ?? 0,
+      value: safeSystem?.licenses.active ?? "Sin datos",
       loading: isLoading,
       trend: null,
-      description: `de ${safeSystem?.licenses.total ?? 0} licencias reales`,
+      description: safeSystem ? `de ${safeSystem.licenses.total} licencias reales` : "Sin lectura",
       icon: Shield,
       valueClassName: "text-purple",
       iconBg: "from-primary/15 to-purple/15",
@@ -162,16 +199,11 @@ export default function AdminDashboardPage(): React.JSX.Element {
         id: "expiring",
         severity: "warning",
         message: `${system.licenses.expiringSoon} licencias están por vencer en los próximos 30 días`,
-        time: "Ahora",
+        time: "Según última lectura",
       })
     }
     return items
   })()
-
-  const handleRefresh = async () => {
-    const [r1,r2,r3]=await Promise.all([getAdminTenantsAction(), getAdminFinanceAction(), getAdminSystemHealthAction()])
-    if(r1.success) setTenants(r1.data??[]); if(r2.success) setFinance(r2.data); if(r3.success) setSystem(r3.data)
-  }
 
   const shouldReduceMotion = useReducedMotion()
 
@@ -238,12 +270,16 @@ export default function AdminDashboardPage(): React.JSX.Element {
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: 0.4, type: "spring", stiffness: 200 }}
             >
-              {lastUpdated && (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Clock className="h-3 w-3" />
-                  <span>Actualizado: {lastUpdated.toLocaleTimeString('es-CU')}</span>
+              {(Object.keys(receipts) as Source[]).map(source => (
+                <div key={source} className="text-xs text-muted-foreground">
+                  {receipts[source].lastReceived && (
+                    <p>{source}: última lectura recibida: {receipts[source].lastReceived?.toLocaleString('es-CU')}</p>
+                  )}
+                  {receipts[source].failed && (
+                    <p role="status">{source}: {receipts[source].lastReceived ? 'lectura anterior' : 'no disponible'}</p>
+                  )}
                 </div>
-              )}
+              ))}
               <Button
                 onClick={handleRefresh}
                 variant="outline"
@@ -421,7 +457,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
                     <div className="flex items-center justify-center py-8">
                       <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                     </div>
-                  ) : safeSystem.users.byRole.length > 0 ? (
+                  ) : safeSystem && safeSystem.users.byRole.length > 0 ? (
                     <div className="space-y-3">
                       {safeSystem.users.byRole.map((r: any) => {
                         const pct = safeSystem.users.total > 0
@@ -450,7 +486,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
                     </div>
                   ) : (
                     <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                      Aún no hay usuarios reales para mostrar por rol
+                      {safeSystem ? "Aún no hay usuarios reales para mostrar por rol" : "Lectura de usuarios no disponible"}
                     </div>
                   )}
                 </CardContent>
@@ -474,11 +510,10 @@ export default function AdminDashboardPage(): React.JSX.Element {
                 <CardContent>
                   {alerts.length === 0 ? (
                     <div className="flex flex-col items-center gap-2 py-8 text-center">
-                      <Shield className="h-8 w-8 text-emerald-500" />
-                      <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                        Sin alertas activas
+                      <Shield className="h-8 w-8 text-muted-foreground" />
+                      <p className="text-sm font-medium text-muted-foreground">
+                        {safeSystem ? "Sin alertas de vencimiento según la lectura" : "Lectura de licencias no disponible"}
                       </p>
-                      <p className="text-xs text-muted-foreground">El sistema funciona con normalidad</p>
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -537,7 +572,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
                   </div>
                 ) : (
                   <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                    No hay empresas reales con plan activo para mostrar
+                    {receipts.Empresas.lastReceived ? "No hay empresas reales con plan activo para mostrar" : "Lectura de empresas no disponible"}
                   </div>
                 )}
               </CardContent>
