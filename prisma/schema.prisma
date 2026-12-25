@@ -260,6 +260,7 @@ model Tenant {
   salesAgentReferral             SalesAgentReferral?
   tenantLicensePayments          TenantLicensePayment[]
   expedientesRecuperacionBancaria ExpedienteRecuperacionBancaria[]
+  temporalDocumentMoneySnapshots TemporalDocumentMoneySnapshot[]
   ajustesBancarios               AjusteBancario[]
   almacenes                      Almacen[]
   anticipos                      Anticipo[]
@@ -5529,8 +5530,8 @@ model WebhookLealtad {
   @@index([tenantId, activo])
 }
 
-/// QA documentary evidence; soft tenant/document identities preserve existing
-/// lifecycle rules until retention/deletion policy is approved. No backfill.
+/// QA documentary evidence; tenant retention is restrictive, document identities
+/// remain historical and soft. No automatic expunge, export, restore or backfill.
 model TemporalDocumentMoneySnapshot {
   snapshotId String @id @default(cuid())
   tenantId String
@@ -5572,6 +5573,7 @@ model TemporalDocumentMoneySnapshot {
   rateRecordedAt DateTime?
   rateSourceRef String?
   evidenceFingerprint String
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict, onUpdate: Restrict, map: "temporal_money_tenant_fk")
   supersedes TemporalDocumentMoneySnapshot? @relation("TemporalMoneyHistory", fields: [tenantId, kind, documentId, supersedesId, supersedesRevision], references: [tenantId, kind, documentId, snapshotId, revision], onDelete: Restrict, onUpdate: Restrict, map: "temporal_money_previous_fk")
   successors TemporalDocumentMoneySnapshot[] @relation("TemporalMoneyHistory")
 
