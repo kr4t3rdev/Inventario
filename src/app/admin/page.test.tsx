@@ -52,7 +52,8 @@ describe('/admin dashboard: lecturas independientes', () => {
     render(<AdminDashboardPage />);
     await waitFor(() => expect(screen.getByText('Empresa sintética')).toBeInTheDocument());
     expect(screen.getByText(/Salud: no disponible/i)).toBeInTheDocument();
-    expect(screen.getAllByText('$' + finance.revenue.totalIngresos.toLocaleString()).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Finanzas: última lectura recibida/i)).toBeInTheDocument();
+    expect(screen.getByText('3 registros de venta')).toBeInTheDocument();
     expect(screen.queryByText('El sistema funciona con normalidad')).not.toBeInTheDocument();
     expect(screen.queryByText(/^Actualizado:/)).not.toBeInTheDocument();
     expect(screen.getAllByText('Sin datos').length).toBeGreaterThanOrEqual(4);
@@ -65,6 +66,87 @@ describe('/admin dashboard: lecturas independientes', () => {
     expect(screen.getByText(/Finanzas: no disponible/i)).toBeInTheDocument();
     expect(screen.getByText('37')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Actualizar' })).toBeEnabled();
+  });
+
+  it('conserva los conteos financieros sin mostrar dinero ni comparaciones no valoradas', async () => {
+    vi.mocked(getAdminFinanceAction).mockResolvedValueOnce({
+      success: true,
+      data: {
+        ...finance,
+        revenueTrend: [{ fecha: '2026-12-23', ingresos: 400 }],
+        revenueComparison: { current7DaysRevenue: 400, previous7DaysRevenue: 200 },
+      },
+    });
+    render(<AdminDashboardPage />);
+    await waitFor(() => expect(screen.getByText('37')).toBeInTheDocument());
+    expect(screen.getByText(/Finanzas: última lectura recibida/i)).toBeInTheDocument();
+    expect(screen.getByText('3 registros de venta')).toBeInTheDocument();
+    expect(screen.getByText('3 registros de gasto')).toBeInTheDocument();
+    expect(screen.getAllByText('1 cuenta')).toHaveLength(2);
+    expect(screen.getByText(/la fuente no identifica moneda ni unidad/i)).toBeInTheDocument();
+    expect(screen.getByText(/tendencia monetaria no disponible/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\$[0-9]/)).not.toBeInTheDocument();
+    expect(screen.queryByText('100%')).not.toBeInTheDocument();
+  });
+
+  it('alinea el alcance de conteos de portada con la misma fuente de Finanzas Globales', async () => {
+    render(<AdminDashboardPage />);
+    await waitFor(() => expect(screen.getByText('37')).toBeInTheDocument());
+    expect(screen.getAllByText('Registros de venta')).toHaveLength(2);
+    expect(screen.getByText('Registros de gasto')).toBeInTheDocument();
+    expect(screen.getByText('3 registros de venta')).toBeInTheDocument();
+    expect(screen.getByText('3 registros de gasto')).toBeInTheDocument();
+    expect(screen.getAllByText('1 cuenta')).toHaveLength(2);
+    expect(screen.getByText(/conteos de filas en empresas con alguna licencia no demo/i)).toBeInTheDocument();
+    expect(screen.getByText(/sin período delimitado ni recuento de documentos únicos/i)).toBeInTheDocument();
+    expect(screen.getByText(/no acredita transacciones confirmadas ni cobros/i)).toBeInTheDocument();
+    expect(screen.getByText(/saldos consolidados no están disponibles/i)).toBeInTheDocument();
+    expect(screen.queryByText('Documentos de venta')).not.toBeInTheDocument();
+  });
+
+  it('identifica la serie limitada de altas sin atribuir la variación al total de usuarios', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce({
+      success: true, data: {
+        ...health,
+        usersTrend: [
+          { fecha: '2026-12-17', usuarios: 0 },
+          { fecha: '2026-12-18', usuarios: 0 },
+          { fecha: '2026-12-19', usuarios: 0 },
+          { fecha: '2026-12-20', usuarios: 0 },
+          { fecha: '2026-12-21', usuarios: 0 },
+          { fecha: '2026-12-22', usuarios: 2 },
+          { fecha: '2026-12-23', usuarios: 2 },
+        ],
+        usersComparison: { current7DaysUsers: 4, previous7DaysUsers: 2 },
+      },
+    });
+    render(<AdminDashboardPage />);
+    await waitFor(() => expect(screen.getByText('37')).toBeInTheDocument());
+    expect(screen.getByText('Altas incluidas en la serie consultada (7 grupos diarios)')).toBeInTheDocument();
+    expect(screen.getByText(/la consulta limita la base a 10.000 registros/i)).toBeInTheDocument();
+    expect(screen.getByText(/la serie y su comparación pueden estar incompletas; no miden usuarios activos/i)).toBeInTheDocument();
+    expect(screen.getByText('Total de altas incluidas: 4')).toBeInTheDocument();
+    expect(screen.getByText('Promedio de la serie: 0.6/día')).toBeInTheDocument();
+    expect(screen.getByText('Variación de altas consultadas: +100%')).toBeInTheDocument();
+    expect(screen.getByText(/comparación de 7 grupos diarios vs 7 anteriores/i)).toBeInTheDocument();
+  });
+
+  it('rotula los mismos conteos de Salud como registros y subconjunto no aditivo', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce({
+      success: true, data: { ...health, licenses: { ...health.licenses, expiringSoon: 2 } },
+    });
+    render(<AdminDashboardPage />);
+    await waitFor(() => expect(screen.getByText('37')).toBeInTheDocument());
+    expect(screen.getByText('Registros de sesión activos')).toBeInTheDocument();
+    expect(screen.getByText('19')).toBeInTheDocument();
+    expect(screen.getByText(/no representan personas únicas/i)).toBeInTheDocument();
+    expect(screen.getByText('Licencias marcadas activas')).toBeInTheDocument();
+    expect(screen.getByText('8')).toBeInTheDocument();
+    expect(screen.getByText('Marcadas activas por vencer')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByText(/subconjunto de marcadas activas; no se suma/i)).toBeInTheDocument();
+    expect(screen.getByText(/no acredita vigencia ni cobro/i)).toBeInTheDocument();
+    expect(screen.getByText('2 licencias marcadas activas están por vencer en los próximos 30 días')).toBeInTheDocument();
   });
 
   it('no cambia la hora de la fuente fallida en una actualización parcial', async () => {
