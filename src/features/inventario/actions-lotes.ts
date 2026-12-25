@@ -7,6 +7,7 @@ import { withAction } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { Prisma } from '@/generated/prisma/client';
+import { saldoDisponibleLote } from './lib/saldo-lote';
 
 const lotesInputSchema = z.object({
 	search: z.string().trim().min(1).optional(),
@@ -47,6 +48,7 @@ export const getLotesInventarioAction = withAction(
 					fechaVencimiento: true,
 					cantidadInicial: true,
 					cantidadDisponible: true,
+					allocations: { select: { cantidad: true } },
 					producto: { select: { nombre: true } },
 				},
 				orderBy: [{ fechaVencimiento: 'asc' }, { codigo: 'asc' }, { id: 'asc' }],
@@ -57,7 +59,13 @@ export const getLotesInventarioAction = withAction(
 		]);
 
 		return {
-			lotes,
+			lotes: lotes.map(({ allocations, ...lote }) => ({
+                ...lote,
+                cantidadDisponible: saldoDisponibleLote(
+                    lote.cantidadDisponible,
+                    allocations.reduce((total, asignacion) => total + asignacion.cantidad, 0),
+                ),
+            })),
 			pagination: {
 				page,
 				limit,

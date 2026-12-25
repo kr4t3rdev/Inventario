@@ -116,6 +116,25 @@ describe("getProductosPorUbicacion", () => {
 		);
 	});
 
+	it("R32 #238 muestra solo disponibilidad vendible en ubicación y conserva stock global", async () => {
+        vi.mocked(prisma.puntoDeVenta.findFirst).mockResolvedValue({ pvId: "pv-1", listaPrecioId: null } as never);
+        vi.mocked(prisma.producto.findMany).mockResolvedValue([
+            { id: "prod-parcial", precioVenta: 150, stock: 20 },
+            { id: "prod-reservado", precioVenta: 150, stock: 15 },
+            { id: "prod-libre", precioVenta: 150, stock: 6 },
+        ] as never);
+        vi.mocked(prisma.stockUbicacion.findMany).mockResolvedValue([
+            { productoId: "prod-parcial", cantidad: 5, cantidadReservada: 2, cantidadDisponible: 3 },
+            { productoId: "prod-reservado", cantidad: 5, cantidadReservada: 5, cantidadDisponible: 0 },
+            { productoId: "prod-libre", cantidad: 6, cantidadReservada: 0, cantidadDisponible: 6 },
+        ] as never);
+        const result = await getProductosPorUbicacion("pv-1");
+        expect(result.map(({ id, stock, stockEnUbicacion }) => ({ id, stock, stockEnUbicacion }))).toEqual([
+            { id: "prod-parcial", stock: 20, stockEnUbicacion: 3 },
+            { id: "prod-libre", stock: 6, stockEnUbicacion: 6 },
+        ]);
+    });
+
 	it("retorna 0 en stockEnUbicacion cuando no existe StockUbicacion (stock=0)", async () => {
 		const mockPV = { pvId: "pv-1", listaPrecioId: "lp-1" };
 		const mockProducts = [

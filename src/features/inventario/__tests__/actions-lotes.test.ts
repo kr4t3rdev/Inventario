@@ -41,6 +41,7 @@ const loteListado = {
 	fechaVencimiento: new Date('2026-12-01'),
 	cantidadInicial: 10,
 	cantidadDisponible: 4,
+	allocations: [],
 	producto: { nombre: 'Arroz' },
 };
 
@@ -67,6 +68,16 @@ describe('getLotesInventarioAction', () => {
 			}),
 		);
 	});
+
+	it('R32 #237 presenta el saldo efectivo tras asignaciones vigentes, incluido agotado', async () => {
+        vi.mocked(prisma.lote.findMany).mockResolvedValue([
+            { ...loteListado, cantidadDisponible: 5, allocations: [{ cantidad: 2 }] },
+            { ...loteListado, id: 'lote-agotado', cantidadDisponible: 5, allocations: [{ cantidad: 3 }, { cantidad: 2 }] },
+            { ...loteListado, id: 'lote-libre', cantidadDisponible: 5, allocations: [] },
+        ] as never);
+        const data = expectActionSuccess(await getLotesInventarioAction({})).data!;
+        expect(data.lotes.map(lote => lote.cantidadDisponible)).toEqual([3, 0, 5]);
+    });
 
 	it('filtra por codigo de lote y producto', async () => {
 		await getLotesInventarioAction({ search: 'L-2026', productoId: 'prod-1' });

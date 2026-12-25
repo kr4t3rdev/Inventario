@@ -18,6 +18,8 @@ import {
   type LoteParaAlerta,
 } from './lib/alertas-vencimiento';
 
+import { saldoDisponibleLote } from './lib/saldo-lote';
+
 const MS_POR_DIA = 86_400_000;
 
 const alertasVencimientoInputSchema = z
@@ -98,10 +100,7 @@ export const getAlertasVencimientoAction = withAction(
     const lotesConSaldo = lotes
       .map((lote) => ({
         ...lote,
-        cantidadDisponible: Math.max(
-          0,
-          lote.cantidadDisponible - (cantidadAsignada.get(lote.id) ?? 0),
-        ),
+        cantidadDisponible: saldoDisponibleLote(lote.cantidadDisponible, cantidadAsignada.get(lote.id) ?? 0),
       }))
       .filter((lote) => lote.cantidadDisponible > 0);
 
