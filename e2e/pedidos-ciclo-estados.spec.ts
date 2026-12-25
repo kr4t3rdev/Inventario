@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { loginLocal } from './local-session'
+import { expectSalesOutcome } from './sales-outcome'
 
 test.beforeEach(loginLocal)
 
@@ -59,9 +60,7 @@ test.describe('Pedidos de venta: ciclo de estados (E2E)', () => {
 		await botonFacturar.click()
 		await expect(page.getByText('Facturar pedido')).toBeVisible()
 		await page.getByRole('button', { name: 'Facturar', exact: true }).click()
-		await expect(page.getByText('Pedido facturado', { exact: false })).toBeVisible({
-			timeout: 15_000,
-		})
+		await expectSalesOutcome(page, page.getByText('Pedido facturado', { exact: false }), 15_000)
 
 		await page.getByLabel('Filtrar por estado').selectOption('FACTURADA')
 		await expect(page.getByRole('table').getByText('Facturada', { exact: true }).first()).toBeVisible()
