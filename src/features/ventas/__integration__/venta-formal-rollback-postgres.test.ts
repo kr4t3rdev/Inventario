@@ -147,7 +147,9 @@ async function readSnapshot() {
       orderBy: { id: 'asc' },
     }),
   ]);
+  const monetarySnapshots = await prisma.temporalDocumentMoneySnapshot.count({ where: { tenantId } });
   return {
+    monetarySnapshots,
     ventas,
     items,
     facturas,
@@ -524,6 +526,18 @@ describe(
       expect(after.facturas).toBe(before.facturas + 1);
       expect(after.cxcs).toHaveLength(before.cxcs.length + 1);
       expect(after.kardex).toBe(before.kardex + 1);
+      expect(after.monetarySnapshots).toBe(before.monetarySnapshots + 1);
+      const document = await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: venta.ventaId } });
+      const monetary = await prisma.temporalDocumentMoneySnapshot.findFirstOrThrow({
+        where: { tenantId, kind: 'SALE', documentId: venta.ventaId, revision: 1 },
+      });
+      expect(monetary).toMatchObject({
+        saleId: venta.ventaId, documentEffectiveAt: document.costoVentaFecha,
+        originalStatus: 'ACCREDITED', originalCurrency: 'CUP', originalScale: 2,
+        fxStatus: 'ACCREDITED', functionalCurrency: 'CUP', functionalScale: 4, fxBasis: 'SAME_CURRENCY', rateDecimal: null,
+      });
+      expect(monetary.totalMinor?.toString()).toBe('1000');
+      expect(monetary.merchandiseNetMinor?.toString()).toBe('1000');
       // El costo FIFO (200) se devenga con su propio asiento, ademas del
       // asiento de la venta a credito.
       expect(after.ledger).toHaveLength(before.ledger.length + 2);
@@ -807,6 +821,11 @@ describe(
         });
         const factura = await prisma.factura.findFirstOrThrow({ where: { tenantId, ventaId: v.ventaId } });
         expect([Number(factura.total), Number(factura.descuento)]).toEqual([450, 50]);
+        const monetary = await prisma.temporalDocumentMoneySnapshot.findFirstOrThrow({
+          where: { tenantId, kind: 'SALE', documentId: v.ventaId, revision: 1 },
+        });
+        expect([monetary.totalMinor?.toString(), monetary.merchandiseSubtotalMinor?.toString(),
+          monetary.combinedDiscountMinor?.toString(), monetary.merchandiseNetMinor?.toString()]).toEqual(['450', '500', '50', '450']);
         expect(await usos()).toEqual([expect.objectContaining({ ventaId: v.ventaId, clienteId, descuentoAplicado: 50 })]);
         expect(await leerCupon()).toMatchObject({ vecesUsado: 1 });
         await comprobarCompra(v.ventaId, antesCdp);

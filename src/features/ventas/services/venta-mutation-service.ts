@@ -1,6 +1,7 @@
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { Prisma, type Cupon } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
+import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
 import { ActionError } from '@/lib/server-actions';
 import { hasFeature, hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-validator';
@@ -715,6 +716,19 @@ export const VentaMutationService = {
             ? snapshotCashbackPos(cashbackContexto.programaId, actual.cashback, itemsConId) : null;
           return vigente.codigo === cuponCodigo && actual.descuento === cuponDescuento
             && coincideCashback(snapshot, actualSnapshot);
+        });
+      }
+
+      if (!esPedido) {
+        // POS actual documenta centavos CUP: total tras descuento/cupón,
+        // transporte explícito y cálculo sin impuesto ni servicios mixtos.
+        await captureCurrentMoneySnapshot(tx, {
+          tenantId, kind: 'SALE', id: venta.ventaId, saleId: venta.ventaId,
+          documentEffectiveAt: fechaCostoVenta, sourceRecordedAt: fechaCostoVenta, capturedAt: new Date(),
+          source: 'WRITER_DOCUMENT_SNAPSHOT_V1', sourceRef: `venta-mutation-service:${venta.ventaId}`,
+          scope: 'PRODUCT_ONLY', currency: 'CUP', scale: 2, totalMinor: String(totalVentaConCupon),
+          merchandiseSubtotalMinor: String(subtotalVenta), combinedDiscountMinor: String((parsed.descuento ?? 0) + cuponDescuento),
+          taxMinor: '0', transportMinor: String(cargoTransporte),
         });
       }
 

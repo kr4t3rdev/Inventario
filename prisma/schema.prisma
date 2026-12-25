@@ -5528,3 +5528,56 @@ model WebhookLealtad {
 
   @@index([tenantId, activo])
 }
+
+/// QA documentary evidence; soft tenant/document identities preserve existing
+/// lifecycle rules until retention/deletion policy is approved. No backfill.
+model TemporalDocumentMoneySnapshot {
+  snapshotId String @id @default(cuid())
+  tenantId String
+  kind String
+  documentId String
+  saleId String
+  contractVersion Int
+  revision Int
+  supersedesId String?
+  supersedesRevision Int?
+  documentEffectiveAt DateTime
+  capturedAt DateTime
+  sourceRecordedAt DateTime?
+  source String
+  sourceRef String?
+  scope String
+  originalStatus String
+  originalReason String?
+  originalCurrency String?
+  originalScale Int?
+  totalMinor Decimal? @db.Decimal(38, 0)
+  componentsStatus String
+  componentsReason String?
+  merchandiseSubtotalMinor Decimal? @db.Decimal(38, 0)
+  merchandiseNetMinor Decimal? @db.Decimal(38, 0)
+  combinedDiscountMinor Decimal? @db.Decimal(38, 0)
+  taxMinor Decimal? @db.Decimal(38, 0)
+  transportMinor Decimal? @db.Decimal(38, 0)
+  otherNetMinor Decimal? @db.Decimal(38, 0)
+  fxStatus String
+  fxReason String?
+  functionalCurrency String?
+  functionalScale Int?
+  fxBasis String?
+  rateDecimal Decimal? @db.Decimal(65, 30)
+  rateNumerator Decimal? @db.Decimal(65, 0)
+  rateDenominator Decimal? @db.Decimal(65, 0)
+  rateEffectiveAt DateTime?
+  rateRecordedAt DateTime?
+  rateSourceRef String?
+  evidenceFingerprint String
+  supersedes TemporalDocumentMoneySnapshot? @relation("TemporalMoneyHistory", fields: [tenantId, kind, documentId, supersedesId, supersedesRevision], references: [tenantId, kind, documentId, snapshotId, revision], onDelete: Restrict, onUpdate: Restrict, map: "temporal_money_previous_fk")
+  successors TemporalDocumentMoneySnapshot[] @relation("TemporalMoneyHistory")
+
+  @@unique([tenantId, kind, documentId, revision], map: "temporal_money_revision_uq")
+  @@unique([tenantId, kind, documentId, snapshotId, revision], map: "temporal_money_parent_uq")
+  @@unique([tenantId, kind, documentId, evidenceFingerprint], map: "temporal_money_evidence_uq")
+  @@index([tenantId, documentEffectiveAt], map: "temporal_money_date_idx")
+  @@map("temporal_document_money_snapshots")
+}
