@@ -132,6 +132,12 @@ it('returns fixture ownership and refuses destructive schema cleanup', async () 
     productoId: `${ownership.tenantId}-producto-aceite`,
     proveedorId: `${ownership.tenantId}-proveedor-1`,
   });
+  // Profesional exige un turno; el PV de la fixture es una caja principal.
+  expect(state.crmTurn).toHaveBeenCalledOnce();
+  expect(state.crmTurn).toHaveBeenCalledWith({ data: {
+    tenantId: ownership.tenantId, puntoDeVentaId: ownership.tenantId + '-pv-lista',
+    estado: 'ABIERTO', tipo: 'NORMAL', fondoInicialCup: 0, fondoInicialUsd: 0,
+  } });
   expect(state.crmCoupon).not.toHaveBeenCalled();
   expect(state.crmProgram).not.toHaveBeenCalled();
   expect(ownership.initTenant).toMatchObject({
@@ -161,7 +167,11 @@ it('seeds four isolated CRM customers and limited coupons only on explicit opt-i
   expect(state.crmPeriod).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'ABIERTO' }) });
   expect(state.crmPurchase).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, estado: 'RECIBIDA' }) });
   expect(state.crmPurchaseItem).toHaveBeenCalledWith({ data: expect.objectContaining({ tenantId, cantidad: 50, totalLinea: 6000 }) });
-  expect(state.crmTurn).toHaveBeenCalledWith({ data: { tenantId, puntoDeVentaId: tenantId + '-pv-lista', estado: 'ABIERTO' } });
+  expect(state.crmTurn).toHaveBeenCalledOnce();
+  expect(state.crmTurn).toHaveBeenCalledWith({ data: {
+    tenantId, puntoDeVentaId: tenantId + '-pv-lista', estado: 'ABIERTO',
+    tipo: 'NORMAL', fondoInicialCup: 0, fondoInicialUsd: 0,
+  } });
   expect(state.crmPv).toHaveBeenCalledWith({ where: { tenantId, pvId: tenantId + '-pv-lista' }, data: { cuponPolitica: 'ESTRICTA' } });
   for (const scenario of ['valido', 'reintento', 'devolucion', 'cashback']) {
     const clienteId = tenantId + '-crm-' + scenario;
