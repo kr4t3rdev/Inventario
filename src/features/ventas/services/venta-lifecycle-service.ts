@@ -1,3 +1,4 @@
+import { captureConfirmedPveDelivery } from '@/features/reportes-financieros/lib/temporal-pve-delivery-capture';
 import { lockSaleMutation } from '@/features/ventas/services/sale-mutation-lock';
 import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
@@ -223,6 +224,9 @@ export const VentaLifecycleService = {
           'ESTADO_INVALIDO',
         );
       }
+
+      // Acreditar solo la entrega interna realmente confirmada; el pedido antiguo sin fuente queda N/D.
+      await captureConfirmedPveDelivery(tx, { tenantId, orderId: ventaId, effectiveAt: fechaCostoVenta });
 
       for (const [itemIdx, item] of venta.items.entries()) {
         const costoUnitario = costosEnTx.get(item.productoId) ?? item.producto.precioCosto;
