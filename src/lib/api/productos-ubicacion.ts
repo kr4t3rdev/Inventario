@@ -27,6 +27,7 @@ export interface ProductoConStock {
 	 */
 	precios: Array<{ listaPrecioId: string; precio: number }>;
 	stock: number;
+	/** Disponible para vender en la ubicación (físico menos reservas). */
 	stockEnUbicacion: number;
 	fotos: string[];
 	categoriaId: string;
@@ -200,7 +201,7 @@ export async function getProductosPorUbicacion(
 	const productosConStock = productos.map((producto) => {
 		const stockReg = stockMap.get(producto.id);
 
-		const stockEnUbicacion = stockReg !== undefined ? stockReg.cantidad : 0;
+		const stockEnUbicacion = stockReg?.cantidadDisponible ?? 0;
 
 		// Misma cadena server-side que valida la venta: PV > default > base
 		// (la lista del cliente la aplica la UI con el resolver compartido).

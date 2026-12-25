@@ -102,7 +102,7 @@ describe('construirOrigenTrazabilidad', () => {
 
 describe('construirTrazabilidadLote', () => {
 	it('mapea las ventas destino y suma la cantidad asignada', () => {
-		const trazabilidad = construirTrazabilidadLote(registro({ allocations: asignaciones }));
+		const trazabilidad = construirTrazabilidadLote(registro({ cantidadDisponible: 10, allocations: asignaciones }));
 
 		expect(trazabilidad.lote).toMatchObject({
 			id: 'lote-1',
@@ -123,6 +123,19 @@ describe('construirTrazabilidadLote', () => {
 			costoUnitario: 100,
 		}]);
 	});
+
+	it('R32 #237 conserva saldo neto y asignaciones al consultar la trazabilidad', () => {
+        const registroParcial = registro({ cantidadDisponible: 10, allocations: asignaciones });
+        const resultado = construirTrazabilidadLote(registroParcial);
+        expect(resultado.lote.cantidadDisponible).toBe(4);
+        expect(resultado.cantidadAsignada).toBe(6);
+        expect(registroParcial.cantidadDisponible).toBe(10);
+        const devuelto = construirTrazabilidadLote(registro({ cantidadDisponible: 10, allocations: [
+            { ...asignaciones[0], cantidad: 3 },
+        ] }));
+        expect(devuelto.lote.cantidadDisponible).toBe(7);
+        expect(devuelto.cantidadAsignada).toBe(3);
+    });
 
 	it('devuelve destinos vacíos cuando el lote no fue consumido', () => {
 		const trazabilidad = construirTrazabilidadLote(registro({}));

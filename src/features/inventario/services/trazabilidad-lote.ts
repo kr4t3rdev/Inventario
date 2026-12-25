@@ -1,4 +1,5 @@
 import type { Prisma } from '@/generated/prisma/client';
+import { saldoDisponibleLote } from '../lib/saldo-lote';
 
 /**
  * @description Proyección del lote y de su documento de origen para la trazabilidad.
@@ -174,6 +175,7 @@ export function construirTrazabilidadLote(registro: RegistroLoteTrazabilidad): T
 		costoUnitario: allocation.costoUnitarioSnapshot == null ? null : Number(allocation.costoUnitarioSnapshot),
 	}));
 
+	const cantidadAsignada = destinos.reduce((total, destino) => total + destino.cantidad, 0);
 	return {
 		lote: {
 			id: registro.id,
@@ -182,10 +184,10 @@ export function construirTrazabilidadLote(registro: RegistroLoteTrazabilidad): T
 			productoNombre: registro.producto.nombre,
 			fechaVencimiento: registro.fechaVencimiento,
 			cantidadInicial: registro.cantidadInicial,
-			cantidadDisponible: registro.cantidadDisponible,
+			cantidadDisponible: saldoDisponibleLote(registro.cantidadDisponible, cantidadAsignada),
 		},
 		origen: construirOrigenTrazabilidad(registro),
 		destinos,
-		cantidadAsignada: destinos.reduce((total, destino) => total + destino.cantidad, 0),
+		cantidadAsignada,
 	};
 }
