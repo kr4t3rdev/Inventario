@@ -193,7 +193,7 @@ describe('BackupHistoryTable', () => {
 
   it('shows empty', () => {
     render(<BackupHistoryTable logs={[]} isLoading={false} total={0} {...base} />)
-    expect(screen.getByText('No se encontraron copias de seguridad')).toBeDefined()
+    expect(screen.getByText('No se encontraron copias de seguridad en esta consulta')).toBeDefined()
   })
 })
 
