@@ -260,6 +260,8 @@ model Tenant {
   salesAgentReferral             SalesAgentReferral?
   tenantLicensePayments          TenantLicensePayment[]
   expedientesRecuperacionBancaria ExpedienteRecuperacionBancaria[]
+  temporalDocumentMoneySnapshots TemporalDocumentMoneySnapshot[]
+  temporalOrderMoneyEvidence TemporalOrderMoneyEvidence[]
   ajustesBancarios               AjusteBancario[]
   almacenes                      Almacen[]
   anticipos                      Anticipo[]
@@ -5529,8 +5531,8 @@ model WebhookLealtad {
   @@index([tenantId, activo])
 }
 
-/// QA documentary evidence; soft tenant/document identities preserve existing
-/// lifecycle rules until retention/deletion policy is approved. No backfill.
+/// QA documentary evidence; tenant retention is restrictive, document identities
+/// remain historical and soft. No automatic expunge, export, restore or backfill.
 model TemporalDocumentMoneySnapshot {
   snapshotId String @id @default(cuid())
   tenantId String
@@ -5572,6 +5574,7 @@ model TemporalDocumentMoneySnapshot {
   rateRecordedAt DateTime?
   rateSourceRef String?
   evidenceFingerprint String
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict, onUpdate: Restrict, map: "temporal_money_tenant_fk")
   supersedes TemporalDocumentMoneySnapshot? @relation("TemporalMoneyHistory", fields: [tenantId, kind, documentId, supersedesId, supersedesRevision], references: [tenantId, kind, documentId, snapshotId, revision], onDelete: Restrict, onUpdate: Restrict, map: "temporal_money_previous_fk")
   successors TemporalDocumentMoneySnapshot[] @relation("TemporalMoneyHistory")
 
@@ -5580,4 +5583,37 @@ model TemporalDocumentMoneySnapshot {
   @@unique([tenantId, kind, documentId, evidenceFingerprint], map: "temporal_money_evidence_uq")
   @@index([tenantId, documentEffectiveAt], map: "temporal_money_date_idx")
   @@map("temporal_document_money_snapshots")
+}
+
+
+/// Protected commercial evidence for a pending PVE order; not a sale or FX event.
+model TemporalOrderMoneyEvidence {
+  evidenceId String @id @default(cuid())
+  tenantId String
+  orderId String
+  contractVersion Int
+  revision Int
+  source String
+  sourceRecordedAt DateTime
+  capturedAt DateTime
+  originalCurrency String
+  originalScale Int
+  totalMinor Decimal @db.Decimal(38, 0)
+  merchandiseSubtotalMinor Decimal @db.Decimal(38, 0)
+  combinedDiscountMinor Decimal @db.Decimal(38, 0)
+  taxMinor Decimal @db.Decimal(38, 0)
+  transportMinor Decimal @db.Decimal(38, 0)
+  lineFingerprint String
+  evidenceFingerprint String
+  supersedesId String?
+  supersedesRevision Int?
+  supersedesRecordedAt DateTime?
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict, onUpdate: Restrict, map: "temporal_order_money_tenant_fk")
+  supersedes TemporalOrderMoneyEvidence? @relation("TemporalOrderMoneyHistory", fields: [tenantId, orderId, supersedesId, supersedesRevision, supersedesRecordedAt], references: [tenantId, orderId, evidenceId, revision, sourceRecordedAt], onDelete: Restrict, onUpdate: Restrict, map: "temporal_order_money_previous_fk")
+  successors TemporalOrderMoneyEvidence[] @relation("TemporalOrderMoneyHistory")
+
+  @@unique([tenantId, orderId, revision], map: "temporal_order_money_revision_uq")
+  @@unique([tenantId, orderId, evidenceId, revision, sourceRecordedAt], map: "temporal_order_money_parent_uq")
+  @@unique([tenantId, orderId, evidenceFingerprint], map: "temporal_order_money_evidence_uq")
+  @@map("temporal_order_money_evidence")
 }

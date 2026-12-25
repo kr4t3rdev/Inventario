@@ -860,6 +860,77 @@ describe(
       }
     });
 
+    it('PVE evidence captures direct order components without a sale or stock departure', async () => {
+      const prior = await readSnapshot();
+      const v = await crearVenta({ puntoDeVentaId: pvId, clienteId, turnoId, modoPedido: true,
+        descuento: 50, cargoTransporte: 25, items: [{ productoId, cantidad: 1, precioUnitario: 500 }] });
+      const order = await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: v.ventaId } });
+      const evidence = await prisma.temporalOrderMoneyEvidence.findMany({ where: { tenantId, orderId: v.ventaId } });
+      expect(order).toMatchObject({ estado: 'PEDIDO', total: 475, descuento: 50, costoVentaFecha: null });
+      expect(evidence).toHaveLength(1);
+      expect(evidence[0]).toMatchObject({ source: 'PVE_DIRECT_ORDER_CREATE_V1', originalCurrency: 'CUP', originalScale: 2,
+        revision: 1, sourceRecordedAt: order.createdAt, supersedesId: null });
+      expect([evidence[0].totalMinor, evidence[0].merchandiseSubtotalMinor, evidence[0].combinedDiscountMinor,
+        evidence[0].taxMinor, evidence[0].transportMinor].map(x => x.toFixed())).toEqual(['475', '500', '50', '0', '25']);
+      expect(await prisma.temporalDocumentMoneySnapshot.count({ where: { tenantId, documentId: v.ventaId } })).toBe(0);
+      const after = await readSnapshot();
+      expect(after.stock).toEqual(prior.stock); expect(after.kardex).toEqual(prior.kardex); expect(after.facturas).toEqual(prior.facturas);
+    });
+
+    it('PVE evidence revises authorized discount but never creates historical provenance', async () => {
+      const v = await crearVenta({ puntoDeVentaId: pvId, clienteId, turnoId, modoPedido: true,
+        descuento: 50, cargoTransporte: 25, items: [{ productoId, cantidad: 1, precioUnitario: 500 }] });
+      const readEvidence = (id: string) => prisma.temporalOrderMoneyEvidence.findMany({ where: { tenantId, orderId: id }, orderBy: { revision: 'asc' } });
+      const [first] = await readEvidence(v.ventaId);
+      const edit = (ventaId: string, data: { observaciones?: string; descuento?: number }) => withTestTenant(tenantId, () =>
+        VentaMutationService.update({ input: { ventaId, ...data }, user: userFor(userId) }));
+      await edit(v.ventaId, { observaciones: 'Nota sin efecto financiero' });
+      expect(await readEvidence(v.ventaId)).toEqual([first]);
+      await edit(v.ventaId, { descuento: 100 });
+      const updated = await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: v.ventaId } });
+      const revisions = await readEvidence(v.ventaId);
+      expect(updated).toMatchObject({ estado: 'PEDIDO', total: 425, descuento: 100, costoVentaFecha: null });
+      expect(revisions).toHaveLength(2);
+      expect(revisions[0]).toEqual(first);
+      expect(revisions[1]).toMatchObject({ source: 'PVE_DIRECT_ORDER_DISCOUNT_EDIT_V1', revision: 2,
+        supersedesId: first.evidenceId, supersedesRevision: 1, sourceRecordedAt: updated.updatedAt });
+      expect([revisions[1].totalMinor, revisions[1].transportMinor, revisions[1].combinedDiscountMinor].map(x => x.toFixed())).toEqual(['425', '25', '100']);
+      await edit(v.ventaId, { descuento: 100 });
+      expect(await readEvidence(v.ventaId)).toEqual(revisions);
+      const old = await prisma.venta.create({ data: { tenantId, puntoDeVentaId: pvId, estado: 'PEDIDO', createdAt: new Date('2025-01-01'),
+        total: 475, descuento: 50, cantidad: 1, items: { create: { productoId, cantidad: 1, precioUnitario: 500, total: 500 } } } });
+      await edit(old.ventaId, { descuento: 100 });
+      expect(await readEvidence(old.ventaId)).toEqual([]);
+      expect(await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: old.ventaId } })).toMatchObject({ total: 425, descuento: 100 });
+    });
+
+    it('PVE evidence captures confirmed delivery only and retains latest revision after invoicing', async () => {
+      const v = await crearVenta({ puntoDeVentaId: pvId, clienteId, turnoId, modoPedido: true,
+        descuento: 50, cargoTransporte: 25, items: [{ productoId, cantidad: 1, precioUnitario: 500 }] });
+      await withTestTenant(tenantId, () => VentaMutationService.update({ input: { ventaId: v.ventaId, descuento: 100 }, user: userFor(userId) }));
+      const latest = await prisma.temporalOrderMoneyEvidence.findFirstOrThrow({ where: { tenantId, orderId: v.ventaId }, orderBy: { revision: 'desc' } });
+      const saleEvidence = (id: string) => prisma.temporalDocumentMoneySnapshot.findMany({ where: { tenantId, documentId: id, kind: 'SALE' } });
+      expect(latest.revision).toBe(2);
+      expect(await saleEvidence(v.ventaId)).toEqual([]);
+      const deliver = (ventaId: string) => withTestTenant(tenantId, () => VentaLifecycleService.entregarVenta({ ventaId, user: userFor(userId) }));
+      await expect(deliver(v.ventaId)).resolves.toMatchObject({ estado: 'ENTREGADA' });
+      const delivered = await prisma.venta.findUniqueOrThrow({ where: { tenantId, ventaId: v.ventaId } });
+      const evidence = await saleEvidence(v.ventaId);
+      expect(evidence).toHaveLength(1);
+      expect(evidence[0]).toMatchObject({ documentEffectiveAt: delivered.costoVentaFecha, sourceRecordedAt: latest.sourceRecordedAt,
+        sourceRef: `pve-order-evidence:${latest.evidenceId}:2:${latest.evidenceFingerprint}`, originalCurrency: 'CUP', originalScale: 2,
+        originalStatus: 'ACCREDITED', fxBasis: 'SAME_CURRENCY' });
+      expect([evidence[0].totalMinor, evidence[0].combinedDiscountMinor, evidence[0].transportMinor].map(x => x?.toFixed())).toEqual(['425', '100', '25']);
+      await expect(deliver(v.ventaId)).rejects.toMatchObject({ code: 'ESTADO_INVALIDO' });
+      await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({ ventaId: v.ventaId, user: userFor(userId),
+        input: { metodoPago: 'EFECTIVO', montoEfectivo: 425, tipoVencimiento: 'contra_pago', cuentaBancariaId: bancoId } }));
+      expect(await saleEvidence(v.ventaId)).toEqual(evidence);
+      const old = await prisma.venta.create({ data: { tenantId, puntoDeVentaId: pvId, estado: 'PEDIDO', createdAt: new Date('2025-01-01'),
+        total: 500, descuento: 0, cantidad: 1, items: { create: { productoId, cantidad: 1, precioUnitario: 500, total: 500 } } } });
+      await expect(deliver(old.ventaId)).resolves.toMatchObject({ estado: 'ENTREGADA' });
+      expect(await saleEvidence(old.ventaId)).toEqual([]);
+    });
+
     it('pedido: no otorga al crear, rollback de entrega fallida, reintento y facturación sin duplicación', async () => {
       const programa = await programaConFallo();
       try {
@@ -872,9 +943,11 @@ describe(
         expect(await leerPuntos()).toEqual([]);
         expect(await leerEventos()).toEqual([]);
         const before = await readSnapshot();
+        const priorOrderEvidence = await prisma.temporalOrderMoneyEvidence.findMany({ where: { tenantId, orderId: v.ventaId } });
         const entregar = () => withTestTenant(tenantId, () => VentaLifecycleService.entregarVenta({ ventaId: v.ventaId, user: userFor(userId) }));
         await expect(entregar()).rejects.toMatchObject({ code: 'LEDGER_CONFLICTO' });
         expect(await readSnapshot()).toEqual(before);
+        expect(await prisma.temporalOrderMoneyEvidence.findMany({ where: { tenantId, orderId: v.ventaId } })).toEqual(priorOrderEvidence);
         expect(await prisma.venta.findUniqueOrThrow({ where: { ventaId: v.ventaId } })).toMatchObject({ estado: 'PEDIDO', costoVentaFecha: null, cdpCompraProcesada: null });
         expect(await leerCdp()).toEqual(antesCdp);
         expect(await leerPuntos()).toEqual([]);

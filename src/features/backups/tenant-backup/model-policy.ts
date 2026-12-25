@@ -42,7 +42,7 @@ const DIRECT_TENANT_MODELS = [
   'GastoConcepto', 'GastoElemento', 'GastosDE', 'TenantAccountingPolicy',
   'GastoRecurrente',
   'NominaConfig',
-  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TemporalDocumentMoneySnapshot', 'TransaccionMoneda', 'CuentaBancaria',
+  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TemporalDocumentMoneySnapshot', 'TemporalOrderMoneyEvidence', 'TransaccionMoneda', 'CuentaBancaria',
   'TipoPago', 'ReconciliacionVenta', 'ReconciliacionServicio', 'ReconciliacionGasto', 'Ubicacion',
   'AjusteBancario', 'TransferenciaBancaria', 'CobroNota', 'Contrato',
   'ExpedienteRecuperacionBancaria', 'EventoRecuperacionBancaria',
@@ -148,7 +148,7 @@ const CHILD_OWNER_PATHS = {
 const PROTECTED_EVIDENCE_CANDIDATES = [
   'PagoDeuda', 'StockMoveLine', 'RestockIdempotencia', 'AffiliateCommissionLedger',
   'SalesAgentCommissionLedger', 'TenantLicensePayment', 'TenantAccountingPolicy',
-  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TemporalDocumentMoneySnapshot', 'DevolucionVenta',
+  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TemporalDocumentMoneySnapshot', 'TemporalOrderMoneyEvidence', 'DevolucionVenta',
   'FiscalDocument', 'FiscalEmisionEvent', 'CashPaymentInterestAllocation',
   'Asiento', 'AsientoLinea', 'SnapshotPeriodo', 'AperturaPeriodoSolicitud', 'InicializacionContable',
   'InventarioInicialFuente',
@@ -189,6 +189,8 @@ const DIRECT_OWNER_PATH_OVERRIDES: Readonly<Record<string, string>> = {
 };
 
 const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  TemporalOrderMoneyEvidence:
+    'Tenant-owned protected order evidence candidate; export and restore remain gated by field, relation and revision policy.',
   TemporalDocumentMoneySnapshot:
     'Tenant-owned append-only documentary evidence candidate; retention and definitive deletion require review; '
     + 'export and restore remain gated by field, relation and revision policy.',

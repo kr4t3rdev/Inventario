@@ -306,7 +306,20 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     else process.env.CONTABILIDAD_FORMAL_MODE = previousFormalMode;
     if (previousNonCashMode === undefined) delete process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE;
     else process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE = previousNonCashMode;
+    let retainedFixture = false;
     for (const tenantId of tenants) {
+      // Esta fixture tiene historial protegido: conservarla íntegra hasta que
+      // se descarte la instancia PostgreSQL de QA validada en beforeAll.
+      const moneyEvidence = await prisma.temporalDocumentMoneySnapshot.findFirst({
+        where: { tenantId }, select: { snapshotId: true },
+      });
+      const orderEvidence = moneyEvidence ? null : await prisma.temporalOrderMoneyEvidence.findFirst({
+        where: { tenantId }, select: { evidenceId: true },
+      });
+      if (moneyEvidence || orderEvidence) {
+        retainedFixture = true;
+        continue;
+      }
       await prisma.purchaseAllocation.deleteMany({ where: { tenantId } });
       await prisma.devolucionVentaItem.deleteMany({ where: { devolucion: { tenantId } } });
       await prisma.devolucionVenta.deleteMany({ where: { tenantId } });
@@ -357,8 +370,8 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
       await prisma.tenantLicense.deleteMany({ where: { tenantId } });
       await prisma.tenant.deleteMany({ where: { tenantId } });
     }
-    if (cupCreated) await prisma.moneda.deleteMany({ where: { codigo: 'CUP' } });
-    if (usdCreated) await prisma.moneda.deleteMany({ where: { codigo: 'USD' } });
+    if (!retainedFixture && cupCreated) await prisma.moneda.deleteMany({ where: { codigo: 'CUP' } });
+    if (!retainedFixture && usdCreated) await prisma.moneda.deleteMany({ where: { codigo: 'USD' } });
     await prisma.$disconnect();
   });
 
