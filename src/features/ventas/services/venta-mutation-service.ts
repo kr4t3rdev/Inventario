@@ -2,6 +2,8 @@ import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { Prisma, type Cupon } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
+import { captureNewPveOrderMoney, capturePveOrderDiscountEdit } from '@/features/reportes-financieros/lib/temporal-pve-order-capture';
+import { readPveOrderRow } from '@/features/reportes-financieros/lib/temporal-pve-order-repository';
 import { ActionError } from '@/lib/server-actions';
 import { hasFeature, hasPermission, requireFeature, requirePermission, requireTenant } from '@/lib/services/tenant-scope';
 import { validarCupon, type CuponInfo } from '@/features/cupones/services/cupon-validator';
@@ -719,6 +721,13 @@ export const VentaMutationService = {
         });
       }
 
+      if (esPedido) {
+        // Contrato del writer directo de pedido: evidencia comercial, no venta efectiva.
+        await captureNewPveOrderMoney(tx, { tenantId, orderId: venta.ventaId,
+          documented: { currency: 'CUP', scale: 2, subtotalMinor: String(subtotalVenta),
+            discountMinor: String((parsed.descuento ?? 0) + cuponDescuento), taxMinor: '0',
+            transportMinor: String(cargoTransporte), totalMinor: String(totalVentaConCupon) } });
+      }
       if (!esPedido) {
         // POS actual documenta centavos CUP: total tras descuento/cupón,
         // transporte explícito y cálculo sin impuesto ni servicios mixtos.
@@ -903,6 +912,12 @@ export const VentaMutationService = {
       data.total = totalNuevo;
       // Compare-and-set: no cambiar el neto si el pedido fue entregado o editado.
       Object.assign(where, { estado: 'PEDIDO', total: existing.total, descuento: existing.descuento });
+      return prisma.$transaction(async (tx) => {
+        const before = await readPveOrderRow(tx, tenantId, ventaId);
+        const updated = await tx.venta.update({ where, data, select: VENTA_SELECT });
+        await capturePveOrderDiscountEdit(tx, { tenantId, orderId: ventaId, before });
+        return updated;
+      });
     }
 
     return prisma.venta.update({ where, data, select: VENTA_SELECT });

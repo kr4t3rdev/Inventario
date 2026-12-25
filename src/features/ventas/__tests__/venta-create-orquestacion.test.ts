@@ -9,6 +9,11 @@ vi.mock('@/lib/services/inventory-product-lock', () => ({ lockInventoryProducts:
 vi.mock('@/features/reportes-financieros/lib/temporal-money-snapshot-capture', () => ({
   captureCurrentMoneySnapshot: vi.fn().mockResolvedValue({ status: 'CREATED', snapshotId: 'snapshot-1' }),
 }));
+vi.mock('@/features/reportes-financieros/lib/temporal-pve-order-capture', () => ({
+  captureNewPveOrderMoney: vi.fn().mockResolvedValue({ status: 'CREATED', evidenceId: 'order-evidence-1' }),
+  capturePveOrderDiscountEdit: vi.fn().mockResolvedValue({ status: 'CREATED', evidenceId: 'order-evidence-2' }),
+}));
+vi.mock('@/features/reportes-financieros/lib/temporal-pve-order-repository', () => ({ readPveOrderRow: vi.fn().mockResolvedValue(null) }));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 	upsertStockUbicacion: vi.fn(),
 }));
@@ -81,6 +86,8 @@ vi.mock('@/lib/prisma', () => ({
 
 import { prisma } from '@/lib/prisma';
 import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
+import { captureNewPveOrderMoney, capturePveOrderDiscountEdit } from '@/features/reportes-financieros/lib/temporal-pve-order-capture';
+import { readPveOrderRow } from '@/features/reportes-financieros/lib/temporal-pve-order-repository';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
@@ -184,6 +191,8 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 		);
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
 		expect(captureCurrentMoneySnapshot).not.toHaveBeenCalled();
+		expect(captureNewPveOrderMoney).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', orderId: 'v-1',
+		  documented: { currency: 'CUP', scale: 2, subtotalMinor: '1000', discountMinor: '0', taxMinor: '0', transportMinor: '0', totalMinor: '1000' } });
 	});
 
   it.each([false, true])('solo acumula puntos con prestación activa (%s)', async (activo) => {
@@ -644,11 +653,15 @@ describe('edición de venta protege marcador CDP', () => {
   it('recalcula neto de pedido pendiente conservando envío y usa condición contra carrera de entrega', async () => {
     vi.mocked(prisma.venta.findFirst).mockResolvedValue({ ventaId: 'v1', estado: 'PEDIDO', total: 920, descuento: 100,
       items: [{ total: 1000 }] } as never);
+    const before = { tenantId: 'tenant-1', ventaId: 'v1', estado: 'PEDIDO', total: 920, descuento: 100 };
+    vi.mocked(readPveOrderRow).mockResolvedValueOnce(before as never);
     await VentaMutationService.update({ user: adminUser, input: { ventaId: 'v1', descuento: 200 } });
-    expect(prisma.venta.update).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockTx.venta.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { ventaId: 'v1', tenantId: 'tenant-1', deletedAt: null, estado: 'PEDIDO', total: 920, descuento: 100 },
       data: { descuento: 200, total: 820 },
     }));
+    expect(capturePveOrderDiscountEdit).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', orderId: 'v1', before });
+    expect(prisma.venta.update).not.toHaveBeenCalled();
   });
   it.each([-1, 1.5, 1001])('rechaza descuento de pedido inválido %s', async descuento => {
     vi.mocked(prisma.venta.findFirst).mockResolvedValue({ ventaId: 'v1', estado: 'PEDIDO', total: 920, descuento: 100,
