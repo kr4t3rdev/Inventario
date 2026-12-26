@@ -55,6 +55,10 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
+      - name: Start measured PostgreSQL phase
+        continue-on-error: true
+        run: node scripts/ci/pg-phase-timing.mjs start
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -73,6 +77,13 @@ jobs:
         run: |
           psql --version
           node --test scripts/ops/__tests__/inventory-reconciliation.test.mjs
+
+      - name: Summarize measured PostgreSQL phase
+        if: always()
+        continue-on-error: true
+        env:
+          CI_PG_PHASE_RESULT: ${{ job.status }}
+        run: node scripts/ci/pg-phase-timing.mjs finish
 
   e2e:
     name: Chromium E2E (manual, PostgreSQL aislado)
