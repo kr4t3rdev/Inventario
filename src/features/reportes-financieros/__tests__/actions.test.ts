@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { expectActionFailure, expectActionSuccess } from "@/test/action-response";
 vi.mock('@/lib/server-actions/get-current-user');
 vi.mock('@/lib/prisma', () => ({ prisma: { venta: { findMany: vi.fn() }, gastoCompra: { findMany: vi.fn() }, empleado: { findMany: vi.fn() }, merma: { findMany: vi.fn() }, compraDocumentoItem: { findMany: vi.fn() }, purchaseAllocation: { groupBy: vi.fn() }, producto: { findMany: vi.fn() }, stockUbicacion: { findMany: vi.fn() } } }));
+vi.mock('@/features/reportes-financieros/lib/temporal-document-service', () => ({ readTemporalDocumentSummary: vi.fn() }));
+import { readTemporalDocumentSummary } from '@/features/reportes-financieros/lib/temporal-document-service';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
 import { prisma } from '@/lib/prisma';
 import { getReporteFinancieroAction, getValorInventarioFifoAction } from '@/features/reportes-financieros/actions';
@@ -39,6 +41,26 @@ describe('Reportes Actions', () => {
     });
   });
 
+  it('genera el resumen temporal documental en el flujo de reporte existente', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue(u);
+    const range = { start: '2025-05-01', endExclusive: '2025-06-01' };
+    const summary = {
+      range: { ...range, timeZone: 'America/Havana' },
+      documents: { saleCount: 0, returnCount: 0, dayScope: 'OBSERVED_DATES_ONLY' as const, saleDays: [], returnDays: [] },
+      money: {
+        periodCoverage: 'NOT_CERTIFIED' as const,
+        original: { coverage: 'NO_DOCUMENTS' as const, currencies: [] },
+        functional: { coverage: 'NO_DOCUMENTS' as const, currencies: [] },
+      },
+    };
+    vi.mocked(readTemporalDocumentSummary).mockResolvedValue(summary);
+    const r = await getReporteFinancieroAction({ tipo: 'temporal-documental', ...range });
+    expect(r).toEqual({ success: true, data: { tipo: 'temporal-documental', ...summary } });
+    expect(readTemporalDocumentSummary).toHaveBeenCalledWith(prisma, 't1', range);
+    expect(prisma.venta.findMany).not.toHaveBeenCalled();
+    expect(prisma.gastoCompra.findMany).not.toHaveBeenCalled();
+  });
+
   it('genera reporte', async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(u);
     vi.mocked(prisma.venta.findMany).mockResolvedValue([]);
@@ -47,6 +69,7 @@ describe('Reportes Actions', () => {
     vi.mocked(prisma.merma.findMany).mockResolvedValue([]);
     const r = await getReporteFinancieroAction({ periodo: '2025-05', tipo: 'mensual' });
     expect(r.success).toBe(true);
-    expect(expectActionSuccess(r).data!.resumen.totalVentas).toBe(0);
+    expect(expectActionSuccess(r).data).toMatchObject({ resumen: { totalVentas: 0 } });
+    expect(readTemporalDocumentSummary).not.toHaveBeenCalled();
   });
 });
