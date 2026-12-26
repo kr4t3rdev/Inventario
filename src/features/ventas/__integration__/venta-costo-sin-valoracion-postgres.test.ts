@@ -271,6 +271,13 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     await expect(crearVenta({ ...input, montoEfectivo: 30 }, key))
       .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
     expect(await prisma.venta.count({ where: { tenantId } })).toBe(count + 1);
+    const document = await withTestTenant(tenantId, () =>
+      prisma.venta.findFirstOrThrow({
+        where: { tenantId, ventaId: first.ventaId },
+        select: { reciboMovil: { select: { tenantId: true, ventaId: true, clave: true } } },
+      }),
+    );
+    expect(document.reciboMovil).toEqual({ tenantId, ventaId: first.ventaId, clave: key });
     const after = await prisma.stockUbicacion.findFirstOrThrow({ where });
     expect(after.cantidad).toBe(before.cantidad - 1);
     expect(after.cantidadDisponible).toBe(before.cantidadDisponible - 1);

@@ -937,8 +937,10 @@ model VentaMovilRecibo {
   clave    String @db.Uuid
   huella   String
   ventaId  String @unique
+  venta    Venta  @relation(fields: [tenantId, ventaId], references: [tenantId, ventaId], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([tenantId, userId, clave])
+  @@unique([tenantId, ventaId])
 }
 
 model Venta {
@@ -992,7 +994,9 @@ model Venta {
   items              VentaItem[]
   VentaServicios     VentaServicios[]
   devoluciones       DevolucionVenta[]
+  reciboMovil        VentaMovilRecibo?
 
+  @@unique([tenantId, ventaId])
   @@index([tenantId])
   @@index([tenantId, createdAt])
   @@index([turnoId])
