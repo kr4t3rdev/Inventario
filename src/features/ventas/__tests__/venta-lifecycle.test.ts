@@ -50,6 +50,7 @@ const { mockTx } = vi.hoisted(() => {
 			updateMany: vi.fn().mockResolvedValue({ count: 1 }),
 			update: vi.fn(),
 		},
+		temporalOrderMoneyEvidence: { findFirst: vi.fn().mockResolvedValue(null) },
 		cliente: { findFirst: vi.fn() },
 		producto: { findUnique: vi.fn() },
 		puntoDeVenta: { findFirst: vi.fn().mockResolvedValue({ pvId: 'pv-1' }) },
@@ -180,6 +181,11 @@ describe('entregarVenta (PEDIDO → ENTREGADA)', () => {
 	it('reclama el estado, descuenta stock, registra kardex y aplica FIFO', async () => {
 		mirarVenta(ventaPedido);
 		await svc.entregarVenta({ ventaId: 'venta-1', user: adminUser });
+
+		// El pedido de esta fixture es anterior a la evidencia documental.
+		expect(mockTx.temporalOrderMoneyEvidence.findFirst).toHaveBeenCalledWith({
+			where: { tenantId: 'tenant-1', orderId: 'venta-1' }, orderBy: { revision: 'desc' },
+		});
 
 		expect(mockTx.venta.updateMany).toHaveBeenCalledWith(
 			expect.objectContaining({

@@ -265,6 +265,57 @@ export async function run(): Promise<E2EFixtureOwnership> {
       }
 
       /**
+       * Fixed documentary facts for the isolated browser report only.
+       * These deliberately synthetic dates/evidence never represent historical
+       * production sales. Existing fixture catalog, license and identity only.
+       */
+      async function seedTemporalReportDocuments(userId: string): Promise<void> {
+        const { assertDisposableDatabaseIdentity } = await import('./ci/disposable-database.cjs');
+        const [identity] = await prisma.$queryRaw<Array<{
+          databaseName: string; roleName: string; serverPort: number;
+        }>>`SELECT current_database() AS "databaseName", current_user AS "roleName", inet_server_port() AS "serverPort"`;
+        assertDisposableDatabaseIdentity(identity, process.env);
+        const { appendCurrentMoneySnapshot } = await import('../src/features/reportes-financieros/lib/temporal-money-snapshot-repository');
+        const accountCurrency = 'CUP';
+        const pv = E2E_FIXTURES.pvListaId;
+        const product = E2E_FIXTURES.productoAceiteId;
+        async function sale(date: string, currency: string, quantity: number, price: number) {
+          const at = new Date(date + 'T12:00:00Z');
+          const total = quantity * price;
+          const document = await prisma.venta.create({ data: {
+            tenantId: E2E_TENANT_ID, puntoDeVentaId: pv, cantidad: quantity, total,
+            estado: 'FACTURADA', costoVentaFecha: at, createdAt: at,
+            items: { create: { productoId: product, cantidad: quantity, precioUnitario: price, total } },
+          }, include: { items: true } });
+          await appendCurrentMoneySnapshot(prisma, {
+            tenantId: E2E_TENANT_ID, kind: 'SALE', id: document.ventaId, saleId: document.ventaId,
+            documentEffectiveAt: at, capturedAt: at, sourceRecordedAt: at,
+            source: 'WRITER_DOCUMENT_SNAPSHOT_V1', sourceRef: 'synthetic-e2e-sale:' + document.ventaId,
+            scope: 'PRODUCT_ONLY', currency, scale: 2, totalMinor: String(total),
+            merchandiseSubtotalMinor: String(total), combinedDiscountMinor: '0', taxMinor: '0', transportMinor: '0',
+          }, accountCurrency, null);
+          return document;
+        }
+        const cup = await sale('2020-01-11', 'CUP', 5, 500);
+        await sale('2020-01-12', 'USD', 1, 1200);
+        const at = new Date('2020-01-13T12:00:00Z');
+        const refund = await prisma.devolucionVenta.create({ data: {
+          tenantId: E2E_TENANT_ID, ventaId: cup.ventaId, createdById: userId,
+          createdAt: at, estado: 'REGISTRADA', subtotal: 500, descuento: 0, total: 500, moneda: 'CUP',
+          items: { create: { ventaItemId: cup.items[0].id, productoId: product, cantidad: 1,
+            precioUnitario: 500, total: 500, costoUnitarioDevolucion: 100,
+            tipoUbicacion: 'punto_venta', ubicacionId: pv } },
+        } });
+        await appendCurrentMoneySnapshot(prisma, {
+          tenantId: E2E_TENANT_ID, kind: 'RETURN', id: refund.devolucionId, saleId: cup.ventaId,
+          documentEffectiveAt: at, capturedAt: at, sourceRecordedAt: at,
+          source: 'WRITER_DOCUMENT_SNAPSHOT_V1', sourceRef: 'synthetic-e2e-return:' + refund.devolucionId,
+          scope: 'PRODUCT_ONLY', currency: 'CUP', scale: 2, totalMinor: '500',
+          merchandiseSubtotalMinor: null, combinedDiscountMinor: null, taxMinor: null, transportMinor: null,
+        }, accountCurrency, null);
+      }
+
+      /**
        * @description Siembra el tenant vacío para el E2E de inicialización de
        * cuentas: usuario manager con licencia Profesional, catálogo maestro
        * mínimo y subledgers vacíos para probar los apartados opcionales.
@@ -678,6 +729,7 @@ export async function run(): Promise<E2EFixtureOwnership> {
         await seedServiciosCatalog()
         await seedPrecioListaCatalog()
         await seedPaymentCatalog()
+        await seedTemporalReportDocuments(user.userId)
         const crm = process.env.E2E_CRM_FIXTURES === '1' ? await seedCrmCatalog(user.userId) : undefined;
 
         return {

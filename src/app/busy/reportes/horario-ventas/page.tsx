@@ -9,6 +9,7 @@ import { ArrowLeft, Clock } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ReportesShellLoader } from '@/features/reportes-financieros/components/reportes-shell-loader';
+import { TemporalDocumentSummaryPanel } from '@/features/reportes-financieros/components/horario-ventas/temporal-document-summary-panel';
 import { cn } from '@/lib/utils';
 import { PageTransition } from '@/components/ui/animations';
 
@@ -117,6 +118,7 @@ export default function HorarioVentasPage() {
           </motion.div>
 
           <motion.div variants={fadeInUp} initial="hidden" animate="show">
+            <TemporalDocumentSummaryPanel />
             <div className={surfaceCardClass}>
               <ReporteHorarioVentas />
             </div>
