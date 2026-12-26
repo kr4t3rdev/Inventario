@@ -139,6 +139,14 @@ describe('route-permissions mobile (PG-05 mobile)', () => {
     }
   });
 
+  it('permite sincronizar ventas solo por POST con el permiso de registro', () => {
+    const path = '/api/mobile/v1/sales/sync';
+    expect(getMobilePermissionKey(path, 'POST')).toBe('ventas.venta.registrar');
+    for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
+      expect(getMobilePermissionKey(path, method)).toBe('__mobile_method_not_allowed__');
+    }
+  });
+
   it('distingue create/update/cancel dentro del grupo sales (PG-05 hallazgo #2)', () => {
     expect(getMobilePermissionKey('/api/mobile/v1/sales/create', 'POST')).toBe('ventas.venta.registrar');
     expect(getMobilePermissionKey('/api/mobile/v1/sales/abc123/update', 'PATCH')).toBe('ventas.venta.editar');

@@ -30,6 +30,9 @@ instancias antes de activar reintentos en clientes.
 Requiere macOS, Xcode, XcodeGen, un simulador aislado y una base PostgreSQL
 desechable con el esquema actualizado. Configurar `DATABASE_URL`, `DATABASE_URL_TEST`
 y `DIRECT_URL` con la misma URL local `tcp_test_*` y `ALLOW_DISPOSABLE_TEST_DB=1`.
+Aplicar `pnpm exec prisma migrate deploy` en esa base desechable: `db push`
+no instala los triggers de credenciales de Better Auth. Usar un secreto de
+prueba efímero para `BETTER_AUTH_SECRET` y `BETTER_AUTH_URL=http://127.0.0.1:18764`.
 Desde TCP, con `FMD_IOS_DIR` apuntando al directorio absoluto `native/ios`
 y `FMD_IOS_SIMULATOR` al UUID del simulador de pruebas:
 
@@ -44,10 +47,11 @@ export FMD_IOS_DIR FMD_IOS_SIMULATOR
   venta-costo-sin-valoracion-postgres
 ```
 
-El puente escucha solo en `127.0.0.1:18764`. Simula la identidad y `/auth/me`,
-ejecuta el manejador real de `/sales/sync` y corta la primera respuesta después
+El puente escucha solo en `127.0.0.1:18764`. Cada proceso inicia sesión con un
+usuario sintético mediante `/auth/login` y valida su empresa con `/auth/me`.
+Ejecuta el manejador real de `/sales/sync` y corta la primera respuesta después
 del commit. Un segundo proceso de XCTest recupera el archivo del primero. Se
 exigen dos solicitudes con la misma clave y contenido, una venta, una deuda de
 15 y un solo descuento de una unidad de stock físico y disponible. El tercer
 intento de procesar la cola confirmada no debe generar otra solicitud.
-La prueba no cubre la interfaz, el inicio de sesión real ni un servidor desplegado.
+La prueba no cubre la interfaz ni un servidor desplegado.

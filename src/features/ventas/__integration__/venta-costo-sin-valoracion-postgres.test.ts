@@ -325,6 +325,21 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
   if (process.env.FMD_IOS_E2E === '1') {
     it('recupera desde dos procesos iOS una venta confirmada sin respuesta', async () => {
       const { runSaleBridge } = await import('./sale-sync-bridge');
+      const { hash } = await import('bcryptjs');
+      await prisma.user.update({
+        where: { userId },
+        data: {
+          password: await hash('Synthetic-Sale-Bridge-45', 4),
+          isActive: true, emailVerified: true, emailVerifiedAt: new Date(), onboardingStatus: null,
+        },
+      });
+      await prisma.tenantMembership.create({
+        data: { tenantId, userId, tenantRole: 'manager', isActive: true },
+      });
+      await prisma.tenantLicense.updateMany({
+        where: { tenantId },
+        data: { features: { ...userFor(userId).planFeatures, 'contabilidad-formal': true } },
+      });
       const { clienteId } = await prisma.cliente.create({ data: { tenantId, nombre: randomUUID() } });
       const where = { tenantId, productoId: productoValorado, ubicacionId: pvId };
       const before = await prisma.stockUbicacion.findFirstOrThrow({ where });

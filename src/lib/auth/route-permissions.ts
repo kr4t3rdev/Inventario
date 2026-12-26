@@ -287,6 +287,7 @@ const MOBILE_WRITE_ROUTE_RULES: readonly MobileRouteRule[] = [
   { method: 'POST', path: /^\/api\/mobile\/(?:v1\/)?referrals$/, key: 'operaciones.referidos.gestionar' },
   { method: 'POST', path: /^\/api\/mobile\/(?:v1\/)?pos\/turnos(?:\/arqueo|\/cerrar)?$/, key: 'operaciones.pos.gestionar' },
   { method: 'POST', path: /^\/api\/mobile\/v1\/sales\/create$/, key: 'ventas.venta.registrar' },
+  { method: 'POST', path: /^\/api\/mobile\/v1\/sales\/sync$/, key: 'ventas.venta.registrar' },
   { method: 'PATCH', path: /^\/api\/mobile\/v1\/sales\/[^/]+\/update$/, key: 'ventas.venta.editar' },
   { method: 'POST', path: /^\/api\/mobile\/v1\/sales\/[^/]+\/cancel$/, key: 'ventas.venta.anular' },
   { method: 'DELETE', path: /^\/api\/mobile\/(?:v1\/)?purchases\/[^/]+$/, key: 'compras.compras.gestionar' },
@@ -303,6 +304,7 @@ export const MOBILE_GROUP_KEYS: Readonly<Record<string, string | null>> = MOBILE
 const MOBILE_ACTION_KEYS_MAP: Record<string, Record<string, string>> = {
   sales: {
     create: 'ventas.venta.registrar',
+    sync: 'ventas.venta.registrar',
     update: 'ventas.venta.editar',
     cancel: 'ventas.venta.anular',
   },
@@ -348,6 +350,8 @@ export function getMobilePermissionKey(path: string, method?: string): string | 
     (rule) => rule.method === httpMethod && rule.path.test(path),
   );
   if (writeRule) return writeRule.key;
+  // La ruta estática de sincronización no es un detalle /sales/[id].
+  if (path === '/api/mobile/v1/sales/sync') return MOBILE_METHOD_DENIED;
 
   if (
     group === 'products' &&
