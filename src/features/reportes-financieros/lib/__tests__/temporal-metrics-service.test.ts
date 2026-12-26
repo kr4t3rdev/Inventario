@@ -8,6 +8,7 @@ import { readReturnDocumentaryAmounts } from '../temporal-return-amount-reader';
 import { readSelectedMoneySnapshots } from '../temporal-money-snapshot-reader';
 import type { TemporalProductFact } from '../temporal-product-facts';
 import { buildTemporalReportView } from '../temporal-report-view';
+import { buildTemporalDocumentSummary } from '../temporal-document-summary';
 
 vi.mock('../temporal-product-reader', () => ({ readTemporalProductFacts: vi.fn() }));
 vi.mock('../temporal-shift-reader', () => ({ readObservedShiftIntervals: vi.fn() }));
@@ -178,5 +179,50 @@ describe('aggregate temporal report view', () => {
     expect(view.observedShifts.status).toBe('UNKNOWN');
     expect(view.observedDaySales.points).toEqual([]);
     expect(view.observedDaySales.coverage).toBe('NOT_CERTIFIED');
+  });
+});
+
+
+describe('documentary temporal summary', () => {
+  it('presents only civil dates, document counts and accredited monetary aggregates', async () => {
+    const report = await readTemporalMetricsReport(fixture().db, 'tenant', request);
+    const summary = buildTemporalDocumentSummary(report);
+    expect(summary.range).toEqual({ ...request, timeZone: 'America/New_York' });
+    expect(summary.documents).toEqual({
+      saleCount: 1, returnCount: 1, dayScope: 'OBSERVED_DATES_ONLY',
+      saleDays: [{ date: '2026-12-01', count: 1 }],
+      returnDays: [{ date: '2026-12-02', count: 1 }],
+    });
+    expect(Object.keys(summary)).toEqual(['range', 'documents', 'money']);
+    expect(summary.money.original.currencies).toEqual([
+      { currency: 'CUP', minorScale: 2, salesMinor: '2000', returnsMinor: '1000', netMinor: '1000' },
+    ]);
+    expect(summary.money.functional.currencies[0]).toMatchObject({
+      currency: 'CUP', minorScale: 4, salesMinor: { numerator: '200000', denominator: '1' },
+      returnsMinor: null, netMinor: null,
+    });
+    expect(summary.money.periodCoverage).toBe('NOT_CERTIFIED');
+    expect(JSON.parse(JSON.stringify(summary))).toEqual(summary);
+  });
+
+  it('distinguishes unknown sale amounts and separate original currencies', async () => {
+    vi.mocked(readReturnDocumentaryAmounts).mockResolvedValue({ scope: 'RETURN_DOCUMENTARY_AMOUNTS_ONLY',
+      unresolvedSources: [], amounts: [{ kind: 'RETURN', id: 'r1', currency: 'USD', amountMinor: '0' }] });
+    vi.mocked(readSelectedMoneySnapshots).mockResolvedValue({ documents: [] });
+    const summary = buildTemporalDocumentSummary(await readTemporalMetricsReport(fixture().db, 'tenant', request));
+    expect(summary.money.original).toEqual({ coverage: 'INCOMPLETE',
+      currencies: [{ currency: 'USD', minorScale: 2, salesMinor: null, returnsMinor: '0', netMinor: null }] });
+    expect(summary.money.functional).toEqual({ coverage: 'INCOMPLETE', currencies: [] });
+  });
+
+  it('does not treat a period without observed documents as a certified zero total', async () => {
+    vi.mocked(readTemporalProductFacts).mockResolvedValue({ facts: [], unresolved: [], undatedSaleDocumentsTenantWide: 0 });
+    vi.mocked(readSelectedMoneySnapshots).mockResolvedValue({ documents: [] });
+    const summary = buildTemporalDocumentSummary(await readTemporalMetricsReport(fixture().db, 'tenant', request));
+    expect(summary.documents).toEqual({ saleCount: 0, returnCount: 0, dayScope: 'OBSERVED_DATES_ONLY',
+      saleDays: [], returnDays: [] });
+    expect(summary.money.original).toEqual({ coverage: 'NO_DOCUMENTS', currencies: [] });
+    expect(summary.money.functional).toEqual({ coverage: 'NO_DOCUMENTS', currencies: [] });
+    expect(summary.money.periodCoverage).toBe('NOT_CERTIFIED');
   });
 });
