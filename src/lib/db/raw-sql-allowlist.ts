@@ -71,6 +71,12 @@ export const RAW_SQL_ALLOWLIST: readonly RawSqlAllowlistEntry[] = [
     tenantGuarantee: 'Selecciona explícitamente tenantId de tenants marcados para prueba.',
   },
   {
+    file: 'scripts/seed-e2e-user.ts',
+    occurrences: 1,
+    reason: 'Verifica la identidad real de PostgreSQL antes de crear documentos sintéticos del E2E temporal.',
+    tenantGuarantee: 'Una lectura de current_database/current_user/puerto, sin datos de negocio. Guard desechable existente y comparación de identidad obligatoria; fixtures limitadas al nuevo tenant E2E de la misma transacción.',
+  },
+  {
     file: 'scripts/crm-e2e-snapshot.ts',
     occurrences: 1,
     reason: 'Comprueba identidad de la base desechable antes de leer fixtures CRM de E2E.',
