@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   backup-qa:
-    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/admin-backup-github-20261225'
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -26,6 +26,7 @@ jobs:
         run: |
           cd infra/postgres-backup
           for script in run.sh verify.sh test.sh test-evidence.sh; do bash -n "$script"; done
+          bash test-workflow.sh
           bash test-evidence.sh
       - name: Build QA image with official PostgreSQL and age packages
         run: docker build --pull -t fin-mdm-backup-qa infra/postgres-backup

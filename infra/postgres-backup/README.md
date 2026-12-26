@@ -58,6 +58,9 @@ acredita el digest verificado y dos conteos observados en ese ensayo aislado;
 no acredita todos los datos ni el RPO/RTO. Si faltan los conteos, no emite éxito.
 La prueba de contrato `bash test-evidence.sh` usa exclusivamente dobles locales,
 no ejecuta PostgreSQL real y no necesita Docker ni red.
+El workflow `backup-qa.yml` repite ambos contratos y el ensayo sintético en PRs
+propios hacia `main` que toquen estos archivos; `test-workflow.sh` protege el
+alcance, los permisos mínimos y la ejecución sin red. No despliega backups.
 Para certificar recuperación se deben verificar además extensiones y roles necesarios,
 conteos y saldos de referencia, aplicación sobre la copia, fecha de datos, RPO y RTO.
 Registrar resultado y evidencias sin datos personales. No apuntar a producción.
