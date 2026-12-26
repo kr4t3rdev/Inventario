@@ -10,7 +10,7 @@ const migration = readFileSync(
 );
 
 function model(name: string): string {
-  const match = schema.match(new RegExp(`^model ${name} \{([\s\S]*?)^\}`, 'm'));
+  const match = schema.match(new RegExp(String.raw`^model ${name} \{([\s\S]*?)^\}`, 'm'));
   if (!match) throw new Error(`Prisma model not found: ${name}`);
   return match[1];
 }
