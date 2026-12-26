@@ -19,6 +19,7 @@ import { resolverModoTenant } from '@/features/contabilidad-formal/lib/modo-tena
 import { emitirCostoVenta } from '@/features/contabilidad-formal/services/sale-posting-service';
 import { createVentaSchema } from '@/features/ventas/schemas';
 import { resolverSerieYNumero } from '@/features/ventas/services/serie-facturacion-service';
+import { ventaMovilRecibo } from '@/features/ventas/services/venta-movil-recibo';
 import { applyFacturacionCobroWorkflow } from '@/features/ventas/services/facturacion-workflow';
 import { resolvePrecioVenta, type PrecioVentaFuente } from '@/features/ventas/services/precio-venta-resolver';
 import { calculateUnitQuantityCost } from '@/lib/unit-quantity-cost';
@@ -529,7 +530,23 @@ export const VentaMutationService = {
     return { total: totalVentaConCupon, descuentoCupon: cuponDescuento, ...(cashback ? { cashbackPuntos: cashback.puntos } : {}) };
   },
 
-  async create({ input, user }: VentaRequest) {
+  async create({ input, user, idempotencyKey }: VentaRequest & { idempotencyKey?: string }) {
+    const receipt = idempotencyKey
+      ? ventaMovilRecibo(requireTenant(user), user.userId, idempotencyKey, input)
+      : undefined;
+    if (receipt) {
+      requireFeature(user, 'ventas-pos', 'realizar ventas');
+      requirePermission(user, 'ventas.venta.registrar', 'registrar ventas');
+      const tenantId = requireTenant(user);
+      const ventaId = await receipt.find(prisma);
+      if (ventaId) {
+        const existing = await prisma.venta.findUnique({ where: { ventaId, tenantId } });
+        if (!existing) {
+          throw new ActionError('La venta registrada ya no está disponible.', 'IDEMPOTENCY_UNAVAILABLE');
+        }
+        return existing;
+      }
+    }
     const {
       parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
       clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
@@ -637,6 +654,13 @@ export const VentaMutationService = {
 
     let ventaId: string | null = null;
     await prisma.$transaction(async (tx) => {
+      if (receipt) {
+        const previous = await receipt.lock(tx);
+        if (previous) {
+          ventaId = previous;
+          return;
+        }
+      }
       if (turnoId) await requireOpenShift(tx, tenantId, turnoId, parsed.puntoDeVentaId);
       // CRM-T2/B4: re-validación del tope DENTRO de la transacción con el lock
       // de crédito del cliente — el saldo leído antes de abrir la transacción
@@ -835,6 +859,7 @@ export const VentaMutationService = {
         await retenerEventosCompra(tx, compra,
           hasFeature(user, 'automatizacion-triggers') || hasFeature(user, 'automatizacion-webhooks'));
       }
+      if (receipt) await receipt.save(tx, venta.ventaId);
       ventaId = venta.ventaId;
     });
 

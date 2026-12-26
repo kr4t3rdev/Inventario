@@ -931,6 +931,16 @@ model StockMoveLine {
   @@index([tenantId, ubicacionHijaId, createdAt, id])
 }
 
+model VentaMovilRecibo {
+  tenantId String
+  userId   String
+  clave    String @db.Uuid
+  huella   String
+  ventaId  String @unique
+
+  @@id([tenantId, userId, clave])
+}
+
 model Venta {
   ventaId            String                @id @default(cuid())
   tenantId           String
