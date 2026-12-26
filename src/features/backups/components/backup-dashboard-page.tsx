@@ -48,6 +48,7 @@ export function BackupDashboardPage() {
   const {
     logs,
     isLoading: logsLoading,
+    error: logsError,
     total,
     refresh: refreshLogs,
     typeFilter,
@@ -59,6 +60,7 @@ export function BackupDashboardPage() {
   const {
     plans,
     isLoading: plansLoading,
+    error: plansError,
     refresh: refreshPlans,
   } = useBackupPlans()
 
@@ -68,12 +70,15 @@ export function BackupDashboardPage() {
   const [planSaving, setPlanSaving] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
   const [tenantOptions, setTenantOptions] = useState<BackupTenantOption[]>([])
+  const [tenantOptionsStatus, setTenantOptionsStatus] = useState<"loading" | "available" | "unavailable">("loading")
 
   useEffect(() => {
     let cancelled = false
 
     void getAdminTenantsAction().then((response) => {
-      if (cancelled || !response.success || !response.data) {
+      if (cancelled) return
+      if (!response.success || !response.data) {
+        setTenantOptionsStatus("unavailable")
         return
       }
 
@@ -83,6 +88,9 @@ export function BackupDashboardPage() {
       }))
 
       setTenantOptions(options)
+      setTenantOptionsStatus("available")
+    }).catch(() => {
+      if (!cancelled) setTenantOptionsStatus("unavailable")
     })
 
     return () => {
@@ -203,19 +211,21 @@ export function BackupDashboardPage() {
 
   // --- Plans ---
   const handleCreatePlan = useCallback(
-    async (input: CreatePlanInput) => {
+    async (input: CreatePlanInput): Promise<boolean> => {
       setPlanSaving(true)
       setPlanError(null)
       try {
         const res = await createPlanAction(input)
         if (!res.success) {
           setPlanError(res.error?.message ?? 'Error al crear el plan')
-          return
+          return false
         }
         toast.success('Plan creado correctamente')
         refreshPlans()
+        return true
       } catch {
         setPlanError('Error inesperado')
+        return false
       } finally {
         setPlanSaving(false)
       }
@@ -307,18 +317,32 @@ export function BackupDashboardPage() {
         </div>
       </div>
 
+      <p role="status" className="text-sm text-muted-foreground">
+        {tenantOptionsStatus === "loading"
+          ? "Cargando opciones de empresas…"
+          : tenantOptionsStatus === "unavailable"
+            ? "Opciones de empresas no disponibles"
+            : tenantOptions.length === 0
+              ? "No hay empresas disponibles en esta consulta"
+              : tenantOptions.length === 1
+                ? "1 empresa disponible para seleccionar"
+                : `${tenantOptions.length} empresas disponibles para seleccionar`}
+      </p>
+
       {/* Quick stats */}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
-              Última copia
+              Copia completada más reciente en esta vista
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {lastCompleted ? (
+            {logsLoading || logsError ? (
+              <span className="text-sm text-muted-foreground">{logsLoading ? 'Cargando…' : 'No disponible'}</span>
+            ) : lastCompleted ? (
               <div className="flex items-center gap-2">
-                <HardDrive className="h-4 w-4 text-emerald-500" />
+                <HardDrive className="h-4 w-4 text-muted-foreground" />
                 <span className="text-lg font-bold">
                   {lastCompleted.createdAt
                     ? new Date(lastCompleted.createdAt).toLocaleDateString('es-AR')
@@ -328,8 +352,11 @@ export function BackupDashboardPage() {
             ) : (
               <div className="flex items-center gap-2 text-muted-foreground">
                 <AlertCircle className="h-4 w-4" />
-                <span className="text-sm">Sin copias</span>
+                <span className="text-sm">Sin copias completadas en esta vista</span>
               </div>
+            )}
+            {!logsLoading && !logsError && lastCompleted && (
+              <p className="mt-1 text-xs text-muted-foreground">Fecha de creación del registro</p>
             )}
           </CardContent>
         </Card>
@@ -337,11 +364,11 @@ export function BackupDashboardPage() {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total copias
+              Copias en esta consulta
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <span className="text-lg font-bold">{total}</span>
+            <span className="text-lg font-bold">{logsLoading ? 'Cargando…' : logsError ? 'No disponible' : total}</span>
           </CardContent>
         </Card>
 
@@ -352,15 +379,34 @@ export function BackupDashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <span className="text-lg font-bold">
-              {plans.filter((p) => p.enabled).length}
-            </span>
-            <span className="ml-1 text-sm text-muted-foreground">
-              / {plans.length}
-            </span>
+            {plansLoading || plansError ? (
+              <span className="text-sm text-muted-foreground">{plansLoading ? 'Cargando…' : 'No disponible'}</span>
+            ) : (
+              <>
+                <span className="text-lg font-bold">{plans.filter((p) => p.enabled).length}</span>
+                <span className="ml-1 text-sm text-muted-foreground">/ {plans.length}</span>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
+
+      <p className="text-xs text-muted-foreground">
+        La consulta de copias no informa comprobación de integridad ni restauración probada
+      </p>
+
+      {logsError && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border p-3">
+          <p className="text-sm">No se pudo consultar el historial</p>
+          <Button variant="outline" size="sm" onClick={() => { void refreshLogs() }}>Reintentar historial</Button>
+        </div>
+      )}
+      {plansError && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border p-3">
+          <p className="text-sm">No se pudieron consultar los planes</p>
+          <Button variant="outline" size="sm" onClick={() => { void refreshPlans() }}>Reintentar planes</Button>
+        </div>
+      )}
 
       {/* Tabs: History | Plans */}
       <Tabs defaultValue="history">
@@ -376,7 +422,7 @@ export function BackupDashboardPage() {
         </TabsList>
 
         <TabsContent value="history" className="mt-4">
-          <BackupHistoryTable
+          {!logsError && <BackupHistoryTable
             logs={logs}
             isLoading={logsLoading}
             total={total}
@@ -389,7 +435,7 @@ export function BackupDashboardPage() {
             statusFilter={statusFilter}
             onTypeFilterChange={setTypeFilter}
             onStatusFilterChange={setStatusFilter}
-          />
+          />}
         </TabsContent>
 
         <TabsContent value="plans" className="mt-4 space-y-4">
@@ -402,14 +448,14 @@ export function BackupDashboardPage() {
               Nuevo plan
             </Button>
           </div>
-          <PlanList
+          {!plansError && <PlanList
             plans={plans}
             isLoading={plansLoading}
             tenantNames={tenantNames}
             onToggle={handleTogglePlan}
             onDelete={handleDeletePlan}
             onCreateNew={() => setPlanFormOpen(true)}
-          />
+          />}
         </TabsContent>
       </Tabs>
 

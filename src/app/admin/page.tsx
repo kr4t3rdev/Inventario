@@ -2,7 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import {
   Building2,
@@ -24,6 +24,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { PageTransition, StaggerContainer, StaggerItem, AnimatedCard } from "@/components/ui/animations"
 import { getAdminTenantsAction, getAdminFinanceAction, getAdminSystemHealthAction } from "@/features/admin"
+
+type Source = 'Empresas' | 'Finanzas' | 'Salud'
+type Receipt = { lastReceived: Date | null; failed: boolean }
+const initialReceipt: Receipt = { lastReceived: null, failed: false }
 
 interface SystemAlert {
   id: string
@@ -63,13 +67,46 @@ export default function AdminDashboardPage(): React.JSX.Element {
   const [finance, setFinance] = useState<any>(null)
   const [system, setSystem] = useState<any>(null)
   const [isLoading, setIsLoading] = useState(true)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+  const [receipts, setReceipts] = useState<Record<Source, Receipt>>({
+    Empresas: initialReceipt, Finanzas: initialReceipt, Salud: initialReceipt,
+  })
 
-  useEffect(() => { setIsLoading(true); Promise.all([getAdminTenantsAction(), getAdminFinanceAction(), getAdminSystemHealthAction()]).then(([r1,r2,r3]) => { if(r1.success) setTenants(r1.data??[]); if(r2.success) setFinance(r2.data); if(r3.success) setSystem(r3.data); setLastUpdated(new Date()); setIsLoading(false) }) }, [])
+  const handleRefresh = useCallback(async () => {
+    setIsLoading(true)
+    async function read<T>(
+      source: Source,
+      query: () => Promise<import('@/lib/server-actions/types').ActionResponse<T>>,
+      setData: (data: T) => void,
+    ) {
+      try {
+        const result = await query()
+        if (result.success && result.data != null) {
+          const lastReceived = new Date()
+          setData(result.data)
+          setReceipts(prev => ({ ...prev, [source]: { lastReceived, failed: false } }))
+          return
+        }
+      } catch {
+        // Keep the previous successful reading if this source is unavailable.
+      }
+      setReceipts(prev => ({ ...prev, [source]: { ...prev[source], failed: true } }))
+    }
+    try {
+      await Promise.all([
+        read('Empresas', getAdminTenantsAction, setTenants),
+        read('Finanzas', getAdminFinanceAction, setFinance),
+        read('Salud', getAdminSystemHealthAction, setSystem),
+      ])
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void handleRefresh() }, [handleRefresh])
   const safeTenants = tenants ?? []
   const loading = isLoading
   const safeFinance = finance
-  const safeSystem = system ?? { users: { total: 0, byRole: [] }, tenants: { total: 0 }, sessions: { active: 0 }, licenses: { total: 0, active: 0, expiringSoon: 0 }, usersTrend: [], usersComparison: { current7DaysUsers: 0, previous7DaysUsers: 0 } }
+  const safeSystem = system
   const calculateTrend = (current: number, previous: number) => {
     if (previous === 0) return null;
     const change = ((current - previous) / previous) * 100;
@@ -80,12 +117,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
   };
 
   // Calcular tendencias de los últimos 7 días vs 7 días anteriores
-  const revenueTrend = safeFinance?.revenueTrend ?? [];
   const usersTrend = safeSystem?.usersTrend ?? [];
-
-  const currentWeekRevenue = safeFinance?.revenueComparison.current7DaysRevenue ?? 0;
-  const previousWeekRevenue = safeFinance?.revenueComparison.previous7DaysRevenue ?? 0;
-  const revenueTrendData = calculateTrend(currentWeekRevenue, previousWeekRevenue);
 
   const currentWeekUsers = safeSystem?.usersComparison.current7DaysUsers ?? 0;
   const previousWeekUsers = safeSystem?.usersComparison.previous7DaysUsers ?? 0;
@@ -95,7 +127,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
   const kpiCards = [
     {
       title: "Total Tenants",
-      value: safeSystem?.tenants.total ?? safeTenants.length,
+      value: safeSystem?.tenants.total ?? "Sin datos",
       loading: isLoading,
       trend: null,
       description: "Empresas reales registradas en la plataforma",
@@ -105,7 +137,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
     },
     {
       title: "Usuarios del Sistema",
-      value: safeSystem?.users.total ?? 0,
+      value: safeSystem?.users.total ?? "Sin datos",
       loading: isLoading,
       trend: usersTrendData,
       description: "Usuarios reales registrados",
@@ -114,41 +146,41 @@ export default function AdminDashboardPage(): React.JSX.Element {
       iconBg: "from-emerald-600/15 to-teal-600/15",
     },
     {
-      title: "Sesiones Activas",
-      value: safeSystem?.sessions.active ?? 0,
+      title: "Registros de sesión activos",
+      value: safeSystem?.sessions.active ?? "Sin datos",
       loading: isLoading,
       trend: null,
-      description: "Sesiones activas no expiradas",
+      description: "Registros de sesión; no representan personas únicas",
       icon: Activity,
       valueClassName: "text-sky-600 dark:text-sky-400",
       iconBg: "from-sky-600/15 to-blue-600/15",
     },
     {
-      title: "Ingresos Totales",
-      value: safeFinance ? `$${Number(safeFinance.revenue.totalIngresos).toLocaleString()}` : "Sin datos",
+      title: "Registros de venta",
+      value: safeFinance ? safeFinance.revenue.totalVentas + safeFinance.revenue.totalVentasServicios : "Sin datos",
       loading: isLoading,
-      trend: revenueTrendData,
-      description: "Ventas + servicios de tenants reales",
+      trend: null,
+      description: "Registros de productos y servicios",
       icon: Wallet,
       valueClassName: "text-emerald-600 dark:text-emerald-400",
       iconBg: "from-emerald-600/15 to-green-600/15",
     },
     {
-      title: "Licencias por Vencer",
-      value: safeSystem?.licenses.expiringSoon ?? 0,
+      title: "Marcadas activas por vencer",
+      value: safeSystem?.licenses.expiringSoon ?? "Sin datos",
       loading: isLoading,
       trend: null,
-      description: "Licencias reales en próximos 30 días",
+      description: "Próximos 30 días: subconjunto de marcadas activas; no se suma",
       icon: Clock,
       valueClassName: "text-amber-600 dark:text-amber-400",
       iconBg: "from-amber-600/15 to-orange-600/15",
     },
     {
-      title: "Licencias Activas",
-      value: safeSystem?.licenses.active ?? 0,
+      title: "Licencias marcadas activas",
+      value: safeSystem?.licenses.active ?? "Sin datos",
       loading: isLoading,
       trend: null,
-      description: `de ${safeSystem?.licenses.total ?? 0} licencias reales`,
+      description: safeSystem ? `de ${safeSystem.licenses.total} licencias reales; no acredita vigencia ni cobro` : "Sin lectura",
       icon: Shield,
       valueClassName: "text-purple",
       iconBg: "from-primary/15 to-purple/15",
@@ -161,17 +193,12 @@ export default function AdminDashboardPage(): React.JSX.Element {
       items.push({
         id: "expiring",
         severity: "warning",
-        message: `${system.licenses.expiringSoon} licencias están por vencer en los próximos 30 días`,
-        time: "Ahora",
+        message: `${system.licenses.expiringSoon} licencias marcadas activas están por vencer en los próximos 30 días`,
+        time: "Según última lectura",
       })
     }
     return items
   })()
-
-  const handleRefresh = async () => {
-    const [r1,r2,r3]=await Promise.all([getAdminTenantsAction(), getAdminFinanceAction(), getAdminSystemHealthAction()])
-    if(r1.success) setTenants(r1.data??[]); if(r2.success) setFinance(r2.data); if(r3.success) setSystem(r3.data)
-  }
 
   const shouldReduceMotion = useReducedMotion()
 
@@ -238,12 +265,16 @@ export default function AdminDashboardPage(): React.JSX.Element {
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: 0.4, type: "spring", stiffness: 200 }}
             >
-              {lastUpdated && (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Clock className="h-3 w-3" />
-                  <span>Actualizado: {lastUpdated.toLocaleTimeString('es-CU')}</span>
+              {(Object.keys(receipts) as Source[]).map(source => (
+                <div key={source} className="text-xs text-muted-foreground">
+                  {receipts[source].lastReceived && (
+                    <p>{source}: última lectura recibida: {receipts[source].lastReceived?.toLocaleString('es-CU')}</p>
+                  )}
+                  {receipts[source].failed && (
+                    <p role="status">{source}: {receipts[source].lastReceived ? 'lectura anterior' : 'no disponible'}</p>
+                  )}
                 </div>
-              )}
+              ))}
               <Button
                 onClick={handleRefresh}
                 variant="outline"
@@ -294,7 +325,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
                             }`}>
                               {card.trend.direction === 'up' && <ArrowUpRight className="h-3 w-3" />}
                               {card.trend.direction === 'down' && <ArrowDownRight className="h-3 w-3" />}
-                              <span>{card.trend.value}%</span>
+                              <span>Variación de altas consultadas: {card.trend.direction === 'up' ? '+' : card.trend.direction === 'down' ? '−' : ''}{card.trend.value}%</span>
                             </div>
                           )}
                         </div>
@@ -318,39 +349,18 @@ export default function AdminDashboardPage(): React.JSX.Element {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <ArrowUpRight className="h-4 w-4 text-emerald-600" />
-                  Tendencia de Ingresos (Últimos 7 días)
+                  Tendencia monetaria (Últimos 7 días)
                 </CardTitle>
-                <CardDescription>Evolución diaria de ingresos reales por ventas y servicios</CardDescription>
+                <CardDescription>Comparación pendiente de una valoración homogénea</CardDescription>
               </CardHeader>
               <CardContent>
                 {isLoading ? (
                   <div className="flex items-center justify-center py-8">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
-                ) : (safeFinance?.revenueTrend?.length ?? 0) > 0 ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs text-muted-foreground">
-                      <span>Total: ${safeFinance.revenueTrend.reduce((sum: number, d: { ingresos: number }) => sum + d.ingresos, 0).toLocaleString()}</span>
-                      <span>Promedio: ${Math.round(safeFinance.revenueTrend.reduce((sum: number, d: { ingresos: number }) => sum + d.ingresos, 0) / safeFinance.revenueTrend.length).toLocaleString()}/día</span>
-                    </div>
-                    <div className="h-32 flex items-end gap-1">
-                      {safeFinance.revenueTrend.map((day: { fecha: string; ingresos: number }, idx: number) => {
-                        const maxIngresos = Math.max(...safeFinance.revenueTrend.map((d: { ingresos: number }) => d.ingresos));
-                        const height = maxIngresos > 0 ? (day.ingresos / maxIngresos) * 100 : 0;
-                        return (
-                          <div key={idx} className="flex-1 flex flex-col items-center gap-1 group">
-                            <div className="w-full bg-emerald-500/20 dark:bg-emerald-500/30 rounded-t-sm relative overflow-hidden" style={{ height: `${height}%` }}>
-                              <div className="absolute inset-0 bg-gradient-to-t from-emerald-500 to-emerald-400 opacity-80 group-hover:opacity-100 transition-opacity" />
-                            </div>
-                            <span className="text-[10px] text-muted-foreground">{day.fecha.slice(5)}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
                 ) : (
                   <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                    No hay datos de ingresos disponibles
+                    Tendencia monetaria no disponible
                   </div>
                 )}
               </CardContent>
@@ -361,9 +371,9 @@ export default function AdminDashboardPage(): React.JSX.Element {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Users className="h-4 w-4 text-purple" />
-                  Nuevos Usuarios (Últimos 7 días)
+                  Altas incluidas en la serie consultada (7 grupos diarios)
                 </CardTitle>
-                <CardDescription>Altas diarias de usuarios en tenants reales</CardDescription>
+                <CardDescription>La consulta limita la base a 10.000 registros; la serie y su comparación pueden estar incompletas; no miden usuarios activos. Comparación de 7 grupos diarios vs 7 anteriores.</CardDescription>
               </CardHeader>
               <CardContent>
                 {isLoading ? (
@@ -373,8 +383,8 @@ export default function AdminDashboardPage(): React.JSX.Element {
                 ) : (safeSystem?.usersTrend?.length ?? 0) > 0 ? (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
-                      <span>Total: {safeSystem.usersTrend.reduce((sum: number, d: { usuarios: number }) => sum + d.usuarios, 0)}</span>
-                      <span>Promedio: {(safeSystem.usersTrend.reduce((sum: number, d: { usuarios: number }) => sum + d.usuarios, 0) / safeSystem.usersTrend.length).toFixed(1)}/día</span>
+                      <span>Total de altas incluidas: {safeSystem.usersTrend.reduce((sum: number, d: { usuarios: number }) => sum + d.usuarios, 0)}</span>
+                      <span>Promedio de la serie: {(safeSystem.usersTrend.reduce((sum: number, d: { usuarios: number }) => sum + d.usuarios, 0) / safeSystem.usersTrend.length).toFixed(1)}/día</span>
                     </div>
                     <div className="h-32 flex items-end gap-1">
                       {safeSystem.usersTrend.map((day: { fecha: string; usuarios: number }, idx: number) => {
@@ -421,7 +431,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
                     <div className="flex items-center justify-center py-8">
                       <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                     </div>
-                  ) : safeSystem.users.byRole.length > 0 ? (
+                  ) : safeSystem && safeSystem.users.byRole.length > 0 ? (
                     <div className="space-y-3">
                       {safeSystem.users.byRole.map((r: any) => {
                         const pct = safeSystem.users.total > 0
@@ -450,7 +460,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
                     </div>
                   ) : (
                     <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                      Aún no hay usuarios reales para mostrar por rol
+                      {safeSystem ? "Aún no hay usuarios reales para mostrar por rol" : "Lectura de usuarios no disponible"}
                     </div>
                   )}
                 </CardContent>
@@ -467,18 +477,17 @@ export default function AdminDashboardPage(): React.JSX.Element {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2 text-base">
                     <AlertTriangle className="h-4 w-4 text-amber-600" />
-                    Alertas del Sistema
+                    Avisos de vencimiento
                   </CardTitle>
-                  <CardDescription>Problemas que requieren atención</CardDescription>
+                  <CardDescription>Según la lectura de licencias marcadas activas</CardDescription>
                 </CardHeader>
                 <CardContent>
                   {alerts.length === 0 ? (
                     <div className="flex flex-col items-center gap-2 py-8 text-center">
-                      <Shield className="h-8 w-8 text-emerald-500" />
-                      <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                        Sin alertas activas
+                      <Shield className="h-8 w-8 text-muted-foreground" />
+                      <p className="text-sm font-medium text-muted-foreground">
+                        {safeSystem ? "Sin alertas de vencimiento según la lectura" : "Lectura de licencias no disponible"}
                       </p>
-                      <p className="text-xs text-muted-foreground">El sistema funciona con normalidad</p>
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -514,9 +523,9 @@ export default function AdminDashboardPage(): React.JSX.Element {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Globe className="h-4 w-4 text-purple" />
-                  Distribución de Tenants por Plan
+                  Empresas con alguna licencia no demo
                 </CardTitle>
-                <CardDescription>Distribución de empresas reales por plan activo</CardDescription>
+                <CardDescription>Membresías registradas, no usuarios únicos. Vigencia según estado y vencimiento consultados; no acredita cobro.</CardDescription>
               </CardHeader>
               <CardContent>
                 {isLoading ? (
@@ -525,19 +534,33 @@ export default function AdminDashboardPage(): React.JSX.Element {
                   </div>
                 ) : safeTenants.length > 0 ? (
                   <div className="space-y-3">
-                    {safeTenants.map((t) => (
-                      <div key={t.tenantId} className="flex items-center justify-between rounded-lg border p-2.5 text-sm">
-                        <span className="font-medium truncate flex-1">{t.nombre}</span>
-                        <span className="text-xs text-muted-foreground mx-2">{t.totalUsers ?? 0} usuarios</span>
-                        <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${t.licenseActive ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" : "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400"}`}>
-                          {t.plan || "Sin plan"}
-                        </span>
-                      </div>
-                    ))}
+                    {safeTenants.map((t) => {
+                      const memberships = Number.isSafeInteger(t.totalUsers) && t.totalUsers >= 0
+                        ? `${t.totalUsers} ${t.totalUsers === 1 ? "membresía registrada" : "membresías registradas"}`
+                        : "Membresías no informadas"
+                      const plan = typeof t.plan === "string" && t.plan.trim() ? t.plan.trim() : null
+                      const license = t.licenseActive === true
+                        ? (plan ? `${plan} · licencia no demo vigente` : "Licencia no demo vigente · plan no informado")
+                        : t.licenseActive === false ? "Sin licencia no demo vigente" : "Vigencia no informada"
+                      const licenseColor = t.licenseActive === true
+                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+                        : t.licenseActive === false
+                          ? "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400"
+                          : "bg-muted text-muted-foreground"
+                      return (
+                        <div key={t.tenantId} className="flex items-center justify-between rounded-lg border p-2.5 text-sm">
+                          <span className="font-medium truncate flex-1">{t.nombre}</span>
+                          <span className="text-xs text-muted-foreground mx-2">{memberships}</span>
+                          <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${licenseColor}`}>
+                            {license}
+                          </span>
+                        </div>
+                      )
+                    })}
                   </div>
                 ) : (
                   <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                    No hay empresas reales con plan activo para mostrar
+                    {receipts.Empresas.lastReceived ? "No hay empresas con licencia no demo en la consulta" : "Lectura de empresas no disponible"}
                   </div>
                 )}
               </CardContent>
@@ -549,7 +572,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
                   <Activity className="h-4 w-4 text-purple" />
                   Resumen Financiero
                 </CardTitle>
-                <CardDescription>Métricas financieras consolidadas de tenants reales</CardDescription>
+                <CardDescription>Conteos de registros de empresas con alguna licencia no demo</CardDescription>
               </CardHeader>
               <CardContent>
                 {isLoading ? (
@@ -558,28 +581,32 @@ export default function AdminDashboardPage(): React.JSX.Element {
                   </div>
                 ) : safeFinance ? (
                   <div className="grid grid-cols-2 gap-3">
+                    <p className="col-span-2 text-xs text-muted-foreground">
+                      La fuente no identifica moneda ni unidad de los importes; los saldos consolidados no están disponibles.
+                      Conteos de filas en empresas con alguna licencia no demo. Sin período delimitado ni recuento de documentos únicos. No acredita transacciones confirmadas ni cobros.
+                    </p>
                     <div className="rounded-lg border bg-emerald-50/50 dark:bg-emerald-950/10 p-3">
-                      <p className="text-xs text-muted-foreground">Ingresos Totales</p>
+                      <p className="text-xs text-muted-foreground">Registros de venta</p>
                       <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                        ${Number(safeFinance.revenue.totalIngresos).toLocaleString()}
+                        {safeFinance.revenue.totalVentas + safeFinance.revenue.totalVentasServicios} registros de venta
                       </p>
                     </div>
                     <div className="rounded-lg border bg-amber-50/50 dark:bg-amber-950/10 p-3">
-                      <p className="text-xs text-muted-foreground">Gastos</p>
+                      <p className="text-xs text-muted-foreground">Registros de gasto</p>
                       <p className="text-lg font-bold text-amber-600 dark:text-amber-400">
-                        ${Number(safeFinance.gastos.totalMonto).toLocaleString()}
+                        {safeFinance.gastos.totalGastos} registros de gasto
                       </p>
                     </div>
                     <div className="rounded-lg border bg-rose-50/50 dark:bg-rose-950/10 p-3">
                       <p className="text-xs text-muted-foreground">Cuentas por Cobrar</p>
                       <p className="text-lg font-bold text-rose-600 dark:text-rose-400">
-                        ${Number(safeFinance.cuentasPorCobrar.saldoPendiente).toLocaleString()}
+                        {safeFinance.cuentasPorCobrar.total} {safeFinance.cuentasPorCobrar.total === 1 ? "cuenta" : "cuentas"}
                       </p>
                     </div>
                     <div className="rounded-lg border bg-blue-50/50 dark:bg-blue-950/10 p-3">
                       <p className="text-xs text-muted-foreground">Cuentas por Pagar</p>
                       <p className="text-lg font-bold text-blue-600 dark:text-blue-400">
-                        ${Number(safeFinance.cuentasPorPagar.saldoPendiente).toLocaleString()}
+                        {safeFinance.cuentasPorPagar.total} {safeFinance.cuentasPorPagar.total === 1 ? "cuenta" : "cuentas"}
                       </p>
                     </div>
                   </div>

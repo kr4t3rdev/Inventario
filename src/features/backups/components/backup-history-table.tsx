@@ -127,8 +127,15 @@ export function BackupHistoryTable({
           </select>
         </div>
 
-        <div className="ml-auto text-xs text-muted-foreground">
-          {total} registro{total !== 1 ? 's' : ''}
+        <div role="status" className="ml-auto text-xs text-muted-foreground">
+          {isLoading ? (
+            <p>{logs.length ? 'Actualizando consulta; mostrando resultados anteriores' : 'Actualizando consulta…'}</p>
+          ) : (
+            <>
+              <p>{logs.length < total ? `${logs.length} de ${total}` : total} registro{total !== 1 ? 's' : ''} en esta consulta</p>
+              {logs.length < total && <p>La vista muestra un subconjunto de los resultados</p>}
+            </>
+          )}
         </div>
 
         <Button variant="outline" size="sm" onClick={onRefresh} disabled={isLoading}>
@@ -136,6 +143,10 @@ export function BackupHistoryTable({
           Actualizar
         </Button>
       </div>
+
+      <p className="text-xs text-muted-foreground">
+        Estado registrado; integridad y restauración probada no informadas por esta consulta
+      </p>
 
       {/* Table */}
       <div className="overflow-x-auto rounded-xl border">
@@ -145,7 +156,7 @@ export function BackupHistoryTable({
               <th className="px-4 py-3 text-left font-medium text-muted-foreground">Tipo</th>
               <th className="px-4 py-3 text-left font-medium text-muted-foreground">Estado</th>
               <th className="px-4 py-3 text-left font-medium text-muted-foreground">Tamaño</th>
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">Creado</th>
+              <th className="px-4 py-3 text-left font-medium text-muted-foreground">Fecha de registro</th>
               <th className="px-4 py-3 text-right font-medium text-muted-foreground">Acciones</th>
             </tr>
           </thead>
@@ -161,7 +172,7 @@ export function BackupHistoryTable({
               <tr>
                 <td colSpan={5} className="px-4 py-12 text-center text-muted-foreground">
                   <HardDrive className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-                  <p className="text-sm">No se encontraron copias de seguridad</p>
+                  <p className="text-sm">No se encontraron copias de seguridad en esta consulta</p>
                 </td>
               </tr>
             ) : (
