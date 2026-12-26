@@ -60,12 +60,14 @@ function userFor(actorId: string): AuthenticatedUser {
 /**
  * @description Registra la venta dentro del contexto del tenant.
  * @param {Record<string, unknown>} input - Payload de la venta.
+ * @param {string} [idempotencyKey] - Identificador estable de la operación móvil.
  * @returns {Promise<{ ventaId: string }>} Venta creada.
  */
-function crearVenta(input: Record<string, unknown>) {
+function crearVenta(input: Record<string, unknown>, idempotencyKey?: string) {
   return withTestTenant(tenantId, () =>
     VentaMutationService.create({
       input: input as never,
+      idempotencyKey,
       user: userFor(userId),
     }),
   ) as Promise<{ ventaId: string }>;
@@ -247,6 +249,31 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     const totalCosto = costo.lineas.reduce((sum, linea) => sum.add(linea.debe), costo.lineas[0].debe.mul(0));
     // Costo FIFO real de la fuente CUP: 1 unidad × 100.
     expect(totalCosto.toString()).toBe('100');
+  });
+
+  it('reconcilia dos envíos simultáneos y una respuesta perdida sin duplicar stock', async () => {
+    const key = randomUUID();
+    const input = {
+      puntoDeVentaId: pvId,
+      turnoId,
+      metodoPago: 'EFECTIVO',
+      montoEfectivo: 15,
+      cuentaBancariaId: bancoId,
+      items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 15 }],
+    };
+    const where = { tenantId, productoId: productoValorado, ubicacionId: pvId };
+    const before = await prisma.stockUbicacion.findFirstOrThrow({ where });
+    const count = await prisma.venta.count({ where: { tenantId } });
+    const [first, second] = await Promise.all([crearVenta(input, key), crearVenta(input, key)]);
+    expect(second.ventaId).toBe(first.ventaId);
+    const retry = await crearVenta(Object.fromEntries(Object.entries(input).reverse()), key);
+    expect(retry.ventaId).toBe(first.ventaId);
+    await expect(crearVenta({ ...input, montoEfectivo: 30 }, key))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    expect(await prisma.venta.count({ where: { tenantId } })).toBe(count + 1);
+    const after = await prisma.stockUbicacion.findFirstOrThrow({ where });
+    expect(after.cantidad).toBe(before.cantidad - 1);
+    expect(after.cantidadDisponible).toBe(before.cantidadDisponible - 1);
   });
 
   afterAll(async () => {

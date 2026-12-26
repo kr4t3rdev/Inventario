@@ -29,6 +29,30 @@ const mockUser = {
 };
 
 describe('mobile sales create route', () => {
+  it('rechaza claves inválidas antes de crear la venta', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
+    const response = await POST(new NextRequest('http://localhost/api/mobile/v1/sales/create', {
+      method: 'POST', headers: { 'Idempotency-Key': 'mal' }, body: '{}',
+    }));
+    expect(response.status).toBe(400);
+    expect(VentaMutationService.create).not.toHaveBeenCalled();
+  });
+
+  it('propaga la clave y devuelve 409 si cambia el contenido', async () => {
+    vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
+    const key = '78910123-aaaa-4000-8000-123456789abc';
+    vi.mocked(VentaMutationService.create).mockRejectedValueOnce(
+      new ActionError('Contenido diferente', 'IDEMPOTENCY_CONFLICT'),
+    );
+    const response = await POST(new NextRequest('http://localhost/api/mobile/v1/sales/create', {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: '{}',
+    }));
+    expect(VentaMutationService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: key }),
+    );
+    expect(response.status).toBe(409);
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });
