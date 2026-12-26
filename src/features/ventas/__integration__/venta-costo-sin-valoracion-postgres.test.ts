@@ -326,10 +326,11 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     it('recupera desde dos procesos iOS una venta confirmada sin respuesta', async () => {
       const { runSaleBridge } = await import('./sale-sync-bridge');
       const { hash } = await import('bcryptjs');
+      const testPassword = randomUUID();
       await prisma.user.update({
         where: { userId },
         data: {
-          password: await hash('Synthetic-Sale-Bridge-45', 4),
+          password: await hash(testPassword, 4),
           isActive: true, emailVerified: true, emailVerifiedAt: new Date(), onboardingStatus: null,
         },
       });
@@ -343,7 +344,9 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
       const { clienteId } = await prisma.cliente.create({ data: { tenantId, nombre: randomUUID() } });
       const where = { tenantId, productoId: productoValorado, ubicacionId: pvId };
       const before = await prisma.stockUbicacion.findFirstOrThrow({ where });
-      const saleID = await runSaleBridge(userFor(userId), pvId, productoValorado, clienteId);
+      const saleID = await runSaleBridge(
+        userFor(userId), pvId, productoValorado, clienteId, testPassword,
+      );
       const sales = await prisma.venta.findMany({ where: { tenantId, clienteId } });
       expect(sales.map((sale) => sale.ventaId)).toEqual([saleID]);
       const debts = await prisma.cuentaPorCobrar.findMany({ where: { tenantId, clienteId } });

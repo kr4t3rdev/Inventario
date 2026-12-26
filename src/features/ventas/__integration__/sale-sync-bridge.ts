@@ -15,10 +15,12 @@ import { POST } from '@/app/api/mobile/v1/sales/sync/route';
  * @param {string} point - Punto de venta con turno abierto.
  * @param {string} product - Producto de la prueba con precio 15.
  * @param {string} customer - Cliente exclusivo de esta ejecución.
+ * @param {string} testPassword - Contraseña efímera del usuario de prueba.
  * @returns {Promise<string>} ID confirmado antes de cortar la conexión.
  */
 export async function runSaleBridge(
   user: AuthenticatedUser, point: string, product: string, customer: string,
+  testPassword: string,
 ): Promise<string> {
   const cwd = process.env.FMD_IOS_DIR;
   const simulator = process.env.FMD_IOS_SIMULATOR;
@@ -124,7 +126,10 @@ export async function runSaleBridge(
         '-parallel-testing-enabled', 'NO', '-quiet',
       ], {
         cwd, timeout: 265_000,
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR },
+        env: {
+          PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
+          TEST_RUNNER_FMD_BRIDGE_PASSWORD: testPassword,
+        },
       }).catch((error) => {
         throw new Error(`XCTest fase ${phase}: ${failures.join('; ')} ${error.message}`);
       });
