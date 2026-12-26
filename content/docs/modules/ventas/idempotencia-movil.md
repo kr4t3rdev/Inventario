@@ -8,6 +8,20 @@ El piloto admite ventas a crédito con cliente y vencimiento, sin registrar cobr
 En planes con turnos, la sincronización requiere una caja abierta en el punto
 de venta. No aplica excepciones de precio o límite de crédito del operador.
 
+## Preparar el catálogo sin conexión
+
+`GET /api/mobile/v1/sales/catalog` requiere `ventas.venta.registrar` y una empresa
+activa. Devuelve `customers` y `points` (id, name, listId), `defaultListId` y
+`prices[productoId][listaPrecioId]` en una lectura consistente. No incluye costos,
+datos de contacto ni cuentas bancarias. El precio base proviene del feed de productos.
+
+Para cada producto se usa el primer precio disponible: cliente, punto, lista
+predeterminada y precio base. Un precio cero es válido. La selección se recalcula
+al editar el cliente o el punto, nunca al reintentar una operación autorizada.
+Si el servidor rechaza el precio, vuelve al borrador, actualiza el catálogo con
+conexión y pulsa **Aplicar precios del catálogo**. Revisa el total antes de autorizar
+la nueva operación.
+
 `POST /api/mobile/v1/sales/create` acepta el encabezado opcional `Idempotency-Key`
 con un UUID. Sin él, cada solicitud puede crear una venta nueva. Aplicar primero
 la migración `20261226000000_venta_movil_recibo` y desplegar en todas las

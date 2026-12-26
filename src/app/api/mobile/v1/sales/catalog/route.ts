@@ -1,0 +1,69 @@
+import type { NextRequest } from 'next/server';
+import { errorResponse, successResponse } from '@/lib/api-response';
+import { authenticateUser } from '@/lib/auth-middleware';
+import { prisma } from '@/lib/prisma';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * @description Proyección para ventas sin conexión, sin datos bancarios, contactos ni costos.
+ * @param {NextRequest} request - Solicitud móvil con permiso de registro de ventas.
+ * @returns {Promise<Response>} Asignaciones y precios de la misma versión de la empresa.
+ */
+export async function GET(request: NextRequest): Promise<Response> {
+  const auth = await authenticateUser(request);
+  if ('status' in auth) return auth;
+  const tenantId = auth.user.tenantId;
+  if (!tenantId) return errorResponse('Empresa no identificada', 403, 'TENANT_REQUIRED');
+
+  try {
+    const catalog = await prisma.$transaction(async (tx) => {
+      const customers = await tx.cliente.findMany({
+        where: { tenantId },
+        select: { clienteId: true, nombre: true, listaPrecioId: true },
+        orderBy: { nombre: 'asc' },
+      });
+      const points = await tx.puntoDeVenta.findMany({
+        where: { tenantId },
+        select: { pvId: true, nombre: true, listaPrecioId: true },
+        orderBy: { nombre: 'asc' },
+      });
+      const defaultList = await tx.listaPrecio.findFirst({
+        where: { tenantId, esDefault: true },
+        select: { id: true },
+      });
+      const ids = new Set<string>();
+      if (defaultList) ids.add(defaultList.id);
+      for (const row of [...customers, ...points]) {
+        if (row.listaPrecioId) ids.add(row.listaPrecioId);
+      }
+      const rows = await tx.precioProducto.findMany({
+        where: {
+          listaPrecioId: { in: [...ids] },
+          listaPrecio: { tenantId },
+          producto: { tenantId },
+        },
+        select: { productoId: true, listaPrecioId: true, precio: true },
+      });
+      const prices: Record<string, Record<string, number>> = Object.create(null);
+      for (const row of rows) {
+        const byList = prices[row.productoId] ??= Object.create(null);
+        byList[row.listaPrecioId] = row.precio;
+      }
+      return {
+        customers: customers.map(({ clienteId: id, nombre: name, listaPrecioId: listId }) =>
+          ({ id, name, listId })),
+        points: points.map(({ pvId: id, nombre: name, listaPrecioId: listId }) =>
+          ({ id, name, listId })),
+        defaultListId: defaultList?.id ?? null,
+        prices,
+      };
+    }, { isolationLevel: 'RepeatableRead' });
+    const response = successResponse(catalog);
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
+  } catch (error) {
+    console.error('Error al preparar el catálogo móvil de ventas:', error);
+    return errorResponse('No se pudo preparar el catálogo de ventas.', 500, 'INTERNAL_ERROR');
+  }
+}
