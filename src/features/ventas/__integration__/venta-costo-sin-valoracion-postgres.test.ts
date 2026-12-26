@@ -251,6 +251,16 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     expect(totalCosto.toString()).toBe('100');
   });
 
+  it('no acepta un precio desactualizado del móvil aunque el operador sea administrador', async () => {
+    await expect(crearVenta({
+      puntoDeVentaId: pvId,
+      turnoId,
+      metodoPago: 'EFECTIVO',
+      montoEfectivo: 14,
+      items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 14 }],
+    }, randomUUID())).rejects.toMatchObject({ code: 'PRICE_MISMATCH' });
+  });
+
   it('reconcilia dos envíos simultáneos y una respuesta perdida sin duplicar stock', async () => {
     const key = randomUUID();
     const input = {
@@ -275,6 +285,59 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     expect(after.cantidad).toBe(before.cantidad - 1);
     expect(after.cantidadDisponible).toBe(before.cantidadDisponible - 1);
   });
+
+  it('registra el contrato móvil de crédito una vez y conserva una sola deuda', async () => {
+    const { clienteId } = await prisma.cliente.create({ data: { tenantId, nombre: suffix } });
+    const key = randomUUID();
+    const input = {
+      puntoDeVentaId: pvId,
+      clienteId,
+      metodoPago: 'CREDITO',
+      tipoVencimiento: 'fecha',
+      fechaVencimiento: '2035-12-31',
+      descuento: 0,
+      observaciones: '',
+      items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 15 }],
+    };
+    const first = await crearVenta(input, key);
+    const retry = await crearVenta(input, key);
+    expect(retry.ventaId).toBe(first.ventaId);
+    const debts = await prisma.cuentaPorCobrar.findMany({ where: { tenantId, clienteId } });
+    expect(debts).toHaveLength(1);
+    expect(Number(debts[0].montoDeuda)).toBe(15);
+  });
+
+  it('no abre un turno al recibir una venta móvil sin caja abierta', async () => {
+    const pv = await prisma.puntoDeVenta.create({
+      data: { tenantId, nombre: `Cerrado ${suffix}`, tipoCaja: 'SECUNDARIA' },
+    });
+    await expect(crearVenta({
+      puntoDeVentaId: pv.pvId,
+      metodoPago: 'EFECTIVO',
+      montoEfectivo: 15,
+      items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 15 }],
+    }, randomUUID())).rejects.toMatchObject({ code: 'NO_TURNO_ACTIVO' });
+    expect(await prisma.turnoPuntoVenta.count({
+      where: { tenantId, puntoDeVentaId: pv.pvId },
+    })).toBe(0);
+  });
+
+  if (process.env.FMD_IOS_E2E === '1') {
+    it('recupera desde dos procesos iOS una venta confirmada sin respuesta', async () => {
+      const { runSaleBridge } = await import('./sale-sync-bridge');
+      const { clienteId } = await prisma.cliente.create({ data: { tenantId, nombre: randomUUID() } });
+      const where = { tenantId, productoId: productoValorado, ubicacionId: pvId };
+      const before = await prisma.stockUbicacion.findFirstOrThrow({ where });
+      const saleID = await runSaleBridge(userFor(userId), pvId, productoValorado, clienteId);
+      const sales = await prisma.venta.findMany({ where: { tenantId, clienteId } });
+      expect(sales.map((sale) => sale.ventaId)).toEqual([saleID]);
+      const debts = await prisma.cuentaPorCobrar.findMany({ where: { tenantId, clienteId } });
+      expect(debts.map((debt) => Number(debt.montoDeuda))).toEqual([15]);
+      const after = await prisma.stockUbicacion.findFirstOrThrow({ where });
+      expect(after.cantidad).toBe(before.cantidad - 1);
+      expect(after.cantidadDisponible).toBe(before.cantidadDisponible - 1);
+    }, 600_000);
+  }
 
   afterAll(async () => {
     if (previousFormalMode === undefined) delete process.env.CONTABILIDAD_FORMAL_MODE;

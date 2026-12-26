@@ -16,6 +16,7 @@ import { ActionError } from '@/lib/server-actions';
 import { createVentaSchema } from '@/features/ventas/schemas';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
 import { POST } from '../route';
+import { POST as syncSale } from '../../sync/route';
 
 const mockUser = {
   userId: 'u1',
@@ -29,6 +30,14 @@ const mockUser = {
 };
 
 describe('mobile sales create route', () => {
+  it('exige una clave en la ruta de sincronización', async () => {
+    const response = await syncSale(new NextRequest('http://localhost/api/mobile/v1/sales/sync', {
+      method: 'POST', body: '{}',
+    }));
+    expect(response.status).toBe(400);
+    expect(VentaMutationService.create).not.toHaveBeenCalled();
+  });
+
   it('rechaza claves inválidas antes de crear la venta', async () => {
     vi.mocked(authenticateUser).mockResolvedValue({ user: mockUser } as never);
     const response = await POST(new NextRequest('http://localhost/api/mobile/v1/sales/create', {
@@ -44,7 +53,7 @@ describe('mobile sales create route', () => {
     vi.mocked(VentaMutationService.create).mockRejectedValueOnce(
       new ActionError('Contenido diferente', 'IDEMPOTENCY_CONFLICT'),
     );
-    const response = await POST(new NextRequest('http://localhost/api/mobile/v1/sales/create', {
+    const response = await syncSale(new NextRequest('http://localhost/api/mobile/v1/sales/sync', {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: '{}',
     }));
     expect(VentaMutationService.create).toHaveBeenCalledWith(

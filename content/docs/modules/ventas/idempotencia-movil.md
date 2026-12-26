@@ -1,5 +1,13 @@
 # Reintentos de ventas móviles
 
+El cliente iOS usa exclusivamente `POST /api/mobile/v1/sales/sync`, que exige
+`Idempotency-Key`. Nunca redirigir al alta convencional si la ruta no existe.
+Antes de compilar con `SALES_OFFLINE_SYNC`, comprobar la migración y la ruta
+en el servidor de destino. La aplicación procesa la cola en primer plano.
+El piloto admite ventas a crédito con cliente y vencimiento, sin registrar cobros.
+En planes con turnos, la sincronización requiere una caja abierta en el punto
+de venta. No aplica excepciones de precio o límite de crédito del operador.
+
 `POST /api/mobile/v1/sales/create` acepta el encabezado opcional `Idempotency-Key`
 con un UUID. Sin él, cada solicitud puede crear una venta nueva. Aplicar primero
 la migración `20261226000000_venta_movil_recibo` y desplegar en todas las
@@ -16,3 +24,30 @@ instancias antes de activar reintentos en clientes.
    Detener los reintentos y revisar la operación sin generar otra clave.
 5. Ante `PRICE_MISMATCH` o `STOCK_INSUFICIENTE`, conservar el original para
    revisión. Antes de autorizar una corrección, resolver cualquier envío incierto.
+
+## Prueba de recuperación con iOS y PostgreSQL local
+
+Requiere macOS, Xcode, XcodeGen, un simulador aislado y una base PostgreSQL
+desechable con el esquema actualizado. Configurar `DATABASE_URL`, `DATABASE_URL_TEST`
+y `DIRECT_URL` con la misma URL local `tcp_test_*` y `ALLOW_DISPOSABLE_TEST_DB=1`.
+Desde TCP, con `FMD_IOS_DIR` apuntando al directorio absoluto `native/ios`
+y `FMD_IOS_SIMULATOR` al UUID del simulador de pruebas:
+
+```sh
+export FMD_IOS_DIR FMD_IOS_SIMULATOR
+(
+  cd "$FMD_IOS_DIR" || exit 1
+  xcodegen generate && xcodebuild build-for-testing -scheme FinanceMDM \
+    -destination "platform=iOS Simulator,id=$FMD_IOS_SIMULATOR" \
+    'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SALES_OFFLINE_SYNC SALES_SYNC_E2E'
+) && FMD_IOS_E2E=1 pnpm exec vitest run --config vitest.integration.config.mjs \
+  venta-costo-sin-valoracion-postgres
+```
+
+El puente escucha solo en `127.0.0.1:18764`. Simula la identidad y `/auth/me`,
+ejecuta el manejador real de `/sales/sync` y corta la primera respuesta después
+del commit. Un segundo proceso de XCTest recupera el archivo del primero. Se
+exigen dos solicitudes con la misma clave y contenido, una venta, una deuda de
+15 y un solo descuento de una unidad de stock físico y disponible. El tercer
+intento de procesar la cola confirmada no debe generar otra solicitud.
+La prueba no cubre la interfaz, el inicio de sesión real ni un servidor desplegado.

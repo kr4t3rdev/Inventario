@@ -188,7 +188,7 @@ async function aplicarEfectosInventario(
 type VentaRequest = { input: CreateVentaInput; user: AuthenticatedUser };
 
 // Resolución exclusivamente de lectura, compartida por cotización y confirmación.
-async function prepararVenta({ input, user }: VentaRequest) {
+async function prepararVenta({ input, user }: VentaRequest, permitirOverride = true) {
     requireFeature(user, 'ventas-pos', 'realizar ventas');
     requirePermission(user, 'ventas.venta.registrar', 'registrar ventas');
     const parsed = createVentaSchema.parse(input);
@@ -286,7 +286,7 @@ async function prepararVenta({ input, user }: VentaRequest) {
       requireFeature(user, 'unidades', 'conversiones de unidades');
     }
 
-    const puedeOverridePrecio = hasPermission(user, 'ventas.precio.override');
+    const puedeOverridePrecio = permitirOverride && hasPermission(user, 'ventas.precio.override');
     const overrides: PriceOverrideDetalle[] = [];
 
     const itemsData = parsed.items.map((item) => {
@@ -551,7 +551,7 @@ export const VentaMutationService = {
       parsed, tenantId, hasFacturacion, esPedido, itemsData, overrides,
       clienteLimiteCredito, cambioDerivado, cuponCodigo, cuponDescuento,
       cuponIdAplicado, calcularCupon, totalVentaConCupon, totalCantidad, subtotalVenta, cargoTransporte, cashback, cashbackContexto,
-    } = await prepararVenta({ input, user });
+    } = await prepararVenta({ input, user }, !receipt);
 
     if (parsed.cashbackPuntosEsperados !== cashback?.puntos) {
       throw new ActionError('Cupón no válido; vuelve a cotizar', 'CUPON_INVALIDO');
@@ -629,7 +629,7 @@ export const VentaMutationService = {
           limiteCredito: clienteLimiteCredito,
         })
       ) {
-        if (!hasPermission(user, 'ventas.venta.credito-override')) {
+        if (receipt || !hasPermission(user, 'ventas.venta.credito-override')) {
           throw new ActionError(
             `La venta a crédito supera el límite del cliente. Saldo: ${saldoVivo}, requerido: ${requerido}, límite: ${clienteLimiteCredito}. Solicita override al manager.`,
             'CREDITO_EXCEDIDO',
@@ -641,6 +641,18 @@ export const VentaMutationService = {
 
 
     let turnoId: string | null = parsed.turnoId ?? null;
+    // El móvil usa Bearer, no la sesión web de getOrCreateTurnoActivo.
+    // Nunca abrir una caja como efecto de un reintento en segundo plano.
+    if (receipt && !turnoId && !esPedido && hasFeature(user, 'turnos-pos')) {
+      const turno = await prisma.turnoPuntoVenta.findFirst({
+        where: { tenantId, puntoDeVentaId: parsed.puntoDeVentaId, estado: 'ABIERTO' },
+        select: { id: true },
+      });
+      if (!turno) {
+        throw new ActionError('Abre un turno antes de sincronizar la venta.', 'NO_TURNO_ACTIVO');
+      }
+      turnoId = turno.id;
+    }
     if (!turnoId && !esPedido && hasFeature(user, 'turnos-pos')) {
       const turnoResult = await getOrCreateTurnoActivo({
         puntoDeVentaId: parsed.puntoDeVentaId,
@@ -676,6 +688,9 @@ export const VentaMutationService = {
           montoRequerido: montoCreditoRequerido,
           user,
         });
+        if (receipt && resCredito.overrideUsado) {
+          throw new ActionError('Revisa el límite de crédito del cliente.', 'CREDITO_EXCEDIDO');
+        }
         creditoOverrideUsado = resCredito.overrideUsado;
       }
 
