@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readTemporalMetricsReport, type TemporalDocumentServiceDb } from '../temporal-document-service';
+import { readTemporalDocumentSummary, readTemporalMetricsReport, type TemporalDocumentServiceDb } from '../temporal-document-service';
 import { readTemporalProductFacts } from '../temporal-product-reader';
 import { readObservedShiftIntervals } from '../temporal-shift-reader';
 import { readSaleDocumentaryUnits } from '../temporal-sale-unit-reader';
@@ -224,5 +224,30 @@ describe('documentary temporal summary', () => {
     expect(summary.money.original).toEqual({ coverage: 'NO_DOCUMENTS', currencies: [] });
     expect(summary.money.functional).toEqual({ coverage: 'NO_DOCUMENTS', currencies: [] });
     expect(summary.money.periodCoverage).toBe('NOT_CERTIFIED');
+  });
+});
+
+
+describe('readTemporalDocumentSummary', () => {
+  it('composes the civil documentary summary in one read snapshot without granular report queries', async () => {
+    const { db, tx, transaction } = fixture();
+    const summary = await readTemporalDocumentSummary(db, 'tenant', request);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead' });
+    expect(readReturnDocumentaryAmounts).toHaveBeenCalledWith(tx, 'tenant', selected);
+    expect(readSelectedMoneySnapshots).toHaveBeenCalledWith(tx, 'tenant', selected);
+    expect(readSaleDocumentaryUnits).not.toHaveBeenCalled();
+    expect(readReturnDocumentaryUnits).not.toHaveBeenCalled();
+    expect(readObservedShiftIntervals).not.toHaveBeenCalled();
+    expect(summary.documents).toMatchObject({ saleCount: 1, returnCount: 1 });
+    expect(summary.money.original.currencies[0]).toMatchObject({ salesMinor: '2000', returnsMinor: '1000' });
+    expect(summary.money.functional.currencies[0].netMinor).toBeNull();
+  });
+  it('rejects an invalid civil interval without querying documentary amounts', async () => {
+    const { db } = fixture();
+    await expect(readTemporalDocumentSummary(db, 'tenant', { ...request, endExclusive: request.start })).rejects.toThrow();
+    expect(readTemporalProductFacts).not.toHaveBeenCalled();
+    expect(readSelectedMoneySnapshots).not.toHaveBeenCalled();
+    expect(readReturnDocumentaryAmounts).not.toHaveBeenCalled();
   });
 });

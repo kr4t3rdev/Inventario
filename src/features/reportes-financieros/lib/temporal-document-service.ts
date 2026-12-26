@@ -13,6 +13,8 @@ import { assembleSelectedUnitReport } from './temporal-unit-report';
 import { assembleAccreditedMoneyReport } from './temporal-accredited-money-report';
 import { readSelectedMoneySnapshots } from './temporal-money-snapshot-reader';
 import { summarizeObservedDaySales } from './temporal-observed-day-average';
+import { buildTemporalDocumentSummary } from './temporal-document-summary';
+import { parseTemporalReportRequest } from './temporal-report-request';
 
 export type TemporalDocumentServiceDb = Pick<PrismaClient, '$transaction'>;
 type CivilRequest = Pick<TemporalCalendarRange, 'start' | 'endExclusive'>;
@@ -83,4 +85,33 @@ export async function readTemporalMetricsReport(
     }),
     observedDaySales: summarizeObservedDaySales(selected, shifts, range),
   };
+}
+
+
+/** Read the documentary summary only, for an already established report context.
+ * Documentary dates and monetary values share one consistent read snapshot.
+ */
+export async function readTemporalDocumentSummary(
+  db: TemporalDocumentServiceDb, tenantId: string, request: Readonly<CivilRequest>,
+) {
+  const civil = parseTemporalReportRequest(request);
+  return db.$transaction(async (tx) => {
+    const tenant = await tx.tenant.findUnique({
+      where: { tenantId }, select: { contabilidadTimezone: true },
+    });
+    if (!tenant) throw new Error('Zona contable del tenant no disponible');
+    const range = { ...civil, timeZone: tenant.contabilidadTimezone };
+    const window = buildTemporalCivilWindow(range);
+    const products = await readTemporalProductFacts(tx, tenantId, window.queryRange);
+    const selected = products.facts.filter(({ at }) => window.containsInstant(at));
+    const [amounts, snapshots] = await Promise.all([
+      readReturnDocumentaryAmounts(tx, tenantId, selected),
+      readSelectedMoneySnapshots(tx, tenantId, selected),
+    ]);
+    return buildTemporalDocumentSummary({
+      range,
+      documents: assembleCivilProductReport(products, range),
+      money: assembleAccreditedMoneyReport(selected, snapshots, amounts),
+    });
+  }, { isolationLevel: 'RepeatableRead' });
 }
