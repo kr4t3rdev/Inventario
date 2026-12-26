@@ -7,6 +7,7 @@ import { readReturnDocumentaryUnits } from '../temporal-return-unit-reader';
 import { readReturnDocumentaryAmounts } from '../temporal-return-amount-reader';
 import { readSelectedMoneySnapshots } from '../temporal-money-snapshot-reader';
 import type { TemporalProductFact } from '../temporal-product-facts';
+import { buildTemporalReportView } from '../temporal-report-view';
 
 vi.mock('../temporal-product-reader', () => ({ readTemporalProductFacts: vi.fn() }));
 vi.mock('../temporal-shift-reader', () => ({ readObservedShiftIntervals: vi.fn() }));
@@ -109,5 +110,73 @@ describe('readTemporalMetricsReport', () => {
     expect(readReturnDocumentaryUnits).not.toHaveBeenCalled();
     expect(readReturnDocumentaryAmounts).not.toHaveBeenCalled();
     expect(readSelectedMoneySnapshots).not.toHaveBeenCalled();
+  });
+});
+
+describe('aggregate temporal report view', () => {
+  it('preserves observed counts, exact values and unknown functional net without exposing document detail', async () => {
+    const view = buildTemporalReportView(await readTemporalMetricsReport(fixture().db, 'tenant', request));
+    expect(view.range).toEqual({ ...request, timeZone: 'America/New_York' });
+    expect(view.documents.saleDocuments.total).toBe(1);
+    expect(view.documents.returnDocuments.total).toBe(1);
+    expect(view.observedShifts.coverage).toBe('NOT_CERTIFIED');
+    expect(view.observedDaySales.points[0].average).toEqual({ numerator: 1, denominator: 2 });
+    expect(view.units.groups[0]).toMatchObject({ productId: 'p', unitId: 'piece', netUnits: '3' });
+    expect(view.money.original.currencies[0]).toMatchObject({ minorScale: 2, netMinor: '1000' });
+    expect(view.money.original.ticketsByCurrency[0].ticket).toEqual({ numeratorMinor: '2000', denominator: 1 });
+    expect(view.money.functional.currencies[0]).toMatchObject({ salesMinor: { numerator: '200000', denominator: '1' }, netMinor: null });
+    expect(view.money.periodCoverage).toBe('NOT_CERTIFIED');
+    const serialized = JSON.stringify(view);
+    expect(JSON.parse(serialized)).toEqual(view);
+    for (const detail of ['"s1"', '"r1"', '"sl"', '"rl"', 'snapshot-s1', 'merchandiseNetMinor', 'componentDocuments']) {
+      expect(serialized).not.toContain(detail);
+    }
+  });
+
+  it('labels diagnostics separately and never converts missing monetary evidence to zero', async () => {
+    vi.mocked(readTemporalProductFacts).mockResolvedValue({ facts: selected, undatedSaleDocumentsTenantWide: 7,
+      unresolved: [{ kind: 'SALE', id: 'unresolved-document', saleId: 'secret-sale', reason: 'MISSING_OR_INVALID_INSTANT' }] });
+    vi.mocked(readSelectedMoneySnapshots).mockResolvedValue({ documents: [] });
+    const view = buildTemporalReportView(await readTemporalMetricsReport(fixture().db, 'tenant', request));
+    expect(view.documents.diagnostics).toEqual({
+      undatedSales: { scope: 'TENANT_WIDE_NOT_CIVIL_PERIOD', count: 7 },
+      unresolvedCandidates: { scope: 'QUERY_ENVELOPE_NOT_CIVIL_PERIOD', count: 1 },
+    });
+    expect(view.money.original.coverage).toBe('INCOMPLETE');
+    expect(view.money.original.currencies[0]).toMatchObject({ salesMinor: null, returnsMinor: '1000', netMinor: null });
+    expect(view.money.functional.coverage).toBe('INCOMPLETE');
+    expect(JSON.stringify(view)).not.toContain('unresolved-document');
+    expect(JSON.stringify(view)).not.toContain('secret-sale');
+  });
+
+  it('does not combine incompatible historical product units or original currencies', async () => {
+    vi.mocked(readReturnDocumentaryUnits).mockResolvedValue({ scope: 'RETURN_DOCUMENTARY_UNITS_ONLY', unresolvedSources: [],
+      units: [{ kind: 'RETURN', id: 'rl', productId: 'p', unitId: 'kg', quantityBase: '3' }] });
+    vi.mocked(readReturnDocumentaryAmounts).mockResolvedValue({ scope: 'RETURN_DOCUMENTARY_AMOUNTS_ONLY', unresolvedSources: [],
+      amounts: [{ kind: 'RETURN', id: 'r1', currency: 'USD', amountMinor: '1000' }] });
+    const view = buildTemporalReportView(await readTemporalMetricsReport(fixture().db, 'tenant', request));
+    expect(view.units.groups).toMatchObject([
+      { unitId: 'kg', soldUnits: '0', returnedUnits: '3' }, { unitId: 'piece', soldUnits: '6', returnedUnits: '0' },
+    ]);
+    expect(view.money.original.currencies).toMatchObject([
+      { currency: 'CUP', salesMinor: '2000', returnsMinor: '0' }, { currency: 'USD', salesMinor: '0', returnsMinor: '1000' },
+    ]);
+    expect(view.money.functional.amount).toBeNull();
+  });
+
+  it('keeps absent documents distinct from unknown opening and no observations', async () => {
+    vi.mocked(readTemporalProductFacts).mockResolvedValue({ facts: [], unresolved: [], undatedSaleDocumentsTenantWide: 0 });
+    vi.mocked(readObservedShiftIntervals).mockResolvedValue({ status: 'UNKNOWN', points: [], unresolved: [] });
+    vi.mocked(readSaleDocumentaryUnits).mockResolvedValue({ scope: 'SALE_DOCUMENTARY_UNITS_ONLY', units: [], unresolvedSources: [] });
+    vi.mocked(readReturnDocumentaryUnits).mockResolvedValue({ scope: 'RETURN_DOCUMENTARY_UNITS_ONLY', units: [], unresolvedSources: [] });
+    vi.mocked(readReturnDocumentaryAmounts).mockResolvedValue({ scope: 'RETURN_DOCUMENTARY_AMOUNTS_ONLY', amounts: [], unresolvedSources: [] });
+    vi.mocked(readSelectedMoneySnapshots).mockResolvedValue({ documents: [] });
+    const view = buildTemporalReportView(await readTemporalMetricsReport(fixture().db, 'tenant', request));
+    expect(view.documents.saleDocuments.total).toBe(0);
+    expect(view.money.original.coverage).toBe('NO_DOCUMENTS');
+    expect(view.units.coverage).toBe('NO_DOCUMENTS');
+    expect(view.observedShifts.status).toBe('UNKNOWN');
+    expect(view.observedDaySales.points).toEqual([]);
+    expect(view.observedDaySales.coverage).toBe('NOT_CERTIFIED');
   });
 });
