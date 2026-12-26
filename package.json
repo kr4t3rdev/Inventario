@@ -19,7 +19,7 @@
     "test": "pnpm run prisma:generate && vitest",
     "test:run": "pnpm run prisma:generate && vitest run",
     "test:staging": "pnpm run prisma:generate && vitest run --config vitest.staging.config.mjs",
-    "test:node": "node --test scripts/ops/__tests__/cash-create-idempotency.test.mjs scripts/ops/__tests__/start-migration-guard.node.mjs scripts/ci/__tests__/deployment-identity.node.mjs scripts/ci/__tests__/deployment-smoke.node.mjs scripts/ci/__tests__/ci-timing-report.node.mjs scripts/ci/__tests__/ci-timing-adapter.node.mjs scripts/ci/__tests__/pg-phase-timing.node.mjs",
+    "test:node": "node --test scripts/ops/__tests__/cash-create-idempotency.test.mjs scripts/ops/__tests__/start-migration-guard.node.mjs scripts/ci/__tests__/deployment-identity.node.mjs scripts/ci/__tests__/deployment-smoke.node.mjs scripts/ci/__tests__/ci-timing-report.node.mjs scripts/ci/__tests__/ci-timing-adapter.node.mjs scripts/ci/__tests__/pg-phase-timing.node.mjs scripts/ci/__tests__/ci-stage-report.node.mjs",
     "seed:implementacion": "tsx prisma/seed/implementation-seed.ts",
     "seed:qa": "tsx prisma/seed/qa-scenarios-seed.ts",
     "seed:plans": "tsx prisma/seed/plans-seed.ts",
