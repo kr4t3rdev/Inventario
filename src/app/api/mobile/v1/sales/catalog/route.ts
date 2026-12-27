@@ -13,8 +13,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest): Promise<Response> {
   const auth = await authenticateUser(request);
   if ('status' in auth) return auth;
-  const tenantId = auth.user.tenantId;
-  if (!tenantId) return errorResponse('Empresa no identificada', 403, 'TENANT_REQUIRED');
+  const { tenantId, userId } = auth.user;
+  if (!tenantId || !userId) return errorResponse('Empresa no identificada', 403, 'TENANT_REQUIRED');
 
   try {
     const catalog = await prisma.$transaction(async (tx) => {
@@ -50,7 +50,25 @@ export async function GET(request: NextRequest): Promise<Response> {
         const byList = prices[row.productoId] ??= Object.create(null);
         byList[row.listaPrecioId] = row.precio;
       }
+      // Se leen en el mismo snapshot: una respuesta perdida no debe descontarse dos veces.
+      const stock = await tx.stockUbicacion.findMany({
+        where: {
+          tenantId,
+          tipoUbicacion: 'punto_venta',
+          ubicacionId: { in: points.map((point) => point.pvId) },
+          producto: { tenantId },
+          cantidadDisponible: { gt: 0 },
+        },
+        select: { ubicacionId: true, productoId: true, cantidadDisponible: true },
+      });
+      const receipts = await tx.ventaMovilRecibo.findMany({
+        where: { tenantId, userId }, select: { clave: true },
+      });
+      const byPoint: Record<string, Record<string, number>> = Object.create(null);
+      for (const point of points) byPoint[point.pvId] = Object.create(null);
+      for (const row of stock) byPoint[row.ubicacionId][row.productoId] = row.cantidadDisponible;
       return {
+        inventory: { byPoint, applied: receipts.map((receipt) => receipt.clave) },
         customers: customers.map(({ clienteId: id, nombre: name, listaPrecioId: listId }) =>
           ({ id, name, listId })),
         points: points.map(({ pvId: id, nombre: name, listaPrecioId: listId }) =>

@@ -22,6 +22,15 @@ Si el servidor rechaza el precio, vuelve al borrador, actualiza el catálogo con
 conexión y pulsa **Aplicar precios del catálogo**. Revisa el total antes de autorizar
 la nueva operación.
 
+`inventory.byPoint[puntoId][productoId]` contiene las unidades disponibles en
+ese punto, ya descontadas las reservas del servidor. Si el punto existe y el
+producto no aparece, quedan cero unidades. `inventory.applied` identifica las
+operaciones del usuario ya incluidas en la misma lectura de existencias.
+El dispositivo descuenta las pendientes y las confirmadas aún no reflejadas,
+sin sumar dos veces una venta cuya respuesta se perdió. Guardar un borrador no
+reserva unidades. Otros dispositivos pueden vender mientras este está sin red:
+la comprobación definitiva se realiza en el servidor.
+
 `POST /api/mobile/v1/sales/create` acepta el encabezado opcional `Idempotency-Key`
 con un UUID. Sin él, cada solicitud puede crear una venta nueva. Aplicar primero
 la migración `20261226000000_venta_movil_recibo` y desplegar en todas las

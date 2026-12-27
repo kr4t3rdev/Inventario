@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   clients: vi.fn(),
   points: vi.fn(),
   prices: vi.fn(),
+  stock: vi.fn(),
+  receipts: vi.fn(),
   defaultList: vi.fn(),
 }));
 vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: mocks.auth }));
@@ -17,6 +19,8 @@ vi.mock('@/lib/prisma', () => ({
     puntoDeVenta: { findMany: mocks.points },
     listaPrecio: { findFirst: mocks.defaultList },
     precioProducto: { findMany: mocks.prices },
+    stockUbicacion: { findMany: mocks.stock },
+    ventaMovilRecibo: { findMany: mocks.receipts },
     $transaction(run: (tx: unknown) => Promise<unknown>) { return run(this); },
   },
 }));
@@ -34,7 +38,11 @@ it('exige permiso de registro y empresa activa antes de consultar', async () => 
 });
 
 it('limita los precios a productos y listas aplicables de la empresa', async () => {
-  mocks.auth.mockResolvedValue({ user: { tenantId: 't' } });
+  mocks.auth.mockResolvedValue({ user: { tenantId: 't', userId: 'u' } });
+  mocks.stock.mockResolvedValue([
+    { ubicacionId: 'p', productoId: 'oil', cantidadDisponible: 46 },
+  ]);
+  mocks.receipts.mockResolvedValue([{ clave: 'a2df6121-6957-4149-a84e-f57a79efdd69' }]);
   mocks.clients.mockResolvedValue([{ clienteId: 'c', nombre: 'Ana', listaPrecioId: 'vip' }]);
   mocks.points.mockResolvedValue([{ pvId: 'p', nombre: 'Centro', listaPrecioId: null }]);
   mocks.defaultList.mockResolvedValue({ id: 'normal' });
@@ -49,6 +57,17 @@ it('limita los precios a productos y listas aplicables de la empresa', async () 
     points: [{ id: 'p', name: 'Centro', listId: null }],
     defaultListId: 'normal',
     prices: { oil: { vip: 150, normal: 165 } },
+    inventory: {
+      byPoint: { p: { oil: 46 } },
+      applied: ['a2df6121-6957-4149-a84e-f57a79efdd69'],
+    },
+  });
+  expect(mocks.stock.mock.calls[0][0].where).toMatchObject({
+    tenantId: 't', tipoUbicacion: 'punto_venta', ubicacionId: { in: ['p'] },
+    producto: { tenantId: 't' },
+  });
+  expect(mocks.receipts.mock.calls[0][0]).toEqual({
+    where: { tenantId: 't', userId: 'u' }, select: { clave: true },
   });
   for (const method of [mocks.clients, mocks.points, mocks.defaultList]) {
     expect(method).toHaveBeenCalledWith(expect.objectContaining({
