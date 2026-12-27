@@ -641,6 +641,15 @@ export const VentaMutationService = {
 
 
     let turnoId: string | null = parsed.turnoId ?? null;
+    if (receipt && !esPedido && usaCaja) {
+      requireFeature(user, 'turnos-pos', 'sincronizar cobros en efectivo');
+      if (!turnoId?.trim()) {
+        throw new ActionError(
+          'Actualiza el turno de caja y revisa el cobro antes de autorizar.',
+          'NO_TURNO_ACTIVO',
+        );
+      }
+    }
     // El móvil usa Bearer, no la sesión web de getOrCreateTurnoActivo.
     // Nunca abrir una caja como efecto de un reintento en segundo plano.
     if (receipt && !turnoId && !esPedido && hasFeature(user, 'turnos-pos')) {

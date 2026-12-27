@@ -4,9 +4,26 @@ El cliente iOS usa exclusivamente `POST /api/mobile/v1/sales/sync`, que exige
 `Idempotency-Key`. Nunca redirigir al alta convencional si la ruta no existe.
 Antes de compilar con `SALES_OFFLINE_SYNC`, comprobar la migración y la ruta
 en el servidor de destino. La aplicación procesa la cola en primer plano.
-El piloto admite ventas a crédito con cliente y vencimiento, sin registrar cobros.
+El piloto admite crédito con cliente y vencimiento, y efectivo en CUP con cliente opcional.
 En planes con turnos, la sincronización requiere una caja abierta en el punto
 de venta. No aplica excepciones de precio o límite de crédito del operador.
+
+## Efectivo sin conexión
+
+En **Borradores de venta**, elige **Efectivo** e indica el importe recibido en pesos
+enteros. El catálogo `openShifts` solo incluye puntos con un único turno abierto
+en planes con turnos. El borrador conserva ese turno. Guardar no registra un cobro:
+revisa el cambio y autoriza únicamente si ya recibiste el efectivo.
+
+El envío usa `EFECTIVO`, `contra_pago`, `turnoId`, `montoEfectivo` por el total neto
+y `montoRecibidoEfectivo` por el dinero entregado. El servidor calcula el cambio.
+Por ejemplo, con total 165 y recibido 200, el cambio es 35 y el cobro es 165.
+Con cliente y facturación, la caja requiere un tipo de cobro con cuenta activa en CUP.
+
+Si el turno cerró, revisa el cobro con el responsable de caja. No vuelvas a cobrar al
+cliente. Actualiza el catálogo y, solo si corresponde, vuelve al borrador, selecciona
+**Usar el turno actual**, guarda y autoriza de nuevo. Un reintento automático conserva
+la clave, los importes y el turno originales.
 
 ## Preparar el catálogo sin conexión
 

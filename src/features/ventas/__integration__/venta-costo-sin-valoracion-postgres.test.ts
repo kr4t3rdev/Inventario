@@ -268,7 +268,8 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
       turnoId,
       metodoPago: 'EFECTIVO',
       montoEfectivo: 15,
-      cuentaBancariaId: bancoId,
+      tipoVencimiento: 'contra_pago',
+      montoRecibidoEfectivo: 20,
       items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 15 }],
     };
     const where = { tenantId, productoId: productoValorado, ubicacionId: pvId };
@@ -276,6 +277,9 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     const count = await prisma.venta.count({ where: { tenantId } });
     const [first, second] = await Promise.all([crearVenta(input, key), crearVenta(input, key)]);
     expect(second.ventaId).toBe(first.ventaId);
+    expect(first).toMatchObject({
+      turnoId, montoEfectivo: 15, montoRecibidoEfectivo: 20, cambioDevuelto: 5,
+    });
     const retry = await crearVenta(Object.fromEntries(Object.entries(input).reverse()), key);
     expect(retry.ventaId).toBe(first.ventaId);
     await expect(crearVenta({ ...input, montoEfectivo: 30 }, key))
@@ -284,6 +288,31 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     const after = await prisma.stockUbicacion.findFirstOrThrow({ where });
     expect(after.cantidad).toBe(before.cantidad - 1);
     expect(after.cantidadDisponible).toBe(before.cantidadDisponible - 1);
+  });
+
+  it('con cliente registra una sola factura pagada en efectivo sin saldo pendiente', async () => {
+    await prisma.tipoPago.create({
+      data: { tenantId, nombre: 'Efectivo', cuentaDefecto: bancoId },
+    });
+    const { clienteId } = await prisma.cliente.create({ data: { tenantId, nombre: randomUUID() } });
+    const key = randomUUID();
+    const input = {
+      puntoDeVentaId: pvId, turnoId, clienteId, metodoPago: 'EFECTIVO',
+      montoEfectivo: 15, montoRecibidoEfectivo: 20, tipoVencimiento: 'contra_pago',
+      items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 15 }],
+    };
+    const first = await crearVenta(input, key);
+    expect((await crearVenta(input, key)).ventaId).toBe(first.ventaId);
+    const invoices = await prisma.factura.findMany({ where: { tenantId, clienteId } });
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0].estado).toBe('PAGADA');
+    const payments = await prisma.reconciliacionVenta.findMany({
+      where: { tenantId, ventaId: first.ventaId, cuentaId: bancoId },
+    });
+    expect(payments).toHaveLength(1);
+    expect(Number(payments[0].monto)).toBe(15);
+    const debts = await prisma.cuentaPorCobrar.findMany({ where: { tenantId, clienteId } });
+    expect(debts.every((row) => Number(row.montoDeuda) === Number(row.montoPagado))).toBe(true);
   });
 
   it('registra el contrato móvil de crédito una vez y conserva una sola deuda', async () => {
@@ -305,6 +334,22 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     const debts = await prisma.cuentaPorCobrar.findMany({ where: { tenantId, clienteId } });
     expect(debts).toHaveLength(1);
     expect(Number(debts[0].montoDeuda)).toBe(15);
+  });
+
+  it('no traslada el efectivo a otro turno ni crea una venta sin turno explícito', async () => {
+    const closed = await prisma.turnoPuntoVenta.create({
+      data: { tenantId, puntoDeVentaId: pvId, estado: 'CERRADO', fechaCierre: new Date() },
+    });
+    const input = {
+      puntoDeVentaId: pvId, metodoPago: 'EFECTIVO', montoEfectivo: 15,
+      montoRecibidoEfectivo: 20, tipoVencimiento: 'contra_pago',
+      items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 15 }],
+    };
+    const before = await prisma.venta.count({ where: { tenantId } });
+    await expect(crearVenta({ ...input, turnoId: closed.id }, randomUUID()))
+      .rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(crearVenta(input, randomUUID())).rejects.toMatchObject({ code: 'NO_TURNO_ACTIVO' });
+    expect(await prisma.venta.count({ where: { tenantId } })).toBe(before);
   });
 
   it('no abre un turno al recibir una venta móvil sin caja abierta', async () => {

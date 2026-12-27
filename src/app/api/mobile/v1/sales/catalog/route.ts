@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server';
 import { errorResponse, successResponse } from '@/lib/api-response';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
+import { hasFeature } from '@/lib/services/tenant-scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,7 +68,25 @@ export async function GET(request: NextRequest): Promise<Response> {
       const byPoint: Record<string, Record<string, number>> = Object.create(null);
       for (const point of points) byPoint[point.pvId] = Object.create(null);
       for (const row of stock) byPoint[row.ubicacionId][row.productoId] = row.cantidadDisponible;
+      const openShifts: Record<string, string> = Object.create(null);
+      if (hasFeature(auth.user, 'turnos-pos')) {
+        const shifts = await tx.turnoPuntoVenta.findMany({
+          where: {
+            tenantId, estado: 'ABIERTO', puntoDeVentaId: { in: points.map((point) => point.pvId) },
+          },
+          select: { id: true, puntoDeVentaId: true },
+        });
+        // Un punto ambiguo no tiene una caja segura para el cobro sin conexión.
+        const seen = new Set<string>();
+        for (const shift of shifts) {
+          const point = shift.puntoDeVentaId;
+          if (seen.has(point)) delete openShifts[point];
+          else openShifts[point] = shift.id;
+          seen.add(point);
+        }
+      }
       return {
+        openShifts,
         inventory: { byPoint, applied: receipts.map((receipt) => receipt.clave) },
         customers: customers.map(({ clienteId: id, nombre: name, listaPrecioId: listId }) =>
           ({ id, name, listId })),

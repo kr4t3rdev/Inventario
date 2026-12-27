@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   prices: vi.fn(),
   stock: vi.fn(),
   receipts: vi.fn(),
+  shifts: vi.fn(),
   defaultList: vi.fn(),
 }));
 vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: mocks.auth }));
@@ -21,6 +22,7 @@ vi.mock('@/lib/prisma', () => ({
     precioProducto: { findMany: mocks.prices },
     stockUbicacion: { findMany: mocks.stock },
     ventaMovilRecibo: { findMany: mocks.receipts },
+    turnoPuntoVenta: { findMany: mocks.shifts },
     $transaction(run: (tx: unknown) => Promise<unknown>) { return run(this); },
   },
 }));
@@ -38,7 +40,10 @@ it('exige permiso de registro y empresa activa antes de consultar', async () => 
 });
 
 it('limita los precios a productos y listas aplicables de la empresa', async () => {
-  mocks.auth.mockResolvedValue({ user: { tenantId: 't', userId: 'u' } });
+  mocks.auth.mockResolvedValue({
+    user: { tenantId: 't', userId: 'u', planFeatures: { 'turnos-pos': true } },
+  });
+  mocks.shifts.mockResolvedValue([{ id: 'turno1', puntoDeVentaId: 'p' }]);
   mocks.stock.mockResolvedValue([
     { ubicacionId: 'p', productoId: 'oil', cantidadDisponible: 46 },
   ]);
@@ -56,6 +61,7 @@ it('limita los precios a productos y listas aplicables de la empresa', async () 
     customers: [{ id: 'c', name: 'Ana', listId: 'vip' }],
     points: [{ id: 'p', name: 'Centro', listId: null }],
     defaultListId: 'normal',
+    openShifts: { p: 'turno1' },
     prices: { oil: { vip: 150, normal: 165 } },
     inventory: {
       byPoint: { p: { oil: 46 } },
@@ -69,6 +75,13 @@ it('limita los precios a productos y listas aplicables de la empresa', async () 
   expect(mocks.receipts.mock.calls[0][0]).toEqual({
     where: { tenantId: 't', userId: 'u' }, select: { clave: true },
   });
+  expect(mocks.shifts.mock.calls[0][0].where).toEqual({
+    tenantId: 't', estado: 'ABIERTO', puntoDeVentaId: { in: ['p'] },
+  });
+  mocks.shifts.mockResolvedValueOnce([
+    { id: 'a', puntoDeVentaId: 'p' }, { id: 'b', puntoDeVentaId: 'p' },
+  ]);
+  expect(await (await GET(request)).json()).toMatchObject({ openShifts: {} });
   for (const method of [mocks.clients, mocks.points, mocks.defaultList]) {
     expect(method).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ tenantId: 't' }),

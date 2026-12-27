@@ -127,6 +127,7 @@ export async function runSaleBridge(
       ], {
         cwd, timeout: 265_000,
         env: {
+          NODE_ENV: 'test',
           PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
           TEST_RUNNER_FMD_BRIDGE_PASSWORD: testPassword,
         },
