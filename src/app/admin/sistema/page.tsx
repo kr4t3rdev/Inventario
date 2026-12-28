@@ -4,7 +4,7 @@ import { Activity, Shield, Clock, Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { PageTransition } from "@/components/ui/animations"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { getAdminSystemHealthAction, type AdminSystemHealth } from "@/features/admin"
 
 export const dynamic = 'force-dynamic'
@@ -15,12 +15,15 @@ export default function SistemaPage() {
   const [hasError, setHasError] = useState(false);
   const [lastReceived, setLastReceived] = useState<Date | null>(null);
   const safeSystem = system;
+  const latestRequest = useRef(0);
 
   const refetch = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setIsLoading(true);
     setHasError(false);
     try {
       const result = await getAdminSystemHealthAction();
+      if (requestId !== latestRequest.current) return;
       if (!result.success || !result.data) {
         setHasError(true);
         return;
@@ -28,9 +31,9 @@ export default function SistemaPage() {
       setSystem(result.data as unknown as AdminSystemHealth);
       setLastReceived(new Date());
     } catch {
-      setHasError(true);
+      if (requestId === latestRequest.current) setHasError(true);
     } finally {
-      setIsLoading(false);
+      if (requestId === latestRequest.current) setIsLoading(false);
     }
   }, []);
 
