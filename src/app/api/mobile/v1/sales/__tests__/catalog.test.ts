@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   prices: vi.fn(),
   stock: vi.fn(),
   receipts: vi.fn(),
+  adjustments: vi.fn(),
   shifts: vi.fn(),
   defaultList: vi.fn(),
 }));
@@ -22,6 +23,7 @@ vi.mock('@/lib/prisma', () => ({
     precioProducto: { findMany: mocks.prices },
     stockUbicacion: { findMany: mocks.stock },
     ventaMovilRecibo: { findMany: mocks.receipts },
+    ajusteInventario: { findMany: mocks.adjustments },
     turnoPuntoVenta: { findMany: mocks.shifts },
     $transaction(run: (tx: unknown) => Promise<unknown>) { return run(this); },
   },
@@ -48,6 +50,7 @@ it('limita los precios a productos y listas aplicables de la empresa', async () 
     { ubicacionId: 'p', productoId: 'oil', cantidadDisponible: 46 },
   ]);
   mocks.receipts.mockResolvedValue([{ clave: 'a2df6121-6957-4149-a84e-f57a79efdd69' }]);
+  mocks.adjustments.mockResolvedValue([{ operacionMovilId: '3f33afb8-003a-46e4-986a-a503916ef272' }]);
   mocks.clients.mockResolvedValue([{ clienteId: 'c', nombre: 'Ana', listaPrecioId: 'vip' }]);
   mocks.points.mockResolvedValue([{ pvId: 'p', nombre: 'Centro', listaPrecioId: null }]);
   mocks.defaultList.mockResolvedValue({ id: 'normal' });
@@ -66,6 +69,7 @@ it('limita los precios a productos y listas aplicables de la empresa', async () 
     inventory: {
       byPoint: { p: { oil: 46 } },
       applied: ['a2df6121-6957-4149-a84e-f57a79efdd69'],
+      appliedAdjustments: ['3f33afb8-003a-46e4-986a-a503916ef272'],
     },
   });
   expect(mocks.stock.mock.calls[0][0].where).toMatchObject({

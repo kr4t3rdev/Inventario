@@ -31,6 +31,11 @@ export const createAjusteSchema = z.object({
 
 export type CreateAjusteInput = z.infer<typeof createAjusteSchema>;
 
+export const ajusteMovilSchema = createAjusteSchema.omit({ observaciones: true }).extend({
+	cantidadContada: z.number().int().min(0).max(2_147_483_647),
+	versionStock: z.string().min(1).max(200).nullable(),
+}).strict();
+
 /**
  * @description Parámetros para consultar el stock de un producto en una
  * ubicación concreta. Se usa en la pantalla de ajustes para mostrar el stock

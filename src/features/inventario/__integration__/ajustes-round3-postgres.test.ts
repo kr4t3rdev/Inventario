@@ -4,6 +4,8 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { anularAjusteAction, createAjusteAction, getStockParaAjusteAction } from '@/features/inventario/actions-ajustes';
+import { aplicarAjuste, versionStockAjuste } from '@/features/inventario/services/ajuste-inventario';
+import { runWithTenantContext } from '@/lib/db/tenant-context';
 import { prisma } from '@/lib/prisma';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 
@@ -83,6 +85,28 @@ describe('Reversión del ajuste de inventario', () => {
 		});
 		return { ajuste, saldo, productoId };
 	}
+
+	it('aplica un envío móvil concurrente una vez y rechaza una versión desactualizada', async () => {
+		const { saldo, productoId } = await crearAjuste(2, general);
+		const input = {
+			productoId, ubicacionId: almacenId, tipoUbicacion: 'almacen' as const,
+			motivo: 'SOBRANTE' as const, cantidadContada: 13,
+		};
+		const operacion = { id: randomUUID(), versionStock: versionStockAjuste(saldo) };
+		const user = auth.user!;
+		const enviar = (datos = input, recibo = operacion) =>
+			runWithTenantContext(tenantId, () => aplicarAjuste(datos, user, recibo));
+
+		const [primero, duplicado] = await Promise.all([enviar(), enviar()]);
+		expect(duplicado.id).toBe(primero.id);
+		expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: primero.id } })).toBe(1);
+		await expect(enviar({ ...input, cantidadContada: 15 }))
+			.rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+		await expect(enviar({ ...input, cantidadContada: 14 }, { ...operacion, id: randomUUID() }))
+			.rejects.toMatchObject({ code: 'STOCK_CAMBIO' });
+		expect((await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } })).cantidad).toBe(13);
+		expect(await prisma.ajusteInventario.count({ where: { tenantId, productoId } })).toBe(2);
+	});
 
 	it('#07 aplica una compensación con dos reversiones en contienda', async () => {
 		const { ajuste, saldo } = await crearAjuste(3, general);

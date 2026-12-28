@@ -2,7 +2,6 @@
 
 import { costoMovimientoConsistente } from '@/features/inventario/costo-movimiento';
 import { revalidatePath } from 'next/cache';
-import { Prisma } from '@/generated/prisma/client';
 
 import { prisma } from '@/lib/prisma';
 import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
@@ -10,7 +9,6 @@ import { withAction, ActionError } from '@/lib/server-actions';
 import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import {
-	registrarMovimiento,
 	getMovimientosDeOrigen,
 	revertirMovimientoKardex,
 	revertirMovimientosDeOrigen,
@@ -23,33 +21,9 @@ import {
 	type StockParaAjusteInput,
 } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
-
-async function validarUbicacionAjuste(tx: Pick<Prisma.TransactionClient, 'almacen' | 'puntoDeVenta'>,
-	tenantId: string, tipo: 'almacen' | 'punto_venta', ubicacionId: string) {
-	const ubicacion = tipo === 'almacen'
-		? await tx.almacen.findFirst({ where: { tenantId, almacenId: ubicacionId }, select: { almacenId: true } })
-		: await tx.puntoDeVenta.findFirst({ where: { tenantId, pvId: ubicacionId }, select: { pvId: true } });
-	if (!ubicacion) throw new ActionError('Ubicación no encontrada', 'NOT_FOUND');
-}
-
-async function exigirSinConteoActivo(tx: Pick<Prisma.TransactionClient, 'conteoInventario'>,
-	tenantId: string, tipoUbicacion: 'almacen' | 'punto_venta', ubicacionId: string) {
-	const conteoActivo = await tx.conteoInventario.findFirst({
-		where: {
-			tenantId,
-			tipoUbicacion,
-			ubicacionId,
-			estado: { in: ['BORRADOR', 'CONTEO_1', 'CONTEO_2'] },
-		},
-		select: { id: true },
-	});
-	if (conteoActivo) {
-		throw new ActionError(
-			'Hay un conteo físico activo en esta ubicación. Concilia o cancela el conteo antes de ajustar.',
-			'CONTEO_ACTIVO',
-		);
-	}
-}
+import {
+	aplicarAjuste, exigirSinConteoActivo, validarUbicacionAjuste,
+} from './services/ajuste-inventario';
 
 /**
  * @description Consulta el stock actual de un producto en una ubicación para
@@ -96,86 +70,7 @@ export const getStockParaAjusteAction = withAction(
  */
 export const createAjusteAction = withAction(
 	async (input: CreateAjusteInput, user: AuthenticatedUser) => {
-		const parsed = createAjusteSchema.parse(input);
-		const tenantId = requireTenant(user);
-		requireFeature(user, 'ajustes-inventario', 'ajustes de inventario');
-
-		const producto = await prisma.producto.findFirst({
-			where: { id: parsed.productoId, tenantId },
-			select: { id: true, precioCosto: true },
-		});
-		if (!producto) throw new ActionError('Producto no encontrado', 'NOT_FOUND');
-		await validarUbicacionAjuste(prisma, tenantId, parsed.tipoUbicacion, parsed.ubicacionId);
-
-		const stock = await prisma.stockUbicacion.findUnique({
-			where: {
-				tenantId,
-				productoId_tipoUbicacion_ubicacionId: {
-					productoId: parsed.productoId,
-					tipoUbicacion: parsed.tipoUbicacion,
-					ubicacionId: parsed.ubicacionId,
-				},
-			},
-			select: { cantidad: true },
-		});
-		const cantidadTeorica = stock?.cantidad ?? 0;
-		const diferencia = parsed.cantidadContada - cantidadTeorica;
-		if (diferencia === 0) {
-			throw new ActionError(
-				'La cantidad contada coincide con el stock teórico; no hay diferencia que ajustar.',
-				'SIN_DIFERENCIA',
-			);
-		}
-
-		const costoUnitario = producto.precioCosto; // CPP vigente en este sistema.
-
-		const ajuste = await prisma.$transaction(async (tx: any) => {
-			// El valor contado es absoluto. Reclamar la versión del agregado
-			// evita sumar dos diferencias calculadas con el mismo teórico.
-			await validarUbicacionAjuste(tx, tenantId, parsed.tipoUbicacion, parsed.ubicacionId);
-			await exigirSinConteoActivo(tx, tenantId, parsed.tipoUbicacion, parsed.ubicacionId);
-			const ubicacion = { tenantId, productoId: parsed.productoId, tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId };
-			const claim = stock
-				? await tx.stockUbicacion.updateMany({ where: { ...ubicacion, cantidad: cantidadTeorica }, data: { cantidad: { increment: 0 } } })
-				: await tx.stockUbicacion.createMany({ data: ubicacion, skipDuplicates: true });
-			if (claim.count !== 1) throw new ActionError('El stock cambió; vuelve a contar antes de ajustar.', 'CONFLICT');
-
-			const creado = await tx.ajusteInventario.create({
-				data: {
-					tenantId,
-					productoId: parsed.productoId,
-					tipoUbicacion: parsed.tipoUbicacion,
-					ubicacionId: parsed.ubicacionId,
-					motivo: parsed.motivo,
-					cantidadTeorica,
-					cantidadContada: parsed.cantidadContada,
-					diferencia,
-					costoUnitario,
-					costoTotal: new Prisma.Decimal(costoUnitario).times(diferencia).toNumber(),
-					estado: 'APLICADO',
-					creadoPorId: user.userId,
-				},
-			});
-
-			const hojas: Array<{ ubicacionHijaId: string | null; cantidad: number }> = [];
-			await upsertStockUbicacion(tx, { tenantId, productoId: parsed.productoId,
-				tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId,
-				modo: 'increment', delta: diferencia,
-				onDetalleDelta: (ubicacionHijaId, cantidad) => hojas.push({ ubicacionHijaId, cantidad }) });
-			if (parsed.tipoUbicacion === 'punto_venta') hojas.push({ ubicacionHijaId: null, cantidad: diferencia });
-			if (hojas.reduce((sum, h) => sum + h.cantidad, 0) !== diferencia)
-				throw new ActionError('Trazabilidad del ajuste incompleta', 'STOCK_DETALLE_INCONSISTENTE');
-			for (const [n, hoja] of hojas.entries()) {
-				await registrarMovimiento(tx, { tenantId, productoId: parsed.productoId, tipoOrigen: 'AJUSTE',
-					origenId: creado.id, tipoUbicacion: parsed.tipoUbicacion, ubicacionId: parsed.ubicacionId,
-					...hoja, costoUnitario, secuencia: `AJUSTE-0-HOJA-${n}`, creadoPorId: user.userId });
-			}
-
-			return creado;
-		}, { isolationLevel: 'Serializable' }).catch(error => {
-			if (isTransactionWriteConflict(error)) throw new ActionError('El saldo o conteo cambió; vuelve a consultar.', 'CONFLICT');
-			throw error;
-		});
+		const ajuste = await aplicarAjuste(createAjusteSchema.parse(input), user);
 
 		revalidatePath('/busy/inventario/ajustes');
 		revalidatePath('/busy/inventario/kardex');

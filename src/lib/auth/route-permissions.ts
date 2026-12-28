@@ -92,6 +92,7 @@ const MOBILE_GROUP_KEYS_MAP: Record<string, string | null> = {
   accounting: 'financiero.contabilidad.acceder',
   dashboard: 'financiero.stats.ver',
   products: 'inventario.productos.consultar',
+  'stock-adjustments': 'inventario.ajustes.aplicar',
   categories: 'inventario.categorias.gestionar',
   units: 'inventario.unidades.gestionar',
   warehouses: 'inventario.almacenes.gestionar',
@@ -260,6 +261,7 @@ const MOBILE_WRITE_ROUTE_RULES: readonly MobileRouteRule[] = [
   { method: 'PUT', path: /^\/api\/mobile\/(?:v1\/)?units\/[^/]+$/, key: 'inventario.unidades.gestionar' },
   { method: 'DELETE', path: /^\/api\/mobile\/(?:v1\/)?units\/[^/]+$/, key: 'inventario.unidades.gestionar' },
   { method: 'POST', path: /^\/api\/mobile\/v1\/warehouses(?:\/create)?$/, key: 'inventario.almacenes.gestionar' },
+  { method: 'POST', path: /^\/api\/mobile\/v1\/stock-adjustments$/, key: 'inventario.ajustes.aplicar' },
   { method: 'PUT', path: /^\/api\/mobile\/v1\/warehouses\/[^/]+$/, key: 'inventario.almacenes.gestionar' },
   { method: 'DELETE', path: /^\/api\/mobile\/v1\/warehouses\/[^/]+$/, key: 'inventario.almacenes.gestionar' },
   { method: 'POST', path: /^\/api\/mobile\/v1\/clients(?:\/create)?$/, key: 'operaciones.clientes.gestionar' },
@@ -352,6 +354,10 @@ export function getMobilePermissionKey(path: string, method?: string): string | 
   if (writeRule) return writeRule.key;
   // La ruta estática de sincronización no es un detalle /sales/[id].
   if (path === '/api/mobile/v1/sales/sync') return MOBILE_METHOD_DENIED;
+  if (group === 'stock-adjustments') {
+    return httpMethod === 'GET' && path === '/api/mobile/v1/stock-adjustments'
+      ? MOBILE_GROUP_KEYS[group] : MOBILE_METHOD_DENIED;
+  }
 
   if (
     group === 'products' &&

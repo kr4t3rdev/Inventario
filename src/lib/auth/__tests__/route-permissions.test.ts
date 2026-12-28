@@ -13,6 +13,13 @@ import { getPermissionByKey } from '@/lib/auth/permission-registry';
  * y que las rutas sensibles estén cubiertas (o explícitamente legacy).
  */
 describe('route-permissions (PG-05 T5)', () => {
+  it('protege el catálogo y el envío de ajustes móviles con el permiso de aplicar ajustes', () => {
+    const path = '/api/mobile/v1/stock-adjustments';
+    expect(getMobilePermissionKey(path, 'GET')).toBe('inventario.ajustes.aplicar');
+    expect(getMobilePermissionKey(path, 'POST')).toBe('inventario.ajustes.aplicar');
+    expect(getPermissionByKey('inventario.ajustes.aplicar')?.defaultRoles).toEqual(['manager']);
+  });
+
   it('mapea las rutas de facturas (GET) a ventas.facturas.consultar', () => {
     expect(getRoutePermissionKey('/api/facturas/abc123', 'GET')).toBe(
       'ventas.facturas.consultar',

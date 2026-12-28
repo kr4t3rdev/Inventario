@@ -842,12 +842,15 @@ model AjusteInventario {
   mermaReversionFecha   DateTime?
   mermaReversionRegistradaAt DateTime?
   creadoPorId          String?
+  operacionMovilId     String?       @db.Uuid
+  versionStockMovil    String?
   createdAt            DateTime      @default(now())
   tenant               Tenant        @relation(fields: [tenantId], references: [tenantId])
   ubicacionHija        Ubicacion?     @relation("AjusteUbicacionHija", fields: [tenantId, ubicacionId, ubicacionHijaId], references: [tenantId, almacenId, id], onDelete: Restrict)
   conteoLineas         ConteoLinea[]
 
   @@index([tenantId, estado])
+  @@unique([tenantId, operacionMovilId])
   @@index([tenantId, productoId])
   @@index([tenantId, origenConteoId])
   @@index([tenantId, ubicacionId, ubicacionHijaId])

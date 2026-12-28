@@ -65,6 +65,10 @@ export async function GET(request: NextRequest): Promise<Response> {
       const receipts = await tx.ventaMovilRecibo.findMany({
         where: { tenantId, userId }, select: { clave: true },
       });
+      const ajustes = await tx.ajusteInventario.findMany({
+        where: { tenantId, creadoPorId: userId, tipoUbicacion: 'punto_venta', operacionMovilId: { not: null } },
+        select: { operacionMovilId: true },
+      });
       const byPoint: Record<string, Record<string, number>> = Object.create(null);
       for (const point of points) byPoint[point.pvId] = Object.create(null);
       for (const row of stock) byPoint[row.ubicacionId][row.productoId] = row.cantidadDisponible;
@@ -87,7 +91,11 @@ export async function GET(request: NextRequest): Promise<Response> {
       }
       return {
         openShifts,
-        inventory: { byPoint, applied: receipts.map((receipt) => receipt.clave) },
+        inventory: {
+          byPoint,
+          applied: receipts.map((receipt) => receipt.clave),
+          appliedAdjustments: ajustes.flatMap((ajuste) => ajuste.operacionMovilId ?? []),
+        },
         customers: customers.map(({ clienteId: id, nombre: name, listaPrecioId: listId }) =>
           ({ id, name, listId })),
         points: points.map(({ pvId: id, nombre: name, listaPrecioId: listId }) =>

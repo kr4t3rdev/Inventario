@@ -158,6 +158,14 @@ export const PERMISSION_REGISTRY: PermissionDef[] = [
 		sensitive: true,
 	},
 	{
+		key: 'inventario.ajustes.aplicar',
+		label: 'Aplicar ajustes de existencias',
+		description: 'Aplicar un ajuste directo de inventario desde la aplicación móvil.',
+		category: 'inventario',
+		defaultRoles: ['manager'],
+		sensitive: true,
+	},
+	{
 		key: 'inventario.transferencias.gestionar',
 		label: 'Gestionar transferencias',
 		description: 'Crear y gestionar transferencias de stock entre almacenes.',
