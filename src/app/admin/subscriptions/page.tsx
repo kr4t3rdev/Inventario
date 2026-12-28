@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   DollarSign,
   TrendingUp,
@@ -32,15 +32,15 @@ export default function SubscriptionsRevenuePage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
-  const fetchRevenue = async () => {
+  const latestRequest = useRef(0);
+
+  const loadRevenue = async (params: { months?: number; startDate?: string; endDate?: string }) => {
+    const requestId = ++latestRequest.current;
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const params: { months?: number; startDate?: string; endDate?: string } = { months };
-      if (startDate) params.startDate = startDate;
-      if (endDate) params.endDate = endDate;
-      
       const result = await getAdminSubscriptionRevenueAction(params);
+      if (requestId !== latestRequest.current) return;
       if (result.success && result.data) {
         setRevenue(result.data);
         return;
@@ -49,12 +49,20 @@ export default function SubscriptionsRevenuePage() {
       setRevenue(null);
       setErrorMessage(!result.success ? result.error.message : "No se pudo cargar revenue de suscripciones");
     } catch (error) {
+      if (requestId !== latestRequest.current) return;
       console.error("Error fetching subscription revenue:", error);
       setRevenue(null);
       setErrorMessage("No se pudo cargar revenue de suscripciones");
     } finally {
-      setIsLoading(false);
+      if (requestId === latestRequest.current) setIsLoading(false);
     }
+  };
+
+  const fetchRevenue = () => {
+    const params: { months?: number; startDate?: string; endDate?: string } = { months };
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
+    return loadRevenue(params);
   };
 
   useEffect(() => {
@@ -70,7 +78,8 @@ export default function SubscriptionsRevenuePage() {
     setStartDate("");
     setEndDate("");
     setMonths(6);
-    setTimeout(() => fetchRevenue(), 100);
+    // A changed period already triggers the effect; otherwise query the reset values directly.
+    if (months === 6) void loadRevenue({ months: 6 });
   };
 
   if (isLoading) {

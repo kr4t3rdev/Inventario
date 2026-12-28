@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/features/admin', () => ({ getAdminSystemHealthAction: vi.fn() }));
@@ -100,5 +100,32 @@ describe('/admin/sistema estados de consulta', () => {
     expect(await screen.findByText('38')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText(/lectura anterior/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    success({ ...health, users: { total: 999, byRole: [] } }),
+    failure,
+  ])('ignora una respuesta anterior tardía sin reemplazar datos, estado ni hora', async olderResult => {
+    let resolveOlder!: (value: typeof olderResult) => void;
+    vi.mocked(getAdminSystemHealthAction)
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }))
+      .mockResolvedValueOnce(success());
+    render(<React.StrictMode><SistemaPage /></React.StrictMode>);
+    await waitFor(() => expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    const receipt = screen.getByText(/Última lectura recibida en el navegador/i).textContent;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2030-01-01T12:00:00Z'));
+    try {
+      await act(async () => { resolveOlder(olderResult); });
+      expect(screen.getByText('37')).toBeInTheDocument();
+      expect(screen.queryByText('999')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByText(/Última lectura recibida en el navegador/i)).toHaveTextContent(receipt!);
+      expect(screen.getByRole('button', { name: 'Actualizar' })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

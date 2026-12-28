@@ -2,7 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import {
   Building2,
@@ -71,7 +71,10 @@ export default function AdminDashboardPage(): React.JSX.Element {
     Empresas: initialReceipt, Finanzas: initialReceipt, Salud: initialReceipt,
   })
 
+  const latestRequest = useRef(0)
+
   const handleRefresh = useCallback(async () => {
+    const requestId = ++latestRequest.current
     setIsLoading(true)
     async function read<T>(
       source: Source,
@@ -80,6 +83,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
     ) {
       try {
         const result = await query()
+        if (requestId !== latestRequest.current) return
         if (result.success && result.data != null) {
           const lastReceived = new Date()
           setData(result.data)
@@ -89,7 +93,9 @@ export default function AdminDashboardPage(): React.JSX.Element {
       } catch {
         // Keep the previous successful reading if this source is unavailable.
       }
-      setReceipts(prev => ({ ...prev, [source]: { ...prev[source], failed: true } }))
+      if (requestId === latestRequest.current) {
+        setReceipts(prev => ({ ...prev, [source]: { ...prev[source], failed: true } }))
+      }
     }
     try {
       await Promise.all([
@@ -98,7 +104,7 @@ export default function AdminDashboardPage(): React.JSX.Element {
         read('Salud', getAdminSystemHealthAction, setSystem),
       ])
     } finally {
-      setIsLoading(false)
+      if (requestId === latestRequest.current) setIsLoading(false)
     }
   }, [])
 
