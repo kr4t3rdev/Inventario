@@ -13,6 +13,7 @@ import { buildAppliedFxEvidence } from '@/features/contabilidad/domain/fx-eviden
 import { listPendingExpenseBalances } from './pending-expense-balances';
 import { emitirEventoLiquidacion } from '@/features/contabilidad-formal/services/settlement-posting-service';
 import { guardAccountingWriteInTransaction } from './period-close-write-guard';
+import { acquireAccountingTenantLock } from './accounting-tenant-lock-service';
 
 interface ServiceCollectionInput {
   ventaServicioId: string;
@@ -581,7 +582,11 @@ export const AccountingReconciliationService = {
     };
   },
 
-  async reconcileSale({ input, user }: { input: SaleReconciliationInput; user: AuthenticatedUser }) {
+  async reconcileSale({ input, user, collection }: {
+    input: SaleReconciliationInput;
+    user: AuthenticatedUser;
+    collection?: { id: string; saldo: number; medio: string };
+  }) {
     requireFeature(user, "contabilidad", "reconciliar ventas");
     requirePermission(user, "financiero.conciliaciones.gestionar", "reconciliar ventas");
     const tenantId = requireTenant(user);
@@ -608,11 +613,20 @@ export const AccountingReconciliationService = {
     }
     const applied = new Prisma.Decimal(input.monto).mul(conversion.tasaCambio ?? 1);
     const idempotencyKey = input.idempotencyKey.trim();
-    const idempotencyPayloadHash = salePaymentPayloadHash(input, currency);
+    const baseHash = salePaymentPayloadHash(input, currency);
+    const idempotencyPayloadHash = collection
+      ? createHash('sha256').update(JSON.stringify([
+        baseHash, user.userId, collection.id, collection.saldo, collection.medio,
+      ])).digest('hex') : baseHash;
 
     const { row, created } = await prisma.$transaction(async (tx) => {
       await lockSaleMutation(tx, tenantId, input.ventaId);
-      await guardAccountingWriteInTransaction({ client: tx, tenantId, businessDate: fechaReconciliacion, actorId: user.userId });
+      const checkPeriod = () => guardAccountingWriteInTransaction({
+        client: tx, tenantId, businessDate: fechaReconciliacion, actorId: user.userId,
+      });
+      // A receipt stays readable after period closure. Keep the same lock order as web writes.
+      if (collection) await acquireAccountingTenantLock(tx, tenantId);
+      else await checkPeriod();
       const existing = await tx.reconciliacionVenta.findUnique({
         where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
       });
@@ -622,6 +636,7 @@ export const AccountingReconciliationService = {
         }
         return { row: existing, created: false };
       }
+      if (collection) await checkPeriod();
       await tx.$queryRaw`
         SELECT "ventaId" FROM "Venta"
         WHERE "ventaId" = ${input.ventaId} AND "tenantId" = ${tenantId}
@@ -641,8 +656,16 @@ export const AccountingReconciliationService = {
 
       const cuentaPorCobrar = await tx.cuentaPorCobrar.findFirst({
         where: { OR: [{ facturaId: input.ventaId }, ...(venta.factura?.idFactura ? [{ facturaId: venta.factura.idFactura }] : [])], tenantId },
-        select: { id: true, idCC: true, facturaId: true, montoDeuda: true, montoPagado: true, montoPagadoFuncional: true, estado: true },
+        select: { id: true, idCC: true, facturaId: true, montoDeuda: true, montoPagado: true, montoPagadoFuncional: true, estado: true, monedaOriginal: true },
       });
+      if (collection && (!cuentaPorCobrar || cuentaPorCobrar.id !== collection.id ||
+          !venta.factura || cuentaPorCobrar.facturaId !== venta.factura.idFactura ||
+          !['PENDIENTE', 'VENCIDA'].includes(venta.factura.estado) ||
+          !['PENDIENTE', 'PARCIAL'].includes(cuentaPorCobrar.estado) ||
+          (cuentaPorCobrar.monedaOriginal ?? 'CUP') !== 'CUP' ||
+          !cuentaPorCobrar.montoDeuda.minus(cuentaPorCobrar.montoPagado).eq(collection.saldo))) {
+        throw new ActionError('Cambió el saldo. Revisa los cobros antes de continuar.', 'SALDO_CAMBIO');
+      }
       if (cuentaPorCobrar?.estado === 'ANULADA') throw new ActionError('La venta ya está anulada', 'VALIDATION_ERROR');
 
       await tx.$queryRaw`
@@ -656,8 +679,16 @@ export const AccountingReconciliationService = {
         select: { cuentaId: true, isActive: true, tipoCuenta: true, moneda: true },
       });
       if (!cuentaBancaria?.isActive) throw new ActionError('Cuenta bancaria no encontrada o inactiva', 'NOT_FOUND');
-      const tipoPago = await tx.tipoPago.findFirst({ where: { tipoId: input.tipoPagoId, tenantId }, select: { tipoId: true, isActive: true } });
+      const tipoPago = await tx.tipoPago.findFirst({ where: { tipoId: input.tipoPagoId, tenantId },
+        select: { tipoId: true, isActive: true, nombre: true, cuentaDefecto: true } });
       if (!tipoPago?.isActive) throw new ActionError('Tipo de pago no encontrado o inactivo', 'NOT_FOUND');
+      if (collection && (tipoPago.cuentaDefecto !== input.cuentaId ||
+          tipoPago.nombre.trim().toUpperCase() !== collection.medio ||
+          cuentaBancaria.moneda !== 'CUP' || (collection.medio === 'EFECTIVO'
+            ? cuentaBancaria.tipoCuenta !== 'EFECTIVO'
+            : !['CORRIENTE', 'AHORROS'].includes(cuentaBancaria.tipoCuenta)))) {
+        throw new ActionError('Revisa la cuenta y el medio de cobro.', 'VALIDATION_ERROR');
+      }
       const bankCurrency = cuentaBancaria.moneda.trim().toUpperCase();
       const montoCuenta = amountInBankCurrency(input, currency, bankCurrency);
 
@@ -706,7 +737,9 @@ export const AccountingReconciliationService = {
       });
       if (cuentaPorCobrar) {
         const claimed = await tx.cuentaPorCobrar.updateMany({
-          where: { id: cuentaPorCobrar.id, tenantId, estado: { not: 'ANULADA' } },
+          where: { id: cuentaPorCobrar.id, tenantId, estado: { not: 'ANULADA' },
+            ...(collection && { montoDeuda: cuentaPorCobrar.montoDeuda,
+              montoPagado: cuentaPorCobrar.montoPagado, estado: cuentaPorCobrar.estado }) },
           data: { estado: totalPagado.eq(debt) ? 'PAGADA' : 'PARCIAL', montoPagado: totalPagado,
             ...(cuentaPorCobrar.montoPagadoFuncional != null ? { montoPagadoFuncional: totalPagado } : {}) },
         });

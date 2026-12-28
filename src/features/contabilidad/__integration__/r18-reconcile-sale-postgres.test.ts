@@ -1,6 +1,7 @@
 import { POST as mobilePost } from '@/app/api/mobile/v1/accounting/reconciliation/sales/route';
 import { POST as legacyPost } from '@/app/api/contabilidad/reconciliacion/ventas/route';
 import { NextRequest } from 'next/server';
+import { GET as debts, POST as collect } from '@/app/api/mobile/v1/collections/route';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
@@ -25,6 +26,34 @@ const actor = (): AuthenticatedUser => ({
   tenantId, tenantRole: 'manager', planFeatures: { contabilidad: true, 'cuentas-cobrar':true, 'turnos-pos':true }, permissions: new Set(['financiero.contabilidad.acceder']),
 });
 const date = '2098-07-15T12:00:00.000Z';
+
+it('recupera el abono móvil y rechaza otro con saldo anterior aunque haya crédito', async () => {
+  const url = 'https://example.test/api/mobile/v1/collections';
+  const { ventaId, cxcId } = await withTestTenant(tenantId, () => sale(100.5));
+  await withTestTenant(tenantId, () => prisma.tipoPago.update({
+    where: { tipoId: tipoPagoId }, data: { nombre: 'Transferencia', cuentaDefecto: cuentaId },
+  }));
+  const send = (key: string, saldo = 100.5, monto = 30.25) => collect(new NextRequest(url, {
+    method: 'POST', headers: { 'Idempotency-Key': key },
+    body: JSON.stringify({ ventaId, id: cxcId, saldo, monto, cuentaId, tipoPagoId,
+      medio: 'TRANSFERENCIA', referencia: 'AB123', fecha: date, confirmado: true }),
+  }));
+  const key = randomUUID();
+  const [first, replay] = await Promise.all([send(key), send(key)]);
+  expect(first.status).toBe(200);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual(await first.json());
+  expect((await send(key, 100.5, 31)).status).toBe(409);
+  const stale = await send(randomUUID());
+  expect(stale.status).toBe(422);
+  expect(await stale.json()).toMatchObject({ code: 'SALDO_CAMBIO' });
+  const snapshot = await (await debts(new NextRequest(url))).json();
+  expect(snapshot.items).toContainEqual(expect.objectContaining({ id: cxcId, saldo: 70.25 }));
+  expect(snapshot.applied).toContain(key);
+  expect((await send(randomUUID(), 70.25, 70.25)).status).toBe(200);
+  expect((await (await debts(new NextRequest(url))).json()).items)
+    .not.toContainEqual(expect.objectContaining({ id: cxcId }));
+});
 
 async function sale(total = 100) {
   const venta = await prisma.venta.create({ data: {

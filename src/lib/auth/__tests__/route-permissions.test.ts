@@ -28,6 +28,12 @@ describe('route-permissions (PG-05 T5)', () => {
       .toEqual(['manager', 'economico']);
   });
 
+  it('exige el permiso contable para descargar y registrar cobros móviles', () => {
+    const path = '/api/mobile/v1/collections';
+    expect(getMobilePermissionKey(path, 'GET')).toBe('financiero.conciliaciones.gestionar');
+    expect(getMobilePermissionKey(path, 'POST')).toBe('financiero.conciliaciones.gestionar');
+  });
+
   it('mapea las rutas de facturas (GET) a ventas.facturas.consultar', () => {
     expect(getRoutePermissionKey('/api/facturas/abc123', 'GET')).toBe(
       'ventas.facturas.consultar',
