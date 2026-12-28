@@ -597,13 +597,31 @@ describe(
       const tipo = await prisma.tipoPago.findFirstOrThrow({ where: { tenantId, cuentaDefecto: bancoId } });
       const input = { ventaId: venta.ventaId, monto: 200, cuentaId: bancoId, tipoPagoId: tipo.tipoId,
         moneda: 'CUP', idempotencyKey: randomUUID() };
-      const reconcile = () => withTestTenant(tenantId, () => AccountingReconciliationService.reconcileSale({ input, user: actor }));
+      const reconcile = async () => {
+        // El emisor no Cash tiene un modo independiente del general (enforce).
+        const previous = process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE;
+        process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE = 'enforce';
+        try {
+          return await withTestTenant(tenantId, () => AccountingReconciliationService.reconcileSale({ input, user: actor }));
+        } finally {
+          if (previous === undefined) delete process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE;
+          else process.env.CONTABILIDAD_FORMAL_NO_CASH_MODE = previous;
+        }
+      };
       const beforePayment = await readSnapshot();
       const payment = await reconcile();
       const afterPayment = await readSnapshot();
       expect(afterPayment.reconciliaciones).toBe(beforePayment.reconciliaciones + 1);
       expect(Number(afterPayment.banco) - Number(beforePayment.banco)).toBe(200);
-      expect(afterPayment.ledger.length).toBeGreaterThan(beforePayment.ledger.length);
+      expect(afterPayment.ledger).toEqual([...beforePayment.ledger, expect.objectContaining({
+        origenTipo: 'reconciliacion_venta', origenId: payment.reconciliacionId, estado: 'CONTABILIZADO',
+      })]);
+      const cobro = await prisma.asiento.findUniqueOrThrow({
+        where: { tenantId_origenTipo_origenId: { tenantId, origenTipo: 'reconciliacion_venta', origenId: payment.reconciliacionId } },
+        include: { lineas: true },
+      });
+      expect(cobro.lineas.reduce((sum, linea) => sum + Number(linea.debe), 0)).toBe(200);
+      expect(cobro.lineas.reduce((sum, linea) => sum + Number(linea.haber), 0)).toBe(200);
       for (const field of ['ventas', 'items', 'facturas', 'kardex', 'stock', 'allocations', 'serie'] as const) {
         expect(afterPayment[field]).toEqual(beforePayment[field]);
       }
