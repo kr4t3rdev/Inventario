@@ -1,0 +1,20 @@
+{
+  "mode": "synthetic",
+  "expected": {"repository":"fixture/example","provider":"fixture-provider","environment":"Fixture / staging","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "records": {
+    "first": {"type":"deployment_status","state":"success","deploymentId":"dep-1","statusId":"status-1"},
+    "next": {"type":"deployment_status","state":"success","deploymentId":"dep-1","statusId":"status-2"},
+    "wrong": {"type":"deployment_status","state":"success","deploymentId":"dep-2","statusId":"status-3","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+    "pending": {"type":"deployment_status","state":"in_progress","deploymentId":"dep-1","statusId":"status-4"}
+  },
+  "cases": [
+    {"name":"first-success","observation":"first","expectedDecision":"verify-before-smoke"},
+    {"name":"confirmed-replay","observation":"first","previous":["first"],"receipts":[{"observation":"first","outcome":"smoke-confirmed","verification":{"observation":"first","state":"verified","physical":{"statusId":"status-1","mappedDeploymentId":"physical-1","observedDeploymentId":"physical-1"}}}],"expectedDecision":"ignore-confirmed-replay"},
+    {"name":"unmapped-receipt","observation":"first","previous":["first"],"receipts":[{"observation":"first","outcome":"smoke-confirmed","verification":{"observation":"first","state":"verified"}}],"expectedDecision":"manual-required"},
+    {"name":"failed-replay","observation":"first","previous":["first"],"receipts":[{"observation":"first","outcome":"failed"}],"expectedDecision":"verify-before-smoke"},
+    {"name":"ambiguous-status","observation":"next","previous":["first"],"verification":{"observation":"next","state":"verified"},"expectedDecision":"manual-required"},
+    {"name":"mapped-status","observation":"next","previous":["first"],"verification":{"observation":"next","state":"verified","physical":{"statusId":"status-2","mappedDeploymentId":"physical-1","observedDeploymentId":"physical-1"}},"expectedDecision":"verified-for-smoke-review"},
+    {"name":"wrong-sha","observation":"wrong","expectedDecision":"not-eligible"},
+    {"name":"non-terminal","observation":"pending","expectedDecision":"not-eligible"}
+  ]
+}
