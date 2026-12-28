@@ -1000,6 +1000,58 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     expect(replay).toMatchObject({ success: true, data: { replayed: true } });
   });
 
+  it('venta y devolución real conservan el costo histórico USD en moneda funcional CUP', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { almacen, producto, pv } = await makeInventorySetup(tenantId);
+    const request = inventoryRequest(tenantId, producto.id, almacen.almacenId, '10');
+    const foreign = { ...request.inventario[0], moneda: 'USD', tasaCambio: '2.5' };
+    request.inventario[0] = foreign;
+    expectActionSuccess(await initialize(request));
+    const fuente = await prisma.inventarioInicialFuente.findFirstOrThrow({ where: { tenantId } });
+    expect(fuente.moneda).toBe('USD');
+    expect(Number(fuente.montoFuncional)).toBe(100);
+
+    const { venta, ventaCreada, userCtx } = await makeRealSale(tenantId, user, producto, almacen, pv, 2);
+    const ventaItemId = ventaCreada.items[0].id;
+    expect(Number(ventaCreada.total)).toBe(1000);
+    const before = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId } });
+    expect(before.inventarioInicialFuenteId).toBe(fuente.id);
+    expect(before.fifoMonedaOrigen).toBe('USD');
+    expect(before.fifoMonedaFuncional).toBe('CUP');
+    expect(Number(before.fifoCostoFuncional)).toBe(50);
+    expect(Number(before.fifoTasaCambio)).toBe(2.5);
+    const costo = await prisma.asiento.findFirstOrThrow({
+      where: { tenantId, origenTipo: 'venta_costo', origenId: venta.ventaId, estado: 'CONTABILIZADO' },
+      include: { lineas: true },
+    });
+    expect(costo.lineas.reduce((sum, linea) => sum + Number(linea.debe), 0)).toBe(50);
+    expect(costo.lineas.reduce((sum, linea) => sum + Number(linea.haber), 0)).toBe(50);
+
+    const result = await DevolucionVentaService.registrar({
+      input: { ventaId: venta.ventaId, items: [{ ventaItemId, cantidad: 1 }],
+        motivo: 'Devolución con costo histórico USD', preferenciaFinanciera: 'REEMBOLSO_EFECTIVO',
+        idempotencyKey: randomUUID() },
+      user: userCtx,
+    });
+    const dev = await prisma.devolucionVenta.findUniqueOrThrow({ where: { devolucionId: result.devolucionId } });
+    expect(dev).toMatchObject({ total: 500, montoReembolsado: 500, montoSaldoFavor: 0, montoAplicadoCxc: 0 });
+    expect(Number(dev.costoFifoFuncional)).toBe(25);
+    const after = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId } });
+    expect(after).toMatchObject({ inventarioInicialFuenteId: fuente.id, cantidad: 1, fifoMonedaOrigen: 'USD', fifoMonedaFuncional: 'CUP' });
+    expect(Number(after.fifoTasaCambio)).toBe(2.5);
+    expect(Number(after.fifoCostoFuncional) + Number(dev.costoFifoFuncional)).toBe(Number(before.fifoCostoFuncional));
+    const stock = await prisma.stockUbicacion.findUniqueOrThrow({
+      where: { productoId_tipoUbicacion_ubicacionId: { productoId: producto.id, tipoUbicacion: 'punto_venta', ubicacionId: pv.pvId } },
+    });
+    expect(stock.cantidadDisponible).toBe(1);
+    const asiento = await prisma.asiento.findFirstOrThrow({
+      where: { tenantId, origenTipo: 'devolucion_venta', origenId: dev.devolucionId, estado: 'CONTABILIZADO' },
+      include: { lineas: true },
+    });
+    expect(asiento.lineas.reduce((sum, linea) => sum + Number(linea.debe), 0)).toBe(525);
+    expect(asiento.lineas.reduce((sum, linea) => sum + Number(linea.haber), 0)).toBe(525);
+  });
+
   it('el recorrido real de una fuente de costo cero no revierte en enforce ni postea costo', async () => {
     const { tenantId, user } = await makeTenant();
     const { almacen, producto, pv } = await makeInventorySetup(tenantId);
