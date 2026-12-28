@@ -15,6 +15,14 @@ export default function SistemaPage() {
   const [hasError, setHasError] = useState(false);
   const [lastReceived, setLastReceived] = useState<Date | null>(null);
   const safeSystem = system;
+  const reportedCompletedAt = safeSystem?.readEvidence?.source === 'admin_metrics'
+    ? safeSystem.readEvidence.completedAt
+    : undefined;
+  const serverCompletedAt = typeof reportedCompletedAt === 'string'
+    && Number.isFinite(Date.parse(reportedCompletedAt))
+    && new Date(reportedCompletedAt).toISOString() === reportedCompletedAt
+    ? reportedCompletedAt
+    : null;
   const databaseEvidence = isLoading
     ? 'lectura en curso; conectividad actual no comprobada'
     : hasError || !system || !lastReceived
@@ -55,6 +63,12 @@ export default function SistemaPage() {
           <p className="text-muted-foreground text-sm">Métricas de usuarios reales, licencias reales y sesiones activas</p>
           <p className="text-muted-foreground text-xs">Fuente: métricas internas de uso de la plataforma</p>
           <p className="text-muted-foreground text-xs">Hora de medición del servidor: no informada</p>
+          <p className="text-muted-foreground text-xs">
+            Finalización informada por servidor (lectura administrativa): {serverCompletedAt ?? 'no informada'}
+          </p>
+          <p className="text-muted-foreground text-xs">
+            La finalización no indica cuándo se midieron los datos ni su vigencia actual.
+          </p>
           <p className="text-muted-foreground text-xs">Disponibilidad externa: no medida</p>
           <p className="text-muted-foreground text-xs">PostgreSQL: {databaseEvidence}</p>
           <p className="text-muted-foreground text-xs">

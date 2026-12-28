@@ -594,7 +594,18 @@ export const approveGlobalUserAction = withAction(
 export const getAdminTenantsAction = withAction(getAdminTenants);
 
 
-export const getAdminSystemHealthAction = withAction(getAdminHealth);
+export const getAdminSystemHealthAction = withAction(
+	async (input: void, user: AuthenticatedUser): Promise<Record<string, unknown>> => {
+		const data = await getAdminHealth(input, user);
+		return {
+			...data,
+			readEvidence: {
+				source: "admin_metrics",
+				completedAt: new Date().toISOString(),
+			},
+		};
+	},
+);
 
 export const getAdminFinanceAction = withAction(
 	async (_input: void, user: AuthenticatedUser) => {
