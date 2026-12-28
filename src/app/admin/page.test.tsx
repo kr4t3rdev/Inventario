@@ -1,6 +1,6 @@
 import React from 'react';
 import { Prisma } from '@/generated/prisma/browser';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/features/admin', () => ({
@@ -201,5 +201,51 @@ describe('/admin dashboard: lecturas independientes', () => {
     expect(screen.getByText(/Salud: última lectura recibida/i)).toHaveTextContent(before!);
     expect(screen.getByText('37')).toBeInTheDocument();
     expect(screen.queryByText('El sistema funciona con normalidad')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('conserva las tres fuentes de la consulta más reciente si la anterior termina tarde (fallo=%s)', async olderFailed => {
+    let resolveTenants!: (value: Awaited<ReturnType<typeof getAdminTenantsAction>>) => void;
+    let resolveFinance!: (value: Awaited<ReturnType<typeof getAdminFinanceAction>>) => void;
+    let resolveHealth!: (value: Awaited<ReturnType<typeof getAdminSystemHealthAction>>) => void;
+    vi.mocked(getAdminTenantsAction).mockImplementationOnce(() => new Promise(resolve => { resolveTenants = resolve; }));
+    vi.mocked(getAdminFinanceAction).mockImplementationOnce(() => new Promise(resolve => { resolveFinance = resolve; }));
+    vi.mocked(getAdminSystemHealthAction).mockImplementationOnce(() => new Promise(resolve => { resolveHealth = resolve; }));
+    render(<React.StrictMode><AdminDashboardPage /></React.StrictMode>);
+    await waitFor(() => {
+      expect(getAdminTenantsAction).toHaveBeenCalledTimes(2);
+      expect(getAdminFinanceAction).toHaveBeenCalledTimes(2);
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+    });
+    await screen.findByText('Empresa sintética');
+    const sources = ['Empresas', 'Finanzas', 'Salud'];
+    const receipts = sources.map(source =>
+      screen.getByText(new RegExp(`${source}: última lectura recibida`, 'i')).textContent);
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2030-01-01T12:00:00Z'));
+    try {
+      await act(async () => {
+        resolveTenants(olderFailed ? failure : { success: true, data: [{ ...tenants[0], nombre: 'Empresa antigua' }] });
+        resolveFinance(olderFailed ? failure : { success: true, data: {
+          ...finance, revenue: { ...finance.revenue, totalVentas: 98 },
+        } });
+        resolveHealth(olderFailed ? failure : { success: true, data: {
+          ...health, users: { total: 999, byRole: [] },
+        } });
+      });
+      expect(screen.getByText('Empresa sintética')).toBeInTheDocument();
+      expect(screen.queryByText('Empresa antigua')).not.toBeInTheDocument();
+      expect(screen.getByText('3 registros de venta')).toBeInTheDocument();
+      expect(screen.getByText('37')).toBeInTheDocument();
+      expect(screen.queryByText('999')).not.toBeInTheDocument();
+      sources.forEach((source, i) => {
+        expect(screen.getByText(new RegExp(`${source}: última lectura recibida`, 'i')))
+          .toHaveTextContent(receipts[i]!);
+        expect(screen.queryByText(new RegExp(`${source}: lectura anterior`, 'i'))).not.toBeInTheDocument();
+      });
+      expect(screen.getByRole('button', { name: 'Actualizar' })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
