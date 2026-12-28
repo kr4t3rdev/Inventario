@@ -36,8 +36,9 @@ const TYPE_META: Record<string, { label: string; icon: typeof Database; color: s
 }
 
 function formatDate(date: Date | string | null): string {
-  if (!date) return '—'
+  if (!date) return 'No informada'
   const d = typeof date === 'string' ? new Date(date) : date
+  if (Number.isNaN(d.getTime())) return 'No informada'
   return d.toLocaleDateString('es-AR', {
     day: '2-digit',
     month: '2-digit',
@@ -131,7 +132,7 @@ export function PlanList({
                   variant={plan.enabled ? 'default' : 'outline'}
                   className="text-[0.65rem]"
                 >
-                  {plan.enabled ? 'Activo' : 'Inactivo'}
+                  {plan.enabled ? 'Habilitado' : 'Deshabilitado'}
                 </Badge>
                 <Badge variant="secondary" className="text-[0.65rem]">
                   {plan.retention} días
@@ -141,9 +142,12 @@ export function PlanList({
                 {plan.type === 'tenant' && plan.tenantId ? (
                   <span>Tenant: {tenantNames[plan.tenantId] ?? plan.tenantId}</span>
                 ) : null}
-                <span>{scheduleLabel(plan.schedule)}</span>
-                <span>Último: {formatDate(plan.lastRunAt)}</span>
-                <span>Próximo: {formatDate(plan.nextRunAt)}</span>
+                <span><span>Horario configurado:</span>{' '}<span>{scheduleLabel(plan.schedule)}</span></span>
+                <span>Zona de ejecución: no informada</span>
+                <span>Última fecha registrada: {formatDate(plan.lastRunAt)}</span>
+                <span>Próxima fecha registrada: {formatDate(plan.nextRunAt)}</span>
+                <span>Fechas en la zona horaria del navegador</span>
+                {!plan.enabled && <span>Plan deshabilitado: la fecha registrada no garantiza ejecución</span>}
               </div>
             </div>
 
