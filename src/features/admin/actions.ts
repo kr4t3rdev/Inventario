@@ -595,8 +595,8 @@ export const getAdminTenantsAction = withAction(getAdminTenants);
 
 
 export const getAdminSystemHealthAction = withAction(
-	async (input: void): Promise<Record<string, unknown>> => {
-		const data = await getAdminHealth(input);
+	async (input: void, user: AuthenticatedUser): Promise<Record<string, unknown>> => {
+		const data = await getAdminHealth(input, user);
 		return {
 			...data,
 			readEvidence: {

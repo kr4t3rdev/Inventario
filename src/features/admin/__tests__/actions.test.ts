@@ -570,6 +570,7 @@ describe('Admin Server Actions', () => {
       vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
       vi.mocked(prisma.user.count).mockRejectedValueOnce(new Error('Lectura sintética fallida'));
       const r = await getAdminSystemHealthAction();
+      expect(prisma.user.count).toHaveBeenCalledTimes(1);
       expect(r.success).toBe(false);
       expect(r).not.toHaveProperty('data.readEvidence');
     });
