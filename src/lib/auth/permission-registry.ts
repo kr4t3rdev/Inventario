@@ -158,6 +158,13 @@ export const PERMISSION_REGISTRY: PermissionDef[] = [
 		sensitive: true,
 	},
 	{
+		key: 'inventario.conteos.capturar',
+		label: 'Capturar conteos físicos',
+		description: 'Descargar y registrar una pasada ciega de un conteo físico móvil.',
+		category: 'inventario',
+		defaultRoles: ['manager', 'economico'],
+	},
+	{
 		key: 'inventario.ajustes.aplicar',
 		label: 'Aplicar ajustes de existencias',
 		description: 'Aplicar un ajuste directo de inventario desde la aplicación móvil.',

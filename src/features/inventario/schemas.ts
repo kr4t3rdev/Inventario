@@ -78,6 +78,16 @@ export const registrarConteoSchema = z.object({
 });
 export type RegistrarConteoInput = z.infer<typeof registrarConteoSchema>;
 
+export const capturaConteoMovilSchema = z.strictObject({
+	conteoId: z.string().min(1).max(200),
+	pasada: z.union([z.literal(1), z.literal(2)]),
+	lineas: z.array(z.strictObject({
+		productoId: z.string().min(1).max(200),
+		cantidad: z.number().int().min(0).max(2_147_483_647),
+	})).min(1),
+});
+export type CapturaConteoMovilInput = z.infer<typeof capturaConteoMovilSchema>;
+
 export const conciliarConteoSchema = z.object({
 	conteoId: z.string().min(1),
 	// Puede ir vacío cuando ambas capturas coinciden en todas las líneas;

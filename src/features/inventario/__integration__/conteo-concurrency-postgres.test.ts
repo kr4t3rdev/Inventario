@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Client } from 'pg';
+import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import type { Prisma } from '@/generated/prisma/client';
@@ -9,6 +10,7 @@ import { cancelarConteoAction, conciliarConteoAction, getConteoLineasAction, ini
 import { anularAjusteAction, createAjusteAction } from '@/features/inventario/actions-ajustes';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
+import { GET, POST } from '@/app/api/mobile/v1/stock-counts/route';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import {
   assertDisposableDatabase, assertDisposableDatabaseIdentity,
@@ -19,6 +21,7 @@ const control = vi.hoisted(() => ({
   lecturas: [] as Array<{ leida: () => void; continuar: Promise<void> }>,
 }));
 vi.mock('@/lib/server-actions/get-current-user', () => ({ getCurrentUser: async () => control.user }));
+vi.mock('@/lib/auth-middleware', () => ({ authenticateUser: async () => ({ user: control.user }) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/prisma', async (importOriginal) => {
   const { prisma: real } = await importOriginal<typeof import('@/lib/prisma')>();
@@ -97,6 +100,7 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
         await tx.stockMoveLine.deleteMany({ where });
         await tx.$executeRaw`ALTER TABLE "StockMoveLine" ENABLE TRIGGER "stock_move_line_no_delete"`;
       });
+      await prisma.conteoMovilRecibo.deleteMany({ where });
       await prisma.conteoInventario.deleteMany({ where });
       await prisma.ajusteInventario.deleteMany({ where });
       await prisma.producto.deleteMany({ where });
@@ -134,6 +138,49 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     ]);
     return { estado: doc.estado, saldo: saldo.cantidad, ajustes, kardex: kardex.map(x => x.cantidad) };
   }
+
+  it('descarga pasadas ciegas y recupera su recibo sin registrar otra pasada', async () => {
+    const { conteoId, productoId, stockId } = await fixture(0, true);
+    await prisma.conteoInventario.update({ where: { id: conteoId }, data: { estado: 'BORRADOR' } });
+    await prisma.conteoLinea.updateMany({ where: { conteoId, tenantId }, data: { conteo1: null, conteo2: null } });
+    const original = control.user!;
+    const url = new URL('https://example.test/api/mobile/v1/stock-counts');
+    url.searchParams.set('conteoId', conteoId);
+    const descargar = () => GET(new NextRequest(url));
+    const enviar = (pasada: number, cantidad: number, clave: string) => POST(new NextRequest(url, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': clave },
+      body: JSON.stringify({ conteoId, pasada, lineas: [{ productoId, cantidad }] }),
+    }));
+    try {
+      const primera = await descargar();
+      expect(primera.status).toBe(200);
+      const hoja = await primera.json();
+      expect(hoja.conteo.pasada).toBe(1);
+      expect(Object.keys(hoja.productos[0]).sort()).toEqual(['codigoInterno', 'codigoNegocio', 'id', 'nombre']);
+
+      const clave = randomUUID();
+      const respuestas = await Promise.all([enviar(1, 0, clave), enviar(1, 0, clave)]);
+      expect(respuestas.map(({ status }) => status)).toEqual([200, 200]);
+      expect(await respuestas[1].json()).toEqual({ id: clave, conteoId, pasada: 1 });
+      expect((await enviar(1, 1, clave)).status).toBe(409);
+      expect((await descargar()).status).toBe(422);
+      const mismo = await enviar(2, 0, randomUUID());
+      expect(await mismo.json()).toMatchObject({ code: 'MISMO_CONTADOR' });
+
+      control.user = { ...original, userId: 'segundo-contador', tenantRole: 'economico' };
+      expect((await (await descargar()).json()).conteo.pasada).toBe(2);
+      const desactualizada = await enviar(1, 0, randomUUID());
+      expect(await desactualizada.json()).toMatchObject({ code: 'ESTADO_INVALIDO' });
+      expect((await enviar(2, 0, randomUUID())).status).toBe(200);
+      expect(await balance(conteoId, stockId)).toEqual({
+        estado: 'CONTEO_2', saldo: 10, ajustes: 0, kardex: [],
+      });
+      expect(await prisma.conteoMovilRecibo.count({ where: { tenantId, conteoId } })).toBe(2);
+    } finally {
+      control.user = original;
+    }
+  });
 
   it('#09: dos conciliaciones que leyeron CONTEO_2 aplican una sola diferencia', async () => {
     const { conteoId, stockId } = await fixture();

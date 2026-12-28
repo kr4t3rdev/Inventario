@@ -20,6 +20,14 @@ describe('route-permissions (PG-05 T5)', () => {
     expect(getPermissionByKey('inventario.ajustes.aplicar')?.defaultRoles).toEqual(['manager']);
   });
 
+  it('protege las pasadas móviles con el permiso de captura', () => {
+    const path = '/api/mobile/v1/stock-counts';
+    expect(getMobilePermissionKey(path, 'GET')).toBe('inventario.conteos.capturar');
+    expect(getMobilePermissionKey(path, 'POST')).toBe('inventario.conteos.capturar');
+    expect(getPermissionByKey('inventario.conteos.capturar')?.defaultRoles)
+      .toEqual(['manager', 'economico']);
+  });
+
   it('mapea las rutas de facturas (GET) a ventas.facturas.consultar', () => {
     expect(getRoutePermissionKey('/api/facturas/abc123', 'GET')).toBe(
       'ventas.facturas.consultar',

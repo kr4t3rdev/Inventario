@@ -20,18 +20,7 @@ import {
 } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { Prisma } from '@/generated/prisma/client';
-
-async function validarUbicacionConteo(tx: Pick<Prisma.TransactionClient, 'almacen' | 'puntoDeVenta' | 'ubicacion'>,
-	tenantId: string, tipo: 'almacen' | 'punto_venta', ubicacionId: string, hojaId?: string | null) {
-	const ubicacion = tipo === 'almacen'
-		? await tx.almacen.findFirst({ where: { tenantId, almacenId: ubicacionId }, select: { almacenId: true } })
-		: await tx.puntoDeVenta.findFirst({ where: { tenantId, pvId: ubicacionId }, select: { pvId: true } });
-	if (!ubicacion) throw new ActionError('Ubicación no encontrada', 'NOT_FOUND');
-	if (hojaId && (tipo !== 'almacen' || !await tx.ubicacion.findFirst({
-		where: { id: hojaId, tenantId, almacenId: ubicacionId, children: { none: {} } },
-		select: { id: true },
-	}))) throw new ActionError('Ubicación hija no encontrada', 'NOT_FOUND');
-}
+import { registrarCapturaConteo, validarUbicacionConteo } from './services/captura-conteo';
 
 type SaldoConteo = { productoId: string; cantidad: number; cantidadReservada: number };
 
@@ -190,97 +179,7 @@ export const iniciarConteoAction = withAction(
  */
 export const registrarConteoAction = withAction(
 	async (input: RegistrarConteoInput, user: AuthenticatedUser) => {
-		const parsed = registrarConteoSchema.parse(input);
-		const tenantId = requireTenant(user);
-		requireFeature(user, 'conteo-fisico', 'registrar capturas de conteo');
-
-		const conteo = await prisma.conteoInventario.findFirst({
-			where: { id: parsed.conteoId, tenantId },
-		});
-		if (!conteo) throw new ActionError('Conteo no encontrado', 'NOT_FOUND');
-		if (!['BORRADOR', 'CONTEO_1'].includes(conteo.estado)) {
-			throw new ActionError(
-				`El conteo está en estado ${conteo.estado} y no acepta capturas.`,
-				'ESTADO_INVALIDO',
-			);
-		}
-
-		const esSegundaCaptura = conteo.estado === 'CONTEO_1';
-
-		return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-			const estado = esSegundaCaptura ? 'CONTEO_2' : 'CONTEO_1';
-			const { count } = await tx.conteoInventario.updateMany({
-				where: { id: conteo.id, tenantId, estado: conteo.estado },
-				data: { estado },
-			});
-			if (count !== 1) {
-				throw new ActionError('El conteo cambió de estado antes de registrar la captura.', 'ESTADO_INVALIDO');
-			}
-
-			await validarUbicacionConteo(tx, tenantId, tipoUbicacionSchema.parse(conteo.tipoUbicacion),
-				conteo.ubicacionId, conteo.ubicacionHijaId);
-			const previas = await tx.conteoLinea.findMany({
-				where: { conteoId: conteo.id },
-				select: { tenantId: true, productoId: true, usuario1Id: true, conteo1: true },
-			});
-			const idsEsperados = new Set<string>(
-				previas.map((linea: { productoId: string }) => linea.productoId),
-			);
-			const productos = await tx.producto.findMany({
-				where: { tenantId, id: { in: [...idsEsperados] } }, select: { id: true },
-			});
-			const idsValidos = new Set(productos.map(p => p.id));
-			if (previas.some(l => l.tenantId !== tenantId || !idsValidos.has(l.productoId))) {
-				throw new ActionError('El conteo contiene referencias de producto inválidas.', 'NOT_FOUND');
-			}
-			const idsRecibidos = new Set<string>(parsed.lineas.map((linea) => linea.productoId));
-
-			if (idsRecibidos.size !== parsed.lineas.length) {
-				throw new ActionError(
-					'Cada producto debe aparecer una sola vez.',
-					'PRODUCTO_DUPLICADO',
-				);
-			}
-			if ([...idsRecibidos].some((productoId) => !idsEsperados.has(productoId))) {
-				throw new ActionError(
-					'La captura incluye un producto fuera del conteo.',
-					'PRODUCTO_FUERA_CONTEO',
-				);
-			}
-			if ([...idsEsperados].some((productoId) => !idsRecibidos.has(productoId))) {
-				throw new ActionError(
-					'Debes capturar todos los productos del conteo.',
-					'CAPTURA_INCOMPLETA',
-				);
-			}
-
-			if (esSegundaCaptura) {
-				if (previas.some(l => l.conteo1 === null || !l.usuario1Id)) {
-					throw new ActionError('Falta la primera captura completa.', 'CAPTURA_INCOMPLETA');
-				}
-				const idsPrimerUsuario = new Set(
-					previas.map(l => l.usuario1Id).filter(Boolean),
-				);
-				if (idsPrimerUsuario.has(user.userId)) {
-					throw new ActionError(
-						'La segunda captura debe registrarla una persona distinta a la primera.',
-						'MISMO_CONTADOR',
-					);
-				}
-			}
-
-			for (const linea of parsed.lineas) {
-				const actualizada = await tx.conteoLinea.updateMany({
-					where: { conteoId: conteo.id, tenantId, productoId: linea.productoId },
-					data: esSegundaCaptura
-						? { conteo2: linea.cantidad, usuario2Id: user.userId }
-						: { conteo1: linea.cantidad, usuario1Id: user.userId },
-				});
-				if (actualizada.count !== 1) throw new ActionError('La línea de conteo cambió.', 'CONFLICT');
-			}
-
-			return tx.conteoInventario.findFirstOrThrow({ where: { id: conteo.id, tenantId } });
-		});
+		return registrarCapturaConteo(registrarConteoSchema.parse(input), user);
 	},
 );
 

@@ -879,6 +879,18 @@ model ConteoInventario {
   @@index([tenantId, ubicacionHijaId])
 }
 
+/// Recibo de una captura móvil; se confirma en la misma transacción que la pasada.
+model ConteoMovilRecibo {
+  tenantId String
+  userId   String
+  clave    String @db.Uuid
+  huella   String
+  conteoId String
+  pasada   Int
+
+  @@id([tenantId, userId, clave])
+}
+
 /// Línea de producto dentro de un conteo ciego en dos pasadas.
 model ConteoLinea {
   id           String            @id @default(cuid())
