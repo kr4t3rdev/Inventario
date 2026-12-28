@@ -1,0 +1,55 @@
+{
+  "scope": "static-inventory-only",
+  "baseReviewed": "155727dd23ce69ee8e9b0f2d0035dc6986d2542a",
+  "requirements": [
+    {"id": "B1", "expectation": "Una última unidad; stock y movimientos coherentes", "coverage": "documented-case",
+      "sources": [
+        {"path": "src/features/contabilidad/__integration__/initialization-inventory-sale-postgres.test.ts", "kind": "postgres", "case": "Un ganador, cantidades y movimientos según el resultado"}
+      ], "outstanding": "Vincular resultado de ejecución exacto; inventario estático no lo acredita"},
+    {"id": "B2", "expectation": "Reintento de venta sin duplicar documento, stock, cobro o ledger", "coverage": "partial",
+      "sources": [
+        {"path": "src/features/ventas/__integration__/venta-formal-rollback-postgres.test.ts", "kind": "postgres", "case": "Rollback y reintento posterior con efectos únicos"},
+        {"path": "src/features/ventas/__integration__/r19-delivered-billing-postgres.test.ts", "kind": "postgres", "case": "Entrega conciliada no se cobra dos veces"},
+        {"path": "src/features/venta-servicios/__integration__/service-idempotency-postgres.test.ts", "kind": "postgres", "case": "Replay de servicio conserva IDs persistidos"}
+      ], "outstanding": "No consta aquí un caso conjunto de creación POS ya confirmada tras respuesta perdida"},
+    {"id": "B3", "expectation": "Precio cliente, punto de venta, predeterminado, base", "coverage": "partial",
+      "sources": [
+        {"path": "src/features/ventas/__tests__/precio-venta-resolver.test.ts", "kind": "unit", "case": "Precedencia y fuente explícitas"},
+        {"path": "e2e/pos-lista-precio-cliente.spec.ts", "kind": "manual-e2e", "case": "Transiciones parciales de precio en POS"}
+      ], "outstanding": "Certificar las cuatro transiciones en navegador; no confundir con cobertura unit"},
+    {"id": "B4", "expectation": "Traslado conserva cantidades y Kardex", "coverage": "documented-case",
+      "sources": [
+        {"path": "src/features/transferencias/__integration__/ronda2-postgres.test.ts", "kind": "postgres", "case": "Recepción cruzada, edición obsoleta y reintento sin duplicados"}
+      ], "outstanding": "Vincular ejecución exacta y resultado por suite"},
+    {"id": "B5", "expectation": "FIFO conserva costo y asignaciones por lote", "coverage": "partial",
+      "sources": [
+        {"path": "src/features/compras-productos/__integration__/fifo-round9-postgres.test.ts", "kind": "postgres", "case": "Asignaciones concurrentes, valoración parcial y orden temporal"},
+        {"path": "src/features/contabilidad/__integration__/initialization-inventory-sale-postgres.test.ts", "kind": "postgres", "case": "POS multilínea conserva cantidad, costo y Kardex"}
+      ], "outstanding": "Completar evidencia de variantes pedidos y ofertas; no inferir cobertura por nombre"},
+    {"id": "B6", "expectation": "Devoluciones conservan cantidades y centavos", "coverage": "documented-case",
+      "sources": [
+        {"path": "src/features/ventas/__integration__/devolucion-fifo.test.ts", "kind": "postgres", "case": "Reparto centavos, replay único y sobredevolución concurrente"}
+      ], "outstanding": "Vincular ejecución exacta y resultado por suite"},
+    {"id": "B7", "expectation": "Venta física multimoneda y devolución preservan evidencia y redondeo", "coverage": "partial",
+      "sources": [
+        {"path": "src/features/contabilidad/__integration__/r19-pending-sales-fx-postgres.test.ts", "kind": "postgres", "case": "Lectores web/móvil conservan pagado y pendiente"},
+        {"path": "src/features/contabilidad-formal/__tests__/posting-engine.test.ts", "kind": "unit", "case": "Principal, diferencia cambiaria y líneas contables"}
+      ], "outstanding": "No consta matriz integral de venta física FX y devolución con costo y redondeo"},
+    {"id": "B8", "expectation": "Equilibrio contable, reversión y rollback", "coverage": "documented-case",
+      "sources": [
+        {"path": "src/features/ventas/__integration__/devolucion-formal-rollback-postgres.test.ts", "kind": "postgres", "case": "Efectos únicos, replay y debe/haber equilibrados"},
+        {"path": "src/features/contabilidad-formal/__integration__/mayor-reverso-postgres.test.ts", "kind": "postgres", "case": "Saldo inicial, movimiento reverso y saldo final"}
+      ], "outstanding": "Vincular ejecución exacta y resultado por suite"},
+    {"id": "B9", "expectation": "Aceptación de permisos, licencias y alcance por empresa", "coverage": "not-evidenced",
+      "sources": [], "outstanding": "Revisión de aceptación independiente autorizada; no incluida en esta auditoría estática"},
+    {"id": "M1", "expectation": "Migrar PostgreSQL desechable desde vacío", "coverage": "documented-case",
+      "sources": [
+        {"path": ".github/workflows/integration.yml", "kind": "workflow", "case": "Prisma generate, migrate deploy e integración ordinaria"}
+      ], "outstanding": "No demuestra continuidad de datos históricos ni recuperación"},
+    {"id": "M2", "expectation": "Migrar versión anterior con historial sintético y conservar relaciones, stock, costos y saldos", "coverage": "partial",
+      "sources": [
+        {"path": "prisma/__tests__/integration-schema-core-migration.test.ts", "kind": "unit", "case": "Contratos de migración del esquema"},
+        {"path": "src/features/contabilidad/services/__integration__/accounting-obligation-tenant-ownership-migration.test.ts", "kind": "postgres", "case": "Caso específico de migración de propiedad contable"}
+      ], "outstanding": "Ensayo sistemático sobre versión anterior representativa, verificación de invariantes y revisión de compatibilidad"}
+  ]
+}

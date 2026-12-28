@@ -49,6 +49,16 @@ test.describe('POS — lista de precios del cliente (LP-1.4)', () => {
 			.filter({ hasText: 'Seleccionar punto de venta' });
 		await expect(pvTrigger).toBeVisible({ timeout: 20_000 });
 		await pvTrigger.click();
+		// Comprobar primero una caja con lista propia y un artículo sin listas.
+		await page.getByRole('option', { name: 'E2E Caja Tarifada', exact: true }).click();
+		const buscarTarifa = page.getByPlaceholder('Buscar productos...');
+		await expect(buscarTarifa).toBeEnabled({ timeout: 15_000 });
+		await buscarTarifa.fill('E2E Aceite Volumen');
+		await page.getByRole('button', { name: 'Vista de lista', exact: true }).click();
+		await expect(page.getByText('$160.00').first()).toBeVisible({ timeout: 15_000 });
+		await buscarTarifa.fill('E2E Arroz Masa');
+		await expect(page.getByText('$140.00').first()).toBeVisible({ timeout: 15_000 });
+		await page.getByRole('combobox').filter({ hasText: 'E2E Caja Tarifada' }).click();
 		const opcionPv = page.getByRole('option', { name: 'E2E Punto de Venta' });
 		await expect(opcionPv).toBeVisible();
 		await opcionPv.click();
