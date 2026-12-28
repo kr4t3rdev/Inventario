@@ -568,6 +568,7 @@ export const VentaMutationService = {
 
     const usaCaja = (parsed.montoEfectivo ?? 0) > 0;
     const usaBanco = (parsed.montoTarjeta ?? 0) > 0 || (parsed.montoTransferencia ?? 0) > 0;
+    const cobroMixtoMovil = receipt && !esPedido && usaCaja && usaBanco;
 
     if (!esPedido) {
       const metodos = {
@@ -593,7 +594,14 @@ export const VentaMutationService = {
         throw new ActionError('El método o los importes del cobro no coinciden con el total de la venta.',
           parsed.cuponCodigo ? 'CUPON_TOTAL_INCONSISTENTE' : 'COBRO_INCONSISTENTE');
       }
-      if (facturaPositiva && !facturaPendiente && usaCaja && usaBanco) {
+      if (cobroMixtoMovil && (!facturaPositiva || facturaPendiente ||
+        ((metodos.TARJETA > 0) === (metodos.TRANSFERENCIA > 0)))) {
+        throw new ActionError(
+          'El cobro mixto requiere facturación, cliente y un solo medio bancario.',
+          'COBRO_INCONSISTENTE',
+        );
+      }
+      if (!cobroMixtoMovil && facturaPositiva && !facturaPendiente && usaCaja && usaBanco) {
         throw new ActionError('La factura no admite combinar caja y banco en una sola conciliación.',
           'COBRO_MIXTO_NO_CONFIGURADO');
       }
@@ -866,6 +874,10 @@ export const VentaMutationService = {
             observaciones: parsed.observaciones,
             tipoVencimiento: vencimiento,
             claseTesoreria: facturaPendiente ? undefined : usaCaja ? 'caja' : 'banco',
+            ...(cobroMixtoMovil ? { cobroMixto: {
+              efectivo: parsed.montoEfectivo ?? 0,
+              banco: (parsed.montoTarjeta ?? 0) + (parsed.montoTransferencia ?? 0),
+            } } : {}),
             fechaVencimiento: parsed.fechaVencimiento || undefined,
             cuentaBancariaId: parsed.cuentaBancariaId || undefined,
             fechaEmision: factura.fechaEmision,

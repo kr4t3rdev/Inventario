@@ -39,6 +39,7 @@ function createTxMock() {
       findUnique: vi.fn()
     },
     cuentaBancaria: {
+      findMany: vi.fn(),
       findFirst: vi.fn(),
       update: vi.fn()
     },
@@ -60,6 +61,35 @@ describe('facturacion-ventas-workflow', () => {
     expect(normalizeTipoVencimiento('contra_entrega')).toBe('contra_pago')
     expect(normalizeTipoVencimiento('plazo_30')).toBe('plazo')
     expect(normalizeTipoVencimiento('credito')).toBe('fecha')
+  })
+
+  it('separa caja y banco antes de marcar pagada la factura mixta', async () => {
+    const tx = createTxMock()
+    tx.tipoPago.findMany.mockResolvedValue([
+      { tipoId: 'efectivo', cuentaDefecto: 'caja' },
+      { tipoId: 'transferencia', cuentaDefecto: 'banco' },
+    ])
+    tx.cuentaBancaria.findMany.mockResolvedValueOnce([
+      { cuentaId: 'caja', moneda: 'CUP', tipoCuenta: 'EFECTIVO' },
+    ]).mockResolvedValueOnce([
+      { cuentaId: 'banco', moneda: 'CUP', tipoCuenta: 'CORRIENTE' },
+    ])
+    tx.reconciliacionVenta.create.mockImplementation(async ({ data }) => ({
+      ...data, reconciliacionId: `rec-${data.cuentaId}`,
+    }))
+    await applyFacturacionCobroWorkflow(tx as never, {
+      ventaId: 'venta', facturaId: 'factura', clienteId: 'cliente', montoTotal: 165,
+      usuarioId: 'u', tenantId: 't', cobroMixto: { efectivo: 65, banco: 100 },
+    })
+    expect(tx.reconciliacionVenta.create.mock.calls.map(([{ data }]) => [
+      data.cuentaId, data.monto, data.idTransferencia,
+    ])).toEqual([['caja', 65, 'AUTO-factura-CAJA'], ['banco', 100, 'AUTO-factura-BANCO']])
+    expect(emitirVentaContado).toHaveBeenCalledTimes(2)
+    expect(tx.factura.update).toHaveBeenCalledExactlyOnceWith({
+      where: { idFactura: 'factura' },
+      data: { estado: 'PAGADA', fechaVencimiento: null, cuentaBancariaId: null },
+    })
+    expect(tx.cuentaPorCobrar.upsert).not.toHaveBeenCalled()
   })
 
   it('resuelve plazo a 30 dias', () => {

@@ -77,6 +77,7 @@ export interface FacturacionCobroWorkflowParams {
   fechaVencimiento?: string | null
   cuentaBancariaId?: string | null
   claseTesoreria?: 'caja' | 'banco'
+  cobroMixto?: { efectivo: number; banco: number }
   /** La oferta con turno no trae medio POS: persistirlo desde tesorería verificable. */
   registrarMedioTurno?: boolean
   /**
@@ -341,11 +342,35 @@ export async function applyFacturacionCobroWorkflow(
   const tipoVencimiento = params.tipoVencimiento
     ? normalizeTipoVencimiento(params.tipoVencimiento)
     : (params.fechaVencimiento ? 'fecha' : 'contra_pago')
+
+  const mixto = params.cobroMixto
+  if (mixto && (tipoVencimiento !== 'contra_pago' || params.registrarMedioTurno
+    || !Number.isSafeInteger(mixto.efectivo) || !Number.isSafeInteger(mixto.banco)
+    || mixto.efectivo <= 0 || mixto.banco <= 0 || mixto.efectivo + mixto.banco !== montoTotal)) {
+    throw new ActionError('Los importes del cobro mixto no coinciden con la factura.', 'COBRO_INCONSISTENTE')
+  }
   
   const fechaVencimiento = resolveFechaVencimiento(
     tipoVencimiento,
     params.fechaVencimiento
   )
+
+  if (tipoVencimiento === 'contra_pago' && mixto) {
+    const caja = await resolverTesoreriaPos(tx, {
+      ...params, claseTesoreria: 'caja', cuentaBancariaId: null,
+    })
+    const banco = await resolverTesoreriaPos(tx, { ...params, claseTesoreria: 'banco' })
+    const fechaReconciliacion = new Date()
+    const referencia = `AUTO-${params.facturaId.slice(-8)}`
+    const reconciliacionId = await registrarCobroContado(tx, params, caja, mixto.efectivo,
+      `${referencia}-CAJA`, fechaReconciliacion)
+    await registrarCobroContado(tx, params, banco, mixto.banco, `${referencia}-BANCO`, fechaReconciliacion)
+    await tx.factura.update({
+      where: { idFactura: params.facturaId },
+      data: { estado: 'PAGADA', fechaVencimiento: null, cuentaBancariaId: null },
+    })
+    return { tipoVencimiento, reconciliacionId }
+  }
 
   if (tipoVencimiento === 'contra_pago') {
     const medioTurno = params.registrarMedioTurno ? await resolveOfferShiftPayment(tx, params) : null
@@ -354,8 +379,34 @@ export async function applyFacturacionCobroWorkflow(
       : await resolveCuentaYTipoPago(tx, params.cuentaBancariaId, params.tenantId))
     if (medioTurno) await persistShiftPayment(tx, params, medioTurno.medio, montoTotal)
     const referenciaCobro = `AUTO-${params.facturaId.slice(-8)}`
+    const reconciliacionId = await registrarCobroContado(
+      tx, params, { cuenta, tipoPago }, montoTotal, referenciaCobro, new Date()
+    )
+    await tx.factura.update({
+      where: { idFactura: params.facturaId },
+      data: {
+        estado: 'PAGADA',
+        fechaVencimiento: null,
+        ...(params.claseTesoreria ? { cuentaBancariaId: cuenta.cuentaId } : {}),
+      }
+    })
+    return { tipoVencimiento, reconciliacionId }
+  }
 
-    const fechaReconciliacion = new Date()
+  if (params.registrarMedioTurno) await persistShiftPayment(tx, params, 'CREDITO', montoTotal)
+
+  return registrarVentaCredito(tx, params, montoTotal, tipoVencimiento, fechaVencimiento)
+}
+
+/** @description Registra una parte del cobro al contado en su propia cuenta. */
+async function registrarCobroContado(
+  tx: Prisma.TransactionClient,
+  params: FacturacionCobroWorkflowParams,
+  { cuenta, tipoPago }: CuentaTipoPagoResolucion,
+  montoTotal: number,
+  referenciaCobro: string,
+  fechaReconciliacion: Date,
+): Promise<string> {
     const politica = await tx.tenantAccountingPolicy.findUnique({
       where: { tenantId: params.tenantId },
       select: { functionalCurrencyCode: true }
@@ -427,15 +478,6 @@ export async function applyFacturacionCobroWorkflow(
       }
     })
 
-    await tx.factura.update({
-      where: { idFactura: params.facturaId },
-      data: {
-        estado: 'PAGADA',
-        fechaVencimiento: null,
-        ...(params.claseTesoreria ? { cuentaBancariaId: cuenta.cuentaId } : {}),
-      }
-    })
-
     // Capa de contabilidad formal: la venta cobrada al contado no deja cuenta
     // por cobrar (el cobro ocurre en el mismo instante), asi que el asiento
     // debita la tesoreria y acredita el ingreso por ventas. El cobro de una
@@ -459,14 +501,17 @@ export async function applyFacturacionCobroWorkflow(
       }
     )
 
-    return {
-      tipoVencimiento,
-      reconciliacionId: reconciliacion.reconciliacionId
-    }
-  }
+    return reconciliacion.reconciliacionId
+}
 
-  if (params.registrarMedioTurno) await persistShiftPayment(tx, params, 'CREDITO', montoTotal)
-
+/** @description Abre la cuenta por cobrar y registra el ingreso a crédito. */
+async function registrarVentaCredito(
+  tx: Prisma.TransactionClient,
+  params: FacturacionCobroWorkflowParams,
+  montoTotal: number,
+  tipoVencimiento: TipoVencimientoFactura,
+  fechaVencimiento: Date | null,
+) {
   await tx.cuentaPorCobrar.upsert({
     where: { facturaId: params.facturaId },
     update: {

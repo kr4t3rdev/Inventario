@@ -336,6 +336,57 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     expect(Number(debts[0].montoDeuda)).toBe(15);
   });
 
+  it('confirma ambos cobros mixtos una vez y revierte todo sin cuenta bancaria', async () => {
+    const { clienteId } = await prisma.cliente.create({ data: { tenantId, nombre: randomUUID() } });
+    const stock = { tenantId, productoId: productoValorado, ubicacionId: pvId };
+    const before = await prisma.stockUbicacion.findFirstOrThrow({ where: stock });
+    const key = randomUUID();
+    const input = {
+      puntoDeVentaId: pvId, turnoId, clienteId, metodoPago: 'MIXTO',
+      montoEfectivo: 5, montoRecibidoEfectivo: 8, montoTransferencia: 10,
+      tipoVencimiento: 'contra_pago',
+      items: [{ productoId: productoValorado, cantidad: 1, precioUnitario: 15 }],
+    };
+    await expect(crearVenta(input, key)).rejects.toMatchObject({
+      code: 'CONFIGURACION_COBRO_INVALIDA',
+    });
+    expect(await prisma.factura.count({ where: { tenantId, clienteId } })).toBe(0);
+    expect(await prisma.venta.count({ where: { tenantId, clienteId } })).toBe(0);
+    expect((await prisma.stockUbicacion.findFirstOrThrow({ where: stock })).cantidadDisponible)
+      .toBe(before.cantidadDisponible);
+    const bank = await prisma.cuentaBancaria.create({ data: {
+      cuentaId: randomUUID(), tenantId, nombreBanco: 'Banco de prueba',
+      numeroCuenta: randomUUID(), tipoCuenta: 'CORRIENTE', moneda: 'CUP', saldo: 0,
+    } });
+    await prisma.tipoPago.create({ data: {
+      tenantId, nombre: 'Transferencia', cuentaDefecto: bank.cuentaId,
+    } });
+    const cajaBefore = await prisma.cuentaBancaria.findUniqueOrThrow({
+      where: { cuentaId: bancoId },
+    });
+    const [first, retry] = await Promise.all([crearVenta(input, key), crearVenta(input, key)]);
+    expect(retry.ventaId).toBe(first.ventaId);
+    expect(first).toMatchObject({ cambioDevuelto: 3, turnoId });
+    const payments = await prisma.reconciliacionVenta.findMany({
+      where: { tenantId, ventaId: first.ventaId },
+    });
+    expect(payments).toHaveLength(2);
+    expect(new Map(payments.map(payment => [payment.cuentaId, Number(payment.monto)])))
+      .toEqual(new Map([[bancoId, 5], [bank.cuentaId, 10]]));
+    expect(await prisma.ventaMovilRecibo.count({ where: { tenantId, ventaId: first.ventaId } }))
+      .toBe(1);
+    expect(await prisma.factura.findUnique({ where: { ventaId: first.ventaId } }))
+      .toMatchObject({ estado: 'PAGADA', cuentaBancariaId: null });
+    expect((await prisma.stockUbicacion.findFirstOrThrow({ where: stock })).cantidadDisponible)
+      .toBe(before.cantidadDisponible - 1);
+    const [cajaAfter, bankAfter] = await Promise.all(
+      [bancoId, bank.cuentaId].map(cuentaId =>
+        prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId } })),
+    );
+    expect(Number(cajaAfter.saldo) - Number(cajaBefore.saldo)).toBe(5);
+    expect(Number(bankAfter.saldo)).toBe(10);
+  });
+
   it('no traslada el efectivo a otro turno ni crea una venta sin turno explícito', async () => {
     const closed = await prisma.turnoPuntoVenta.create({
       data: { tenantId, puntoDeVentaId: pvId, estado: 'CERRADO', fechaCierre: new Date() },
