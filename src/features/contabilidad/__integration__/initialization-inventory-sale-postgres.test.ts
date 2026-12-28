@@ -325,12 +325,14 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
       await prisma.ventaItem.deleteMany({ where: { venta: { tenantId } } });
       await prisma.reconciliacionVenta.deleteMany({ where: { tenantId } });
       await prisma.venta.deleteMany({ where: { tenantId } });
+      await prisma.oferta.deleteMany({ where: { tenantId } });
       await prisma.inventarioInicialFuente.deleteMany({ where: { tenantId } });
       await prisma.lote.deleteMany({ where: { tenantId } });
       await prisma.stockUbicacion.deleteMany({ where: { tenantId } });
       await prisma.ajusteInventario.deleteMany({ where: { tenantId } });
       await prisma.transferencia.deleteMany({ where: { tenantId } });
       await prisma.producto.deleteMany({ where: { tenantId } });
+      await prisma.productoPlantilla.deleteMany({ where: { tenantId } });
       await prisma.ubicacion.deleteMany({ where: { tenantId } });
       await prisma.almacen.deleteMany({ where: { tenantId } });
       await prisma.categoria.deleteMany({ where: { tenantId } });
@@ -1050,6 +1052,103 @@ describe('venta posterior y devolución sobre inventario inicial — PostgreSQL'
     });
     expect(asiento.lineas.reduce((sum, linea) => sum + Number(linea.debe), 0)).toBe(525);
     expect(asiento.lineas.reduce((sum, linea) => sum + Number(linea.haber), 0)).toBe(525);
+  });
+
+  it('conserva el SKU físico desde oferta y pedido hasta factura y devolución', async () => {
+    const { tenantId, user } = await makeTenant();
+    const { categoria, almacen, pv, cliente } = await makeInventorySetup(tenantId);
+    const features = { 'contabilidad-formal': true, contabilidad: true, productos: true,
+      variantes: true, ofertas: true, 'ventas-pedidos': true, 'ventas-pos': true,
+      'turnos-pos': true, facturacion: true, 'ventas-factura': true, 'cuentas-cobrar': true };
+    await prisma.tenantLicense.updateMany({ where: { tenantId, activa: true }, data: { features } });
+    const userCtx = { ...user, planFeatures: features } as unknown as AuthenticatedUser;
+    auth.user = userCtx;
+    const { createPlantillaVariantesAction } = await import('@/features/productos/actions-variantes');
+    const plantilla = expectActionSuccess(await createPlantillaVariantesAction({
+      nombrePlantilla: 'QA variante', nombreProducto: 'QA camiseta',
+      skuPrefijo: 'QA-' + tenantId.slice(0, 8), atributos: [{ nombre: 'Talla', valores: ['M', 'L'] }],
+      precioCosto: 25, precioVenta: 500, stockInicial: 0, stockMinimo: 0,
+      categoriaId: categoria.catId, almacenId: almacen.almacenId, precios: [],
+    })).data;
+    expect(plantilla.productos).toHaveLength(2);
+    const [elegida, hermana] = plantilla.productos;
+    expect(elegida.id).not.toBe(hermana.id);
+    expect(elegida.sku).not.toBe(hermana.sku);
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id: elegida.id } })).toMatchObject({
+      esVariante: true, plantillaId: plantilla.id, stock: 0,
+    });
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id: hermana.id } })).toMatchObject({
+      esVariante: true, plantillaId: plantilla.id, stock: 0,
+    });
+    expectActionSuccess(await initialize(inventoryRequest(tenantId, elegida.id, almacen.almacenId)));
+    expectActionSuccess(await createTransferenciaAction({
+      productos: [{ productoId: elegida.id, cantidad: 2 }],
+      tipoOrigen: 'almacen', origenId: almacen.almacenId, tipoDestino: 'punto_venta',
+      destinoId: pv.pvId, estado: 'COMPLETADA',
+    }));
+    await prisma.turnoPuntoVenta.create({ data: { tenantId, puntoDeVentaId: pv.pvId,
+      fondoInicialCup: 0, fondoInicialUsd: 0, estado: 'ABIERTO', tipo: 'NORMAL' } });
+    const stock = () => prisma.stockUbicacion.findUniqueOrThrow({ where: {
+      productoId_tipoUbicacion_ubicacionId: { productoId: elegida.id, tipoUbicacion: 'punto_venta', ubicacionId: pv.pvId },
+    } });
+    expect((await stock()).cantidadDisponible).toBe(2);
+
+    const { createOfertaAction, convertirOfertaAPedidoAction } = await import('@/features/ofertas/actions');
+    const oferta = expectActionSuccess(await createOfertaAction({ clienteId: cliente.clienteId,
+      subtotal: 1000, impuestos: 0, total: 1000, items: [{ productoId: elegida.id, cantidad: 2 }],
+    })).data;
+    const ofertaPersistida = await prisma.oferta.findUniqueOrThrow({ where: { id: oferta.id }, include: { items: true } });
+    expect(ofertaPersistida.items).toMatchObject([{ productoId: elegida.id, cantidad: 2 }]);
+    expect(Number(ofertaPersistida.total)).toBe(1000);
+    const convertir = () => convertirOfertaAPedidoAction({ ofertaId: oferta.id, puntoDeVentaId: pv.pvId });
+    const pedido = expectActionSuccess(await convertir()).data;
+    expect(expectActionSuccess(await convertir()).data).toEqual({ ventaId: pedido.ventaId, creado: false });
+    const venta = await prisma.venta.findUniqueOrThrow({ where: { ventaId: pedido.ventaId }, include: { items: true } });
+    expect(venta).toMatchObject({ estado: 'PEDIDO', ofertaId: oferta.id, total: 1000,
+      items: [{ productoId: elegida.id, cantidad: 2, precioUnitario: 500, total: 1000 }] });
+    const ventaItemId = venta.items[0].id;
+    expect((await stock()).cantidadDisponible).toBe(2);
+    expect(await prisma.purchaseAllocation.count({ where: { tenantId, ventaItemId } })).toBe(0);
+    expect(await prisma.factura.count({ where: { tenantId, ventaId: venta.ventaId } })).toBe(0);
+
+    expect(await withTestTenant(tenantId, () => VentaLifecycleService.entregarVenta({
+      ventaId: venta.ventaId, user: userCtx,
+    }))).toMatchObject({ estado: 'ENTREGADA' });
+    expect((await stock()).cantidadDisponible).toBe(0);
+    const asignacion = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId } });
+    const fuente = await prisma.inventarioInicialFuente.findFirstOrThrow({ where: { tenantId, productoId: elegida.id } });
+    expect(asignacion.inventarioInicialFuenteId).toBe(fuente.id);
+    expect(Number(asignacion.fifoCostoFuncional)).toBe(50);
+
+    const factura = await withTestTenant(tenantId, () => VentaLifecycleService.facturarVenta({
+      ventaId: venta.ventaId, input: { metodoPago: 'CREDITO', tipoVencimiento: 'plazo' }, user: userCtx,
+    }));
+    expect(factura.estado).toBe('FACTURADA');
+    const documento = await prisma.factura.findUniqueOrThrow({ where: { idFactura: factura.facturaId } });
+    expect(documento.ventaId).toBe(venta.ventaId);
+    expect(Number(documento.total)).toBe(1000);
+    expect((await stock()).cantidadDisponible).toBe(0);
+
+    const idempotencyKey = randomUUID();
+    const devolver = () => DevolucionVentaService.registrar({ user: userCtx, input: {
+      ventaId: venta.ventaId, items: [{ ventaItemId, cantidad: 1 }], motivo: 'Devolución variante QA',
+      preferenciaFinanciera: 'SALDO_FAVOR', idempotencyKey,
+    } });
+    const dev = await devolver();
+    expect(dev).toMatchObject({ total: 500, aplicadoCxc: 500, saldoFavor: 0, reembolso: 0 });
+    expect(await devolver()).toMatchObject({ devolucionId: dev.devolucionId, repetida: true });
+    expect((await stock()).cantidadDisponible).toBe(1);
+    expect(await prisma.devolucionVentaItem.findFirstOrThrow({ where: { devolucionId: dev.devolucionId } })).toMatchObject({
+      ventaItemId, cantidad: 1,
+    });
+    const restante = await prisma.purchaseAllocation.findFirstOrThrow({ where: { tenantId, ventaItemId } });
+    expect(restante).toMatchObject({ inventarioInicialFuenteId: fuente.id, cantidad: 1 });
+    expect(Number(restante.fifoCostoFuncional)).toBe(25);
+    const deuda = await prisma.cuentaPorCobrar.findUniqueOrThrow({ where: { facturaId: factura.facturaId } });
+    expect(Number(deuda.montoDeuda) - Number(deuda.montoPagado)).toBe(500);
+    expect(await prisma.producto.findUniqueOrThrow({ where: { id: hermana.id } })).toMatchObject({ stock: 0 });
+    expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId: hermana.id } })).toBe(0);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: hermana.id } })).toBe(0);
   });
 
   it('el recorrido real de una fuente de costo cero no revierte en enforce ni postea costo', async () => {
