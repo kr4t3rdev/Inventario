@@ -55,6 +55,48 @@ it('recupera el abono móvil y rechaza otro con saldo anterior aunque haya créd
     .not.toContainEqual(expect.objectContaining({ id: cxcId }));
 });
 
+it.each(['móvil', 'web'] as const)(
+  'conserva un solo cobro cuando móvil y %s intentan cancelar la misma deuda',
+  async (competitor) => {
+    const { ventaId, cxcId } = await withTestTenant(tenantId, () => sale());
+    await withTestTenant(tenantId, () => prisma.tipoPago.update({
+      where: { tipoId: tipoPagoId }, data: { nombre: 'Transferencia', cuentaDefecto: cuentaId },
+    }));
+    const send = (key: string) => collect(new NextRequest(
+      'https://example.test/api/mobile/v1/collections', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({
+          ventaId, id: cxcId, saldo: 100, monto: 100, cuentaId, tipoPagoId,
+          medio: 'TRANSFERENCIA', referencia: key, fecha: date, confirmado: true,
+        }),
+      },
+    ));
+    const bankBalance = () => prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId } });
+    const before = await bankBalance();
+    const key = randomUUID();
+    const competingKey = randomUUID();
+    const [first, second] = await Promise.all([
+      send(key),
+      competitor === 'web'
+        ? reconciliarVentaAction(pay(ventaId, 100, competingKey))
+        : send(competingKey),
+    ]);
+    const secondSucceeded = second instanceof Response ? second.ok : second.success;
+    expect(Number(first.ok) + Number(secondSucceeded)).toBe(1);
+
+    if (first.ok) {
+      expect(await (await send(key)).json()).toEqual(await first.json());
+    } else if (second instanceof Response) {
+      expect(await (await send(competingKey)).json()).toEqual(await second.json());
+    }
+    const debt = await prisma.cuentaPorCobrar.findUniqueOrThrow({ where: { id: cxcId } });
+    expect(debt.montoPagado.toNumber()).toBe(100);
+    expect(Number((await bankBalance()).saldo) - Number(before.saldo)).toBe(100);
+    expect(await prisma.reconciliacionVenta.count({ where: { tenantId, ventaId } })).toBe(1);
+  },
+);
+
 async function sale(total = 100) {
   const venta = await prisma.venta.create({ data: {
     tenantId, puntoDeVentaId: pvId, clienteId, cantidad: 1, total, metodoPago: 'CREDITO',

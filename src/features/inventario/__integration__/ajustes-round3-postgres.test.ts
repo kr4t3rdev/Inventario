@@ -108,6 +108,34 @@ describe('Reversión del ajuste de inventario', () => {
 		expect(await prisma.ajusteInventario.count({ where: { tenantId, productoId } })).toBe(2);
 	});
 
+	it('rechaza uno de dos ajustes distintos basados en la misma versión de stock', async () => {
+		const { saldo, productoId } = await crearAjuste(2, general);
+		const versionStock = versionStockAjuste(saldo);
+		const intentos = [13, 14].map(cantidadContada => ({
+			input: {
+				productoId, ubicacionId: almacenId, tipoUbicacion: 'almacen' as const,
+				motivo: 'SOBRANTE' as const, cantidadContada,
+			},
+			operacion: { id: randomUUID(), versionStock },
+		}));
+		const enviar = ({ input, operacion }: typeof intentos[number]) =>
+			runWithTenantContext(tenantId, () => aplicarAjuste(input, auth.user!, operacion));
+
+		const resultados = await Promise.allSettled(intentos.map(enviar));
+		const ganador = resultados.findIndex(resultado => resultado.status === 'fulfilled');
+		expect(ganador).toBeGreaterThanOrEqual(0);
+		expect(resultados[1 - ganador]).toMatchObject({
+			status: 'rejected', reason: { code: expect.stringMatching(/^(CONFLICT|STOCK_CAMBIO)$/) },
+		});
+		await expect(enviar(intentos[1 - ganador])).rejects.toMatchObject({ code: 'STOCK_CAMBIO' });
+		const recibo = await enviar(intentos[ganador]);
+		expect(resultados[ganador]).toMatchObject({ status: 'fulfilled', value: { id: recibo.id } });
+		expect(await prisma.stockMoveLine.count({ where: { tenantId, origenId: recibo.id } })).toBe(1);
+		expect(await prisma.ajusteInventario.count({ where: { tenantId, productoId } })).toBe(2);
+		const actual = await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: saldo.id } });
+		expect(actual.cantidad).toBe(intentos[ganador].input.cantidadContada);
+	});
+
 	it('#07 aplica una compensación con dos reversiones en contienda', async () => {
 		const { ajuste, saldo } = await crearAjuste(3, general);
 		const barrera = new Client({ connectionString: dbUrl });
