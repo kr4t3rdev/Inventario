@@ -1,0 +1,13 @@
+# Offline candidate, not an active GitHub workflow or an operational health check.
+# An approved rehearsal must materialize these fixture files and Node beforehand.
+name: Policy fixture simulation only
+on:
+  workflow_dispatch:
+
+jobs:
+  policy_fixture_simulation:
+    name: Policy fixture simulation only (not deployment verification)
+    runs-on: ubuntu-latest
+    steps:
+      - run: node --test scripts/ci/__tests__/deployment-review-report.node.mjs
+      - run: node scripts/ci/deployment-review-report.mjs
