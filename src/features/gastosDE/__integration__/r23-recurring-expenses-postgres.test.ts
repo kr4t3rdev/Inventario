@@ -1,14 +1,20 @@
 import { randomUUID } from 'node:crypto';
+import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertDisposableDatabase, assertDisposableDatabaseIdentity } from '../../../../scripts/ci/disposable-database.mjs';
 import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
 import { getCurrentUser } from '@/lib/server-actions/get-current-user';
+import { authenticateUser } from '@/lib/auth-middleware';
+import { GET as concepts, POST as submitExpense } from '@/app/api/mobile/v1/expense-captures/route';
 import { acquireAccountingTenantLock } from '@/features/contabilidad/services/accounting-tenant-lock-service';
 import { crearGastoRecurrenteAction, generarGastosRecurrentesAction, updateGastoRecurrenteAction } from '../recurrentes';
 
 assertDisposableDatabase(process.env);
 vi.mock('@/lib/server-actions/get-current-user');
+vi.mock('@/lib/auth-middleware', async original => ({
+  ...await original<typeof import('@/lib/auth-middleware')>(), authenticateUser: vi.fn(),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 let tenantId = '', userId = '';
 const now = new Date();
@@ -28,6 +34,9 @@ beforeEach(async () => {
   tenantId = (await prisma.tenant.create({ data: { nombre: prefix, slug: prefix } })).tenantId;
   userId = (await prisma.user.create({ data: { name: prefix, email: prefix + '@test.invalid', password: 'fixture' } })).userId;
   vi.mocked(getCurrentUser).mockImplementation(async () => actor());
+  vi.mocked(authenticateUser).mockImplementation(async () => ({ user: {
+    ...actor(), tenantRole: 'manager', permissions: new Set(['financiero.gastos.acceder']),
+  } }));
 });
 async function plantilla(monto = 150000, moneda = 'CUP') {
   return (await prisma.gastoRecurrente.create({ data: { tenantId, nombre: randomUUID(), monto, moneda,
@@ -56,6 +65,34 @@ async function waitBlocked(pid: number, count = 1) {
   throw new Error('No se alcanzó barrera PostgreSQL');
 }
 describe('R23 recurrent expenses', () => {
+  it('guarda un gasto móvil pendiente y recupera su recibo aun después del cierre', async () => {
+    const accounting = await accountingPeriod();
+    const concept = await prisma.gastoConcepto.create({ data: { tenantId, nombre: 'Transporte' } });
+    const url = 'https://example.test/api/mobile/v1/expense-captures';
+    const key = randomUUID();
+    const send = (monto: number, clave = key) => submitExpense(new NextRequest(url, {
+      method: 'POST', headers: { 'Idempotency-Key': clave },
+      body: JSON.stringify({ conceptoId: concept.conceptoId, periodo: period,
+        monto, descripcion: 'Taxi', proveedor: 'Proveedor de prueba', comprobante: '' }),
+    }));
+    expect(await (await concepts(new NextRequest(url))).json()).toMatchObject({
+      items: [{ id: concept.conceptoId, nombre: 'Transporte' }],
+    });
+    const [first, retry] = await Promise.all([send(15), send(15)]);
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(200);
+    const receipt = await first.json();
+    expect(await retry.json()).toEqual(receipt);
+    expect((await send(16)).status).toBe(409);
+    await prisma.periodoContable.update({
+      where: { periodoId: accounting.periodoId }, data: { estado: 'CERRADO' },
+    });
+    expect(await (await send(15)).json()).toEqual(receipt);
+    expect((await send(15, randomUUID())).status).toBe(422);
+    expect(await prisma.gastosDE.findMany({ where: { tenantId } })).toMatchObject([
+      { gastosDEId: receipt.id, monto: 15, estado: 'PENDIENTE' },
+    ]);
+  });
   it.each([[1,'CUP'], [49,'CUP'], [50,'CUP'], [149,'CUP'], [10000,'USD'], [10000,'EUR']] as const)
     ('106 rejects historical amount not representable (%s %s) without cursor advance', async (amount, currency) => {
       await accountingPeriod();

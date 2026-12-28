@@ -94,6 +94,7 @@ export const MODEL_CLASSIFICATION: Record<string, ModelClassificationEntry> = {
   ConteoInventario: SCOPED('Cabecera de conteo físico por tenant.'),
   ConteoLinea: SCOPED('Línea de conteo con tenantId propio denormalizado.'),
   ConteoMovilRecibo: SCOPED('Recibo de captura móvil aislado por empresa y operador.'),
+  GastoMovilRecibo: SCOPED('Recibo de gasto móvil aislado por empresa y operador.'),
   Contrato: SCOPED(),
   CuentaBancaria: SCOPED(),
   CuentaContable: SCOPED('Cuenta contable por tenant; jerarquía y unicidad están compuestas por tenantId.'),

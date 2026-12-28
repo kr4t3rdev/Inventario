@@ -95,6 +95,7 @@ const MOBILE_GROUP_KEYS_MAP: Record<string, string | null> = {
   'stock-adjustments': 'inventario.ajustes.aplicar',
   'stock-counts': 'inventario.conteos.capturar',
   collections: 'financiero.conciliaciones.gestionar',
+  'expense-captures': 'financiero.gastos.acceder',
   categories: 'inventario.categorias.gestionar',
   units: 'inventario.unidades.gestionar',
   warehouses: 'inventario.almacenes.gestionar',
@@ -266,6 +267,7 @@ const MOBILE_WRITE_ROUTE_RULES: readonly MobileRouteRule[] = [
   { method: 'POST', path: /^\/api\/mobile\/v1\/stock-adjustments$/, key: 'inventario.ajustes.aplicar' },
   { method: 'POST', path: /^\/api\/mobile\/v1\/stock-counts$/, key: 'inventario.conteos.capturar' },
   { method: 'POST', path: /^\/api\/mobile\/v1\/collections$/, key: 'financiero.conciliaciones.gestionar' },
+  { method: 'POST', path: /^\/api\/mobile\/v1\/expense-captures$/, key: 'financiero.gastos.acceder' },
   { method: 'PUT', path: /^\/api\/mobile\/v1\/warehouses\/[^/]+$/, key: 'inventario.almacenes.gestionar' },
   { method: 'DELETE', path: /^\/api\/mobile\/v1\/warehouses\/[^/]+$/, key: 'inventario.almacenes.gestionar' },
   { method: 'POST', path: /^\/api\/mobile\/v1\/clients(?:\/create)?$/, key: 'operaciones.clientes.gestionar' },
@@ -364,6 +366,10 @@ export function getMobilePermissionKey(path: string, method?: string): string | 
   }
   if (group === 'collections') {
     return httpMethod === 'GET' && path === '/api/mobile/v1/collections'
+      ? MOBILE_GROUP_KEYS[group] : MOBILE_METHOD_DENIED;
+  }
+  if (group === 'expense-captures') {
+    return httpMethod === 'GET' && path === '/api/mobile/v1/expense-captures'
       ? MOBILE_GROUP_KEYS[group] : MOBILE_METHOD_DENIED;
   }
   if (group === 'stock-counts') {

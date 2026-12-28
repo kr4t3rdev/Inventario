@@ -2322,6 +2322,17 @@ model GastosDE {
   @@index([empleadoId])
 }
 
+/// Recibo móvil que se conserva incluso si el gasto original se edita o elimina.
+model GastoMovilRecibo {
+  tenantId String
+  userId   String
+  clave    String @db.Uuid
+  huella   String
+  gastoId  String
+
+  @@id([tenantId, userId, clave])
+}
+
 /// F-4 — Plantilla que genera GastosDE idempotentes por período.
 model GastoRecurrente {
   gastoRecurrenteId String         @id @default(cuid())
