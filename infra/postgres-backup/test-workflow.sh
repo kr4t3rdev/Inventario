@@ -31,4 +31,8 @@ grep -Fxq '          ref: ${{ github.event.pull_request.head.sha }}' "$workflow"
 grep -Fxq '          persist-credentials: false' "$workflow" || fail 'checkout credentials persisted'
 grep -Fxq '          docker run --rm --network none --memory 512m --cpus 1' "$workflow" || fail 'isolated run changed'
 grep -Fxq '          --entrypoint bash fin-mdm-backup-qa /opt/backup/test.sh' "$workflow" || fail 'synthetic entrypoint changed'
+[[ $(grep -Fxc '      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4' "$workflow") == 1 ]] || fail 'pinned Node runtime missing'
+grep -Fxq "          node-version: '22'" "$workflow" || fail 'Node version changed'
+grep -Fxq '      - name: Synthetic retention preview (dry-run only)' "$workflow" || fail 'retention QA step missing'
+[[ $(grep -Fxc '        run: node --test infra/postgres-backup/qa/test-retention-preview.mjs' "$workflow") == 1 ]] || fail 'retention tests missing or repeated'
 printf 'PASS: reusable backup workflow contract\n'
