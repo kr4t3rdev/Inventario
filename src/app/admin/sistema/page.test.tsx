@@ -166,4 +166,48 @@ describe('/admin/sistema estados de consulta', () => {
     expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toHaveTextContent(receipt!);
     expect(screen.getByText('37')).toBeInTheDocument();
   });
+
+  it('distingue la finalización de lectura informada por servidor de la medición y la recepción', async () => {
+    const data = {
+      ...health,
+      readEvidence: { source: 'admin_metrics', completedAt: '2026-12-28T15:00:00.000Z' },
+    };
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success(data));
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    expect(screen.getByText('Finalización informada por servidor (lectura administrativa): 2026-12-28T15:00:00.000Z')).toBeInTheDocument();
+    expect(screen.getByText('Hora de medición del servidor: no informada')).toBeInTheDocument();
+    expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toBeInTheDocument();
+    expect(screen.getByText(/la finalización no indica cuándo se midieron los datos ni su vigencia actual/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    undefined,
+    { source: 'other', completedAt: '2026-12-28T15:00:00.000Z' },
+    { source: 'admin_metrics', completedAt: 'invalid' },
+    { source: 'admin_metrics', completedAt: '2026-02-30T15:00:00.000Z' },
+  ])('no inventa una finalización cuando la evidencia no es válida', async readEvidence => {
+    const data = { ...health, readEvidence };
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success(data));
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    expect(screen.getByText('Finalización informada por servidor (lectura administrativa): no informada')).toBeInTheDocument();
+  });
+
+  it('conserva la finalización informada anterior sin atribuirla al refresh fallido', async () => {
+    const data = {
+      ...health,
+      readEvidence: { source: 'admin_metrics', completedAt: '2026-12-28T15:00:00.000Z' },
+    };
+    vi.mocked(getAdminSystemHealthAction)
+      .mockResolvedValueOnce(success(data)).mockResolvedValueOnce(failure);
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    const receipt = screen.getByText(/Última lectura recibida en el navegador:/i).textContent;
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Mostrando la lectura anterior');
+    expect(screen.getByText('Finalización informada por servidor (lectura administrativa): 2026-12-28T15:00:00.000Z')).toBeInTheDocument();
+    expect(screen.getByText('PostgreSQL: conectividad actual no comprobada')).toBeInTheDocument();
+    expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toHaveTextContent(receipt!);
+  });
 });
