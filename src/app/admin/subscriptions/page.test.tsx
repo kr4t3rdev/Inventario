@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getAdminSubscriptionRevenueActionMock = vi.fn();
@@ -132,5 +132,54 @@ describe('/admin/subscriptions page', () => {
     expect(screen.getByText('MRR estimado')).toBeInTheDocument();
     expect(screen.getAllByText('USD 1,200').length).toBeGreaterThan(0);
     expect(screen.getByText('Licencias marcadas activas')).toBeInTheDocument();
+  });
+
+  it.each([6, 3])('limpia fechas y consulta sólo el período por defecto cuando el anterior era %s', async period => {
+    getAdminSubscriptionRevenueActionMock.mockResolvedValue({ success: true, data: revenueFixture });
+    render(<SubscriptionsRevenuePage />);
+    await screen.findByText('Revenue de Suscripciones');
+
+    if (period !== 6) {
+      fireEvent.change(screen.getByLabelText('Período rápido'), { target: { value: String(period) } });
+      await screen.findByText('Revenue de Suscripciones');
+    }
+    fireEvent.change(screen.getByLabelText('Fecha inicio'), { target: { value: '2026-02-01' } });
+    fireEvent.change(screen.getByLabelText('Fecha fin'), { target: { value: '2026-02-28' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
+    await waitFor(() => expect(getAdminSubscriptionRevenueActionMock).toHaveBeenLastCalledWith({
+      months: period, startDate: '2026-02-01', endDate: '2026-02-28',
+    }));
+    await screen.findByText('Revenue de Suscripciones');
+
+    getAdminSubscriptionRevenueActionMock.mockClear();
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Limpiar' }));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(getAdminSubscriptionRevenueActionMock.mock.calls).toEqual([[{ months: 6 }]]);
+      expect(screen.getByLabelText('Fecha inicio')).toHaveValue('');
+      expect(screen.getByLabelText('Fecha fin')).toHaveValue('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('conserva el resultado más reciente cuando una lectura anterior termina tarde', async () => {
+    let resolveOlder!: (value: unknown) => void;
+    getAdminSubscriptionRevenueActionMock
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }))
+      .mockResolvedValueOnce({ success: true, data: revenueFixture });
+    render(<React.StrictMode><SubscriptionsRevenuePage /></React.StrictMode>);
+
+    await waitFor(() => expect(getAdminSubscriptionRevenueActionMock).toHaveBeenCalledTimes(2));
+    await screen.findByText('Revenue de Suscripciones');
+    await act(async () => {
+      resolveOlder({ success: true, data: { ...revenueFixture, mrr: 999 } });
+    });
+    const mrr = within(screen.getByText('MRR estimado').closest('[data-slot="card"]') as HTMLElement);
+    expect(mrr.getByText('USD 1,200')).toBeInTheDocument();
+    expect(mrr.queryByText('USD 999')).not.toBeInTheDocument();
   });
 });
