@@ -128,4 +128,42 @@ describe('/admin/sistema estados de consulta', () => {
       vi.useRealTimers();
     }
   });
+
+  it('acredita únicamente conectividad observada durante la lectura administrativa exitosa', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success());
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    expect(screen.getByText('PostgreSQL: conectividad observada durante esta lectura de métricas')).toBeInTheDocument();
+    expect(screen.getByText(/no comprueba readiness independiente ni disponibilidad externa/i)).toBeInTheDocument();
+    expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toBeInTheDocument();
+  });
+
+  it('no atribuye un error de lectura inicial a una caída de PostgreSQL', async () => {
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(failure);
+    render(<SistemaPage />);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('PostgreSQL: conectividad actual no comprobada')).toBeInTheDocument();
+    expect(screen.queryByText(/conectividad observada durante esta lectura/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Última lectura recibida en el navegador:/i)).not.toBeInTheDocument();
+  });
+
+  it('distingue comprobación pendiente y fallo posterior de la última evidencia recibida', async () => {
+    let resolveRefresh!: (value: typeof failure) => void;
+    vi.mocked(getAdminSystemHealthAction)
+      .mockResolvedValueOnce(success())
+      .mockImplementationOnce(() => new Promise(resolve => { resolveRefresh = resolve; }));
+    render(<SistemaPage />);
+    expect(await screen.findByText('37')).toBeInTheDocument();
+    const receipt = screen.getByText(/Última lectura recibida en el navegador:/i).textContent;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(screen.getByText('PostgreSQL: lectura en curso; conectividad actual no comprobada')).toBeInTheDocument();
+    expect(screen.queryByText(/conectividad observada durante esta lectura/i)).not.toBeInTheDocument();
+    await act(async () => { resolveRefresh(failure); });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Mostrando la lectura anterior');
+    expect(screen.getByText('PostgreSQL: conectividad actual no comprobada')).toBeInTheDocument();
+    expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toHaveTextContent(receipt!);
+    expect(screen.getByText('37')).toBeInTheDocument();
+  });
 });

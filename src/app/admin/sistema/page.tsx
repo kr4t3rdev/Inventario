@@ -15,6 +15,11 @@ export default function SistemaPage() {
   const [hasError, setHasError] = useState(false);
   const [lastReceived, setLastReceived] = useState<Date | null>(null);
   const safeSystem = system;
+  const databaseEvidence = isLoading
+    ? 'lectura en curso; conectividad actual no comprobada'
+    : hasError || !system || !lastReceived
+      ? 'conectividad actual no comprobada'
+      : 'conectividad observada durante esta lectura de métricas';
   const latestRequest = useRef(0);
 
   const refetch = useCallback(async () => {
@@ -51,6 +56,10 @@ export default function SistemaPage() {
           <p className="text-muted-foreground text-xs">Fuente: métricas internas de uso de la plataforma</p>
           <p className="text-muted-foreground text-xs">Hora de medición del servidor: no informada</p>
           <p className="text-muted-foreground text-xs">Disponibilidad externa: no medida</p>
+          <p className="text-muted-foreground text-xs">PostgreSQL: {databaseEvidence}</p>
+          <p className="text-muted-foreground text-xs">
+            La lectura administrativa exitosa aporta evidencia de acceso a PostgreSQL; no comprueba readiness independiente ni disponibilidad externa.
+          </p>
           {lastReceived && (
             <p className="text-muted-foreground text-xs">
               Última lectura recibida en el navegador: {lastReceived.toLocaleString('es')}
