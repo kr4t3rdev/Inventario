@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   DollarSign,
   TrendingUp,
@@ -32,15 +32,15 @@ export default function SubscriptionsRevenuePage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
-  const fetchRevenue = async () => {
+  const latestRequest = useRef(0);
+
+  const loadRevenue = async (params: { months?: number; startDate?: string; endDate?: string }) => {
+    const requestId = ++latestRequest.current;
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const params: { months?: number; startDate?: string; endDate?: string } = { months };
-      if (startDate) params.startDate = startDate;
-      if (endDate) params.endDate = endDate;
-      
       const result = await getAdminSubscriptionRevenueAction(params);
+      if (requestId !== latestRequest.current) return;
       if (result.success && result.data) {
         setRevenue(result.data);
         return;
@@ -49,12 +49,20 @@ export default function SubscriptionsRevenuePage() {
       setRevenue(null);
       setErrorMessage(!result.success ? result.error.message : "No se pudo cargar revenue de suscripciones");
     } catch (error) {
+      if (requestId !== latestRequest.current) return;
       console.error("Error fetching subscription revenue:", error);
       setRevenue(null);
       setErrorMessage("No se pudo cargar revenue de suscripciones");
     } finally {
-      setIsLoading(false);
+      if (requestId === latestRequest.current) setIsLoading(false);
     }
+  };
+
+  const fetchRevenue = () => {
+    const params: { months?: number; startDate?: string; endDate?: string } = { months };
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
+    return loadRevenue(params);
   };
 
   useEffect(() => {
@@ -70,7 +78,8 @@ export default function SubscriptionsRevenuePage() {
     setStartDate("");
     setEndDate("");
     setMonths(6);
-    setTimeout(() => fetchRevenue(), 100);
+    // A changed period already triggers the effect; otherwise query the reset values directly.
+    if (months === 6) void loadRevenue({ months: 6 });
   };
 
   if (isLoading) {
@@ -107,49 +116,49 @@ export default function SubscriptionsRevenuePage() {
 
   const kpiCards = [
     {
-      title: "MRR",
-      value: `$${revenue.mrr.toLocaleString()}`,
-      description: "Ingresos recurrentes mensuales",
+      title: "MRR estimado",
+      value: `USD ${revenue.mrr.toLocaleString()}`,
+      description: "Precios de plan normalizados a 30 días",
       icon: DollarSign,
       color: "text-emerald-600 dark:text-emerald-400",
       bg: "from-emerald-600/15 to-green-600/15",
     },
     {
-      title: "ARR",
-      value: `$${revenue.arr.toLocaleString()}`,
-      description: "Proyección anual",
+      title: "ARR estimado",
+      value: `USD ${revenue.arr.toLocaleString()}`,
+      description: "MRR estimado × 12; no son cobros",
       icon: TrendingUp,
       color: "text-purple",
       bg: "from-primary/15 to-purple/15",
     },
     {
-      title: "Churn Rate",
-      value: `${revenue.churnRate}%`,
-      description: "Cancelaciones últimos 30 días",
+      title: "Tasa estimada de inactivación",
+      value: revenue.activeLicenses === 0 && revenue.churnRate === 0 ? "No disponible" : `${revenue.churnRate}%`,
+      description: "Inactivas actualizadas en 30 días sobre activas e inactivas actualizadas; no cancelaciones confirmadas",
       icon: TrendingDown,
       color: revenue.churnRate > 5 ? "text-rose-600" : "text-emerald-600",
       bg: revenue.churnRate > 5 ? "from-rose-600/15" : "from-emerald-600/15",
     },
     {
-      title: "LTV",
-      value: `$${revenue.ltv.toLocaleString()}`,
-      description: "Valor de vida del cliente",
+      title: "LTV aproximado por licencia",
+      value: revenue.activeLicenses > 0 ? `USD ${revenue.ltv.toLocaleString()}` : "No disponible",
+      description: "Estimación por precio medio y tasa aproximada o duración; valor real del cliente no disponible",
       icon: Award,
       color: "text-sky-600 dark:text-sky-400",
       bg: "from-sky-600/15 to-blue-600/15",
     },
     {
-      title: "Licencias Activas",
+      title: "Licencias marcadas activas",
       value: revenue.activeLicenses.toString(),
-      description: `${revenue.inactiveLicenses} inactivas`,
+      description: `${revenue.inactiveLicenses} marcadas inactivas en la consulta`,
       icon: Users,
       color: "text-purple",
       bg: "from-primary/15 to-purple/15",
     },
     {
-      title: "Ingreso Promedio",
-      value: `$${revenue.avgRevenuePerTenant.toLocaleString()}`,
-      description: "Por tenant/mes",
+      title: "Precio medio mensual por licencia",
+      value: revenue.activeLicenses > 0 ? `USD ${revenue.avgRevenuePerTenant.toLocaleString()}` : "No disponible",
+      description: "Por registro de licencia marcada activa, no por empresa",
       icon: Repeat,
       color: "text-amber-600",
       bg: "from-amber-600/15 to-orange-600/15",
@@ -169,7 +178,7 @@ export default function SubscriptionsRevenuePage() {
           <div>
             <h1 className="text-2xl font-bold">Revenue de Suscripciones</h1>
             <p className="text-muted-foreground text-sm">
-              Ingresos basados en licencias activas y precios de planes
+              Estimaciones basadas en registros de licencias y precios de planes
             </p>
           </div>
         </div>
@@ -239,9 +248,12 @@ export default function SubscriptionsRevenuePage() {
             </div>
           </div>
           <p className="text-xs text-muted-foreground mt-3">
-            Mostrando datos de {new Date(revenue.dateRange.start).toLocaleDateString('es-CU')} 
+            Rango devuelto por la consulta: {new Date(revenue.dateRange.start).toLocaleDateString('es-CU')}
             {' '}a {new Date(revenue.dateRange.end).toLocaleDateString('es-CU')} 
-            {' '}({revenue.dateRange.months} {revenue.dateRange.months === 1 ? 'mes' : 'meses'})
+            {' '}({revenue.dateRange.months} {revenue.dateRange.months === 1 ? 'mes calculado' : 'meses calculados'})
+          </p>
+          <p className="text-xs text-muted-foreground">
+            La selección y reconstrucción mensual no acreditan un período conciliado.
           </p>
         </CardContent>
       </Card>
@@ -253,11 +265,11 @@ export default function SubscriptionsRevenuePage() {
             <AlertCircle className="h-5 w-5 text-blue-600 flex-shrink-0 mt-0.5" />
             <div className="text-sm">
               <p className="font-medium text-blue-900 dark:text-blue-100">
-                Cálculo basado en licencias activas
+                Estimación basada en licencias marcadas activas
               </p>
               <p className="text-blue-700 dark:text-blue-300 mt-1">
-                El MRR se calcula multiplicando el precio de cada plan por las licencias activas,
-                normalizado a mensual. La decisión de pago real queda en el sistema contable.
+                El MRR suma los precios disponibles de planes de licencias marcadas activas,
+                normalizados a 30 días. No acredita cobros ni pagos reales.
               </p>
             </div>
           </div>
@@ -517,18 +529,18 @@ export default function SubscriptionsRevenuePage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Calendar className="h-4 w-4 text-amber-600" />
-              Ingresos Proyectados
+              Estimación de licencias del mes actual
             </CardTitle>
-            <CardDescription>Próximos 30 días</CardDescription>
+            <CardDescription>Vencimientos hasta fin del mes actual según la consulta</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
               <div className="rounded-lg border bg-amber-50/50 dark:bg-amber-950/10 p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs text-muted-foreground">Renovaciones esperadas</p>
+                    <p className="text-xs text-muted-foreground">Suma de precios de plan de licencias por vencer</p>
                     <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">
-                      ${revenue.projectedRevenue.fromExpiring.toLocaleString()}
+                      USD {revenue.projectedRevenue.fromExpiring.toLocaleString()}
                     </p>
                   </div>
                   <div className="text-right">
@@ -543,7 +555,7 @@ export default function SubscriptionsRevenuePage() {
               <div className="rounded-lg border bg-emerald-50/50 dark:bg-emerald-950/10 p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs text-muted-foreground">Nuevas licencias este mes</p>
+                    <p className="text-xs text-muted-foreground">Nuevas licencias registradas este mes</p>
                     <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
                       {revenue.projectedRevenue.fromNew}
                     </p>
@@ -553,12 +565,12 @@ export default function SubscriptionsRevenuePage() {
               </div>
 
               <div className="rounded-lg border bg-purple/10 dark:bg-purple/10 p-4">
-                <p className="text-xs text-muted-foreground">Ingreso total proyectado</p>
+                <p className="text-xs text-muted-foreground">Total de cobros proyectado</p>
                 <p className="text-3xl font-bold text-purple">
-                  ${(revenue.projectedRevenue.fromExpiring + (revenue.projectedRevenue.fromNew * (revenue.mrr / Math.max(revenue.activeLicenses, 1)))).toLocaleString()}
+                  No disponible
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Renovaciones + nuevas licencias del mes
+                  La fuente no acredita cobros ni una valoración de nuevas licencias.
                 </p>
               </div>
             </div>
@@ -571,10 +583,10 @@ export default function SubscriptionsRevenuePage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <Calendar className="h-4 w-4 text-purple" />
-            Histórico de Licencias
+            Histórico estimado de licencias
           </CardTitle>
           <CardDescription>
-            Nuevas licencias, renovaciones, ingresos y MRR por mes
+            Reconstrucción con fechas de registro y precio/estado actuales; no acredita renovaciones ni cobros.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -588,28 +600,28 @@ export default function SubscriptionsRevenuePage() {
                   <div className="text-sm font-medium w-24">{mes.mes}</div>
                   <div className="flex gap-2">
                     <Badge className="bg-emerald-500">
-                      +{mes.nuevasLicencias} nuevas
+                      {mes.nuevasLicencias} registros creados
                     </Badge>
                     <Badge variant="secondary">
-                      {mes.renovaciones} renovaciones
+                      {mes.renovaciones} registros anteriores actualizados
                     </Badge>
                     <Badge variant="outline">
-                      {mes.licenciasActivas} activas
+                      {mes.licenciasActivas} marcadas activas al cierre (estado actual)
                     </Badge>
                   </div>
                 </div>
                 <div className="flex items-center gap-4 text-right">
                   <div>
                     <p className="font-bold text-emerald-600 dark:text-emerald-400">
-                      ${mes.ingresos.toLocaleString()}
+                      USD {mes.ingresos.toLocaleString()}
                     </p>
-                    <p className="text-xs text-muted-foreground">Ingresos del mes</p>
+                    <p className="text-xs text-muted-foreground">Suma teórica de precios actuales</p>
                   </div>
                   <div>
                     <p className="font-bold text-purple">
-                      ${mes.mrr.toLocaleString()}
+                      USD {mes.mrr.toLocaleString()}
                     </p>
-                    <p className="text-xs text-muted-foreground">MRR fin de mes</p>
+                    <p className="text-xs text-muted-foreground">MRR estimado con datos actuales</p>
                   </div>
                 </div>
               </div>
