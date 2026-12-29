@@ -218,6 +218,16 @@ describe('tenant backup model policy contract', () => {
     expect(matchesDeclaredChildOwnerPath('Unidad', 'tenantId')).toBe(false);
   });
 
+  it('keeps company identity as a tenant candidate, not an independent restore scope', () => {
+    expect(getModelPolicy('MiEmpresa')).toMatchObject({ kind: 'tenant-direct', ownerPath: 'tenantId' });
+    expect(TENANT_BACKUP_BUSINESS_MANIFEST.find(({ model }) => model === 'MiEmpresa'))
+      .toMatchObject({ disposition: 'candidate' });
+    expect(getModelPolicy('Tenant')?.kind).toBe('reference-only');
+    expect(getModelPolicy('User')?.kind).toBe('reference-only');
+    expect(getModelPolicy('TenantMembership')?.kind).toBe('excluded');
+    expect(findUnsupportedRestoreCycles(['MiEmpresa'])).toContainEqual(['CuentaBancaria', 'MiEmpresa']);
+  });
+
   it('fails closed when selected models intersect an unsupported relation cycle', () => {
     expect(findUnsupportedRestoreCycles(['OrdenReparacion'])).toContainEqual([
       'OrdenReparacion', 'Venta',
