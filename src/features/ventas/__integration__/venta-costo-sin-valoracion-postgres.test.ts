@@ -15,6 +15,7 @@ import {
   seedPlantillasGlobales,
 } from '@/features/contabilidad-formal/services/seed-plan-contable';
 import { VentaMutationService } from '@/features/ventas/services/venta-mutation-service';
+import { aplicarAjuste, versionStockAjuste } from '@/features/inventario/services/ajuste-inventario';
 import {
   assertDisposableDatabase,
   assertDisposableDatabaseIdentity,
@@ -249,6 +250,59 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     const totalCosto = costo.lineas.reduce((sum, linea) => sum.add(linea.debe), costo.lineas[0].debe.mul(0));
     // Costo FIFO real de la fuente CUP: 1 unidad × 100.
     expect(totalCosto.toString()).toBe('100');
+  });
+
+  it('dos ventas móviles distintas compiten por la última unidad sin duplicar cobros ni kardex', async () => {
+    const productoId = await seedProductoConLote(`Última unidad ${randomUUID()}`, 'CUP');
+    const stock = await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId: pvId } });
+    await prisma.stockUbicacion.update({ where: { id: stock.id }, data: { cantidad: 1, cantidadDisponible: 1 } });
+    const input = {
+      puntoDeVentaId: pvId, turnoId, metodoPago: 'EFECTIVO', montoEfectivo: 15,
+      montoRecibidoEfectivo: 15, tipoVencimiento: 'contra_pago',
+      items: [{ productoId, cantidad: 1, precioUnitario: 15 }],
+    };
+    const keys = [randomUUID(), randomUUID()];
+    const outcomes = await Promise.allSettled(keys.map(key => crearVenta(input, key)));
+    const winners = outcomes.filter(result => result.status === 'fulfilled');
+    expect(winners).toHaveLength(1);
+    expect(outcomes.filter(result => result.status === 'rejected')).toHaveLength(1);
+    const receipt = await prisma.ventaMovilRecibo.findMany({ where: { tenantId, clave: { in: keys } } });
+    expect(receipt).toHaveLength(1);
+    const replay = await crearVenta(input, receipt[0].clave);
+    expect(replay.ventaId).toBe(receipt[0].ventaId);
+    const [balance, movements, sale] = await Promise.all([
+      prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stock.id } }),
+      prisma.stockMoveLine.findMany({ where: { tenantId, productoId } }),
+      prisma.venta.findUniqueOrThrow({ where: { ventaId: receipt[0].ventaId } }),
+    ]);
+    expect(balance.cantidadDisponible).toBe(0);
+    expect(movements.map(m => m.cantidad)).toEqual([-1]);
+    expect(sale.montoEfectivo).toBe(15);
+  });
+
+  it('venta web frente a ajuste móvil no conserva un ajuste basado en stock obsoleto', async () => {
+    const productoId = await seedProductoConLote(`Carrera ${randomUUID()}`, 'CUP');
+    const stock = await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId: pvId } });
+    const versionStock = versionStockAjuste(stock);
+    const sale = () => crearVenta({
+      puntoDeVentaId: pvId, turnoId, metodoPago: 'EFECTIVO', montoEfectivo: 15,
+      montoRecibidoEfectivo: 15, tipoVencimiento: 'contra_pago',
+      items: [{ productoId, cantidad: 1, precioUnitario: 15 }],
+    });
+    const adjust = () => withTestTenant(tenantId, () => aplicarAjuste({
+      productoId, ubicacionId: pvId, tipoUbicacion: 'punto_venta', motivo: 'PERDIDA',
+      cantidadContada: 18,
+    }, userFor(userId), { id: randomUUID(), versionStock }));
+    const outcomes = await Promise.allSettled([sale(), adjust()]);
+    const balance = await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stock.id } });
+    const movements = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId } });
+    expect(outcomes.some(result => result.status === 'fulfilled')).toBe(true);
+    expect(balance.cantidad).toBe(20 + movements.reduce((sum, item) => sum + item.cantidad, 0));
+    expect(balance.cantidadDisponible).toBeGreaterThanOrEqual(0);
+    if (outcomes[0].status === 'fulfilled' && outcomes[1].status === 'rejected') {
+      expect(balance.cantidad).toBe(19);
+      expect(movements.map(m => m.cantidad)).toEqual([-1]);
+    }
   });
 
   it('no acepta un precio desactualizado del móvil aunque el operador sea administrador', async () => {
