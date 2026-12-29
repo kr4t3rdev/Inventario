@@ -84,7 +84,7 @@ BEGIN
   SELECT pg_catalog.array_agg(signature ORDER BY signature) INTO actual FROM (
     SELECT c.relname || '.' || a.attname || ':' || pg_catalog.format_type(a.atttypid,a.atttypmod) || ':' ||
       CASE WHEN a.attnotnull THEN 'required' ELSE 'nullable' END || ':' ||
-      COALESCE(pg_catalog.pg_get_expr(d.adbin,d.adrelid),'-') || ':' || a.attidentity || ':' || a.attgenerated || ':' ||
+      COALESCE(pg_catalog.pg_get_expr(d.adbin,d.adrelid),'-') || ':' || a.attidentity::text || ':' || a.attgenerated::text || ':' ||
       (a.attcollation = t.typcollation)::text AS signature
     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
     LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
@@ -109,14 +109,14 @@ BEGIN
   END IF;
 
   SELECT pg_catalog.array_agg(signature ORDER BY signature) INTO actual FROM (
-    SELECT c.relname || ':' || con.conname || ':' || con.contype || ':' ||
+    SELECT c.relname || ':' || con.conname || ':' || con.contype::text || ':' ||
       (SELECT pg_catalog.string_agg(a.attname, ',' ORDER BY k.ord) FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY k(attnum,ord)
        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum) || ':' ||
       CASE WHEN con.contype = 'f' THEN
         COALESCE((SELECT r.relname || ':' || (r.relnamespace = target)::text FROM pg_catalog.pg_class r WHERE r.oid = con.confrelid), '-') || ':' ||
         (SELECT pg_catalog.string_agg(a.attname, ',' ORDER BY k.ord) FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY k(attnum,ord)
          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum) || ':' ||
-        con.confupdtype || ':' || con.confdeltype || ':' || con.confmatchtype
+        con.confupdtype::text || ':' || con.confdeltype::text || ':' || con.confmatchtype::text
       ELSE '-' END || ':' || con.convalidated::text || ':' || con.condeferrable::text || ':' || con.condeferred::text AS signature
     FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
     WHERE c.relnamespace = target AND c.relname IN ('backup_logs','backup_plans')

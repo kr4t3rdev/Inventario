@@ -9,7 +9,7 @@ const migration = readFileSync('prisma/migrations/20261229105900_backup_models_b
 async function withOwnSchema(run: (client: Client) => Promise<void>) {
   const connectionString = assertDisposableDatabase(process.env)
   expect(createHash('sha256').update(migration).digest('hex'))
-    .toBe('36b5cf54e13b34ab6788c15bfed7ab71e9490aa180b6b32baf82daad679cba25')
+    .toBe('7f278275b880e8cf1eeeee76d7525b426f3a2a2eb9634d8f6bea709f403ad403')
   const client = new Client({ connectionString, ssl: false })
   await client.connect()
   try {
