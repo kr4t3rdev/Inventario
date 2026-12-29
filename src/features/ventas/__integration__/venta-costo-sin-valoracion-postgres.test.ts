@@ -305,6 +305,34 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     }
   });
 
+  it.each(['venta', 'ajuste'] as const)('verifica el orden %s primero entre venta web y ajuste móvil', async first => {
+    const productoId = await seedProductoConLote(`Orden ${randomUUID()}`, 'CUP');
+    const stock = await prisma.stockUbicacion.findFirstOrThrow({ where: { tenantId, productoId, ubicacionId: pvId } });
+    const versionStock = versionStockAjuste(stock);
+    const operation = { id: randomUUID(), versionStock };
+    const adjust = () => withTestTenant(tenantId, () => aplicarAjuste({
+      productoId, ubicacionId: pvId, tipoUbicacion: 'punto_venta', motivo: 'PERDIDA', cantidadContada: 18,
+    }, userFor(userId), operation));
+    const sale = () => crearVenta({
+      puntoDeVentaId: pvId, turnoId, metodoPago: 'EFECTIVO', montoEfectivo: 15,
+      montoRecibidoEfectivo: 15, tipoVencimiento: 'contra_pago',
+      items: [{ productoId, cantidad: 1, precioUnitario: 15 }],
+    });
+    if (first === 'venta') {
+      await sale();
+      await expect(adjust()).rejects.toMatchObject({ code: 'STOCK_CAMBIO' });
+    } else {
+      const receipt = await adjust();
+      expect((await adjust()).id).toBe(receipt.id);
+      await sale();
+    }
+    const final = await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stock.id } });
+    const movements = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId } });
+    expect(final.cantidad).toBe(first === 'venta' ? 19 : 17);
+    expect(movements.map(m => m.cantidad).sort((a, b) => a - b))
+      .toEqual(first === 'venta' ? [-1] : [-2, -1]);
+  });
+
   it('no acepta un precio desactualizado del móvil aunque el operador sea administrador', async () => {
     await expect(crearVenta({
       puntoDeVentaId: pvId,
