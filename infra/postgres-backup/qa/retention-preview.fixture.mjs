@@ -12,8 +12,14 @@ function validScope(s) {
   return s.kind === 'company' && qaId(s.tenantId);
 }
 function scope(e) { return JSON.stringify([e.scope.kind, e.scope.id, e.scope.tenantId ?? null]); }
+function provenPlan(e) {
+  return e.planProof === true && e.originPlan && typeof e.originPlan === 'object' &&
+    !Array.isArray(e.originPlan) && qaId(e.originPlan.id) &&
+    validScope(e.originPlan.scope) && scope(e.originPlan) === scope(e);
+}
+function planScope(e) { return JSON.stringify([scope(e),e.originPlan.id]); }
 function verified(e) {
-  return e.scopeProof === true && e.readback?.ok === true &&
+  return e.scopeProof === true && provenPlan(e) && e.readback?.ok === true &&
     e.restore?.ok === true && typeof e.readback.digest === 'string' &&
     /^[a-f0-9]{64}$/.test(e.readback.digest) &&
     e.readback.digest === e.restore.digest;
@@ -36,7 +42,7 @@ export function preview(input) {
   if (complete) for (const e of records) {
     const key = scope(e);
     if (!verified(e)) incomplete.add(key);
-    else newest.set(key, Math.max(newest.get(key) ?? -Infinity, utc(e.createdAt)));
+    else newest.set(planScope(e), Math.max(newest.get(planScope(e)) ?? -Infinity, utc(e.createdAt)));
   }
   const items = records.map(e => {
     const result = (decision,reason,evidence) => ({fixtureId:qaId(e?.fixtureId)?e.fixtureId:null,decision,reason,evidence});
@@ -44,7 +50,7 @@ export function preview(input) {
     if (!verified(e)) return result('hold','evidence-incomplete','incomplete');
     if (e.protected) return result('retain','protected','verified');
     if (utc(e.createdAt) >= now - days*DAY) return result('retain','within-window','verified');
-    if (utc(e.createdAt) === newest.get(scope(e))) return result('retain','latest-verified','verified');
+    if (utc(e.createdAt) === newest.get(planScope(e))) return result('retain','latest-verified','verified');
     if (incomplete.has(scope(e))) return result('hold','scope-evidence-incomplete','verified');
     return result('review','outside-proposed-window','verified');
   }).sort((a,b)=>a.fixtureId === b.fixtureId ? 0 :
