@@ -116,6 +116,39 @@ describe('R23 recurrent expenses', () => {
     expect(await prisma.gastoMovilRecibo.count({ where: { tenantId, clave: key } })).toBe(0);
   }, 15000);
 
+  it('captura que obtiene el bloqueo antes del cierre deja un gasto y recibo recuperable', async () => {
+    const accounting = await accountingPeriod();
+    const concept = await prisma.gastoConcepto.create({ data: { tenantId, nombre: 'Transporte' } });
+    const key = randomUUID();
+    const send = () => submitExpense(new NextRequest('https://example.test/api/mobile/v1/expense-captures', {
+      method: 'POST', headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({ conceptoId: concept.conceptoId, periodo: period,
+        monto: 15, descripcion: 'Taxi', proveedor: 'Proveedor de prueba', comprobante: '' }),
+    }));
+    let capture: ReturnType<typeof send> | undefined;
+    let closing: Promise<unknown> | undefined;
+    await prisma.$transaction(async tx => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await tx.$queryRaw`SELECT "conceptoId" FROM "GastoConcepto" WHERE "conceptoId" = ${concept.conceptoId} FOR UPDATE`;
+      capture = send();
+      await waitBlocked(pid);
+      closing = prisma.$transaction(async closeTx => {
+        await acquireAccountingTenantLock(closeTx, tenantId);
+        await closeTx.periodoContable.update({ where: { periodoId: accounting.periodoId }, data: { estado: 'CERRADO' } });
+      }, { timeout: 12000 });
+      await waitBlocked(pid, 2);
+    }, { timeout: 12000 });
+    const response = await capture!;
+    expect(response.status).toBe(200);
+    const receipt = await response.json();
+    await closing;
+    expect(await (await send()).json()).toEqual(receipt);
+    expect(await prisma.gastosDE.findMany({ where: { tenantId } })).toMatchObject([
+      { gastosDEId: receipt.id, monto: 15, estado: 'PENDIENTE' },
+    ]);
+    expect(await prisma.gastoMovilRecibo.count({ where: { tenantId, clave: key } })).toBe(1);
+  }, 15000);
+
   it.each([[1,'CUP'], [49,'CUP'], [50,'CUP'], [149,'CUP'], [10000,'USD'], [10000,'EUR']] as const)
     ('106 rejects historical amount not representable (%s %s) without cursor advance', async (amount, currency) => {
       await accountingPeriod();
