@@ -3,10 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 const asOf='2026-12-26T00:00:00.000Z';
 const digest='a'.repeat(64);
-const make=(id,createdAt,kind='tenant',scopeId='qa-a',extra={})=>({
-  fixtureId:'qa-'+id,createdAt,scope:{kind,id:scopeId},protected:false,
-  readback:{ok:true,digest},restore:{ok:true,digest},scopeProof:true,...extra
-});
+const make=(id,createdAt,kind='tenant',scopeId='qa-a',extra={})=>{
+  const scope=extra.scope??{kind,id:scopeId};
+  return {
+    fixtureId:'qa-'+id,createdAt,scope,protected:false,
+    originPlan:{id:'qa-plan-a',scope:{...scope}},planProof:true,
+    readback:{ok:true,digest},restore:{ok:true,digest},scopeProof:true,...extra
+  };
+};
 const old='2026-10-01T00:00:00.000Z', recent='2026-12-01T00:00:00.000Z';
 const run=(entries,extra={})=>preview({asOf,days:30,catalogComplete:true,entries,...extra});
 const decisions=r=>Object.fromEntries(r.items.map(x=>[x.fixtureId,x.decision]));
@@ -101,4 +105,29 @@ test('binary ordering deterministic for QA IDs and missing IDs',()=>{
   const r=run(entries);
   assert.deepEqual(r.items.map(x=>x.fixtureId),['qa-a-0','qa-a0','qa-aa',null]);
   assert.deepEqual(r,run([...entries].reverse()));
+});
+test('each originating plan keeps its last verified copy in the same scope',()=>{
+  const planB={originPlan:{id:'qa-plan-b',scope:{kind:'tenant',id:'qa-a'}}};
+  const r=run([make('older','2026-09-01T00:00:00.000Z'),make('last-a',old),make('last-b',recent,'tenant','qa-a',planB)]);
+  assert.deepEqual(decisions(r),{'qa-last-a':'retain','qa-last-b':'retain','qa-older':'review'});
+  assert.equal(r.items.find(x=>x.fixtureId==='qa-last-a').reason,'latest-verified');
+  assert.equal(r.destructiveActions,0);
+});
+test('missing, malformed, unproved or mismatched originating plan blocks review in its scope',()=>{
+  for(const extra of [
+    {originPlan:null},
+    {originPlan:{id:'real-id',scope:{kind:'tenant',id:'qa-a'}}},
+    {planProof:false},
+    {originPlan:{id:'qa-plan-a',scope:{kind:'tenant',id:'qa-b'}}},
+  ]) {
+    const r=run([make('old',old),make('recent',recent),make('unknown',old,'tenant','qa-a',extra)]);
+    assert.deepEqual(decisions(r),{'qa-old':'hold','qa-recent':'retain','qa-unknown':'hold'});
+    assert.equal(r.destructiveActions,0);
+  }
+});
+test('ambiguous plan provenance does not contaminate a distinct verified scope',()=>{
+  const r=run([make('unknown',old,'tenant','qa-a',{planProof:false}),
+    make('older-b',old,'tenant','qa-b'),make('last-b',recent,'tenant','qa-b')]);
+  assert.deepEqual(decisions(r),{'qa-last-b':'retain','qa-older-b':'review','qa-unknown':'hold'});
+  assert.equal(r.destructiveActions,0);
 });
