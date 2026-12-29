@@ -9,11 +9,21 @@ import { getAdminSystemHealthAction, type AdminSystemHealth } from "@/features/a
 
 export const dynamic = 'force-dynamic'
 
+const REFRESH_INTERVAL_MS = 60_000;
+const RECEIPT_MAX_AGE_MS = 120_000;
+
 export default function SistemaPage() {
   const [system, setSystem] = useState<AdminSystemHealth | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [lastReceived, setLastReceived] = useState<Date | null>(null);
+  const [checkedAt, setCheckedAt] = useState(() => Date.now());
+  const pending = useRef(false);
+  // Local receipt freshness is not a server observation or a guarantee of availability.
+  const receiptAge = lastReceived ? checkedAt - lastReceived.getTime() : null;
+  const receiptState = receiptAge === null ? 'no recibida'
+    : receiptAge < 0 ? 'antigüedad no evaluable'
+      : receiptAge >= RECEIPT_MAX_AGE_MS ? 'antigua (120 s o más)' : 'reciente (menos de 120 s)';
   const safeSystem = system;
   const reportedCompletedAt = safeSystem?.readEvidence?.source === 'admin_metrics'
     ? safeSystem.readEvidence.completedAt
@@ -27,10 +37,14 @@ export default function SistemaPage() {
     ? 'lectura en curso; conectividad actual no comprobada'
     : hasError || !system || !lastReceived
       ? 'conectividad actual no comprobada'
-      : 'conectividad observada durante esta lectura de métricas';
+      : receiptAge === null || receiptAge < 0 || receiptAge >= RECEIPT_MAX_AGE_MS
+        ? 'evidencia anterior; conectividad actual no comprobada'
+        : 'conectividad observada durante esta lectura de métricas';
   const latestRequest = useRef(0);
 
   const refetch = useCallback(async () => {
+    if (pending.current) return;
+    pending.current = true;
     const requestId = ++latestRequest.current;
     setIsLoading(true);
     setHasError(false);
@@ -42,15 +56,40 @@ export default function SistemaPage() {
         return;
       }
       setSystem(result.data as unknown as AdminSystemHealth);
-      setLastReceived(new Date());
+      const received = new Date();
+      setLastReceived(received);
+      setCheckedAt(received.getTime());
     } catch {
       if (requestId === latestRequest.current) setHasError(true);
     } finally {
-      if (requestId === latestRequest.current) setIsLoading(false);
+      if (requestId === latestRequest.current) {
+        pending.current = false;
+        setIsLoading(false);
+      }
     }
   }, []);
 
-  useEffect(() => { void refetch(); }, [refetch]);
+  useEffect(() => {
+    const refreshVisible = () => {
+      setCheckedAt(Date.now());
+      if (document.visibilityState === 'visible') void refetch();
+    };
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, REFRESH_INTERVAL_MS);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+      latestRequest.current += 1;
+      pending.current = false;
+    };
+  }, [refetch]);
+
+  useEffect(() => {
+    if (!lastReceived) return;
+    const timer = window.setTimeout(() => setCheckedAt(Date.now()), RECEIPT_MAX_AGE_MS);
+    return () => window.clearTimeout(timer);
+  }, [lastReceived]);
 
   return (
     <PageTransition className="flex flex-1 flex-col gap-4 p-4 lg:p-6">
@@ -69,6 +108,8 @@ export default function SistemaPage() {
           <p className="text-muted-foreground text-xs">
             La finalización no indica cuándo se midieron los datos ni su vigencia actual.
           </p>
+          <p className="text-muted-foreground text-xs">Estado de recepción: {receiptState}</p>
+          <p className="text-muted-foreground text-xs">Actualización automática cada 60 s con la pestaña visible; sin solicitudes simultáneas.</p>
           <p className="text-muted-foreground text-xs">Disponibilidad externa: no medida</p>
           <p className="text-muted-foreground text-xs">PostgreSQL: {databaseEvidence}</p>
           <p className="text-muted-foreground text-xs">

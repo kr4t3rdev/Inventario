@@ -210,4 +210,63 @@ describe('/admin/sistema estados de consulta', () => {
     expect(screen.getByText('PostgreSQL: conectividad actual no comprobada')).toBeInTheDocument();
     expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toHaveTextContent(receipt!);
   });
+
+  it('refresca cada 60 segundos y deja de consultar al desmontar', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getAdminSystemHealthAction).mockResolvedValue(success());
+      const { unmount } = render(<SistemaPage />);
+      await act(async () => {});
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(59_999));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      unmount();
+      await act(() => vi.advanceTimersByTimeAsync(180_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('no consulta una pestaña oculta y actualiza al volver a verla', async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      vi.mocked(getAdminSystemHealthAction).mockResolvedValue(success());
+      render(<SistemaPage />);
+      await act(async () => {});
+      visibility.mockReturnValue('hidden');
+      fireEvent(document, new Event('visibilitychange'));
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Estado de recepción: antigua (120 s o más)')).toBeInTheDocument();
+      expect(screen.getByText('PostgreSQL: evidencia anterior; conectividad actual no comprobada')).toBeInTheDocument();
+      visibility.mockReturnValue('visible');
+      await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Estado de recepción: reciente (menos de 120 s)')).toBeInTheDocument();
+    } finally { visibility.mockRestore(); vi.useRealTimers(); }
+  });
+
+  it('no solapa refrescos y la recepción caduca aunque la consulta siga pendiente', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveRefresh!: (value: ReturnType<typeof success>) => void;
+      vi.mocked(getAdminSystemHealthAction)
+        .mockResolvedValueOnce(success())
+        .mockImplementationOnce(() => new Promise(resolve => { resolveRefresh = resolve; }));
+      render(<SistemaPage />);
+      await act(async () => {});
+      expect(screen.getByText('Estado de recepción: reciente (menos de 120 s)')).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Estado de recepción: antigua (120 s o más)')).toBeInTheDocument();
+      expect(screen.getByText('PostgreSQL: lectura en curso; conectividad actual no comprobada')).toBeInTheDocument();
+      await act(async () => { resolveRefresh(success({ ...health, users: { total: 38, byRole: [] } })); });
+      expect(screen.getByText('38')).toBeInTheDocument();
+      expect(screen.getByText('Estado de recepción: reciente (menos de 120 s)')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
 });
