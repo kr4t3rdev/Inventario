@@ -6,6 +6,7 @@
  * moneda. La venta con costo valorado continúa generando sus asientos.
  */
 import { randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '@/lib/prisma';
 import { withTestTenant } from '@/lib/db/tenant-context';
@@ -261,8 +262,30 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
       montoRecibidoEfectivo: 15, tipoVencimiento: 'contra_pago',
       items: [{ productoId, cantidad: 1, precioUnitario: 15 }],
     };
+    const where = { tenantId, turnoId };
+    const cashBefore = await prisma.venta.aggregate({ where, _sum: { montoEfectivo: true } });
     const keys = [randomUUID(), randomUUID()];
-    const outcomes = await Promise.allSettled(keys.map(key => crearVenta(input, key)));
+    const { attempts } = await prisma.$transaction(async tx => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await tx.$queryRaw`SELECT id FROM "StockUbicacion" WHERE id = ${stock.id} FOR UPDATE`;
+      const attempts = Promise.allSettled(keys.map(key => crearVenta(input, key)));
+      for (let retry = 0; retry < 100; retry++) {
+        await tx.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+        const [{ blocked }] = await tx.$queryRaw<Array<{ blocked: boolean }>>`
+          WITH RECURSIVE waiting(pid) AS (
+            SELECT ${pid}::int
+            UNION
+            SELECT a.pid FROM pg_stat_activity a JOIN waiting w
+              ON w.pid = ANY(pg_blocking_pids(a.pid))
+            WHERE a.wait_event_type = 'Lock'
+          )
+          SELECT count(*) >= 3 AS blocked FROM waiting`;
+        if (blocked) return { attempts };
+        await wait(20);
+      }
+      throw new Error('Ambas ventas debían quedar bloqueadas antes de liberar la unidad.');
+    }, { timeout: 10_000 });
+    const outcomes = await attempts;
     const winners = outcomes.filter(result => result.status === 'fulfilled');
     expect(winners).toHaveLength(1);
     expect(outcomes.filter(result => result.status === 'rejected')).toHaveLength(1);
@@ -278,6 +301,8 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     expect(balance.cantidadDisponible).toBe(0);
     expect(movements.map(m => m.cantidad)).toEqual([-1]);
     expect(sale.montoEfectivo).toBe(15);
+    const cashAfter = await prisma.venta.aggregate({ where, _sum: { montoEfectivo: true } });
+    expect((cashAfter._sum.montoEfectivo ?? 0) - (cashBefore._sum.montoEfectivo ?? 0)).toBe(15);
   });
 
   it('venta web frente a ajuste móvil no conserva un ajuste basado en stock obsoleto', async () => {
