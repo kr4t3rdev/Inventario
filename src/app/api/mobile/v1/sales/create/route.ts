@@ -1,4 +1,4 @@
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { ActionError } from '@/lib/server-actions';
 import { authenticateUser } from '@/lib/auth-middleware';
 import { errorResponse, successResponse } from '@/lib/api-response';
@@ -8,6 +8,9 @@ export const dynamic = 'force-dynamic';
 
 function mapActionErrorStatus(code: string): number {
   switch (code) {
+    case 'IDEMPOTENCY_CONFLICT':
+    case 'IDEMPOTENCY_UNAVAILABLE':
+      return 409;
     case 'NOT_FOUND':
       return 404;
     case 'FORBIDDEN':
@@ -40,7 +43,9 @@ export async function POST(request: Request) {
       }
       throw error;
     });
+    const key = request.headers.get('Idempotency-Key');
     const result = await VentaMutationService.create({
+      ...(key === null ? {} : { idempotencyKey: z.string().uuid().parse(key).toLowerCase() }),
       input: body,
       user: authResult.user,
     });

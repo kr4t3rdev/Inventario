@@ -413,6 +413,67 @@ describe(
       expect((await prisma.venta.findUniqueOrThrow({ where: { ventaId: venta.ventaId } })).estado).toBe('ANULADA');
     }, 20000);
 
+    it('conserva el recibo documental tras anular y repetir una venta móvil', async () => {
+      const before = await readSnapshot();
+      const key = randomUUID();
+      const input = {
+        puntoDeVentaId: pvId, clienteId, turnoId, metodoPago: 'CREDITO',
+        montoCredito: 500, tipoVencimiento: 'plazo',
+        items: [{ productoId, cantidad: 1, precioUnitario: 500 }],
+      };
+      const submit = () => withTestTenant(tenantId, () =>
+        VentaMutationService.create({ input: input as never, user: userFor(userId), idempotencyKey: key }),
+      );
+      const venta = await submit();
+      expect(venta).not.toBeNull();
+      const ventaId = venta!.ventaId;
+      const document = () => withTestTenant(tenantId, () => prisma.venta.findFirstOrThrow({
+        where: { tenantId, ventaId },
+        select: { estado: true, reciboMovil: { select: { tenantId: true, ventaId: true, clave: true, huella: true } } },
+      }));
+      const confirmed = await document();
+      expect(confirmed.reciboMovil).toMatchObject({
+        tenantId, ventaId, clave: key, huella: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      const invoice = await prisma.factura.findFirstOrThrow({ where: { tenantId, ventaId } });
+      const receivable = await prisma.cuentaPorCobrar.findFirstOrThrow({ where: { tenantId, facturaId: invoice.idFactura } });
+      const sold = await readSnapshot();
+      expect(sold.ventas).toBe(before.ventas + 1);
+      const beforeStock = before.stock.find(row => row.productoId === productoId)!;
+      const soldStock = sold.stock.find(row => row.productoId === productoId);
+      expect(beforeStock).toBeDefined();
+      expect(soldStock).toMatchObject({ cantidad: beforeStock.cantidad - 1, disponible: beforeStock.disponible - 1 });
+
+      await withTestTenant(tenantId, () =>
+        VentaLifecycleService.anularVentaPorEstado({ ventaId, user: userFor(userId) }),
+      );
+      expect(await document()).toEqual({ estado: 'ANULADA', reciboMovil: confirmed.reciboMovil });
+      const cancelled = await readSnapshot();
+      expect(cancelled.ventas).toBe(sold.ventas);
+      expect(cancelled.facturas).toBe(sold.facturas);
+      expect(cancelled.stock).toEqual(before.stock);
+      expect(await prisma.factura.findFirstOrThrow({ where: { tenantId, idFactura: invoice.idFactura } })).toMatchObject({ estado: 'ANULADA' });
+      expect(await prisma.cuentaPorCobrar.findFirstOrThrow({ where: { tenantId, id: receivable.id } })).toMatchObject({ estado: 'ANULADA' });
+      expect(cancelled.ledger.map(row => row.id)).toEqual(expect.arrayContaining(sold.ledger.map(row => row.id)));
+      expect(cancelled.ledger.length).toBeGreaterThan(sold.ledger.length);
+      const existing = new Set(before.ledger.map(row => row.id));
+      const ids = cancelled.ledger.filter(row => !existing.has(row.id)).map(row => row.id);
+      const journalLines = await prisma.asientoLinea.findMany({
+        where: { tenantId, asientoId: { in: ids } }, select: { cuentaId: true, debe: true, haber: true },
+      });
+      const netByAccount = new Map<string, (typeof journalLines)[number]['debe']>();
+      for (const line of journalLines) {
+        const net = (netByAccount.get(line.cuentaId) ?? line.debe.mul(0)).add(line.debe).add(line.haber.mul(-1));
+        netByAccount.set(line.cuentaId, net);
+      }
+      expect(netByAccount.size).toBeGreaterThan(0);
+      expect([...netByAccount.values()].every(net => net.toString() === '0')).toBe(true);
+
+      expect((await submit())?.ventaId).toBe(ventaId);
+      expect(await document()).toEqual({ estado: 'ANULADA', reciboMovil: confirmed.reciboMovil });
+      expect(await readSnapshot()).toEqual(cancelled);
+    });
+
     it('R19 #77 devolución y conciliación adquieren el bloqueo de la misma venta sin interbloqueo', async () => {
       const { ventaId } = await crearVenta({
         puntoDeVentaId: pvId, clienteId, turnoId, metodoPago: 'CREDITO', montoCredito: 500,
