@@ -103,6 +103,58 @@ describe('tenant backup codec', () => {
     });
   });
 
+  it('preserves a multi-model synthetic dataset and its exact tenant evidence', async () => {
+    const str = (value: string) => ({ type: 'string' as const, value });
+    const decimal = (value: string) => ({ type: 'decimal' as const, value });
+    const integer = (value: string) => ({ type: 'bigint' as const, value });
+    const data: TenantPayload = {
+      tables: [
+        { model: 'Producto', rows: [
+          { id: str('qa-product-a'), tenantId: str(context.tenantId), precioCosto: decimal('25.50') },
+          { id: str('qa-product-b'), tenantId: str(context.tenantId), precioCosto: decimal('2.05') },
+        ] },
+        { model: 'StockUbicacion', rows: [
+          { productoId: str('qa-product-a'), cantidadDisponible: integer('3') },
+          { productoId: str('qa-product-b'), cantidadDisponible: integer('7') },
+        ] },
+        { model: 'Venta', rows: [
+          { ventaId: str('qa-sale'), tenantId: str(context.tenantId), total: decimal('100.10') },
+        ] },
+        { model: 'VentaItem', rows: [
+          { id: str('qa-line-a'), ventaId: str('qa-sale'), productoId: str('qa-product-a'), cantidad: integer('1'), total: decimal('75.00') },
+          { id: str('qa-line-b'), ventaId: str('qa-sale'), productoId: str('qa-product-b'), cantidad: integer('2'), total: decimal('25.10') },
+        ] },
+        { model: 'Factura', rows: [
+          { idFactura: str('qa-invoice'), ventaId: str('qa-sale'), total: decimal('100.10') },
+        ] },
+        { model: 'CuentaPorCobrar', rows: [
+          { id: str('qa-receivable'), facturaId: str('qa-invoice'), montoDeuda: decimal('100.10'), montoPagado: decimal('40.05') },
+        ] },
+        { model: 'AsientoLinea', rows: [
+          { asientoId: str('qa-entry'), debe: decimal('100.10'), haber: decimal('0.00') },
+          { asientoId: str('qa-entry'), debe: decimal('0.00'), haber: decimal('100.10') },
+        ] },
+      ],
+    };
+    const original = JSON.stringify(data);
+    const artifact = await encodeTenantBackup({ context, payload: data, keyId: 'key-a', key, limits });
+    expect(artifact.metadata).toMatchObject({
+      tenantId: context.tenantId, backupLogId: context.backupLogId,
+      backupType: 'tenant', tableCount: 7, rowCount: 11,
+    });
+    const decoded = await decodeTenantBackup({ envelope: artifact.envelope, expected: artifact.metadata,
+      resolveKey, limits });
+
+    // Exact correspondence only: the codec preserves values and references but
+    // does not establish database ownership or validate relational integrity.
+    expect(decoded.payload).toEqual(data);
+    expect(JSON.stringify(data)).toBe(original);
+    expect(decoded.header).toMatchObject({
+      tenantId: context.tenantId, backupLogId: context.backupLogId,
+      tableCount: 7, rowCount: 11, payloadDigest: artifact.metadata.payloadDigest,
+    });
+  });
+
   it.each([
     ['header bytes', (outer: Record<string, string>) => { outer.header = outer.header.slice(0, -4) + 'AAAA'; }],
     ['payload bytes', (outer: Record<string, string>) => { outer.payload = outer.payload.slice(0, -4) + 'AAAA'; }],
