@@ -343,13 +343,41 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
       montoRecibidoEfectivo: 15, tipoVencimiento: 'contra_pago',
       items: [{ productoId, cantidad: 1, precioUnitario: 15 }],
     });
+    const ordered = first === 'venta' ? [sale, adjust] : [adjust, sale];
+    const { outcomes } = await prisma.$transaction(async tx => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await tx.$queryRaw`SELECT id FROM "StockUbicacion" WHERE id = ${stock.id} FOR UPDATE`;
+      const pending = [];
+      for (const run of ordered) {
+        pending.push(Promise.allSettled([run()]));
+        let blocked = false;
+        for (let retry = 0; retry < 100 && !blocked; retry++) {
+          const [row] = await prisma.$queryRaw<Array<{ count: number }>>`
+            WITH RECURSIVE waiting(pid) AS (
+              SELECT ${pid}::int
+              UNION
+              SELECT a.pid FROM pg_stat_activity a JOIN waiting w
+                ON w.pid = ANY(pg_blocking_pids(a.pid))
+              WHERE a.wait_event_type = 'Lock'
+            )
+            SELECT count(*)::int AS count FROM waiting`;
+          blocked = row.count > pending.length;
+          if (!blocked) await wait(20);
+        }
+        expect(blocked).toBe(true);
+      }
+      return { outcomes: Promise.all(pending) };
+    }, { timeout: 10_000 });
+    const [[winner], [follower]] = await outcomes;
+    expect(winner.status).toBe('fulfilled');
     if (first === 'venta') {
-      await sale();
-      await expect(adjust()).rejects.toMatchObject({ code: 'STOCK_CAMBIO' });
+      expect(follower).toMatchObject({
+        status: 'rejected', reason: { code: expect.stringMatching(/^(CONFLICT|STOCK_CAMBIO)$/) },
+      });
     } else {
+      expect(follower.status).toBe('fulfilled');
       const receipt = await adjust();
       expect((await adjust()).id).toBe(receipt.id);
-      await sale();
     }
     const final = await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: stock.id } });
     const movements = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId } });
