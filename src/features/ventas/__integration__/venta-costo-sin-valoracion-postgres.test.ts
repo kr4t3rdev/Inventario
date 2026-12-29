@@ -492,6 +492,30 @@ describe('valoración de venta con costo FIFO sin tasa en PostgreSQL aislado', {
     );
     expect(Number(cajaAfter.saldo) - Number(cajaBefore.saldo)).toBe(5);
     expect(Number(bankAfter.saldo)).toBe(10);
+
+    const remaining = await prisma.stockUbicacion.findFirstOrThrow({ where: stock });
+    await prisma.stockUbicacion.update({
+      where: { id: remaining.id }, data: { cantidad: 1, cantidadDisponible: 1 },
+    });
+    const keys = [randomUUID(), randomUUID()];
+    const outcomes = await Promise.allSettled(keys.map(clave => crearVenta(input, clave)));
+    expect(outcomes.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const receipts = await prisma.ventaMovilRecibo.findMany({
+      where: { tenantId, clave: { in: keys } },
+    });
+    expect(receipts).toHaveLength(1);
+    expect(await prisma.venta.count({ where: { tenantId, clienteId } })).toBe(2);
+    expect(await prisma.reconciliacionVenta.count({
+      where: { tenantId, ventaId: receipts[0].ventaId },
+    })).toBe(2);
+    const [finalCash, finalBank] = await Promise.all(
+      [bancoId, bank.cuentaId].map(cuentaId =>
+        prisma.cuentaBancaria.findUniqueOrThrow({ where: { cuentaId } })),
+    );
+    expect(Number(finalCash.saldo) - Number(cajaAfter.saldo)).toBe(5);
+    expect(Number(finalBank.saldo) - Number(bankAfter.saldo)).toBe(10);
+    expect((await prisma.stockUbicacion.findUniqueOrThrow({ where: { id: remaining.id } }))
+      .cantidadDisponible).toBe(0);
   });
 
   it('no traslada el efectivo a otro turno ni crea una venta sin turno explícito', async () => {
