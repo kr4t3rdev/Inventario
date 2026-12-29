@@ -2,6 +2,8 @@
 
 **Corte local:** consulta de métricas existente cada 60 s únicamente con la pestaña visible; al volver, reconsulta sin solapar lecturas. Caduca la recepción del navegador a 120 s. Esto no es un SLA, ni mide cuándo el servidor adquirió los valores, ni verifica readiness.
 
+El panel consulta también `/api/health` con la misma cadencia visible y sin credenciales. Sólo acepta HTTP/JSON coherentes, muestra fecha propia de la fuente y clasifica antigüedad a 120 s. Una lectura no acreditada no prueba caída; tampoco es supervisión externa.
+
 ## Diseño pendiente (sin activar procesos ni alertas)
 
 | Fuente | Evidencia necesaria | Límite |
