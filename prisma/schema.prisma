@@ -4555,6 +4555,8 @@ model AuditoriaPeriodo {
 /// Registro de cada operación de backup o restore.
 model BackupLog {
   backupLogId  String       @id @default(cuid())
+  // Historical snapshot; retained if the originating plan is removed.
+  originPlanId String?
   type         BackupType
   tenantId     String?
   status       BackupStatus
