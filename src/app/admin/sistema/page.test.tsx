@@ -1,11 +1,12 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/features/admin', () => ({ getAdminSystemHealthAction: vi.fn() }));
 
 import { getAdminSystemHealthAction } from '@/features/admin';
 import SistemaPage from './page';
+import { decodeProcessLiveness } from './process-liveness';
 
 const health = {
   users: { total: 37, byRole: [] },
@@ -23,7 +24,11 @@ const failure = {
 };
 
 describe('/admin/sistema estados de consulta', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('sin muestra sintética')));
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
   it('distingue un fallo inicial de métricas válidas a cero', async () => {
     vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(failure);
@@ -209,5 +214,147 @@ describe('/admin/sistema estados de consulta', () => {
     expect(screen.getByText('Finalización informada por servidor (lectura administrativa): 2026-12-28T15:00:00.000Z')).toBeInTheDocument();
     expect(screen.getByText('PostgreSQL: conectividad actual no comprobada')).toBeInTheDocument();
     expect(screen.getByText(/Última lectura recibida en el navegador:/i)).toHaveTextContent(receipt!);
+  });
+
+  it('refresca cada 60 segundos y deja de consultar al desmontar', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getAdminSystemHealthAction).mockResolvedValue(success());
+      const { unmount } = render(<SistemaPage />);
+      await act(async () => {});
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(59_999));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      unmount();
+      await act(() => vi.advanceTimersByTimeAsync(180_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('no consulta una pestaña oculta y actualiza al volver a verla', async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      vi.mocked(getAdminSystemHealthAction).mockResolvedValue(success());
+      render(<SistemaPage />);
+      await act(async () => {});
+      visibility.mockReturnValue('hidden');
+      fireEvent(document, new Event('visibilitychange'));
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Estado de recepción: antigua (120 s o más)')).toBeInTheDocument();
+      expect(screen.getByText('PostgreSQL: evidencia anterior; conectividad actual no comprobada')).toBeInTheDocument();
+      visibility.mockReturnValue('visible');
+      await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Estado de recepción: reciente (menos de 120 s)')).toBeInTheDocument();
+    } finally { visibility.mockRestore(); vi.useRealTimers(); }
+  });
+
+  it('no solapa refrescos y la recepción caduca aunque la consulta siga pendiente', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveRefresh!: (value: ReturnType<typeof success>) => void;
+      vi.mocked(getAdminSystemHealthAction)
+        .mockResolvedValueOnce(success())
+        .mockImplementationOnce(() => new Promise(resolve => { resolveRefresh = resolve; }));
+      render(<SistemaPage />);
+      await act(async () => {});
+      expect(screen.getByText('Estado de recepción: reciente (menos de 120 s)')).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(getAdminSystemHealthAction).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Estado de recepción: antigua (120 s o más)')).toBeInTheDocument();
+      expect(screen.getByText('PostgreSQL: lectura en curso; conectividad actual no comprobada')).toBeInTheDocument();
+      await act(async () => { resolveRefresh(success({ ...health, users: { total: 38, byRole: [] } })); });
+      expect(screen.getByText('38')).toBeInTheDocument();
+      expect(screen.getByText('Estado de recepción: reciente (menos de 120 s)')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('presenta liveness desde la fecha de la fuente, no como readiness', async () => {
+    const timestamp = new Date().toISOString();
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success());
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      status: 'healthy', check: 'liveness', readiness: 'not_checked', timestamp,
+    }), { status: 200 }));
+    render(<SistemaPage />);
+    expect(await screen.findByText(`Última muestra del proceso: responde · ${timestamp} · reciente`)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith('/api/health', expect.objectContaining({ credentials: 'omit', cache: 'no-store' }));
+    expect(screen.getByText('Disponibilidad externa: no medida')).toBeInTheDocument();
+  });
+
+  it.each([
+    [503, 'unhealthy', 'Última muestra del proceso: fallo informado ·'],
+    [503, 'healthy', null],
+    [200, 'unhealthy', null],
+  ] as const)('interpreta sólo respuestas liveness coherentes (%s, %s)', async (http, status, label) => {
+    const timestamp = new Date().toISOString();
+    vi.mocked(getAdminSystemHealthAction).mockResolvedValueOnce(success());
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      status, check: 'liveness', readiness: 'not_checked', timestamp,
+    }), { status: http }));
+    render(<SistemaPage />);
+    if (label) expect(await screen.findByText(`${label} ${timestamp} · reciente`)).toBeInTheDocument();
+    else {
+      expect(await screen.findByText('Proceso (liveness /api/health): respuesta no acreditada')).toBeInTheDocument();
+      expect(screen.queryByText(/Última muestra del proceso:/)).not.toBeInTheDocument();
+    }
+  });
+
+  it('caduca la muestra desde su fecha original y reintenta con el refresco compartido', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2030-01-01T00:02:00Z'));
+    try {
+      const timestamp = '2030-01-01T00:00:00.001Z';
+      vi.mocked(getAdminSystemHealthAction).mockResolvedValue(success());
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'healthy', check: 'liveness', readiness: 'not_checked', timestamp,
+      }), { status: 200 }));
+      render(<SistemaPage />);
+      await act(async () => {});
+      expect(screen.getByText(`Última muestra del proceso: responde · ${timestamp} · reciente`)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(2));
+      expect(screen.getByText(`Última muestra del proceso: responde · ${timestamp} · antigua`)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(59_998));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Proceso (liveness /api/health): respuesta no acreditada')).toBeInTheDocument();
+      expect(screen.getByText(`Última muestra del proceso: responde · ${timestamp} · antigua`)).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('valida el contrato puro de la muestra del proceso', () => {
+    const body = { check: 'liveness', readiness: 'not_checked', status: 'healthy', timestamp: '2030-01-01T00:00:00.000Z' };
+    expect(decodeProcessLiveness(200, body)).toEqual({ source: 'process', outcome: 'healthy', observedAtMs: Date.parse(body.timestamp) });
+    expect(decodeProcessLiveness(503, { ...body, status: 'unhealthy' })?.outcome).toBe('failed');
+    for (const invalid of [null, {}, { ...body, check: 'readiness' }, { ...body, readiness: 'ready' }, { ...body, timestamp: '2030-02-30T00:00:00.000Z' }]) {
+      expect(decodeProcessLiveness(200, invalid)).toBeNull();
+    }
+    expect(decodeProcessLiveness(401, body)).toBeNull();
+  });
+
+  it('acota la consulta del proceso a 5 s y cancela otra al desmontar', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getAdminSystemHealthAction).mockResolvedValue(success());
+      vi.mocked(fetch).mockImplementation(() => new Promise(() => {}));
+      const { unmount } = render(<SistemaPage />);
+      await act(async () => {});
+      const first = vi.mocked(fetch).mock.calls[0][1]?.signal;
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(first?.aborted).toBe(true);
+      expect(screen.getByText('Proceso (liveness /api/health): respuesta no acreditada')).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(55_000));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      const second = vi.mocked(fetch).mock.calls[1][1]?.signal;
+      unmount();
+      expect(second?.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 });

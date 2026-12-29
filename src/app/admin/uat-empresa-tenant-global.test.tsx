@@ -1,7 +1,7 @@
 import React from 'react'
 import { Prisma } from '@/generated/prisma/browser'
 import { render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/features/admin', () => ({
   getAdminTenantsAction: vi.fn(),
@@ -54,7 +54,11 @@ const card = (title: string) =>
   within(screen.getByText(title).closest('[data-slot="card"]') as HTMLElement)
 
 describe('UAT sintético de presentación: empresa / tenant / global', () => {
-  beforeEach(() => vi.resetAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('sin muestra sintética')))
+  })
+  afterEach(() => vi.unstubAllGlobals())
 
   it.each(companies)('UAT empresa $nombre: conserva registros y no inventa valoración', async company => {
     vi.mocked(getAdminFinanceAction).mockResolvedValue({ success: true, data: finance([company]) })

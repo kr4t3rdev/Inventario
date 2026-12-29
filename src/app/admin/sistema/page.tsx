@@ -6,14 +6,26 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { PageTransition } from "@/components/ui/animations"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { getAdminSystemHealthAction, type AdminSystemHealth } from "@/features/admin"
+import { useProcessLiveness } from "./process-liveness"
 
 export const dynamic = 'force-dynamic'
 
+const REFRESH_INTERVAL_MS = 60_000;
+const RECEIPT_MAX_AGE_MS = 120_000;
+
 export default function SistemaPage() {
+  const { refresh: refreshProcess, attempt: processAttempt, evidence: processEvidence } = useProcessLiveness();
   const [system, setSystem] = useState<AdminSystemHealth | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [lastReceived, setLastReceived] = useState<Date | null>(null);
+  const [checkedAt, setCheckedAt] = useState(() => Date.now());
+  const pending = useRef(false);
+  // Local receipt freshness is not a server observation or a guarantee of availability.
+  const receiptAge = lastReceived ? checkedAt - lastReceived.getTime() : null;
+  const receiptState = receiptAge === null ? 'no recibida'
+    : receiptAge < 0 ? 'antigüedad no evaluable'
+      : receiptAge >= RECEIPT_MAX_AGE_MS ? 'antigua (120 s o más)' : 'reciente (menos de 120 s)';
   const safeSystem = system;
   const reportedCompletedAt = safeSystem?.readEvidence?.source === 'admin_metrics'
     ? safeSystem.readEvidence.completedAt
@@ -27,10 +39,14 @@ export default function SistemaPage() {
     ? 'lectura en curso; conectividad actual no comprobada'
     : hasError || !system || !lastReceived
       ? 'conectividad actual no comprobada'
-      : 'conectividad observada durante esta lectura de métricas';
+      : receiptAge === null || receiptAge < 0 || receiptAge >= RECEIPT_MAX_AGE_MS
+        ? 'evidencia anterior; conectividad actual no comprobada'
+        : 'conectividad observada durante esta lectura de métricas';
   const latestRequest = useRef(0);
 
   const refetch = useCallback(async () => {
+    if (pending.current) return;
+    pending.current = true;
     const requestId = ++latestRequest.current;
     setIsLoading(true);
     setHasError(false);
@@ -42,15 +58,40 @@ export default function SistemaPage() {
         return;
       }
       setSystem(result.data as unknown as AdminSystemHealth);
-      setLastReceived(new Date());
+      const received = new Date();
+      setLastReceived(received);
+      setCheckedAt(received.getTime());
     } catch {
       if (requestId === latestRequest.current) setHasError(true);
     } finally {
-      if (requestId === latestRequest.current) setIsLoading(false);
+      if (requestId === latestRequest.current) {
+        pending.current = false;
+        setIsLoading(false);
+      }
     }
   }, []);
 
-  useEffect(() => { void refetch(); }, [refetch]);
+  useEffect(() => {
+    const refreshVisible = () => {
+      setCheckedAt(Date.now());
+      if (document.visibilityState === 'visible') { void refetch(); void refreshProcess(); }
+    };
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, REFRESH_INTERVAL_MS);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+      latestRequest.current += 1;
+      pending.current = false;
+    };
+  }, [refetch, refreshProcess]);
+
+  useEffect(() => {
+    if (!lastReceived) return;
+    const timer = window.setTimeout(() => setCheckedAt(Date.now()), RECEIPT_MAX_AGE_MS);
+    return () => window.clearTimeout(timer);
+  }, [lastReceived]);
 
   return (
     <PageTransition className="flex flex-1 flex-col gap-4 p-4 lg:p-6">
@@ -69,6 +110,16 @@ export default function SistemaPage() {
           <p className="text-muted-foreground text-xs">
             La finalización no indica cuándo se midieron los datos ni su vigencia actual.
           </p>
+          <p className="text-muted-foreground text-xs">Estado de recepción: {receiptState}</p>
+          <p className="text-muted-foreground text-xs">Actualización automática cada 60 s con la pestaña visible; sin repetir una lectura en curso.</p>
+          <p className="text-muted-foreground text-xs">Proceso (liveness /api/health): {processAttempt}</p>
+          {(processEvidence.state === 'fresh' || processEvidence.state === 'stale') && (
+            <p className="text-muted-foreground text-xs">
+              Última muestra del proceso: {processEvidence.lastObservedOutcome === 'healthy' ? 'responde' : 'fallo informado'} · {new Date(processEvidence.observedAtMs).toISOString()} · {processEvidence.state === 'fresh' ? 'reciente' : 'antigua'}
+            </p>
+          )}
+          {processEvidence.state === 'unknown' && <p className="text-muted-foreground text-xs">Antigüedad de la muestra del proceso: no evaluable</p>}
+          <p className="text-muted-foreground text-xs">Liveness consultado desde este panel; no acredita readiness.</p>
           <p className="text-muted-foreground text-xs">Disponibilidad externa: no medida</p>
           <p className="text-muted-foreground text-xs">PostgreSQL: {databaseEvidence}</p>
           <p className="text-muted-foreground text-xs">
@@ -81,7 +132,7 @@ export default function SistemaPage() {
           )}
         </div>
         <Button
-          onClick={refetch}
+          onClick={() => { void refetch(); void refreshProcess(); }}
           variant="outline"
           disabled={isLoading}
           className="border-slate-200/70 bg-white/70 backdrop-blur-sm dark:border-slate-700/60 dark:bg-slate-900/60"
