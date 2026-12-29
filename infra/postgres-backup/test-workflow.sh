@@ -35,4 +35,6 @@ grep -Fxq '          --entrypoint bash fin-mdm-backup-qa /opt/backup/test.sh' "$
 grep -Fxq "          node-version: '22'" "$workflow" || fail 'Node version changed'
 grep -Fxq '      - name: Synthetic retention preview (dry-run only)' "$workflow" || fail 'retention QA step missing'
 [[ $(grep -Fxc '        run: node --test infra/postgres-backup/qa/test-retention-preview.mjs' "$workflow") == 1 ]] || fail 'retention tests missing or repeated'
+grep -Fxq '      - name: Synthetic global correspondence (memory only)' "$workflow" || fail 'global correspondence QA step missing'
+[[ $(grep -Fxc '        run: node --test infra/postgres-backup/qa/test-global-correspondence.mjs' "$workflow") == 1 ]] || fail 'global correspondence tests missing or repeated'
 printf 'PASS: reusable backup workflow contract\n'

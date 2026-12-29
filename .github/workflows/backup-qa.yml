@@ -33,6 +33,8 @@ jobs:
           node-version: '22'
       - name: Synthetic retention preview (dry-run only)
         run: node --test infra/postgres-backup/qa/test-retention-preview.mjs
+      - name: Synthetic global correspondence (memory only)
+        run: node --test infra/postgres-backup/qa/test-global-correspondence.mjs
       - name: Build QA image with official PostgreSQL and age packages
         run: docker build --pull -t fin-mdm-backup-qa infra/postgres-backup
       - name: Synthetic backup and restore without network
