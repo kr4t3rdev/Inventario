@@ -4,8 +4,8 @@
  * Triggered by Railway Cron (GET). Process:
  * 1. Authenticate via the required CRON_SECRET env var
  * 2. Query enabled BackupPlans where nextRunAt <= now() or nextRunAt IS NULL
- * 3. For each plan: run backup via BackupEngine, update lastRunAt/nextRunAt, prune old backups
- * 4. Return { executed: number, failed: number }
+ * 3. For each plan: run backup via BackupEngine, update lastRunAt/nextRunAt
+ * 4. Report backup results and hold automatic retention pending verification
  *
  * Railway configuration:
  *   - Create a Railway Cron job pointing to GET /api/cron/backups
@@ -18,7 +18,6 @@ import { NextResponse } from 'next/server'
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma'
 import { BackupEngine } from '@/features/backups/backup-engine'
 import { createStorage } from '@/features/backups/storage'
-import { pruneBackups } from '@/features/backups/prune'
 import { calculateNextRun } from '@/features/backups/cron-utils'
 import { resolveTenantContext } from '@/lib/auth-middleware'
 import type { BackupType } from '@/generated/prisma/client'
@@ -147,8 +146,8 @@ export async function GET(request: Request): Promise<NextResponse> {
 
   for (const plan of plans) {
     try {
-      const pruneScope = await authorizePersistedPlan(plan)
-      if (!pruneScope) {
+      const authorizedScope = await authorizePersistedPlan(plan)
+      if (!authorizedScope) {
         failed++
         errors.push({ planId: plan.backupPlanId, error: 'Plan no autorizado' })
         continue
@@ -192,19 +191,9 @@ export async function GET(request: Request): Promise<NextResponse> {
       })
       if (updatedPlan.count !== 1) throw new Error('Plan no longer authorized')
 
-      // Prune old backups for this plan's retention
-      try {
-        const pruneResult = await pruneBackups(plan.retention, pruneScope)
-        if (pruneResult.failed > 0) {
-          console.error(
-            `[cron/backups] Prune incomplete for plan ${plan.backupPlanId}:`,
-            pruneResult,
-          )
-        }
-      } catch (pruneErr) {
-        console.error(`[cron/backups] Prune error for plan ${plan.backupPlanId}:`, pruneErr)
-        // Non-fatal: pruning error doesn't affect the backup itself
-      }
+      // Retention is held: current records cannot establish plan membership,
+      // last verified/protected copies or confirmed physical deletion.
+      // A completed backup alone is not verification of recoverability.
 
       executed++
     } catch (err) {
@@ -219,5 +208,6 @@ export async function GET(request: Request): Promise<NextResponse> {
     executed,
     failed,
     errors: errors.length > 0 ? errors : undefined,
+    retention: { status: 'hold', reason: 'verification-required', plans: executed },
   })
 }

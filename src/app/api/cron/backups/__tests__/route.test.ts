@@ -161,7 +161,10 @@ describe('backup cron route', () => {
       },
     })
     expect(calculateNextRun).toHaveBeenCalledWith('hourly')
-    expect(pruneBackups).toHaveBeenCalledWith(30, { kind: 'global', type: 'full' })
+    expect(data.retention).toEqual({ status: 'hold', reason: 'verification-required', plans: 1 })
+    expect(pruneBackups).not.toHaveBeenCalled()
+    expect(prisma.backupLog.findMany).not.toHaveBeenCalled()
+    expect(prisma.backupLog.updateMany).not.toHaveBeenCalled()
   })
 
   it('accepts the x-cron-secret header', async () => {
@@ -244,10 +247,10 @@ describe('backup cron route', () => {
       undefined,
       'member-1',
     )
-    expect(pruneBackups).toHaveBeenNthCalledWith(1, 10, { kind: 'global', type: 'full' })
-    expect(pruneBackups).toHaveBeenNthCalledWith(2, 20, {
-      kind: 'tenant', tenantId: 'tenant-1',
-    })
+    expect(data.retention).toEqual({ status: 'hold', reason: 'verification-required', plans: 2 })
+    expect(pruneBackups).not.toHaveBeenCalled()
+    expect(prisma.backupLog.findMany).not.toHaveBeenCalled()
+    expect(prisma.backupLog.updateMany).not.toHaveBeenCalled()
   })
 
   it('skips a tenant plan when its creator has no active tenant context', async () => {
@@ -311,7 +314,8 @@ describe('backup cron route', () => {
     expect(backupEngineRun).toHaveBeenCalledWith(
       { type: 'tenant', tenantId: 'tenant-1' }, 'log-1', undefined, 'admin-1',
     )
-    expect(pruneBackups).toHaveBeenCalledWith(7, { kind: 'tenant', tenantId: 'tenant-1' })
+    expect(data.retention).toEqual({ status: 'hold', reason: 'verification-required', plans: 1 })
+    expect(pruneBackups).not.toHaveBeenCalled()
   })
 
   it('rejects a tenant plan when its tenant no longer exists', async () => {
@@ -331,25 +335,58 @@ describe('backup cron route', () => {
     expect(pruneBackups).not.toHaveBeenCalled()
   })
 
-  it('logs a partial prune failure without masking the completed backup', async () => {
-    vi.mocked(prisma.backupPlan.findMany).mockResolvedValue([{
-      backupPlanId: 'plan-1', type: 'full', tenantId: null,
-      schedule: 'hourly', retention: 30, createdBy: 'admin-1',
-    }] as never)
-    vi.mocked(pruneBackups).mockResolvedValue({ pruned: 0, failed: 1 })
-    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  it('holds retention for separate due plans of the same scope without changing backup results', async () => {
+    vi.mocked(prisma.backupPlan.findMany).mockResolvedValue([
+      { backupPlanId: 'plan-1', type: 'full', tenantId: null,
+        schedule: 'hourly', retention: 7, createdBy: 'admin-1' },
+      { backupPlanId: 'plan-2', type: 'full', tenantId: null,
+        schedule: 'daily', retention: 30, createdBy: 'admin-1' },
+    ] as never)
+    vi.mocked(prisma.backupLog.create)
+      .mockResolvedValueOnce({ backupLogId: 'log-1' } as never)
+      .mockResolvedValueOnce({ backupLogId: 'log-2' } as never)
 
     const response = await GET(new NextRequest('http://localhost/api/cron/backups', {
       headers: { authorization: 'Bearer test-cron-secret' },
     }))
     const data = await response.json()
 
-    expect(data).toMatchObject({ executed: 1, failed: 0 })
-    expect(log).toHaveBeenCalledWith(
-      '[cron/backups] Prune incomplete for plan plan-1:',
-      { pruned: 0, failed: 1 },
-    )
-    log.mockRestore()
+    expect(response.status).toBe(200)
+    expect(data).toMatchObject({
+      executed: 2, failed: 0,
+      retention: { status: 'hold', reason: 'verification-required', plans: 2 },
+    })
+    expect(backupEngineRun).toHaveBeenCalledTimes(2)
+    expect(prisma.backupPlan.updateMany).toHaveBeenCalledTimes(2)
+    expect(pruneBackups).not.toHaveBeenCalled()
+    expect(prisma.backupLog.findMany).not.toHaveBeenCalled()
+    expect(prisma.backupLog.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('preserves the failed backup result without attempting retention', async () => {
+    vi.mocked(prisma.backupPlan.findMany).mockResolvedValue([{
+      backupPlanId: 'plan-1', type: 'full', tenantId: null,
+      schedule: 'hourly', retention: 30, createdBy: 'admin-1',
+    }] as never)
+    backupEngineRun.mockRejectedValueOnce(new Error('synthetic backup failed'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const response = await GET(new NextRequest('http://localhost/api/cron/backups', {
+        headers: { authorization: 'Bearer test-cron-secret' },
+      }))
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        executed: 0, failed: 1,
+        errors: [{ planId: 'plan-1', error: 'synthetic backup failed' }],
+        retention: { status: 'hold', reason: 'verification-required', plans: 0 },
+      })
+      expect(prisma.backupPlan.updateMany).not.toHaveBeenCalled()
+      expect(pruneBackups).not.toHaveBeenCalled()
+      expect(prisma.backupLog.findMany).not.toHaveBeenCalled()
+      expect(prisma.backupLog.updateMany).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
+    }
   })
 
   it('skips plans with unknown creator records before creating a backup log', async () => {
