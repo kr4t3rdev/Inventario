@@ -1,8 +1,9 @@
+// @vitest-environment node
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, URL } from 'node:url'
 import { renderBackupBaselinePreflight } from '../backup-baseline-preflight.mjs'
 
 const migration = readFileSync(new URL('../../../prisma/migrations/20261229105900_backup_models_baseline/migration.sql', import.meta.url), 'utf8')
