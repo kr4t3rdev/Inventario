@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import { prisma } from '@/lib/prisma';
+import { withTestTenant } from '@/lib/db/tenant-context';
 import { createCompraProductoAction } from '@/features/compras-productos/actions';
+import { crearOrdenCompra } from '@/features/compras-productos/crear-orden-compra';
 import {
-  cancelarOrdenCompraAction, getOrdenesCompraAction, registrarRecepcionAction,
+  cancelarOrdenCompraAction, confirmarOrdenCompraAction, getOrdenesCompraAction,
+  registrarRecepcionAction,
 } from '@/features/compras-productos/actions-oc';
 import { expectActionFailure, expectActionSuccess } from '@/test/action-response';
 import {
@@ -66,6 +69,43 @@ describe('Facturación de recepciones y costo — PostgreSQL', () => {
     }
     if (userId) await prisma.user.deleteMany({ where: { userId } });
     await prisma.$disconnect();
+  });
+
+  it('recupera una sola orden móvil tras envíos concurrentes sin alterar existencias', async () => {
+    const product = await prisma.producto.create({
+      data: { tenantId, categoriaId, almacenId, nombre, stock: 0, precioVenta: 500, precioCosto: 100 },
+    });
+    const key = randomUUID();
+    const input = { proveedorId, items: [{ productoId: product.id, cantidadPedida: 3, precioUnitario: 100 }] };
+    const send = (body = input) => withTestTenant(tenantId, () => crearOrdenCompra(body, auth.user!, key));
+    const [order, replay] = await Promise.all([send(), send()]);
+    expect(order).toMatchObject({ estado: 'BORRADOR', total: 300 });
+    expect(replay?.id).toBe(order?.id);
+    await expect(send({ ...input, items: [{ ...input.items[0], cantidadPedida: 4 }] }))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    expect(await prisma.ordenCompraItem.count({ where: { tenantId, productoId: product.id } })).toBe(1);
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: product.id } })).toBe(0);
+    expect(await prisma.stockUbicacion.count({ where: { tenantId, productoId: product.id } })).toBe(0);
+
+    const persisted = await prisma.ordenCompraItem.findFirstOrThrow({
+      where: { tenantId, productoId: product.id },
+    });
+    expectActionSuccess(await confirmarOrdenCompraAction(persisted.ordenId));
+    expect(await prisma.stockMoveLine.count({ where: { tenantId, productoId: product.id } })).toBe(0);
+
+    const receipt = {
+      ordenId: persisted.ordenId, claveIdempotencia: randomUUID(),
+      items: [{ ordenItemId: persisted.id, cantidad: 2 }],
+    };
+    expectActionSuccess(await registrarRecepcionAction(receipt));
+    expectActionSuccess(await registrarRecepcionAction(receipt));
+    const movements = await prisma.stockMoveLine.findMany({ where: { tenantId, productoId: product.id } });
+    expect(movements.map(movement => movement.cantidad)).toEqual([2]);
+    expect((await prisma.stockUbicacion.findFirstOrThrow({
+      where: { tenantId, productoId: product.id },
+    })).cantidadDisponible).toBe(2);
+    expect((await prisma.ordenCompra.findUniqueOrThrow({ where: { id: persisted.ordenId } })).estado)
+      .toBe('PARCIAL');
   });
 
   async function orden(costos: number[], pedido = 4) {

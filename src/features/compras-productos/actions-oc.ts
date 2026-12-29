@@ -6,28 +6,17 @@ import { revalidatePath } from 'next/cache';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { crearLoteDesdeEntrada, deriveLoteCodigo } from '@/features/inventario/lotes';
 import { resolverReglaPutaway } from '@/features/inventario/services/putaway';
-import { resolverPrecioProveedor } from '@/features/vendors/pricelist';
 import { prisma } from '@/lib/prisma';
 import { ActionError, withAction } from '@/lib/server-actions';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { hasFeature, requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 import {
-  createOrdenCompraSchema,
   registrarRecepcionSchema,
   type CreateOrdenCompraInput,
   type RegistrarRecepcionInput,
 } from './schemas-oc';
-
-const ORDEN_INCLUDE = {
-  proveedor: { select: { vendorId: true, nombre: true } },
-  items: {
-    include: {
-      producto: { select: { id: true, nombre: true, almacenId: true } },
-    },
-  },
-  recepciones: { include: { items: true }, orderBy: { fecha: 'desc' as const } },
-} as const;
+import { crearOrdenCompra, ORDEN_INCLUDE } from './crear-orden-compra';
 
 interface OrdenesCompraQuery {
   estado?: string;
@@ -136,75 +125,7 @@ export const getOrdenesParaRecepcionAction = withAction(
  */
 export const createOrdenCompraAction = withAction(
   async (input: CreateOrdenCompraInput, user: AuthenticatedUser) => {
-    const parsed = createOrdenCompraSchema.parse(input);
-    const tenantId = requireTenant(user);
-    requireFeature(user, 'ordenes-compra', 'crear órdenes de compra');
-
-    const proveedor = await prisma.vendor.findFirst({
-      where: { vendorId: parsed.proveedorId, tenantId },
-      select: { vendorId: true },
-    });
-    if (!proveedor) throw new ActionError('Proveedor no encontrado', 'NOT_FOUND');
-
-    for (const item of parsed.items) {
-      const producto = await prisma.producto.findFirst({
-        where: { id: item.productoId, tenantId },
-        select: { id: true },
-      });
-      if (!producto) {
-        throw new ActionError(`Producto ${item.productoId} no encontrado`, 'NOT_FOUND');
-      }
-    }
-
-    const itemsConPrecio = await Promise.all(parsed.items.map(async (item) => ({
-      ...item,
-      precioUnitario: item.precioUnitario ?? await resolverPrecioProveedor(prisma, {
-        tenantId,
-        proveedorId: parsed.proveedorId,
-        productoId: item.productoId,
-      }),
-    })));
-    if (itemsConPrecio.some((item) => item.precioUnitario == null)) {
-      throw new ActionError(
-        'Indique el precio de cada producto o registre un precio para el proveedor',
-        'PRICE_REQUIRED',
-      );
-    }
-    const itemsValidados = itemsConPrecio as Array<{
-      productoId: string;
-      cantidadPedida: number;
-      precioUnitario: number;
-    }>;
-    const total = itemsValidados.reduce(
-      (sum, item) => sum + item.cantidadPedida * item.precioUnitario,
-      0,
-    );
-    const orden = await prisma.$transaction(async (tx) => {
-      const created = await tx.ordenCompra.create({
-        data: {
-          tenantId,
-          proveedorId: parsed.proveedorId,
-          estado: 'BORRADOR',
-          total,
-        },
-      });
-      for (const item of itemsValidados) {
-        await tx.ordenCompraItem.create({
-          data: {
-            tenantId,
-            ordenId: created.id,
-            productoId: item.productoId,
-            cantidadPedida: item.cantidadPedida,
-            precioUnitario: item.precioUnitario,
-          },
-        });
-      }
-      return tx.ordenCompra.findUnique({
-        where: { tenantId_id: { tenantId, id: created.id } },
-        include: ORDEN_INCLUDE,
-      });
-    });
-
+    const orden = await crearOrdenCompra(input, user);
     revalidatePath('/busy/compras/ordenes');
     return orden;
   },
