@@ -51,6 +51,16 @@ test.describe('Roles personalizados — CRUD por UI', () => {
     await page.waitForTimeout(2500);
 
     await expect(page.getByText(createdRoleName)).toBeVisible();
+
+    const row = page.getByText(createdRoleName, { exact: true }).locator('xpath=ancestor::li[1]');
+    await expect(row.getByText('2 permisos', { exact: true })).toBeVisible();
+    await row.getByRole('button', { name: 'Editar', exact: true }).click();
+
+    const dialog = page.getByRole('dialog', { name: `Editar rol: ${createdRoleName}` });
+    await expect(dialog.getByLabel('Registrar ventas')).toBeChecked();
+    await expect(dialog.getByLabel('Consultar facturas')).toBeChecked();
+    await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await expect(dialog).not.toBeVisible();
   });
 
   test('elimina el rol creado (limpieza del smoke)', async ({ page }) => {
