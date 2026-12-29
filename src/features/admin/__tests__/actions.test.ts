@@ -471,14 +471,28 @@ describe('Admin Server Actions', () => {
         .mockResolvedValueOnce(2)
         .mockResolvedValueOnce(1);
       vi.mocked(prisma.user.groupBy).mockResolvedValue([] as any);
-      vi.mocked(prisma.user.findMany).mockResolvedValue([
+      const history = [
         { createdAt: daysAgo(2) },
         { createdAt: daysAgo(10) },
-      ] as any);
+      ];
+      let lastReadReturnedAt = -1;
+      vi.mocked(prisma.user.findMany).mockImplementationOnce(async () => {
+        lastReadReturnedAt = Date.now();
+        return history as any;
+      });
 
       const r = await getAdminSystemHealthAction();
 
       expect(r.success).toBe(true);
+      const evidence = expectActionSuccess(r).data.readEvidence as {
+        source: string; completedAt: string;
+      };
+      expect(evidence).toEqual({
+        source: 'admin_metrics', completedAt: expect.any(String),
+      });
+      expect(lastReadReturnedAt).toBeGreaterThan(0);
+      expect(Date.parse(evidence.completedAt)).toBeGreaterThanOrEqual(lastReadReturnedAt);
+      expect(Date.parse(evidence.completedAt)).toBeLessThanOrEqual(Date.now());
       expect(prisma.user.count).toHaveBeenCalledWith({
         where: {
           tenantMemberships: {
@@ -550,6 +564,15 @@ describe('Admin Server Actions', () => {
           previous7DaysUsers: 1,
         });
       }
+    });
+
+    it('no informa finalización de lectura cuando la consulta de métricas falla', async () => {
+      vi.mocked(getCurrentUser).mockResolvedValue(adminUser);
+      vi.mocked(prisma.user.count).mockRejectedValueOnce(new Error('Lectura sintética fallida'));
+      const r = await getAdminSystemHealthAction();
+      expect(prisma.user.count).toHaveBeenCalledTimes(1);
+      expect(r.success).toBe(false);
+      expect(r).not.toHaveProperty('data.readEvidence');
     });
   });
 

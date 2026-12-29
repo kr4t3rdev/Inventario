@@ -59,6 +59,7 @@ export interface AdminFinanceReport extends AdminFinance {
 }
 
 export interface AdminSystemHealth {
+  readEvidence?: { source: 'admin_metrics'; completedAt: string }
   users: { total: number; byRole: { role: string; count: number }[] }
   tenants: { total: number }
   sessions: { active: number }

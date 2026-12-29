@@ -67,6 +67,8 @@ export async function run(): Promise<E2EFixtureOwnership> {
         productoAceiteId: `${fixtureId}-producto-aceite`,
         productoArrozId: `${fixtureId}-producto-arroz`,
         // LP-1.4: fixtures de listas de precios para el E2E del POS.
+        listaPvId: `${fixtureId}-lista-pv`,
+        pvTarifadoId: `${fixtureId}-pv-tarifado`,
         listaClienteId: `${fixtureId}-lista-cliente`,
         listaDefaultId: `${fixtureId}-lista-default`,
         clienteListaId: `${fixtureId}-cliente-lista`,
@@ -579,6 +581,39 @@ export async function run(): Promise<E2EFixtureOwnership> {
             cantidadDisponible: 50,
           },
         })
+
+        // Caja adicional de lectura: no cambia la lista del PV ya utilizado
+        // por los demás escenarios ni realiza una venta.
+        await prisma.listaPrecio.upsert({
+          where: { id: E2E_FIXTURES.listaPvId },
+          update: { esDefault: false },
+          create: { id: E2E_FIXTURES.listaPvId, tenantId: E2E_TENANT_ID,
+            nombre: 'E2E Lista Caja', esDefault: false },
+        })
+        await prisma.precioProducto.upsert({
+          where: { listaPrecioId_productoId: { listaPrecioId: E2E_FIXTURES.listaPvId,
+            productoId: E2E_FIXTURES.productoAceiteId } },
+          update: { precio: 160 },
+          create: { listaPrecioId: E2E_FIXTURES.listaPvId,
+            productoId: E2E_FIXTURES.productoAceiteId, precio: 160 },
+        })
+        await prisma.puntoDeVenta.upsert({
+          where: { pvId: E2E_FIXTURES.pvTarifadoId },
+          update: { listaPrecioId: E2E_FIXTURES.listaPvId },
+          create: { pvId: E2E_FIXTURES.pvTarifadoId, tenantId: E2E_TENANT_ID,
+            nombre: 'E2E Caja Tarifada', almacenId: E2E_FIXTURES.almacenId,
+            listaPrecioId: E2E_FIXTURES.listaPvId, tipoCaja: 'SECUNDARIA' },
+        })
+        for (const productoId of [E2E_FIXTURES.productoAceiteId, E2E_FIXTURES.productoArrozId]) {
+          await prisma.stockUbicacion.upsert({
+            where: { productoId_tipoUbicacion_ubicacionId: {
+              productoId, tipoUbicacion: 'punto_venta', ubicacionId: E2E_FIXTURES.pvTarifadoId,
+            } },
+            update: { cantidad: 1, cantidadReservada: 0, cantidadDisponible: 1 },
+            create: { tenantId: E2E_TENANT_ID, productoId, tipoUbicacion: 'punto_venta',
+              ubicacionId: E2E_FIXTURES.pvTarifadoId, cantidad: 1, cantidadReservada: 0, cantidadDisponible: 1 },
+          })
+        }
       }
 
       /**
