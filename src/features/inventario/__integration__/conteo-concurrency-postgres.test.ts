@@ -182,6 +182,26 @@ describe('Conciliación de conteos concurrentes — PostgreSQL', () => {
     }
   });
 
+  it('dos claves distintas para la misma pasada generan una sola captura y recibo', async () => {
+    const { conteoId, productoId, stockId } = await fixture(0, true);
+    await prisma.conteoInventario.update({ where: { id: conteoId }, data: { estado: 'BORRADOR' } });
+    await prisma.conteoLinea.updateMany({ where: { conteoId, tenantId }, data: { conteo1: null, conteo2: null } });
+    const keys = [randomUUID(), randomUUID()];
+    const url = 'https://example.test/api/mobile/v1/stock-counts';
+    const send = (key: string) => POST(new NextRequest(url, {
+      method: 'POST', headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({ conteoId, pasada: 1, lineas: [{ productoId, cantidad: 0 }] }),
+    }));
+    const results = await Promise.all(keys.map(send));
+    expect(results.filter(result => result.status === 200)).toHaveLength(1);
+    const winner = results.findIndex(result => result.status === 200);
+    expect(await (await send(keys[winner])).json()).toMatchObject({ id: keys[winner], conteoId, pasada: 1 });
+    expect(await prisma.conteoMovilRecibo.count({ where: { tenantId, conteoId } })).toBe(1);
+    expect(await balance(conteoId, stockId)).toMatchObject({ saldo: 10, ajustes: 0, kardex: [] });
+    const line = await prisma.conteoLinea.findFirstOrThrow({ where: { tenantId, conteoId, productoId } });
+    expect(line.conteo1).toBe(0);
+  });
+
   it('#09: dos conciliaciones que leyeron CONTEO_2 aplican una sola diferencia', async () => {
     const { conteoId, stockId } = await fixture();
     const gateA = detenerTrasLectura();

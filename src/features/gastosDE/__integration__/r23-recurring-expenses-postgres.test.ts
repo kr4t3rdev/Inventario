@@ -93,6 +93,29 @@ describe('R23 recurrent expenses', () => {
       { gastosDEId: receipt.id, monto: 15, estado: 'PENDIENTE' },
     ]);
   });
+  it('cierre que gana la barrera impide la primera captura móvil y no crea recibo', async () => {
+    const accounting = await accountingPeriod();
+    const concept = await prisma.gastoConcepto.create({ data: { tenantId, nombre: 'Transporte' } });
+    const key = randomUUID();
+    const send = () => submitExpense(new NextRequest('https://example.test/api/mobile/v1/expense-captures', {
+      method: 'POST', headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({ conceptoId: concept.conceptoId, periodo: period,
+        monto: 15, descripcion: 'Taxi', proveedor: 'Proveedor de prueba', comprobante: '' }),
+    }));
+    let pending: ReturnType<typeof send> | undefined;
+    await prisma.$transaction(async tx => {
+      await acquireAccountingTenantLock(tx, tenantId);
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      pending = send();
+      await waitBlocked(pid);
+      await tx.periodoContable.update({ where: { periodoId: accounting.periodoId }, data: { estado: 'CERRADO' } });
+    }, { timeout: 12000 });
+    const response = await pending!;
+    expect(response.status).toBe(422);
+    expect(await prisma.gastosDE.count({ where: { tenantId } })).toBe(0);
+    expect(await prisma.gastoMovilRecibo.count({ where: { tenantId, clave: key } })).toBe(0);
+  }, 15000);
+
   it.each([[1,'CUP'], [49,'CUP'], [50,'CUP'], [149,'CUP'], [10000,'USD'], [10000,'EUR']] as const)
     ('106 rejects historical amount not representable (%s %s) without cursor advance', async (amount, currency) => {
       await accountingPeriod();
