@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { PageTransition } from "@/components/ui/animations"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { getAdminSystemHealthAction, type AdminSystemHealth } from "@/features/admin"
+import { useProcessLiveness } from "./process-liveness"
 
 export const dynamic = 'force-dynamic'
 
@@ -13,6 +14,7 @@ const REFRESH_INTERVAL_MS = 60_000;
 const RECEIPT_MAX_AGE_MS = 120_000;
 
 export default function SistemaPage() {
+  const { refresh: refreshProcess, attempt: processAttempt, evidence: processEvidence } = useProcessLiveness();
   const [system, setSystem] = useState<AdminSystemHealth | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -72,7 +74,7 @@ export default function SistemaPage() {
   useEffect(() => {
     const refreshVisible = () => {
       setCheckedAt(Date.now());
-      if (document.visibilityState === 'visible') void refetch();
+      if (document.visibilityState === 'visible') { void refetch(); void refreshProcess(); }
     };
     refreshVisible();
     const timer = window.setInterval(refreshVisible, REFRESH_INTERVAL_MS);
@@ -83,7 +85,7 @@ export default function SistemaPage() {
       latestRequest.current += 1;
       pending.current = false;
     };
-  }, [refetch]);
+  }, [refetch, refreshProcess]);
 
   useEffect(() => {
     if (!lastReceived) return;
@@ -109,7 +111,15 @@ export default function SistemaPage() {
             La finalización no indica cuándo se midieron los datos ni su vigencia actual.
           </p>
           <p className="text-muted-foreground text-xs">Estado de recepción: {receiptState}</p>
-          <p className="text-muted-foreground text-xs">Actualización automática cada 60 s con la pestaña visible; sin solicitudes simultáneas.</p>
+          <p className="text-muted-foreground text-xs">Actualización automática cada 60 s con la pestaña visible; sin repetir una lectura en curso.</p>
+          <p className="text-muted-foreground text-xs">Proceso (liveness /api/health): {processAttempt}</p>
+          {(processEvidence.state === 'fresh' || processEvidence.state === 'stale') && (
+            <p className="text-muted-foreground text-xs">
+              Última muestra del proceso: {processEvidence.lastObservedOutcome === 'healthy' ? 'responde' : 'fallo informado'} · {new Date(processEvidence.observedAtMs).toISOString()} · {processEvidence.state === 'fresh' ? 'reciente' : 'antigua'}
+            </p>
+          )}
+          {processEvidence.state === 'unknown' && <p className="text-muted-foreground text-xs">Antigüedad de la muestra del proceso: no evaluable</p>}
+          <p className="text-muted-foreground text-xs">Liveness consultado desde este panel; no acredita readiness.</p>
           <p className="text-muted-foreground text-xs">Disponibilidad externa: no medida</p>
           <p className="text-muted-foreground text-xs">PostgreSQL: {databaseEvidence}</p>
           <p className="text-muted-foreground text-xs">
@@ -122,7 +132,7 @@ export default function SistemaPage() {
           )}
         </div>
         <Button
-          onClick={refetch}
+          onClick={() => { void refetch(); void refreshProcess(); }}
           variant="outline"
           disabled={isLoading}
           className="border-slate-200/70 bg-white/70 backdrop-blur-sm dark:border-slate-700/60 dark:bg-slate-900/60"
