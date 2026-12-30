@@ -19,6 +19,10 @@ const tables = [
   ['AjusteInventario', 'id'],
   ['Merma', 'mermaId'],
   ['Transferencia', 'transferenciaId'],
+  ['StockUbicacion', 'id'],
+  ['Venta', 'ventaId'],
+  ['facturas', 'idFactura'],
+  ['CuentaPorCobrar', 'id'],
 ] as const;
 
 async function snapshot(client: Client) {
@@ -34,6 +38,27 @@ async function snapshot(client: Client) {
     ORDER BY table_name, conname
   `);
   return { rows, constraints: constraints.rows };
+}
+
+async function historicalBalances(client: Client) {
+  const { rows: stock } = await client.query(`
+    SELECT s."tenantId", s."productoId", s.cantidad, s."cantidadReservada",
+      s."cantidadDisponible", SUM(m.cantidad)::text AS "movements",
+      SUM(m."costoTotal")::numeric(20,4)::text AS "netCost"
+    FROM "StockUbicacion" s
+    JOIN "StockMoveLine" m ON m."tenantId" = s."tenantId"
+      AND m."productoId" = s."productoId" AND m."ubicacionId" = s."ubicacionId"
+    GROUP BY s.id ORDER BY s."tenantId"
+  `);
+  const { rows: receivables } = await client.query(`
+    SELECT c."tenantId", v."ventaId", f."idFactura", c.id,
+      (c."montoDeudaFuncional" - c."montoPagadoFuncional")::text AS balance
+    FROM "CuentaPorCobrar" c
+    JOIN "facturas" f ON f."idFactura" = c."facturaId" AND f."tenantId" = c."tenantId"
+    JOIN "Venta" v ON v."ventaId" = f."ventaId" AND v."tenantId" = f."tenantId"
+    ORDER BY c."tenantId"
+  `);
+  return { stock, receivables };
 }
 
 async function costColumns(client: Client) {
@@ -87,6 +112,27 @@ it('preserves historical integers, identity, relationships and nulls when wideni
           "productoId" TEXT NOT NULL REFERENCES "Producto", cantidad INT NOT NULL,
           "origenId" TEXT, "destinoId" TEXT, "costoUnitario" INT, "costoTotal" INT
         );
+        -- Additional historical columns (same reviewed schema); still a synthetic subset.
+        CREATE TABLE "StockUbicacion" (
+          id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants,
+          "productoId" TEXT NOT NULL REFERENCES "Producto", "tipoUbicacion" TEXT NOT NULL,
+          "ubicacionId" TEXT NOT NULL, cantidad INT NOT NULL,
+          "cantidadReservada" INT NOT NULL, "cantidadDisponible" INT NOT NULL,
+          UNIQUE ("productoId", "tipoUbicacion", "ubicacionId")
+        );
+        CREATE TABLE "Venta" (
+          "ventaId" TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants,
+          "productoId" TEXT REFERENCES "Producto", cantidad INT NOT NULL, total INT
+        );
+        CREATE TABLE "facturas" (
+          "idFactura" TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants,
+          "ventaId" TEXT UNIQUE REFERENCES "Venta", total NUMERIC NOT NULL
+        );
+        CREATE TABLE "CuentaPorCobrar" (
+          id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants,
+          "facturaId" TEXT UNIQUE REFERENCES "facturas",
+          "montoDeudaFuncional" NUMERIC(20,4), "montoPagadoFuncional" NUMERIC(20,4)
+        );
         INSERT INTO tenants VALUES ('tenant-a'), ('tenant-b');
         INSERT INTO "Producto" VALUES ('product-a', 'tenant-a'), ('product-b', 'tenant-b');
         INSERT INTO "StockMoveLine" VALUES
@@ -101,10 +147,33 @@ it('preserves historical integers, identity, relationships and nulls when wideni
         INSERT INTO "Transferencia" VALUES
           ('transfer-a', 'tenant-a', 'product-a', 3, 'warehouse-a', 'counter-a', 25, 75),
           ('transfer-b', 'tenant-b', 'product-b', 1, 'warehouse-b', 'counter-b', NULL, NULL);
+        INSERT INTO "StockUbicacion" VALUES
+          ('stock-a', 'tenant-a', 'product-a', 'ALMACEN', 'warehouse-a', 2, 1, 1),
+          ('stock-b', 'tenant-b', 'product-b', 'ALMACEN', 'warehouse-b', 1, 0, 1);
+        INSERT INTO "Venta" VALUES ('sale-a', 'tenant-a', 'product-a', 1, 125),
+          ('sale-b', 'tenant-b', 'product-b', 1, 150);
+        INSERT INTO "facturas" VALUES ('invoice-a', 'tenant-a', 'sale-a', 125),
+          ('invoice-b', 'tenant-b', 'sale-b', 150);
+        INSERT INTO "CuentaPorCobrar" VALUES
+          ('cxca', 'tenant-a', 'invoice-a', 125.0000, 25.1234),
+          ('cxcb', 'tenant-b', 'invoice-b', NULL, NULL);
       `);
       const before = await snapshot(client);
       const typesBefore = await costColumns(client);
-      expect(before.rows.map((rows) => rows.length)).toEqual([3, 2, 2, 2]);
+      expect(before.rows.map((rows) => rows.length)).toEqual([3, 2, 2, 2, 2, 2, 2, 2]);
+      const balancesBefore = await historicalBalances(client);
+      expect(balancesBefore).toEqual({
+        stock: [
+          { tenantId: 'tenant-a', productoId: 'product-a', cantidad: 2, cantidadReservada: 1,
+            cantidadDisponible: 1, movements: '2', netCost: '50.0000' },
+          { tenantId: 'tenant-b', productoId: 'product-b', cantidad: 1, cantidadReservada: 0,
+            cantidadDisponible: 1, movements: '1', netCost: '2147483647.0000' },
+        ],
+        receivables: [
+          { tenantId: 'tenant-a', ventaId: 'sale-a', idFactura: 'invoice-a', id: 'cxca', balance: '99.8766' },
+          { tenantId: 'tenant-b', ventaId: 'sale-b', idFactura: 'invoice-b', id: 'cxcb', balance: null },
+        ],
+      });
       expect(typesBefore).toHaveLength(7);
       expect(typesBefore.map((c) => c.dtype)).toEqual(Array(7).fill('integer'));
 
@@ -115,6 +184,7 @@ it('preserves historical integers, identity, relationships and nulls when wideni
       }
 
       expect(await snapshot(client)).toEqual(before);
+      expect(await historicalBalances(client)).toEqual(balancesBefore);
       expect(await costColumns(client)).toEqual(typesBefore.map((c) => ({ ...c, dtype: 'numeric(20,4)' })));
       expect((await client.query(`SELECT "costoTotal"::text AS amount FROM "StockMoveLine" WHERE id = 'move-b'`)).rows[0].amount)
         .toBe('2147483647.0000');
