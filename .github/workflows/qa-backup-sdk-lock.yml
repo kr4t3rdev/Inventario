@@ -1,0 +1,45 @@
+name: QA dependency lock (one-time)
+
+on:
+  push:
+    branches: ['qa/backups-sdk-lock-93104c6d']
+    paths: ['.github/workflows/qa-backup-sdk-lock.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: '10.22.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Resolve exact dependency in isolated temporary directory
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/qa-sdk-lock"
+          cp package.json pnpm-lock.yaml "$RUNNER_TEMP/qa-sdk-lock/"
+          cd "$RUNNER_TEMP/qa-sdk-lock"
+          test "$(pnpm --version)" = 10.22.0
+          pnpm add --save-exact --lockfile-only --ignore-scripts --registry=https://registry.npmjs.org @aws-sdk/client-s3@3.1199.0
+          pnpm install --lockfile-only --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org
+          node -e 'const fs=require("node:fs"), assert=require("node:assert/strict"); const before=JSON.parse(fs.readFileSync(process.env.GITHUB_WORKSPACE+"/package.json")); const after=JSON.parse(fs.readFileSync("package.json")); assert.equal(after.dependencies["@aws-sdk/client-s3"],"3.1199.0"); delete after.dependencies["@aws-sdk/client-s3"]; assert.deepEqual(after,before)'
+          test ! -d node_modules
+          sha256sum package.json pnpm-lock.yaml > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qa-sdk-lock-3.1199.0
+          path: |
+            ${{ runner.temp }}/qa-sdk-lock/package.json
+            ${{ runner.temp }}/qa-sdk-lock/pnpm-lock.yaml
+            ${{ runner.temp }}/qa-sdk-lock/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
