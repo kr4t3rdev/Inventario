@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * @description Unit tests for BackupEngine orchestrator.
  * TDD: RED → GREEN → REFACTOR.
@@ -265,6 +266,9 @@ describe('BackupEngine', () => {
     ports[stage].mockRejectedValueOnce(new Error('synthetic failure'))
     await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
     expect(objects.size).toBe(stage === 'putNew' ? 0 : 1)
+    expect(ports.putNew).toHaveBeenCalledOnce()
+    expect(ports.readback).toHaveBeenCalledTimes(stage === 'putNew' ? 0 : 1)
+    expect(ports.record).toHaveBeenCalledTimes(stage === 'record' ? 1 : 0)
     expect(mockPrisma.backupLog.update).toHaveBeenCalledTimes(1)
     expect(mockPrisma.backupLog.update).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'failed' }),
