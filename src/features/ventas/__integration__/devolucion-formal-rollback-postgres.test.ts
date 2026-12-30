@@ -321,7 +321,9 @@ async function readSnapshot(actorId: string) {
   const marcadoresCdp = await prisma.venta.findMany({ where: { tenantId }, orderBy: { ventaId: 'asc' },
     select: { cdpCompraProcesada: true, cdpImporteRevertido: true, cdpFrecuenciaRevertida: true } });
   const outbox = await prisma.eventoLealtadOutbox.findMany({ where: { tenantId }, orderBy: { id: 'asc' } });
+  const monetarySnapshots = await prisma.temporalDocumentMoneySnapshot.count({ where: { tenantId } });
   return {
+    monetarySnapshots,
     outbox, cdp, marcadoresCdp, perfiles, puntos,
     devoluciones,
     items,
@@ -526,6 +528,18 @@ describe(
         where: { devolucionId: resultado.devolucionId },
       });
       expect(Number(devolucion.costoFifoFuncional)).toBe(200);
+      expect(after.monetarySnapshots).toBe(before.monetarySnapshots + 1);
+      const monetary = await prisma.temporalDocumentMoneySnapshot.findFirstOrThrow({
+        where: { tenantId, kind: 'RETURN', documentId: devolucion.devolucionId, revision: 1 },
+      });
+      expect(monetary).toMatchObject({
+        saleId: devolucion.ventaId, documentEffectiveAt: devolucion.createdAt,
+        originalStatus: 'ACCREDITED', originalCurrency: devolucion.moneda, originalScale: 2,
+        componentsStatus: 'NOT_AVAILABLE', merchandiseNetMinor: null,
+        fxStatus: 'ACCREDITED', functionalCurrency: 'CUP', functionalScale: 4, fxBasis: 'SAME_CURRENCY',
+        rateDecimal: null, rateSourceRef: null,
+      });
+      expect(monetary.totalMinor?.toString()).toBe(String(devolucion.total));
       expect(devolucion.montoAplicadoCxc).toBe(1000);
       expect(devolucion.montoSaldoFavor).toBe(0);
       expect(devolucion.montoReembolsado).toBe(0);
