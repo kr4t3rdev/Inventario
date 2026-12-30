@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import { getMobilePermissionKey } from '@/lib/auth/route-permissions';
 import { POST } from './route';
 
 const mocks = vi.hoisted(() => ({ authenticate: vi.fn(), create: vi.fn() }));
@@ -20,6 +21,8 @@ const user = {
 };
 
 it('no crea órdenes sin permiso, con clave inválida o con precio omitido', async () => {
+  expect(getMobilePermissionKey('/api/mobile/v1/compras/ordenes', 'POST'))
+    .toBe('compras.compras.gestionar');
   mocks.authenticate.mockResolvedValueOnce({ user: { ...user, permissions: new Set() } });
   expect((await POST(request(body))).status).toBe(403);
   mocks.authenticate.mockResolvedValue({ user });
