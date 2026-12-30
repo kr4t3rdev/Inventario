@@ -21,7 +21,7 @@ export function createAgeSealer(recipient: string): (payload: Buffer) => Promise
         child = spawn('age', ['-r', recipient], {
           shell: false,
           stdio: ['pipe', 'pipe', 'ignore'],
-          env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C' },
+          env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C', NODE_ENV: 'production' },
         })
       } catch {
         reject(new Error('Age sealing failed'))
