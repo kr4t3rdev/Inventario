@@ -7,6 +7,8 @@ on:
     paths:
       - 'infra/postgres-backup/**'
       - '.github/workflows/backup-qa.yml'
+      - 'src/features/backups/storage/age-sealer.ts'
+      - 'src/features/backups/storage/private-backup-writer.ts'
 
 permissions:
   contents: read
@@ -31,6 +33,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Install official age CLI for synthetic app provider
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age
+          /usr/bin/age --version
+      - name: Synthetic age app provider roundtrip
+        run: env -i PATH=/usr/bin:/bin "$(node -p process.execPath)" --experimental-strip-types --test infra/postgres-backup/qa/test-age-sealer.node.mjs
       - name: Synthetic retention preview (dry-run only)
         run: node --test infra/postgres-backup/qa/test-retention-preview.mjs
       - name: Synthetic global correspondence (memory only)
