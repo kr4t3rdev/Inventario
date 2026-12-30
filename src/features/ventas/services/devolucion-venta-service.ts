@@ -4,6 +4,7 @@ import { lockInventoryProducts } from '@/lib/services/inventory-product-lock';
 import { repartirCostoMovimiento } from '@/features/inventario/costo-movimiento';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
+import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
 import { isTransactionWriteConflict } from '@/lib/db/transaction-write-conflict';
 import { ActionError } from '@/lib/server-actions';
 import {
@@ -267,6 +268,16 @@ export const DevolucionVentaService = {
             idempotencyKey: parsed.idempotencyKey,
             createdById: user.userId,
           },
+        });
+
+        // Retorno documental en centavos y moneda del propio registro. La
+        // tasa de factura origen no acredita el FX analítico de esta fecha.
+        await captureCurrentMoneySnapshot(tx, {
+          tenantId, kind: 'RETURN', id: devolucion.devolucionId, saleId: devolucion.ventaId,
+          documentEffectiveAt: devolucion.createdAt, sourceRecordedAt: devolucion.createdAt, capturedAt: new Date(),
+          source: 'WRITER_DOCUMENT_SNAPSHOT_V1', sourceRef: `devolucion-venta-service:${devolucion.devolucionId}`,
+          scope: 'UNVERIFIED', currency: devolucion.moneda, scale: 2, totalMinor: String(devolucion.total),
+          merchandiseSubtotalMinor: null, combinedDiscountMinor: null, taxMinor: null, transportMinor: null,
         });
 
         // 2) Efectos de inventario por línea (stock, kardex, FIFO parcial).

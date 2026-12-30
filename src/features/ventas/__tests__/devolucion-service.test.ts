@@ -5,6 +5,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+vi.mock('@/features/reportes-financieros/lib/temporal-money-snapshot-capture', () => ({
+  captureCurrentMoneySnapshot: vi.fn().mockResolvedValue({ status: 'CREATED', snapshotId: 'snapshot-1' }),
+}));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 	upsertStockUbicacion: vi.fn(),
 }));
@@ -66,6 +69,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
+import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { restaurarAllocacionesFifo } from '@/lib/services/fifo-allocation';
@@ -117,11 +121,10 @@ function preparar(opts: { cxcSaldo?: number; turnoAbierto?: boolean } = {}) {
 	mockTx.venta.findUnique.mockResolvedValue(ventaEntregada as never);
 	mockTx.devolucionVenta.findFirst.mockResolvedValue(null);
 	mockTx.devolucionVentaItem.findMany.mockResolvedValue([]);
-	mockTx.devolucionVenta.create.mockResolvedValue({
-		devolucionId: 'dev-1',
-		moneda: 'CUP',
+	mockTx.devolucionVenta.create.mockImplementation(({ data }: { data: { ventaId: string; total: number; moneda: string } }) => Promise.resolve({
+		devolucionId: 'dev-1', ventaId: data.ventaId, total: data.total, moneda: data.moneda,
 		createdAt: new Date('2026-10-05T12:00:00.000Z'),
-	});
+	}));
 	mockTx.devolucionVenta.update.mockResolvedValue({ devolucionId: 'dev-1' });
 	mockTx.serieFacturacion.findFirst.mockResolvedValue({
 		serieId: 's-nc',
@@ -173,6 +176,7 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		});
 		expect(prisma.$transaction).toHaveBeenCalledTimes(1);
 		expect(mockTx.devolucionVenta.create).not.toHaveBeenCalled();
+		expect(captureCurrentMoneySnapshot).not.toHaveBeenCalled();
 	});
 
 	it('no oculta una unicidad ajena si no existe un comprobante ganador', async () => {
@@ -231,6 +235,10 @@ describe('DevolucionVentaService.registrar (DNC-T3)', () => {
 		const r = await DevolucionVentaService.registrar({ input: inputBase, user: admin });
 
 		expect(r.devolucionId).toBe('dev-1');
+    expect(captureCurrentMoneySnapshot).toHaveBeenCalledExactlyOnceWith(mockTx, expect.objectContaining({
+      kind: 'RETURN', id: 'dev-1', saleId: 'v-1', documentEffectiveAt: new Date('2026-10-05T12:00:00.000Z'),
+      currency: 'CUP', scale: 2, totalMinor: '1000', taxMinor: null, transportMinor: null,
+    }));
 		expect(upsertStockUbicacion).toHaveBeenCalledWith(
 			expect.anything(),
 			expect.objectContaining({
