@@ -9,12 +9,22 @@ const state = vi.hoisted(() => ({
   deleted: [] as string[],
   crmPeriod: vi.fn(), crmPurchase: vi.fn(), crmPurchaseItem: vi.fn(), crmTurn: vi.fn(),
   crmClient: vi.fn(), crmCoupon: vi.fn(), crmProgram: vi.fn(), crmPv: vi.fn(),
+  documentarySale: vi.fn(async ({ data }: { data: { createdAt: Date } }) => {
+    const date = data.createdAt.toISOString().slice(0, 10);
+    return { ventaId: 'synthetic-sale-' + date, items: [{ id: 'synthetic-item-' + date }] };
+  }),
+  documentaryReturn: vi.fn().mockResolvedValue({ devolucionId: 'synthetic-refund' }),
+  appendDocumentaryMoney: vi.fn().mockResolvedValue({ status: 'CREATED', snapshotId: 'synthetic-snapshot' }),
 }));
 vi.mock('../../../src/generated/prisma/client', () => ({
   RolCuenta: {
     INTERESES_MORATORIOS_GANADOS: 'INTERESES_MORATORIOS_GANADOS',
     GASTOS_MORATORIOS: 'GASTOS_MORATORIOS',
   },
+}));
+
+vi.mock('../../../src/features/reportes-financieros/lib/temporal-money-snapshot-repository', () => ({
+  appendCurrentMoneySnapshot: state.appendDocumentaryMoney,
 }));
 
 vi.mock('../../../src/lib/db/create-prisma-client', () => ({
@@ -24,6 +34,9 @@ vi.mock('../../../src/lib/db/create-prisma-client', () => ({
     $executeRawUnsafe = vi.fn(() => { state.deleted.push('schema'); return 0; });
     $transaction = async (callback: (tx: unknown) => Promise<unknown>) => {
       const result = await callback({
+      $queryRaw: vi.fn().mockResolvedValue([{ databaseName: 'tcp_test_run1', roleName: 'test', serverPort: 5433 }]),
+      venta: { create: state.documentarySale },
+      devolucionVenta: { create: state.documentaryReturn },
       tenant: { create: state.tenantCreate, deleteMany: vi.fn(() => { state.deleted.push('tenant'); return { count: 1 }; }) },
       user: { create: state.create, deleteMany: vi.fn(() => { state.deleted.push('user'); return { count: 1 }; }) },
       plan: { findFirst: vi.fn().mockResolvedValue({ planId: 'test-plan' }) },
@@ -132,6 +145,16 @@ it('returns fixture ownership and refuses destructive schema cleanup', async () 
     productoId: `${ownership.tenantId}-producto-aceite`,
     proveedorId: `${ownership.tenantId}-proveedor-1`,
   });
+  expect(state.documentarySale).toHaveBeenCalledTimes(2);
+  expect(state.documentaryReturn).toHaveBeenCalledOnce();
+  expect(state.appendDocumentaryMoney).toHaveBeenCalledTimes(3);
+  for (const [kind, currency, totalMinor] of [
+    ['SALE', 'CUP', '2500'], ['SALE', 'USD', '1200'], ['RETURN', 'CUP', '500'],
+  ]) {
+    expect(state.appendDocumentaryMoney).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      tenantId: ownership.tenantId, kind, currency, totalMinor,
+    }), 'CUP', null);
+  }
   // Profesional exige un turno; el PV de la fixture es una caja principal.
   expect(state.crmTurn).toHaveBeenCalledOnce();
   expect(state.crmTurn).toHaveBeenCalledWith({ data: {

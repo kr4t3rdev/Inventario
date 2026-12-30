@@ -1991,6 +1991,16 @@ export async function deleteAdminTenant(
   });
   if (!tenant) throw new ActionError("Empresa no encontrada", "NOT_FOUND");
 
+  const evidence = await prisma.temporalDocumentMoneySnapshot.findFirst({
+    where: { tenantId: parsed.tenantId }, select: { snapshotId: true },
+  });
+  const orderEvidence = evidence ? null : await prisma.temporalOrderMoneyEvidence.findFirst({
+    where: { tenantId: parsed.tenantId }, select: { evidenceId: true },
+  });
+  if (evidence || orderEvidence) throw new ActionError(
+    "No se puede eliminar definitivamente la empresa mientras conserve evidencia documental protegida", "CONFLICT",
+  );
+  // La relación restrictiva protege también una captura concurrente al borrado.
   await prisma.tenant.delete({ where: { tenantId: parsed.tenantId } });
 
   revalidatePath("/admin");

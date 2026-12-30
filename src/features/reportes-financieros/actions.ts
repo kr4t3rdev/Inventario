@@ -6,13 +6,19 @@ import { requireFeature, requireTenant } from '@/lib/services/tenant-scope';
 import { getStockTotalProductosBatch } from '@/lib/services/stock-ubicacion-queries';
 import { assertInventoryValuationInCup } from './lib/valuation-currency';
 import { calcularValuacionFifo } from './lib/valoracion-fifo';
-import { reporteSchema } from './schemas';
+import { reporteSchema, reporteTemporalDocumentalSchema } from './schemas';
+import { readTemporalDocumentSummary } from './lib/temporal-document-service';
 import type { ReporteInput } from './schemas';
 import type { AuthenticatedUser } from '@/lib/auth-middleware';
 
 export const getReporteFinancieroAction = withAction(async (input: ReporteInput, user: AuthenticatedUser) => {
   requireFeature(user, 'reportes-financieros', 'consultar reportes financieros');
   const tenantId = requireTenant(user);
+  if (input?.tipo === 'temporal-documental') {
+    const { tipo, start, endExclusive } = reporteTemporalDocumentalSchema.parse(input);
+    const summary = await readTemporalDocumentSummary(prisma, tenantId, { start, endExclusive });
+    return { tipo, ...summary };
+  }
   const parsed = reporteSchema.parse(input);
   const [year, month] = parsed.periodo.split('-');
   const startDate = new Date(Number(year), Number(month) - 1, 1);
