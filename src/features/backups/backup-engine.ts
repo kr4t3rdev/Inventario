@@ -10,6 +10,7 @@ import { gzipSync, gunzipSync } from 'zlib'
 import { PrismaClient } from '@/generated/prisma/client'
 import { prismaPlatform } from '@/lib/db/platform-prisma'
 import type { BackupStorage } from './storage/types'
+import { writePrivateBackup, type PrivateBackupWriterPorts } from './storage/private-backup-writer'
 import { SchemaReader } from './schema-reader'
 import { DataExporter } from './data-exporter'
 import { SQLBuilder } from './sql-builder'
@@ -67,26 +68,39 @@ const TENANT_GLOBAL_TABLE_FILTERS: Record<string, TenantTableFilter['mode']> = {
   Plan: 'plan-by-tenant',
 }
 
-export interface BackupEngineOptions {
+interface CommonBackupEngineOptions {
   prisma?: PrismaClient
-  storage: BackupStorage
   pool?: import('pg').Pool
   schemaReader?: SchemaReader
   dataExporter?: DataExporter
   sqlBuilder?: SQLBuilder
 }
 
+export type BackupEngineOptions = CommonBackupEngineOptions & (
+  { storage: BackupStorage; privateWriter?: never } |
+  { storage?: never; privateWriter: PrivateBackupWriterPorts }
+)
+
 /**
  * BackupEngine — coordinates the full backup lifecycle.
  */
 export class BackupEngine {
   private prisma: PrismaClient
-  private storage: BackupStorage
+  private storage?: BackupStorage
+  private privateWriter?: PrivateBackupWriterPorts
   private schemaReader: SchemaReader
   private dataExporter: DataExporter
   private sqlBuilder: SQLBuilder
 
   constructor(opts: BackupEngineOptions) {
+    if (Boolean(opts.storage) === Boolean(opts.privateWriter)) {
+      throw new Error('Select exactly one backup writer')
+    }
+    if (opts.privateWriter && [opts.privateWriter.sealAge, opts.privateWriter.putNew,
+      opts.privateWriter.readback, opts.privateWriter.record].some(port => typeof port !== 'function')) {
+      throw new Error('Incomplete private backup writer')
+    }
+    this.privateWriter = opts.privateWriter
     this.prisma = opts.prisma ?? DEFAULT_PRISMA
     this.storage = opts.storage
     this.schemaReader = opts.schemaReader ?? new SchemaReader(opts.pool)
@@ -119,6 +133,11 @@ export class BackupEngine {
     let fileSize = 0
 
     try {
+      // The legacy tenant/config SQL exports are not documentary/visual archives.
+      if (this.privateWriter && (options.type !== 'full' || options.tenantId !== undefined ||
+          typeof backupLogId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(backupLogId))) {
+        throw new Error('Unsupported private backup scope or identifier')
+      }
       // 1. Discover schema
       if (signal?.aborted) throw Object.assign(new Error('Backup cancelled'), { code: 'ABORT_ERR' })
       const schema = await this.schemaReader.discover()
@@ -201,8 +220,21 @@ export class BackupEngine {
       fileSize = compressed.length
 
       // 5. Save to storage
-      const fileName = this.buildFileName(options, startedAt)
-      fileUrl = await this.storage.save(fileName, compressed)
+      let fileName: string
+      if (this.privateWriter) {
+        // Only explicitly supplied private ports; no legacy fallback or public URL.
+        const receipt = await writePrivateBackup(
+          { backupId: backupLogId, scope: { kind: 'global' }, payload: compressed },
+          this.privateWriter,
+        )
+        fileName = `${backupLogId}.age`
+        fileUrl = receipt.objectKey
+        fileSize = receipt.ciphertextBytes
+      } else {
+        if (!this.storage) throw new Error('Missing legacy storage')
+        fileName = this.buildFileName(options, startedAt)
+        fileUrl = await this.storage.save(fileName, compressed)
+      }
 
       // 6. Update BackupLog as completed
       const completedAt = new Date()
@@ -230,7 +262,8 @@ export class BackupEngine {
         where: { backupLogId: log.backupLogId },
         data: {
           status: 'failed',
-          errorMessage: err instanceof Error ? err.message : String(err),
+          errorMessage: this.privateWriter ? 'Private backup failed' :
+            err instanceof Error ? err.message : String(err),
           completedAt: new Date(),
         },
       }).catch(() => {
@@ -238,7 +271,7 @@ export class BackupEngine {
       })
 
       // Clean up partial file if any
-      if (fileUrl) {
+      if (!this.privateWriter && this.storage && fileUrl) {
         try {
           const fileName = this.storage.getFileName(fileUrl)
           await this.storage.delete(fileName)
@@ -247,6 +280,7 @@ export class BackupEngine {
         }
       }
 
+      if (this.privateWriter) throw new Error('Private backup failed')
       throw err
     }
   }
