@@ -6,6 +6,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('@/lib/services/inventory-product-lock', () => ({ lockInventoryProducts: vi.fn() }));
+vi.mock('@/features/reportes-financieros/lib/temporal-money-snapshot-capture', () => ({
+  captureCurrentMoneySnapshot: vi.fn().mockResolvedValue({ status: 'CREATED', snapshotId: 'snapshot-1' }),
+}));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 	upsertStockUbicacion: vi.fn(),
 }));
@@ -77,6 +80,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
+import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
 import { upsertStockUbicacion } from '@/lib/services/stock-ubicacion-service';
 import { registrarMovimiento } from '@/features/inventario/movimientos';
 import { allocateFifoForSale, getCostoFifoVentaValorado } from '@/lib/services/fifo-allocation';
@@ -179,6 +183,7 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
 			expect.objectContaining({ data: expect.objectContaining({ estado: 'PEDIDO', metodoPago: null }) }),
 		);
 		expect(mockTx.factura.create).not.toHaveBeenCalled();
+		expect(captureCurrentMoneySnapshot).not.toHaveBeenCalled();
 	});
 
   it.each([false, true])('solo acumula puntos con prestación activa (%s)', async (activo) => {
@@ -191,6 +196,10 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
     });
     else expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
     expect(acumularPuntosPorCompraVenta).not.toHaveBeenCalled();
+    expect(captureCurrentMoneySnapshot).toHaveBeenCalledExactlyOnceWith(mockTx, expect.objectContaining({
+      tenantId: 'tenant-1', kind: 'SALE', id: 'v-1', saleId: 'v-1', currency: 'CUP', scale: 2,
+      totalMinor: '1000', merchandiseSubtotalMinor: '1000', combinedDiscountMinor: '0', taxMinor: '0', transportMinor: '0',
+    }));
     if (activo) expect(registrarCompraEnPerfil).toHaveBeenCalledOnce();
     else expect(registrarCompraEnPerfil).not.toHaveBeenCalled();
   });
@@ -202,6 +211,15 @@ describe('create como orquestador del ciclo (PVE-T3)', () => {
       metodoPago: 'EFECTIVO', montoEfectivo: 1000 }, user });
     expect(registrarCompraEnPerfil).toHaveBeenCalledExactlyOnceWith(mockTx, { tenantId: 'tenant-1', clienteId: 'c-1', ventaId: 'v-1' });
     expect(acumularPuntosPorCompraTx).not.toHaveBeenCalled();
+  });
+
+  it('propaga un fallo real de captura documental en lugar de continuar efectos de venta', async () => {
+    const error = new Error('persistencia documental fallida');
+    vi.mocked(captureCurrentMoneySnapshot).mockRejectedValueOnce(error);
+    const input = { puntoDeVentaId: 'pv-1', clienteId: 'c-1', items, metodoPago: 'EFECTIVO' as const, montoEfectivo: 1000 };
+    await expect(VentaMutationService.create({ input, user: adminUser })).rejects.toBe(error);
+    expect(upsertStockUbicacion).not.toHaveBeenCalled();
+    expect(mockTx.factura.create).not.toHaveBeenCalled();
   });
 
   it('si falla el ledger dentro de la venta, falla el checkout y no devuelve venta confirmada', async () => {

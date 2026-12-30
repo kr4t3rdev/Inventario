@@ -42,7 +42,7 @@ const DIRECT_TENANT_MODELS = [
   'GastoConcepto', 'GastoElemento', 'GastosDE', 'TenantAccountingPolicy',
   'GastoRecurrente',
   'NominaConfig',
-  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TransaccionMoneda', 'CuentaBancaria',
+  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TemporalDocumentMoneySnapshot', 'TransaccionMoneda', 'CuentaBancaria',
   'TipoPago', 'ReconciliacionVenta', 'ReconciliacionServicio', 'ReconciliacionGasto', 'Ubicacion',
   'AjusteBancario', 'TransferenciaBancaria', 'CobroNota', 'Contrato',
   'ExpedienteRecuperacionBancaria', 'EventoRecuperacionBancaria',
@@ -148,7 +148,7 @@ const CHILD_OWNER_PATHS = {
 const PROTECTED_EVIDENCE_CANDIDATES = [
   'PagoDeuda', 'StockMoveLine', 'RestockIdempotencia', 'AffiliateCommissionLedger',
   'SalesAgentCommissionLedger', 'TenantLicensePayment', 'TenantAccountingPolicy',
-  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'DevolucionVenta',
+  'FinancialAuxiliaryCheckpoint', 'FxEvidence', 'TemporalDocumentMoneySnapshot', 'DevolucionVenta',
   'FiscalDocument', 'FiscalEmisionEvent', 'CashPaymentInterestAllocation',
   'Asiento', 'AsientoLinea', 'SnapshotPeriodo', 'AperturaPeriodoSolicitud', 'InicializacionContable',
   'InventarioInicialFuente',
@@ -189,6 +189,9 @@ const DIRECT_OWNER_PATH_OVERRIDES: Readonly<Record<string, string>> = {
 };
 
 const DIRECT_RATIONALE_OVERRIDES: Readonly<Record<string, string>> = {
+  TemporalDocumentMoneySnapshot:
+    'Tenant-owned append-only documentary evidence candidate; retention and definitive deletion require review; '
+    + 'export and restore remain gated by field, relation and revision policy.',
   RestockIdempotencia:
     'Tenant-owned replay evidence; review JSON receipt fields and same-tenant references before export or restore.',
   CuponCashbackLinea: 'Tenant-owned historical cashback evidence; restore only with matching CuponUso and ledger, pending full CRM backup manifest.',
