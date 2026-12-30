@@ -6,6 +6,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/services/inventory-product-lock', () => ({ lockInventoryProducts: vi.fn() }));
+vi.mock('@/features/reportes-financieros/lib/temporal-money-snapshot-capture', () => ({
+  captureCurrentMoneySnapshot: vi.fn().mockResolvedValue({ status: 'CREATED', snapshotId: 'snapshot-1' }),
+}));
 vi.mock('@/lib/services/stock-ubicacion-service', () => ({
 	upsertStockUbicacion: vi.fn(),
 }));
@@ -71,6 +74,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
+import { captureCurrentMoneySnapshot } from '@/features/reportes-financieros/lib/temporal-money-snapshot-capture';
 import { AuditLogService } from '@/lib/services/audit-log-service';
 import { acumularPuntosPorCompraTx } from '@/features/ventas/services/lealtad-integration';
 import { registrarCompraEnPerfil } from '@/features/crm/services/cdp-perfil-service';
@@ -139,6 +143,9 @@ describe('enforcement del límite de crédito (CRM-T2)', () => {
 		prepararEntorno({ limiteCredito: null, saldoCxc: 0 });
 		const r = await VentaMutationService.create({ input: baseVentaACredito, user: manager });
 		expect(r).toEqual({ ventaId: 'v-1' });
+    expect(captureCurrentMoneySnapshot).toHaveBeenCalledExactlyOnceWith(mockTx, expect.objectContaining({
+      kind: 'SALE', currency: 'CUP', scale: 2, totalMinor: '1000',
+    }));
 	});
 
 	it('dentro del límite pasa sin alerta', async () => {
@@ -154,6 +161,7 @@ describe('enforcement del límite de crédito (CRM-T2)', () => {
 			VentaMutationService.create({ input: baseVentaACredito, user: dependiente }),
 		).rejects.toMatchObject({ code: 'CREDITO_EXCEDIDO' });
 		expect(mockTx.venta.create).not.toHaveBeenCalled();
+		expect(captureCurrentMoneySnapshot).not.toHaveBeenCalled();
 	});
 
 	it('con el permiso override pasa y queda auditado', async () => {
