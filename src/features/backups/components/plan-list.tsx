@@ -71,10 +71,12 @@ export function PlanList({
   tenantNames = {},
   onToggle,
   onDelete,
+  onReconcile,
   onCreateNew,
 }: PlanListProps) {
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null)
 
   const handleToggle = async (plan: BackupPlanRow) => {
     setTogglingId(plan.backupPlanId)
@@ -86,6 +88,19 @@ export function PlanList({
     setDeletingId(planId)
     await onDelete(planId)
     setDeletingId(null)
+  }
+
+  const handleReconcile = async (plan: BackupPlanRow) => {
+    if (!onReconcile || !plan.privateClaimedAt || reconcilingId) return
+    const date = new Date(plan.privateClaimedAt)
+    if (!Number.isFinite(date.getTime())) return
+    if (!window.confirm('Confirma que los ejecutores anteriores y la programación están detenidos. Solo se liberará una reserva fallida sin objeto en R2 y el plan quedará deshabilitado. No se borrarán copias.')) return
+    setReconcilingId(plan.backupPlanId)
+    try {
+      await onReconcile({ planId: plan.backupPlanId, claimedAt: date.toISOString(), quiesced: true })
+    } finally {
+      setReconcilingId(null)
+    }
   }
 
   if (isLoading) {
@@ -153,6 +168,13 @@ export function PlanList({
                 {!plan.enabled && <span>Plan deshabilitado: la fecha registrada no garantiza ejecución</span>}
               </div>
             </div>
+
+            {reserved && plan.enabled && plan.type === 'full' && plan.tenantId === null && onReconcile && (
+              <Button size="sm" variant="outline" disabled={reconcilingId !== null}
+                onClick={() => { void handleReconcile(plan) }}>
+                {reconcilingId === plan.backupPlanId ? 'Verificando…' : 'Reconciliar reserva'}
+              </Button>
+            )}
 
             {/* Toggle */}
             <button
