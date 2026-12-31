@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { PlanList } from '../components/plan-list'
 import type { BackupPlanRow } from '../hooks/use-backup-plans'
@@ -58,5 +58,33 @@ describe('PlanList: presentación de configuración y fechas registradas', () =>
     expect(handlers.onToggle).not.toHaveBeenCalled()
     expect(handlers.onDelete).not.toHaveBeenCalled()
     expect(handlers.onCreateNew).not.toHaveBeenCalled()
+  })
+
+  it('confirms stopped executors before sending the exact global reserve date', async () => {
+    const claimAt = new Date('2026-01-01T13:00:00Z')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onReconcile = vi.fn(async () => true)
+    try {
+      render(<PlanList plans={[{ ...plan, privateClaimedAt: claimAt }]}
+        isLoading={false} {...handlers} onReconcile={onReconcile} />)
+      const button = screen.getByRole('button', { name: 'Reconciliar reserva' })
+      fireEvent.click(button)
+      expect(onReconcile).not.toHaveBeenCalled()
+      confirm.mockReturnValue(true)
+      fireEvent.click(button)
+      await waitFor(() => expect(onReconcile).toHaveBeenCalledWith({
+        planId: plan.backupPlanId, claimedAt: claimAt.toISOString(), quiesced: true,
+      }))
+      expect(screen.getByRole('switch')).toBeDisabled()
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('does not expose reconciliation for tenant or unreserved plans', () => {
+    render(<PlanList plans={[plan, { ...plan, backupPlanId: 'tenant-fixture',
+      type: 'tenant', tenantId: 'tenant-fixture', privateClaimedAt: new Date() }]}
+      isLoading={false} {...handlers} onReconcile={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Reconciliar reserva' })).not.toBeInTheDocument()
   })
 })

@@ -34,7 +34,7 @@ import {
   downloadBackupAction,
   restoreBackupAction,
 } from '../actions'
-import { createPlanAction, updatePlanAction, deletePlanAction } from '../actions-plans'
+import { createPlanAction, updatePlanAction, deletePlanAction, reconcilePlanAction } from '../actions-plans'
 import type { BackupLogRow } from '../hooks/use-backups'
 import type { CreatePlanInput, UpdatePlanInput } from '../schemas'
 import { getAdminTenantsAction } from '@/features/admin/actions'
@@ -260,6 +260,26 @@ export function BackupDashboardPage() {
     [refreshPlans]
   )
 
+  const handleReconcilePlan = useCallback(
+    async (input: { planId: string; claimedAt: string; quiesced: true }): Promise<boolean> => {
+      try {
+        const res = await reconcilePlanAction(input)
+        if (!res.success) {
+          toast.error(res.error?.message ?? 'No se pudo reconciliar la reserva')
+          await refreshPlans()
+          return false
+        }
+        toast.success('Reserva reconciliada; plan deshabilitado')
+        refreshPlans()
+        return true
+      } catch {
+        toast.error('Resultado no confirmado; actualiza los planes antes de repetir')
+        await refreshPlans()
+        return false
+      }
+    }, [refreshPlans]
+  )
+
   // Quick status stats
   const lastCompleted = logs
     .filter((l) => l.status === 'completed')
@@ -454,6 +474,7 @@ export function BackupDashboardPage() {
             tenantNames={tenantNames}
             onToggle={handleTogglePlan}
             onDelete={handleDeletePlan}
+            onReconcile={handleReconcilePlan}
             onCreateNew={() => setPlanFormOpen(true)}
           />}
         </TabsContent>
