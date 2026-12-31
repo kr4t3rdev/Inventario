@@ -181,3 +181,9 @@ export const getPlansAction = withAction(
 )
 
   // ═══ Cron Helpers — moved to cron-utils.ts ═══
+
+export const reconcilePlanAction = withAction(
+  async (_input: { planId: string; claimedAt: string; quiesced: true }, _user: AuthenticatedUser) => {
+    throw new ActionError('No se pudo acreditar una reserva fallida sin objeto; requiere revisión', 'PRIVATE_PLAN_HELD')
+  },
+)
