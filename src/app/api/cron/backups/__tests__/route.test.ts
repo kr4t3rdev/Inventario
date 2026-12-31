@@ -5,6 +5,7 @@ const {
   backupEngineRun,
   backupEngineCtor,
   createPrivateR2Writer, createPrivateReceiptRecorder, privateClose, privateRecord, privatePorts,
+  claimPrivatePlan, completePrivatePlan,
   calculateNextRun,
   resolveTenantContext,
   findBackupCreator,
@@ -12,6 +13,7 @@ const {
   backupEngineRun: vi.fn(),
   backupEngineCtor: vi.fn(),
   createPrivateR2Writer: vi.fn(), createPrivateReceiptRecorder: vi.fn(), privateClose: vi.fn(),
+  claimPrivatePlan: vi.fn(), completePrivatePlan: vi.fn(),
   privateRecord: vi.fn(), privatePorts: { sealAge: vi.fn(), putNew: vi.fn(), readback: vi.fn(), record: vi.fn() },
   calculateNextRun: vi.fn(() => new Date('2026-08-09T00:00:00.000Z')),
   resolveTenantContext: vi.fn(),
@@ -57,6 +59,7 @@ vi.mock('@/features/backups/storage', () => ({
 
 vi.mock('@/features/backups/storage/private-r2-writer', () => ({ createPrivateR2Writer }))
 vi.mock('@/features/backups/storage/private-receipt-recorder', () => ({ createPrivateReceiptRecorder }))
+vi.mock('@/features/backups/storage/private-plan-claim', () => ({ claimPrivatePlan, completePrivatePlan }))
 
 vi.mock('@/features/backups/prune', () => ({
   pruneBackups: vi.fn(),
@@ -78,6 +81,8 @@ describe('backup cron route', () => {
     vi.stubEnv('BACKUP_STORAGE', 'localfs')
     createPrivateR2Writer.mockReturnValue({ ports: privatePorts, close: privateClose })
     createPrivateReceiptRecorder.mockReturnValue(privateRecord)
+    claimPrivatePlan.mockResolvedValue(true)
+    completePrivatePlan.mockResolvedValue(undefined)
     backupEngineRun.mockResolvedValue(undefined)
     vi.mocked(prisma.backupPlan.findMany).mockResolvedValue([] as never)
     vi.mocked(prisma.backupLog.create).mockResolvedValue({
@@ -163,7 +168,7 @@ describe('backup cron route', () => {
     expect(prisma.backupPlan.updateMany).toHaveBeenCalledWith({
       where: {
         backupPlanId: 'plan-1', type: 'full', tenantId: null,
-        createdBy: 'admin-1', enabled: true,
+        createdBy: 'admin-1', enabled: true, privateClaimId: null,
       },
       data: {
         lastRunAt: expect.any(Date),
@@ -186,7 +191,7 @@ describe('backup cron route', () => {
     vi.stubEnv('BACKUP_R2_SECRET_ACCESS_KEY', 'synthetic-secret')
     vi.mocked(prisma.backupPlan.findMany).mockResolvedValue([{
       backupPlanId: 'plan-1', type, tenantId: type === 'tenant' ? 'tenant-1' : null,
-      schedule: 'weekly', retention: 30, createdBy: 'admin-1',
+      schedule: 'weekly', retention: 30, createdBy: 'admin-1', nextRunAt: null, privateClaimId: null,
     }] as never)
     return new NextRequest('http://localhost/api/cron/backups', {
       headers: { authorization: 'Bearer test-cron-secret' },
@@ -209,6 +214,9 @@ describe('backup cron route', () => {
       vi.mocked(prisma.backupLog.create).mock.invocationCallOrder[0])
     expect(backupEngineCtor).toHaveBeenCalledWith({ prisma, privateWriter: privatePorts })
     expect(backupEngineRun).toHaveBeenCalledWith({ type: 'full', tenantId: undefined }, id, undefined, 'admin-1')
+    expect(claimPrivatePlan).toHaveBeenCalledWith(prisma, expect.objectContaining({ backupPlanId: 'plan-1' }), id, expect.any(Date))
+    expect(completePrivatePlan).toHaveBeenCalledWith(prisma, expect.objectContaining({ backupPlanId: 'plan-1' }), id, expect.any(Date), expect.any(Date))
+    expect(prisma.backupPlan.updateMany).not.toHaveBeenCalled()
     expect(privateClose).toHaveBeenCalledOnce()
     expect(createStorage).not.toHaveBeenCalled()
     expect(pruneBackups).not.toHaveBeenCalled()
@@ -241,13 +249,42 @@ describe('backup cron route', () => {
     backupEngineRun.mockRejectedValueOnce(new Error('synthetic lost reply'))
     vi.mocked(prisma.backupLog.updateMany).mockResolvedValueOnce({ count: 0 } as never)
     const data = await (await GET(request)).json()
-    expect(data).toMatchObject({ executed: 0, failed: 1, retention: { status: 'hold' } })
+    expect(data).toMatchObject({ executed: 0, failed: 1, retention: { status: 'hold' },
+      errors: [{ error: 'Private backup held for reconciliation' }],
+    })
     expect(prisma.backupLog.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { backupLogId: 'log-1', status: 'running' },
     }))
     expect(privateClose).toHaveBeenCalledOnce()
     expect(createStorage).not.toHaveBeenCalled()
     expect(prisma.backupPlan.updateMany).not.toHaveBeenCalled()
+    expect(completePrivatePlan).not.toHaveBeenCalled()
+  })
+
+  it('does not start an export when a concurrent execution claims the due plan', async () => {
+    const request = privatePlan()
+    claimPrivatePlan.mockResolvedValueOnce(false)
+    const data = await (await GET(request)).json()
+    expect(data).toMatchObject({ executed: 0, failed: 1, errors: [{ error: 'Private backup held or no longer due' }] })
+    expect(prisma.backupLog.create).not.toHaveBeenCalled()
+    expect(backupEngineCtor).not.toHaveBeenCalled()
+    expect(completePrivatePlan).not.toHaveBeenCalled()
+    expect(privateClose).toHaveBeenCalledOnce()
+    expect(createStorage).not.toHaveBeenCalled()
+  })
+
+  it.each(['private-r2', 'localfs'])('shows HOLD for an existing private claim in mode %s', async mode => {
+    const request = privatePlan()
+    vi.stubEnv('BACKUP_STORAGE', mode)
+    vi.mocked(prisma.backupPlan.findMany).mockResolvedValue([{
+      backupPlanId: 'held-plan', type: 'full', tenantId: null, schedule: 'weekly',
+      retention: 30, createdBy: 'admin-1', nextRunAt: null, privateClaimId: 'held',
+    }] as never)
+    const data = await (await GET(request)).json()
+    expect(data).toMatchObject({ executed: 0, failed: 1, errors: [{ error: 'Private backup held for reconciliation' }] })
+    expect(createStorage).not.toHaveBeenCalled()
+    expect(createPrivateR2Writer).not.toHaveBeenCalled()
+    expect(prisma.backupLog.create).not.toHaveBeenCalled()
   })
 
   it('accepts the x-cron-secret header', async () => {

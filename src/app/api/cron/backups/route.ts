@@ -21,6 +21,7 @@ import { BackupEngine } from '@/features/backups/backup-engine'
 import { createStorage } from '@/features/backups/storage'
 import { createPrivateR2Writer } from '@/features/backups/storage/private-r2-writer'
 import { createPrivateReceiptRecorder } from '@/features/backups/storage/private-receipt-recorder'
+import { claimPrivatePlan, completePrivatePlan } from '@/features/backups/storage/private-plan-claim'
 import { calculateNextRun } from '@/features/backups/cron-utils'
 import { resolveTenantContext } from '@/lib/auth-middleware'
 import type { BackupType } from '@/generated/prisma/client'
@@ -109,6 +110,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     schedule: string
     retention: number
     createdBy: string
+    nextRunAt: Date | null
+    privateClaimId: string | null
   }>
 
   try {
@@ -127,6 +130,8 @@ export async function GET(request: Request): Promise<NextResponse> {
         schedule: true,
         retention: true,
         createdBy: true,
+        nextRunAt: true,
+        privateClaimId: true,
       },
     })
   } catch (err) {
@@ -151,11 +156,18 @@ export async function GET(request: Request): Promise<NextResponse> {
   for (const plan of plans) {
     let privateWriter: ReturnType<typeof createPrivateR2Writer> | undefined
     let privateLogId: string | undefined
+    let heldClaim = false
     try {
       const authorizedScope = await authorizePersistedPlan(plan)
       if (!authorizedScope) {
         failed++
         errors.push({ planId: plan.backupPlanId, error: 'Plan no autorizado' })
+        continue
+      }
+
+      if (plan.privateClaimId != null) {
+        failed++
+        errors.push({ planId: plan.backupPlanId, error: 'Private backup held for reconciliation' })
         continue
       }
 
@@ -171,6 +183,13 @@ export async function GET(request: Request): Promise<NextResponse> {
           accessKeyId: process.env.BACKUP_R2_ACCESS_KEY_ID ?? '',
           secretAccessKey: process.env.BACKUP_R2_SECRET_ACCESS_KEY ?? '',
         }, createPrivateReceiptRecorder(prisma, privateId, plan.backupPlanId))
+        heldClaim = true // an ambiguous database reply must not be retried blindly
+        if (!await claimPrivatePlan(prisma, plan, privateId, now)) {
+          heldClaim = false
+          failed++
+          errors.push({ planId: plan.backupPlanId, error: 'Private backup held or no longer due' })
+          continue
+        }
       } else {
         storage ??= createStorage()
       }
@@ -206,17 +225,24 @@ export async function GET(request: Request): Promise<NextResponse> {
 
       // Update plan: lastRunAt + calculate nextRunAt
       const nextRunAt = calculateNextRun(plan.schedule)
-      const updatedPlan = await prisma.backupPlan.updateMany({
-        where: {
-          backupPlanId: plan.backupPlanId,
-          type: plan.type,
-          tenantId: plan.tenantId,
-          createdBy: plan.createdBy,
-          enabled: true,
-        },
-        data: { lastRunAt: new Date(), nextRunAt },
-      })
-      if (updatedPlan.count !== 1) throw new Error('Plan no longer authorized')
+      if (privateMode) {
+        if (!privateId) throw new Error('Private claim unavailable')
+        await completePrivatePlan(prisma, plan, privateId, new Date(), nextRunAt)
+        heldClaim = false
+      } else {
+        const updatedPlan = await prisma.backupPlan.updateMany({
+          where: {
+            backupPlanId: plan.backupPlanId,
+            type: plan.type,
+            tenantId: plan.tenantId,
+            createdBy: plan.createdBy,
+            enabled: true,
+            privateClaimId: null,
+          },
+          data: { lastRunAt: new Date(), nextRunAt },
+        })
+        if (updatedPlan.count !== 1) throw new Error('Plan no longer authorized')
+      }
 
       // Retention is held: current records cannot establish plan membership,
       // last verified/protected copies or confirmed physical deletion.
@@ -231,7 +257,8 @@ export async function GET(request: Request): Promise<NextResponse> {
           data: { status: 'failed', errorMessage: 'Private backup failed', completedAt: new Date() },
         }).catch(() => { /* preserve any private object and existing completed receipt */ })
       }
-      const msg = privateMode ? 'Private backup failed' : err instanceof Error ? err.message : String(err)
+      const msg = privateMode ? (heldClaim ? 'Private backup held for reconciliation' : 'Private backup failed') :
+        err instanceof Error ? err.message : String(err)
       errors.push({ planId: plan.backupPlanId, error: msg })
       console.error(`[cron/backups] Plan ${plan.backupPlanId} failed:`, msg)
     } finally {
