@@ -48,6 +48,8 @@ jobs:
       - name: Build QA image with official PostgreSQL and age packages
         run: docker build --pull -t fin-mdm-backup-qa infra/postgres-backup
       - name: Synthetic backup and restore without network
+        shell: bash
         run: >-
-          docker run --rm --network none --memory 512m --cpus 1
+          env -i PATH=/usr/bin:/bin "$(node -p process.execPath)" --experimental-strip-types infra/postgres-backup/qa/emit-app-global-fixture.mjs |
+          docker run --rm --network none --memory 512m --cpus 1 -i -e BACKUP_APP_QA_REQUIRED=yes
           --entrypoint bash fin-mdm-backup-qa /opt/backup/test.sh

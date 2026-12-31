@@ -10,6 +10,10 @@ export PATH="$dir:$PATH" PGHOST="$dir" PGUSER=postgres PGDATABASE=postgres PGPAS
 export BACKUP_BUCKET=test BACKUP_PREFIX=integration AWS_ACCESS_KEY_ID=test
 export AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 MOCK_DIR="$dir"
 unset BACKUP_ENDPOINT
+if [[ ${BACKUP_APP_QA_REQUIRED:-no} == yes ]]; then
+  head -c 8193 > "$dir/app-archive.gz"
+  [[ $(wc -c < "$dir/app-archive.gz") -lt 8193 ]]
+fi
 cat > "$dir/aws" <<'EOF'
 #!/usr/bin/env bash
 set -eu
@@ -115,6 +119,49 @@ FROM actual;
 SQL
 )
 [[ "$equal" = t ]] || { echo 'global QA correspondence not certified' >&2; exit 1; }
+# Independent app-format evidence: fixed fabricated SQLBuilder fixture only.
+# The CI pipe is bounded and compared byte-for-byte before any SQL is executed.
+if [[ ${BACKUP_APP_QA_REQUIRED:-no} == yes ]]; then
+  gzip -dc "$dir/app-archive.gz" | head -c 8193 > "$dir/app-archive.sql"
+  [[ $(wc -c < "$dir/app-archive.sql") -lt 8193 ]]
+  cat > "$dir/expected-app.sql" <<'SQL'
+-- ============================================================
+-- TCP Database Backup
+-- Type: full
+-- Generated at: 2026-01-01T00:00:00.000Z
+-- Tables: 1
+-- ============================================================
+
+SET session_replication_role = replica;
+CREATE TABLE IF NOT EXISTS "qa_app_format" (
+  "id" integer NOT NULL,
+  "label" text,
+  PRIMARY KEY ("id")
+);
+CREATE INDEX qa_app_label_idx ON qa_app_format (label);
+INSERT INTO "qa_app_format" ("id","label") VALUES
+(1,'O''Brien'),
+(2,'Café'),
+(3,NULL)
+ON CONFLICT DO NOTHING;
+SET session_replication_role = default;
+-- Backup complete
+SQL
+  # The generated file has no trailing newline.
+  truncate -s -1 "$dir/expected-app.sql"
+  cmp -s "$dir/expected-app.sql" "$dir/app-archive.sql"
+  createdb -h "$dir" -U postgres qa_app_format
+  psql -X -h "$dir" -U postgres -d qa_app_format -v ON_ERROR_STOP=1 -f "$dir/app-archive.sql" >/dev/null
+  app_equal=$(psql -X -A -t -h "$dir" -U postgres -d qa_app_format -v ON_ERROR_STOP=1 <<'SQL'
+SELECT (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM qa_app_format t) =
+  '[{"id":1,"label":"O''Brien"},{"id":2,"label":"Café"},{"id":3,"label":null}]'::jsonb
+AND (SELECT count(*) = 1 FROM pg_constraint WHERE conrelid='qa_app_format'::regclass AND contype='p')
+AND (SELECT count(*) = 1 FROM pg_indexes WHERE schemaname='public' AND indexname='qa_app_label_idx');
+SQL
+)
+  [[ "$app_equal" = t ]] || { echo 'app-format synthetic correspondence not certified' >&2; exit 1; }
+  echo 'backup status=app_format_qa_correspondence_ok rows=3'
+fi
 pg_ctl -D "$dir/restore-db" -m fast -w stop >/dev/null
 echo 'backup status=global_qa_correspondence_ok rows=21'
 printf x >> "$dir/remote"
