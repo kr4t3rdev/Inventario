@@ -47,3 +47,47 @@ export async function completePrivatePlan(
     if (result.count !== 1) throw new Error('Private plan claim changed')
   })
 }
+
+/** Reconcile a terminal failure only after evidence of the exact object's absence. */
+export async function reconcileFailedPrivatePlan(
+  prisma: Pick<PrismaClient, '$transaction'>,
+  input: { planId: string; claimedAt: Date; actorId: string },
+  proveAbsent: (objectKey: string) => Promise<boolean>,
+): Promise<void> {
+  const id = /^[A-Za-z0-9_-]{1,80}$/
+  if (!id.test(input.planId) || !id.test(input.actorId) || !Number.isFinite(input.claimedAt.getTime())) {
+    throw new Error('Invalid reconciliation request')
+  }
+  await prisma.$transaction(async tx => {
+    const plan = await tx.backupPlan.findFirst({ where: {
+      backupPlanId: input.planId, type: 'full', tenantId: null, enabled: true,
+      privateClaimId: { not: null }, privateClaimedAt: input.claimedAt,
+    } })
+    const claim = plan?.privateClaimId
+    if (!plan || !claim || !id.test(claim)) throw new Error('Private plan claim changed')
+    const failed = await tx.backupLog.findFirst({ where: {
+      backupLogId: claim, originPlanId: plan.backupPlanId, createdBy: plan.createdBy,
+      type: 'full', tenantId: null, status: 'failed', completedAt: { not: null },
+      errorMessage: 'Private backup failed',
+      privateObjectKey: null, privateFormat: null, privateCiphertextBytes: null,
+      privateCiphertextSha256: null, privateReadbackAt: null,
+      fileName: null, fileUrl: null, fileSize: null,
+    } })
+    if (!failed?.completedAt || failed.completedAt < input.claimedAt) throw new Error('Failed private claim unavailable')
+    const objectKey = `app-backups/v1/global/${claim}.age`
+    if (!await proveAbsent(objectKey)) throw new Error('Private object absence not verified')
+    const checkedAt = new Date()
+    const updated = await tx.backupPlan.updateMany({ where: {
+      ...planIdentity(plan), privateClaimId: claim, privateClaimedAt: input.claimedAt,
+      updatedAt: plan.updatedAt,
+    }, data: { enabled: false, privateClaimId: null, privateClaimedAt: null } })
+    if (updated.count !== 1) throw new Error('Private plan claim changed')
+    await tx.auditLog.create({ data: {
+      entidad: 'BackupPlan', entidadId: plan.backupPlanId, accion: 'PRIVATE_FAILED_CLAIM_RECONCILED',
+      usuarioId: input.actorId, detalles: {
+        claimId: claim, objectKey, failedAt: failed.completedAt.toISOString(),
+        checkedAt: checkedAt.toISOString(), evidence: 'head_object_404', disabled: true,
+      },
+    } })
+  }, { isolationLevel: 'Serializable', timeout: 20_000 })
+}
