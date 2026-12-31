@@ -47,3 +47,12 @@ export async function completePrivatePlan(
     if (result.count !== 1) throw new Error('Private plan claim changed')
   })
 }
+
+/** RED: explicit reconciliation is not implemented yet. */
+export const reconcileFailedPrivatePlan: (
+  prisma: Pick<PrismaClient, '$transaction'>,
+  input: { planId: string; claimedAt: Date; actorId: string },
+  proveAbsent: (objectKey: string) => Promise<boolean>,
+) => Promise<void> = async () => {
+  throw new Error('Private plan claim changed')
+}
