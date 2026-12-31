@@ -136,6 +136,7 @@ describe('backup cron route', () => {
     expect(prisma.backupLog.create).toHaveBeenCalledTimes(1)
     expect(prisma.backupLog.create).toHaveBeenCalledWith({
       data: {
+        originPlanId: 'plan-1',
         type: 'full',
         tenantId: undefined,
         status: 'running',
@@ -233,6 +234,12 @@ describe('backup cron route', () => {
     expect(maxActiveBackups).toBe(1)
     expect(events).toEqual(['start', 'end', 'start', 'end'])
     expect(prisma.backupLog.create).toHaveBeenCalledTimes(2)
+    expect(prisma.backupLog.create).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      data: expect.objectContaining({ originPlanId: 'plan-1', type: 'full', tenantId: undefined }),
+    }))
+    expect(prisma.backupLog.create).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      data: expect.objectContaining({ originPlanId: 'plan-2', type: 'tenant', tenantId: 'tenant-1' }),
+    }))
     expect(backupEngineRun).toHaveBeenNthCalledWith(
       1,
       { type: 'full', tenantId: undefined },

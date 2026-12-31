@@ -157,6 +157,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       // Create BackupLog entry first, then pass it to the engine
       const cronLog = await prisma.backupLog.create({
         data: {
+          originPlanId: plan.backupPlanId,
           type: plan.type,
           tenantId: plan.tenantId ?? undefined,
           status: 'running',
