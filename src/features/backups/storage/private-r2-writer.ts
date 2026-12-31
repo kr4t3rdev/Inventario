@@ -47,6 +47,8 @@ export function createPrivateR2Writer(
       region: 'auto',
       forcePathStyle: true,
       maxAttempts: 1,
+      // R2 does not support full-object CRC32; SHA-256 readback remains mandatory.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       followRegionRedirects: false,
       credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
     })
