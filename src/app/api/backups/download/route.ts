@@ -27,11 +27,15 @@ export const GET = withAuthGet(async (request, _context, user) => {
 
   const log = await prisma.backupLog.findUnique({
     where: { backupLogId },
-    select: { fileName: true, status: true },
+    select: { fileName: true, status: true, privateObjectKey: true },
   })
 
   if (!log) {
     return NextResponse.json({ error: 'Copia de seguridad no encontrada' }, { status: 404 })
+  }
+
+  if (log.privateObjectKey) {
+    return NextResponse.json({ error: 'Descarga privada no disponible' }, { status: 409 })
   }
 
   if (log.status !== 'completed') {

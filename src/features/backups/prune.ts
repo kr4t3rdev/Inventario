@@ -40,6 +40,7 @@ export async function pruneBackups(
     where: {
       ...scopeWhere,
       status: 'completed',
+      privateObjectKey: null,
       createdAt: { lt: cutoff },
     },
     select: {
@@ -64,6 +65,7 @@ export async function pruneBackups(
           backupLogId: backup.backupLogId,
           ...scopeWhere,
           status: 'completed',
+          privateObjectKey: null,
         },
         data: { status: 'pruned' },
       })

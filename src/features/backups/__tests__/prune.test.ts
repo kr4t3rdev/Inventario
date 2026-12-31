@@ -30,7 +30,7 @@ describe('pruneBackups', () => {
     }))
     expect(prisma.backupLog.updateMany).toHaveBeenCalledWith({
       where: {
-        backupLogId: 'log-1', type: 'tenant', tenantId: 'tenant-1', status: 'completed',
+        backupLogId: 'log-1', type: 'tenant', tenantId: 'tenant-1', status: 'completed', privateObjectKey: null,
       },
       data: { status: 'pruned' },
     })
@@ -46,10 +46,23 @@ describe('pruneBackups', () => {
     }))
     expect(prisma.backupLog.updateMany).toHaveBeenCalledWith({
       where: {
-        backupLogId: 'log-1', type: 'config', tenantId: null, status: 'completed',
+        backupLogId: 'log-1', type: 'config', tenantId: null, status: 'completed', privateObjectKey: null,
       },
       data: { status: 'pruned' },
     })
+  })
+
+  it('excludes private receipts even from global full pruning', async () => {
+    vi.mocked(prisma.backupLog.findMany).mockResolvedValue([] as never)
+
+    const result = await pruneBackups(30, { kind: 'global', type: 'full' })
+
+    expect(prisma.backupLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ type: 'full', tenantId: null, privateObjectKey: null }),
+    }))
+    expect(prisma.backupLog.updateMany).not.toHaveBeenCalled()
+    expect(storageDelete).not.toHaveBeenCalled()
+    expect(result).toEqual({ pruned: 0, failed: 0 })
   })
 
   it('does not delete storage when the scoped log update matches no row', async () => {

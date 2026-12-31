@@ -310,11 +310,15 @@ export const deleteBackupAction = withAction(
 
     const log = await prismaPlatform.backupLog.findFirst({
       where: backupLogWhere(scope, { backupLogId: parsed.backupLogId }),
-      select: { backupLogId: true, fileUrl: true, fileName: true },
+      select: { backupLogId: true, fileUrl: true, fileName: true, privateObjectKey: true },
     })
 
     if (!log) {
       throw new ActionError('Copia de seguridad no encontrada', 'NOT_FOUND')
+    }
+
+    if (log.privateObjectKey) {
+      throw new ActionError('Operación no disponible para copias privadas verificadas', 'UNSUPPORTED_PRIVATE_FORMAT')
     }
 
     // Delete file from storage
@@ -329,10 +333,11 @@ export const deleteBackupAction = withAction(
     }
 
     // Mark BackupLog as deleted
-    await prismaPlatform.backupLog.updateMany({
-      where: backupLogWhere(scope, { backupLogId: parsed.backupLogId }),
+    const deleted = await prismaPlatform.backupLog.updateMany({
+      where: backupLogWhere(scope, { backupLogId: parsed.backupLogId, privateObjectKey: null }),
       data: { status: 'deleted' },
     })
+    if (deleted.count !== 1) throw new ActionError('La copia ya no está disponible para eliminar', 'INVALID_STATE')
 
     revalidatePath('/admin/backups')
     return { success: true }
@@ -352,11 +357,15 @@ export const downloadBackupAction = withAction(
 
     const log = await prismaPlatform.backupLog.findFirst({
       where: backupLogWhere(scope, { backupLogId: input.backupLogId }),
-      select: { fileUrl: true, fileName: true, status: true },
+      select: { fileUrl: true, fileName: true, status: true, privateObjectKey: true },
     })
 
     if (!log) {
       throw new ActionError('Copia de seguridad no encontrada', 'NOT_FOUND')
+    }
+
+    if (log.privateObjectKey) {
+      throw new ActionError('Operación no disponible para copias privadas verificadas', 'UNSUPPORTED_PRIVATE_FORMAT')
     }
 
     if (log.status !== 'completed') {
@@ -411,11 +420,16 @@ export const restoreBackupAction = withAction(
         status: true,
         fileName: true,
         fileUrl: true,
+        privateObjectKey: true,
       },
     })
 
     if (!log) {
       throw new ActionError('Copia de seguridad no encontrada', 'NOT_FOUND')
+    }
+
+    if (log.privateObjectKey) {
+      throw new ActionError('Operación no disponible para copias privadas verificadas', 'UNSUPPORTED_PRIVATE_FORMAT')
     }
 
     if (log.type === 'tenant') {
