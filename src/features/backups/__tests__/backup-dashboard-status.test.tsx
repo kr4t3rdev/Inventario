@@ -12,7 +12,7 @@ vi.mock('../actions', () => ({
   downloadBackupAction: vi.fn(), restoreBackupAction: vi.fn(),
 }))
 vi.mock('../actions-plans', () => ({
-  createPlanAction: vi.fn(), updatePlanAction: vi.fn(), deletePlanAction: vi.fn(),
+  createPlanAction: vi.fn(), updatePlanAction: vi.fn(), deletePlanAction: vi.fn(), reconcilePlanAction: vi.fn(),
 }))
 vi.mock('../components/backup-trigger-dialog', () => ({
   BackupTriggerDialog: ({ children }: { children: React.ReactNode }) => <>{children}</>,
