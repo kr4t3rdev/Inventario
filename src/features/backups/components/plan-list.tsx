@@ -26,6 +26,7 @@ interface PlanListProps {
   tenantNames?: Record<string, string>
   onToggle: (input: UpdatePlanInput) => Promise<boolean>
   onDelete: (planId: string) => Promise<boolean>
+  onReconcile?: (input: { planId: string; claimedAt: string; quiesced: true }) => Promise<boolean>
   onCreateNew: () => void
 }
 
