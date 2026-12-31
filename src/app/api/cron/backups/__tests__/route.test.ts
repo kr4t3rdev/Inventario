@@ -248,6 +248,7 @@ describe('backup cron route', () => {
   it('logs only fixed phase/reason for the private failure and keeps the response generic', async () => {
     const request = privatePlan()
     backupEngineRun.mockRejectedValueOnce(new PrivateBackupDiagnosticError('Private backup failed', 'put', 'provider_403'))
+    vi.mocked(prisma.backupLog.updateMany).mockResolvedValueOnce({ count: 1 } as never)
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       const response = await GET(request)
