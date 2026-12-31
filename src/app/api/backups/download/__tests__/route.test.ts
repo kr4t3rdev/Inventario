@@ -1,19 +1,24 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const { findUnique, stat, createReadStream } = vi.hoisted(() => ({
   findUnique: vi.fn(), stat: vi.fn(), createReadStream: vi.fn(),
 }))
 vi.mock('@/lib/prisma', () => ({ prisma: { backupLog: { findUnique } } }))
-vi.mock('fs', async (importOriginal) => ({ ...await importOriginal<typeof import('fs')>(), createReadStream }))
-vi.mock('fs/promises', async (importOriginal) => ({ ...await importOriginal<typeof import('fs/promises')>(), stat }))
+vi.mock('../legacy-download-io', () => ({ stat, createReadStream }))
 vi.mock('@/lib/auth-middleware', () => ({
   withAuthGet: (handler: (request: NextRequest, context: unknown, user: { role: string }) => Promise<Response>) =>
     (request: NextRequest, context: unknown) => handler(request, context, { role: 'admin' }),
 }))
 
 describe('GET backup download', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('BACKUP_STORAGE', 'localfs')
+    vi.stubEnv('BACKUP_DIR', '/qa-synthetic-backups')
+  })
+  afterEach(() => vi.unstubAllEnvs())
 
   it('rejects private receipts without touching the local filesystem', async () => {
     findUnique.mockResolvedValue({
@@ -48,7 +53,13 @@ describe('GET backup download', () => {
     const { GET } = await import('../route')
     const response = await GET(new NextRequest('http://localhost/api/backups/download?backupLogId=legacy'), {})
     expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({ error: 'Archivo no encontrado en el servidor' })
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { backupLogId: 'legacy' },
+      select: { fileName: true, status: true, privateObjectKey: true },
+    })
     expect(stat).toHaveBeenCalledOnce()
+    expect(stat).toHaveBeenCalledWith('/qa-synthetic-backups/legacy.sql.gz')
     expect(createReadStream).not.toHaveBeenCalled()
   })
 })

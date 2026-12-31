@@ -6,8 +6,7 @@
  * @module api/backups/download
  */
 import { NextResponse } from 'next/server'
-import { createReadStream } from 'fs'
-import { stat } from 'fs/promises'
+import { createReadStream, stat } from './legacy-download-io'
 import { join } from 'path'
 import { withAuthGet } from '@/lib/auth-middleware'
 import { prisma } from '@/lib/prisma'
