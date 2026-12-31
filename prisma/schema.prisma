@@ -4563,6 +4563,12 @@ model BackupLog {
   fileUrl      String?
   fileName     String?
   fileSize     Int?
+  // Null in legacy, failed-before-readback or unverified copies; not restoration proof.
+  privateObjectKey String? @unique
+  privateFormat String?
+  privateCiphertextBytes Int?
+  privateCiphertextSha256 String?
+  privateReadbackAt DateTime?
   startedAt    DateTime     @default(now())
   completedAt  DateTime?
   errorMessage String?
@@ -4585,6 +4591,8 @@ model BackupPlan {
   schedule     String
   enabled      Boolean    @default(true)
   retention    Int        @default(30)
+  privateClaimId String?
+  privateClaimedAt DateTime?
   lastRunAt    DateTime?
   nextRunAt    DateTime?
   createdBy    String

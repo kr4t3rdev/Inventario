@@ -6,8 +6,7 @@
  * @module api/backups/download
  */
 import { NextResponse } from 'next/server'
-import { createReadStream } from 'fs'
-import { stat } from 'fs/promises'
+import { createReadStream, stat } from './legacy-download-io'
 import { join } from 'path'
 import { withAuthGet } from '@/lib/auth-middleware'
 import { prisma } from '@/lib/prisma'
@@ -16,6 +15,10 @@ export const GET = withAuthGet(async (request, _context, user) => {
   // Only admins can download backups
   if (user.role !== 'admin') {
     return NextResponse.json({ error: 'Acceso restringido' }, { status: 403 })
+  }
+
+  if (process.env.BACKUP_STORAGE === 'private-r2') {
+    return NextResponse.json({ error: 'Descarga manual no disponible en modo privado' }, { status: 409 })
   }
 
   const { searchParams } = new URL(request.url)
@@ -27,11 +30,15 @@ export const GET = withAuthGet(async (request, _context, user) => {
 
   const log = await prisma.backupLog.findUnique({
     where: { backupLogId },
-    select: { fileName: true, status: true },
+    select: { fileName: true, status: true, privateObjectKey: true },
   })
 
   if (!log) {
     return NextResponse.json({ error: 'Copia de seguridad no encontrada' }, { status: 404 })
+  }
+
+  if (log.privateObjectKey) {
+    return NextResponse.json({ error: 'Descarga privada no disponible' }, { status: 409 })
   }
 
   if (log.status !== 'completed') {

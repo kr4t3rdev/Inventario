@@ -20,6 +20,10 @@ export const POST = withAuthPost(async (request: NextRequest, _context, user) =>
     return NextResponse.json({ error: 'Acceso restringido' }, { status: 403 })
   }
 
+  if (process.env.BACKUP_STORAGE === 'private-r2') {
+    return NextResponse.json({ error: 'Importación privada no disponible' }, { status: 409 })
+  }
+
   try {
     const formData = await request.formData() as any
     const file = formData.get('file') as File | null

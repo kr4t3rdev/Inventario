@@ -23,5 +23,5 @@ export function createStorage(): BackupStorage {
     return new VercelBlobStorage()
   }
 
-  throw new Error(`Unknown BACKUP_STORAGE mode: ${mode}. Use 'localfs' or 'blob'.`)
+  throw new Error('Storage mode unavailable for legacy operations')
 }

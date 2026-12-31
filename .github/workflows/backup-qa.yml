@@ -7,6 +7,9 @@ on:
     paths:
       - 'infra/postgres-backup/**'
       - '.github/workflows/backup-qa.yml'
+      - 'src/features/backups/storage/age-sealer.ts'
+      - 'src/features/backups/storage/private-backup-writer.ts'
+      - 'src/features/backups/storage/private-backup-reader.ts'
 
 permissions:
   contents: read
@@ -31,6 +34,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Install official age CLI for synthetic app provider
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age
+          /usr/bin/age --version
+      - name: Synthetic age app provider roundtrip
+        run: env -i PATH=/usr/bin:/bin "$(node -p process.execPath)" --experimental-strip-types --test infra/postgres-backup/qa/test-age-sealer.node.mjs
       - name: Synthetic retention preview (dry-run only)
         run: node --test infra/postgres-backup/qa/test-retention-preview.mjs
       - name: Synthetic global correspondence (memory only)
@@ -38,6 +48,8 @@ jobs:
       - name: Build QA image with official PostgreSQL and age packages
         run: docker build --pull -t fin-mdm-backup-qa infra/postgres-backup
       - name: Synthetic backup and restore without network
+        shell: bash
         run: >-
-          docker run --rm --network none --memory 512m --cpus 1
+          env -i PATH=/usr/bin:/bin "$(node -p process.execPath)" --experimental-strip-types infra/postgres-backup/qa/emit-app-global-fixture.mjs |
+          docker run --rm --network none --memory 512m --cpus 1 -i -e BACKUP_APP_QA_REQUIRED=yes
           --entrypoint bash fin-mdm-backup-qa /opt/backup/test.sh

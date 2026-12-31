@@ -51,7 +51,9 @@ RUN apt-get update && apt-get install -y \
     libssl-dev \
     curl \
     ca-certificates \
+    age \
     && rm -rf /var/lib/apt/lists/*
+RUN age --version
 
 # Habilitar pnpm via corepack (necesario para `prisma migrate deploy` en runtime)
 RUN corepack enable && corepack prepare pnpm@10.22.0 --activate

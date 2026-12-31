@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * @description Unit tests for BackupEngine orchestrator.
  * TDD: RED → GREEN → REFACTOR.
@@ -10,6 +11,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { BackupEngine } from '../backup-engine'
 import { SQLBuilder } from '../sql-builder'
 import type { BackupStorage } from '../storage/types'
+import type { PrivateBackupWriterPorts } from '../storage/private-backup-writer'
 import type { ColumnDef, FKDef } from '../types'
 
 function createMockSchema() {
@@ -62,6 +64,8 @@ describe('BackupEngine', () => {
           createdBy: 'user_1',
         }),
         update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findFirst: vi.fn().mockResolvedValue({ backupLogId: TEST_LOG_ID }),
       },
     }
 
@@ -223,4 +227,129 @@ describe('BackupEngine', () => {
     // The engine should NOT create a BackupLog — it receives one pre-created
     expect(mockPrisma.backupLog.create).not.toHaveBeenCalled()
   })
+
+  function privateFixture() {
+    const objects = new Map<string, Buffer>()
+    const sealed = Buffer.from('age-encryption.org/v1\nsynthetic')
+    const ports = {
+      sealAge: vi.fn(async (_payload: Buffer) => sealed),
+      putNew: vi.fn(async (key: string, bytes: Buffer) => { objects.set(key, bytes) }),
+      readback: vi.fn(async (key: string) => (async function* () { yield objects.get(key)! })()),
+      record: vi.fn<PrivateBackupWriterPorts['record']>().mockResolvedValue(undefined),
+    }
+    const opts = {
+      prisma: mockPrisma, schemaReader: mockSchemaReader,
+      dataExporter: mockDataExporter, sqlBuilder: new SQLBuilder(),
+    }
+    return { objects, sealed, ports, opts, privateEngine: new BackupEngine({ ...opts, privateWriter: ports }) }
+  }
+
+  it('completes private full backup only after readback evidence recording', async () => {
+    const { privateEngine, ports, sealed } = privateFixture()
+    const key = 'app-backups/v1/global/' + TEST_LOG_ID + '.age'
+    const result = await privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')
+    expect(ports.sealAge.mock.calls[0][0].subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]))
+    expect(ports.putNew).toHaveBeenCalledWith(key, sealed)
+    expect(ports.record).toHaveBeenCalledWith(expect.objectContaining({
+      objectKey: key, evidence: 'readback_ok', scope: { kind: 'global' }, ciphertextBytes: sealed.length,
+      ciphertextSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    }))
+    expect(mockPrisma.backupLog.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        backupLogId: TEST_LOG_ID, status: 'completed', type: 'full', tenantId: null, fileUrl: key,
+        privateObjectKey: key, privateCiphertextBytes: sealed.length,
+        privateCiphertextSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      }),
+      select: { backupLogId: true },
+    })
+    expect(ports.record.mock.invocationCallOrder[0]).toBeLessThan(mockPrisma.backupLog.findFirst.mock.invocationCallOrder[0])
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).not.toHaveBeenCalled()
+    expect(result.fileUrl).toBe(key)
+    expect(mockStorage.save).not.toHaveBeenCalled()
+    expect(mockStorage.delete).not.toHaveBeenCalled()
+  })
+
+  it.each(['putNew', 'readback', 'record'] as const)('fails closed at %s without cleanup', async stage => {
+    const { privateEngine, ports, objects } = privateFixture()
+    ports[stage].mockRejectedValueOnce(new Error('synthetic failure'))
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
+    expect(objects.size).toBe(stage === 'putNew' ? 0 : 1)
+    expect(ports.putNew).toHaveBeenCalledOnce()
+    expect(ports.readback).toHaveBeenCalledTimes(stage === 'putNew' ? 0 : 1)
+    expect(ports.record).toHaveBeenCalledTimes(stage === 'record' ? 1 : 0)
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledOnce()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledWith({
+      where: { backupLogId: TEST_LOG_ID, status: 'running' },
+      data: expect.objectContaining({ status: 'failed' }),
+    })
+    expect(mockStorage.save).not.toHaveBeenCalled()
+    expect(mockStorage.delete).not.toHaveBeenCalled()
+  })
+
+  it('preserves ciphertext and never downgrades a completed receipt if the record response is lost', async () => {
+    const { privateEngine, ports, objects } = privateFixture()
+    ports.record.mockRejectedValueOnce(new Error('synthetic lost commit response'))
+    mockPrisma.backupLog.updateMany.mockResolvedValueOnce({ count: 0 })
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
+    expect(ports.record).toHaveBeenCalledOnce()
+    expect(objects.size).toBe(1)
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { backupLogId: TEST_LOG_ID, status: 'running' },
+    }))
+    expect(mockStorage.delete).not.toHaveBeenCalled()
+  })
+
+  it('rejects a recorder that resolves without a persisted completed receipt', async () => {
+    const { privateEngine, ports, objects } = privateFixture()
+    mockPrisma.backupLog.findFirst.mockResolvedValueOnce(null)
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
+    expect(ports.record).toHaveBeenCalledOnce()
+    expect(objects.size).toBe(1)
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { backupLogId: TEST_LOG_ID, status: 'running' },
+    }))
+    expect(mockStorage.delete).not.toHaveBeenCalled()
+  })
+
+  it('retains existing legacy cleanup on failed completion', async () => {
+    mockPrisma.backupLog.update.mockRejectedValueOnce(new Error('synthetic legacy log failure'))
+    await expect(engine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow('synthetic legacy log failure')
+    expect(mockStorage.save).toHaveBeenCalledOnce()
+    expect(mockStorage.delete).toHaveBeenCalledOnce()
+    expect(mockPrisma.backupLog.updateMany).not.toHaveBeenCalled()
+  })
+
+  it.each([{ type: 'tenant', tenantId: 'tenant_qa' }, { type: 'config' }, { type: 'full', tenantId: 'tenant_qa' }] as const)(
+    'rejects unsupported private scope $type before export', async options => {
+      const { privateEngine, ports } = privateFixture()
+      await expect(privateEngine.run(options, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
+      expect(mockSchemaReader.discover).not.toHaveBeenCalled()
+      expect(ports.sealAge).not.toHaveBeenCalled()
+      expect(mockStorage.save).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rejects ambiguous configuration instead of permitting legacy fallback', () => {
+    const { ports, opts } = privateFixture()
+    expect(() => new BackupEngine({ ...opts, storage: mockStorage, privateWriter: ports } as never)).toThrow()
+    expect(() => new BackupEngine({ ...opts, privateWriter: { ...ports, record: undefined } } as never)).toThrow()
+  })
+
+  it('preserves an uncertain successful upload and never records it as verified', async () => {
+    const { privateEngine, ports, objects } = privateFixture()
+    ports.putNew.mockImplementationOnce(async (key, bytes) => {
+      objects.set(key, bytes)
+      throw new Error('synthetic response loss')
+    })
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
+    expect(objects.size).toBe(1)
+    expect(ports.readback).not.toHaveBeenCalled()
+    expect(ports.record).not.toHaveBeenCalled()
+    expect(mockStorage.delete).not.toHaveBeenCalled()
+  })
+
 })

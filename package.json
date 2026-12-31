@@ -71,6 +71,7 @@
     "test:ci:contracts": "pnpm run prisma:generate && vitest run --config vitest.ci-contract.config.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1199.0",
     "@clerk/nextjs": "^6.22.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@hookform/resolvers": "^5.0.1",

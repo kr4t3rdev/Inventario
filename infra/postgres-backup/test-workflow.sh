@@ -16,6 +16,9 @@ on:
     paths:
       - 'infra/postgres-backup/**'
       - '.github/workflows/backup-qa.yml'
+      - 'src/features/backups/storage/age-sealer.ts'
+      - 'src/features/backups/storage/private-backup-writer.ts'
+      - 'src/features/backups/storage/private-backup-reader.ts'
 YAML
 )
 actual_trigger=$(awk '/^on:/{p=1} /^permissions:/{p=0} p && NF' "$workflow")
@@ -29,7 +32,9 @@ if grep -Eq 'secrets\.|^[[:space:]]*environment:|--volume|--mount|[[:space:]]-v[
 fi
 grep -Fxq '          ref: ${{ github.event.pull_request.head.sha }}' "$workflow" || fail 'checkout head changed'
 grep -Fxq '          persist-credentials: false' "$workflow" || fail 'checkout credentials persisted'
-grep -Fxq '          docker run --rm --network none --memory 512m --cpus 1' "$workflow" || fail 'isolated run changed'
+grep -Fxq '          docker run --rm --network none --memory 512m --cpus 1 -i -e BACKUP_APP_QA_REQUIRED=yes' "$workflow" || fail 'isolated run changed'
+grep -Fxq '          env -i PATH=/usr/bin:/bin "$(node -p process.execPath)" --experimental-strip-types infra/postgres-backup/qa/emit-app-global-fixture.mjs |' "$workflow" || fail 'fixed app fixture missing'
+grep -A1 -Fx '      - name: Synthetic backup and restore without network' "$workflow" | grep -Fxq '        shell: bash' || fail 'pipefail shell missing'
 grep -Fxq '          --entrypoint bash fin-mdm-backup-qa /opt/backup/test.sh' "$workflow" || fail 'synthetic entrypoint changed'
 [[ $(grep -Fxc '      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4' "$workflow") == 1 ]] || fail 'pinned Node runtime missing'
 grep -Fxq "          node-version: '22'" "$workflow" || fail 'Node version changed'
@@ -37,4 +42,8 @@ grep -Fxq '      - name: Synthetic retention preview (dry-run only)' "$workflow"
 [[ $(grep -Fxc '        run: node --test infra/postgres-backup/qa/test-retention-preview.mjs' "$workflow") == 1 ]] || fail 'retention tests missing or repeated'
 grep -Fxq '      - name: Synthetic global correspondence (memory only)' "$workflow" || fail 'global correspondence QA step missing'
 [[ $(grep -Fxc '        run: node --test infra/postgres-backup/qa/test-global-correspondence.mjs' "$workflow") == 1 ]] || fail 'global correspondence tests missing or repeated'
+grep -Fxq '      - name: Install official age CLI for synthetic app provider' "$workflow" || fail 'age install step missing'
+[[ $(grep -Fxc '          sudo apt-get install -y --no-install-recommends age' "$workflow") == 1 ]] || fail 'official age package missing or repeated'
+[[ $(grep -Fxc '        run: env -i PATH=/usr/bin:/bin "$(node -p process.execPath)" --experimental-strip-types --test infra/postgres-backup/qa/test-age-sealer.node.mjs' "$workflow") == 1 ]] || fail 'real age roundtrip missing or repeated'
+if grep -Eq 'continue-on-error:|--test-name-pattern|--test-skip-pattern' "$workflow"; then fail 'age QA must not be skipped'; fi
 printf 'PASS: reusable backup workflow contract\n'

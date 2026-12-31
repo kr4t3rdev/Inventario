@@ -47,6 +47,10 @@ export const createBackupAction = withAction(
     if (scope.kind === 'tenant' && (parsed.type !== 'tenant' || parsed.tenantId !== scope.tenantId)) {
       throw new ActionError('No tienes autorización para crear esta copia', 'FORBIDDEN')
     }
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const tenantId = scope.kind === 'tenant' ? scope.tenantId : parsed.tenantId
 
     // For per-tenant backup, verify tenant exists
@@ -227,6 +231,10 @@ export const importBackupAction = withAction(
       throw new ActionError('No tienes autorización para importar copias', 'FORBIDDEN')
     }
 
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const parsed = importBackupSchema.parse(input)
 
     if (!parsed.url) {
@@ -306,15 +314,23 @@ export const deleteBackupAction = withAction(
   async (input: { backupLogId: string }, user: AuthenticatedUser) => {
     const scope = resolveBackupActorScope(user)
 
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const parsed = deleteBackupSchema.parse(input)
 
     const log = await prismaPlatform.backupLog.findFirst({
       where: backupLogWhere(scope, { backupLogId: parsed.backupLogId }),
-      select: { backupLogId: true, fileUrl: true, fileName: true },
+      select: { backupLogId: true, fileUrl: true, fileName: true, privateObjectKey: true },
     })
 
     if (!log) {
       throw new ActionError('Copia de seguridad no encontrada', 'NOT_FOUND')
+    }
+
+    if (log.privateObjectKey) {
+      throw new ActionError('Operación no disponible para copias privadas verificadas', 'UNSUPPORTED_PRIVATE_FORMAT')
     }
 
     // Delete file from storage
@@ -329,10 +345,11 @@ export const deleteBackupAction = withAction(
     }
 
     // Mark BackupLog as deleted
-    await prismaPlatform.backupLog.updateMany({
-      where: backupLogWhere(scope, { backupLogId: parsed.backupLogId }),
+    const deleted = await prismaPlatform.backupLog.updateMany({
+      where: backupLogWhere(scope, { backupLogId: parsed.backupLogId, privateObjectKey: null }),
       data: { status: 'deleted' },
     })
+    if (deleted.count !== 1) throw new ActionError('La copia ya no está disponible para eliminar', 'INVALID_STATE')
 
     revalidatePath('/admin/backups')
     return { success: true }
@@ -350,13 +367,21 @@ export const downloadBackupAction = withAction(
   async (input: { backupLogId: string }, user: AuthenticatedUser) => {
     const scope = resolveBackupActorScope(user)
 
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const log = await prismaPlatform.backupLog.findFirst({
       where: backupLogWhere(scope, { backupLogId: input.backupLogId }),
-      select: { fileUrl: true, fileName: true, status: true },
+      select: { fileUrl: true, fileName: true, status: true, privateObjectKey: true },
     })
 
     if (!log) {
       throw new ActionError('Copia de seguridad no encontrada', 'NOT_FOUND')
+    }
+
+    if (log.privateObjectKey) {
+      throw new ActionError('Operación no disponible para copias privadas verificadas', 'UNSUPPORTED_PRIVATE_FORMAT')
     }
 
     if (log.status !== 'completed') {
@@ -402,6 +427,10 @@ export const restoreBackupAction = withAction(
   async (input: RestoreBackupInput, user: AuthenticatedUser) => {
     const scope = resolveBackupActorScope(user)
 
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const parsed = restoreBackupSchema.parse(input)
 
     const log = await prismaPlatform.backupLog.findFirst({
@@ -411,11 +440,16 @@ export const restoreBackupAction = withAction(
         status: true,
         fileName: true,
         fileUrl: true,
+        privateObjectKey: true,
       },
     })
 
     if (!log) {
       throw new ActionError('Copia de seguridad no encontrada', 'NOT_FOUND')
+    }
+
+    if (log.privateObjectKey) {
+      throw new ActionError('Operación no disponible para copias privadas verificadas', 'UNSUPPORTED_PRIVATE_FORMAT')
     }
 
     if (log.type === 'tenant') {
