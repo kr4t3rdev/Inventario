@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto'
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma'
 import { BackupEngine } from '@/features/backups/backup-engine'
 import { createStorage } from '@/features/backups/storage'
+import { privateBackupDiagnostic, type PrivateBackupPhase } from '@/features/backups/storage/private-backup-writer'
 import { createPrivateR2Writer } from '@/features/backups/storage/private-r2-writer'
 import { createPrivateReceiptRecorder } from '@/features/backups/storage/private-receipt-recorder'
 import { claimPrivatePlan, completePrivatePlan } from '@/features/backups/storage/private-plan-claim'
@@ -157,6 +158,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     let privateWriter: ReturnType<typeof createPrivateR2Writer> | undefined
     let privateLogId: string | undefined
     let heldClaim = false
+    let privateId: string | undefined
+    let privatePhase: PrivateBackupPhase = 'authorize'
     try {
       const authorizedScope = await authorizePersistedPlan(plan)
       if (!authorizedScope) {
@@ -171,9 +174,9 @@ export async function GET(request: Request): Promise<NextResponse> {
         continue
       }
 
-      let privateId: string | undefined
       if (privateMode) {
         privateId = randomUUID()
+        privatePhase = 'configure'
         if (authorizedScope.kind !== 'global' || authorizedScope.type !== 'full') {
           throw new Error('Private backup scope unavailable')
         }
@@ -183,6 +186,7 @@ export async function GET(request: Request): Promise<NextResponse> {
           accessKeyId: process.env.BACKUP_R2_ACCESS_KEY_ID ?? '',
           secretAccessKey: process.env.BACKUP_R2_SECRET_ACCESS_KEY ?? '',
         }, createPrivateReceiptRecorder(prisma, privateId, plan.backupPlanId))
+        privatePhase = 'claim'
         heldClaim = true // an ambiguous database reply must not be retried blindly
         if (!await claimPrivatePlan(prisma, plan, privateId, now)) {
           heldClaim = false
@@ -193,6 +197,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       } else {
         storage ??= createStorage()
       }
+      privatePhase = 'log_create'
       // Create BackupLog entry first, then pass it to the engine
       const cronLog = await prisma.backupLog.create({
         data: {
@@ -216,6 +221,7 @@ export async function GET(request: Request): Promise<NextResponse> {
         engine = new BackupEngine({ storage, prisma })
       }
 
+      privatePhase = 'export'
       await engine.run(
         { type: plan.type, tenantId: plan.tenantId ?? undefined },
         cronLog.backupLogId,
@@ -223,6 +229,7 @@ export async function GET(request: Request): Promise<NextResponse> {
         plan.createdBy,
       )
 
+      privatePhase = 'complete'
       // Update plan: lastRunAt + calculate nextRunAt
       const nextRunAt = calculateNextRun(plan.schedule)
       if (privateMode) {
@@ -260,7 +267,9 @@ export async function GET(request: Request): Promise<NextResponse> {
       const msg = privateMode ? (heldClaim ? 'Private backup held for reconciliation' : 'Private backup failed') :
         err instanceof Error ? err.message : String(err)
       errors.push({ planId: plan.backupPlanId, error: msg })
-      console.error(`[cron/backups] Plan ${plan.backupPlanId} failed:`, msg)
+      if (privateMode) {
+        console.error('[cron/backups] Private backup diagnostic:', { attemptId: privateId ?? null, ...privateBackupDiagnostic(err, privatePhase) })
+      } else console.error(`[cron/backups] Plan ${plan.backupPlanId} failed:`, msg)
     } finally {
       try { privateWriter?.close() } catch { console.error('[cron/backups] Private writer close failed') }
     }

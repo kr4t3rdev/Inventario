@@ -1,5 +1,52 @@
 import { createHash } from 'node:crypto'
 
+export type PrivateBackupPhase = 'authorize' | 'configure' | 'claim' | 'log_create' |
+  'validate' | 'discover' | 'export' | 'compress' | 'seal' | 'put' | 'readback' |
+  'record' | 'receipt_verify' | 'complete'
+export type PrivateBackupReason = 'failed' | 'invalid_input' | 'invalid_format' | 'size_limit' |
+  'timeout' | 'conflict' | 'ambiguous_put' | 'provider_400' | 'provider_401' |
+  'provider_403' | 'provider_404' | 'provider_405' | 'provider_413' | 'provider_rejected' | 'mismatch' |
+  'provider_invalid_request' | 'provider_bad_digest' | 'provider_not_implemented' |
+  'db_missing_table' | 'db_missing_column' | 'db_permission' | 'db_timeout' | 'db_type' | 'db_query'
+
+/** Server-only fixed diagnostics; never retain a provider exception, SQL or payload. */
+export class PrivateBackupDiagnosticError extends Error {
+  readonly phase: PrivateBackupPhase
+  readonly reason: PrivateBackupReason
+  constructor(message: string, phase: PrivateBackupPhase, reason: PrivateBackupReason = 'failed') {
+    super(message)
+    this.phase = phase
+    this.reason = reason
+  }
+}
+
+function databaseReason(error: unknown): PrivateBackupReason {
+  if (!(error instanceof Error) || error.name !== 'PrismaClientKnownRequestError' || !('code' in error)) return 'failed'
+  if (error.code === 'P2024' || error.code === 'P2028') return 'db_timeout'
+  if (error.code !== 'P2010') return 'db_query'
+  const meta = 'meta' in error ? error.meta : null
+  const code = meta && typeof meta === 'object' && 'code' in meta ? meta.code : null
+  switch (code) {
+    case '42P01': return 'db_missing_table'
+    case '42703': return 'db_missing_column'
+    case '42501': return 'db_permission'
+    case '57014': return 'db_timeout'
+    case '22P02': case '22003': return 'db_type'
+    default: return 'db_query'
+  }
+}
+
+export function privateBackupDiagnostic(error: unknown, phase: PrivateBackupPhase) {
+  return error instanceof PrivateBackupDiagnosticError
+    ? { phase: error.phase, reason: error.reason }
+    : { phase, reason: databaseReason(error) }
+}
+
+function wrapFailure(error: unknown, phase: PrivateBackupPhase, message: string) {
+  const diagnostic = privateBackupDiagnostic(error, phase)
+  return new PrivateBackupDiagnosticError(message, phase, diagnostic.phase === phase ? diagnostic.reason : 'failed')
+}
+
 export type PrivateBackupScope =
   | { kind: 'tenant-documental'; tenantId: string }
   | { kind: 'global' }
@@ -35,7 +82,7 @@ export async function writePrivateBackup(
     ? typeof scope.tenantId === 'string' && ID.test(scope.tenantId)
     : (scope.kind === 'global' || scope.kind === 'visual-config') && !('tenantId' in scope))
   if (typeof backupId !== 'string' || !ID.test(backupId) || !knownScope || !Buffer.isBuffer(payload) || payload.length === 0) {
-    throw new Error('Invalid private backup input')
+    throw new PrivateBackupDiagnosticError('Invalid private backup input', 'validate', 'invalid_input')
   }
   const stableScope: PrivateBackupScope = scope.kind === 'tenant-documental'
     ? { kind: scope.kind, tenantId: scope.tenantId } : { kind: scope.kind }
@@ -44,20 +91,22 @@ export async function writePrivateBackup(
   let ciphertext: Buffer
   try {
     ciphertext = await ports.sealAge(payload)
-  } catch {
-    throw new Error('Private backup sealing failed')
+  } catch (error) {
+    const reason = error instanceof Error && error.message === 'Invalid age payload size' ? 'size_limit' :
+      error instanceof Error && error.message === 'Age sealing failed: timeout' ? 'timeout' : 'failed'
+    throw new PrivateBackupDiagnosticError('Private backup sealing failed', 'seal', reason)
   }
   if (!Buffer.isBuffer(ciphertext) || ciphertext.length <= AGE_HEADER.length ||
       !ciphertext.subarray(0, AGE_HEADER.length).equals(AGE_HEADER) || ciphertext.equals(payload)) {
-    throw new Error('Invalid sealed backup format')
+    throw new PrivateBackupDiagnosticError('Invalid sealed backup format', 'seal', 'invalid_format')
   }
   const ciphertextBytes = ciphertext.length
   const ciphertextSha256 = createHash('sha256').update(ciphertext).digest('hex')
   try {
     // putNew must reject an existing key rather than overwrite it.
     await ports.putNew(objectKey, ciphertext)
-  } catch {
-    throw new Error('Private backup upload failed')
+  } catch (error) {
+    throw wrapFailure(error, 'put', 'Private backup upload failed')
   }
 
   const readHash = createHash('sha256')
@@ -70,10 +119,10 @@ export async function writePrivateBackup(
       readHash.update(chunk)
     }
   } catch {
-    throw new Error('Private backup readback failed')
+    throw new PrivateBackupDiagnosticError('Private backup readback failed', 'readback')
   }
   if (readBytes !== ciphertextBytes || readHash.digest('hex') !== ciphertextSha256) {
-    throw new Error('Private backup readback mismatch')
+    throw new PrivateBackupDiagnosticError('Private backup readback mismatch', 'readback', 'mismatch')
   }
   const receipt: PrivateBackupReceipt = {
     objectKey, scope: stableScope, format: 'age-v1', evidence: 'readback_ok', ciphertextBytes, ciphertextSha256,
@@ -82,7 +131,7 @@ export async function writePrivateBackup(
     await ports.record(receipt)
   } catch {
     // Keep the private object for reconciliation; this port has no delete operation.
-    throw new Error('Private backup evidence recording failed')
+    throw new PrivateBackupDiagnosticError('Private backup evidence recording failed', 'record')
   }
   return receipt
 }

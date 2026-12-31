@@ -28,6 +28,7 @@ export function createAgeSealer(recipient: string): (payload: Buffer) => Promise
         return
       }
       let finished = false
+      let timedOut = false
       let bytes = 0
       const chunks: Buffer[] = []
       const fail = () => {
@@ -35,9 +36,9 @@ export function createAgeSealer(recipient: string): (payload: Buffer) => Promise
         finished = true
         clearTimeout(timer)
         try { child.kill('SIGKILL') } catch { /* already exited */ }
-        reject(new Error('Age sealing failed'))
+        reject(new Error(timedOut ? 'Age sealing failed: timeout' : 'Age sealing failed'))
       }
-      const timer = setTimeout(fail, DEADLINE_MS)
+      const timer = setTimeout(() => { timedOut = true; fail() }, DEADLINE_MS)
       timer.unref()
       child.once('error', fail)
       child.stdin?.on('error', fail)
