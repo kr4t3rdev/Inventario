@@ -42,6 +42,14 @@ describe('PlanList: presentación de configuración y fechas registradas', () =>
     expect(screen.queryByText(/invalid date|fecha inválida/i)).not.toBeInTheDocument()
   })
 
+  it('muestra la reserva privada registrada y bloquea modificaciones mientras persiste', () => {
+    render(<PlanList plans={[{ ...plan, privateClaimedAt: new Date('2026-01-01T13:00:00Z') }]}
+      isLoading={false} {...handlers} />)
+    expect(screen.getByText(/Reserva privada desde .*2026.*requiere revisión si persiste/)).toBeInTheDocument()
+    expect(screen.getByRole('switch')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Eliminar plan' })).toBeDisabled()
+  })
+
   it('control: conserva horario, retención y habilitación configurados sin acciones', () => {
     render(<PlanList plans={[plan]} isLoading={false} {...handlers} />)
     expect(screen.getByText('Diario (2 AM)')).toBeInTheDocument()

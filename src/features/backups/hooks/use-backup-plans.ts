@@ -23,6 +23,7 @@ export interface BackupPlanRow {
   retention: number
   lastRunAt: Date | null
   nextRunAt: Date | null
+  privateClaimedAt?: Date | null
   createdBy: string
   createdAt: Date
   updatedAt: Date

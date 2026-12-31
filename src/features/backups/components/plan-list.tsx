@@ -113,6 +113,7 @@ export function PlanList({
       {plans.map((plan) => {
         const meta = TYPE_META[plan.type] ?? TYPE_META.full
         const Icon = meta.icon
+        const reserved = plan.privateClaimedAt != null
 
         return (
           <div
@@ -147,6 +148,7 @@ export function PlanList({
                 <span>Última fecha registrada: {formatDate(plan.lastRunAt)}</span>
                 <span>Próxima fecha registrada: {formatDate(plan.nextRunAt)}</span>
                 <span>Fechas en la zona horaria del navegador</span>
+                {reserved && <span>Reserva privada desde {formatDate(plan.privateClaimedAt ?? null)}; requiere revisión si persiste</span>}
                 {!plan.enabled && <span>Plan deshabilitado: la fecha registrada no garantiza ejecución</span>}
               </div>
             </div>
@@ -156,7 +158,7 @@ export function PlanList({
               type="button"
               role="switch"
               aria-checked={plan.enabled}
-              disabled={togglingId === plan.backupPlanId}
+              disabled={reserved || togglingId === plan.backupPlanId}
               onClick={() => handleToggle(plan)}
               className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
                 plan.enabled
@@ -180,7 +182,8 @@ export function PlanList({
               variant="ghost"
               size="icon"
               className="h-8 w-8 text-red-500 hover:text-red-600"
-              disabled={deletingId === plan.backupPlanId}
+              aria-label="Eliminar plan"
+              disabled={reserved || deletingId === plan.backupPlanId}
               onClick={() => handleDelete(plan.backupPlanId)}
             >
               {deletingId === plan.backupPlanId ? (

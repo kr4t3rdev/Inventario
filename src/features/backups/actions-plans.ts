@@ -85,6 +85,10 @@ export const updatePlanAction = withAction(
       throw new ActionError('Plan no encontrado', 'NOT_FOUND')
     }
 
+    if (existing.privateClaimId != null) {
+      throw new ActionError('Plan reservado; requiere revisión antes de modificarlo', 'PRIVATE_PLAN_HELD')
+    }
+
     const data: {
       schedule?: string
       enabled?: boolean
@@ -106,11 +110,11 @@ export const updatePlanAction = withAction(
     let plan
     if (scope.kind === 'platform') {
       plan = await prismaPlatform.backupPlan.update({
-        where: { backupPlanId: parsed.planId },
+        where: { backupPlanId: parsed.planId, privateClaimId: null },
         data,
       })
     } else {
-      const updated = await prismaPlatform.backupPlan.updateMany({ where, data })
+      const updated = await prismaPlatform.backupPlan.updateMany({ where: { ...where, privateClaimId: null }, data })
       if (updated.count !== 1) {
         throw new ActionError('Plan no encontrado', 'NOT_FOUND')
       }
@@ -138,9 +142,12 @@ export const deletePlanAction = withAction(
     if (scope.kind === 'platform') {
       const plan = await prismaPlatform.backupPlan.findUnique({ where: { backupPlanId: input.planId } })
       if (!plan) throw new ActionError('Plan no encontrado', 'NOT_FOUND')
-      await prismaPlatform.backupPlan.delete({ where: { backupPlanId: input.planId } })
+      if (plan.privateClaimId != null) {
+        throw new ActionError('Plan reservado; requiere revisión antes de eliminarlo', 'PRIVATE_PLAN_HELD')
+      }
+      await prismaPlatform.backupPlan.delete({ where: { backupPlanId: input.planId, privateClaimId: null } })
     } else {
-      const deleted = await prismaPlatform.backupPlan.deleteMany({ where })
+      const deleted = await prismaPlatform.backupPlan.deleteMany({ where: { ...where, privateClaimId: null } })
       if (deleted.count !== 1) throw new ActionError('Plan no encontrado', 'NOT_FOUND')
     }
 
@@ -163,6 +170,10 @@ export const getPlansAction = withAction(
     const plans = await prismaPlatform.backupPlan.findMany({
       where: backupPlanWhere(scope),
       orderBy: { createdAt: 'desc' },
+      select: {
+        backupPlanId: true, type: true, tenantId: true, schedule: true, enabled: true, retention: true,
+        lastRunAt: true, nextRunAt: true, createdBy: true, createdAt: true, updatedAt: true, privateClaimedAt: true,
+      },
     })
 
     return plans

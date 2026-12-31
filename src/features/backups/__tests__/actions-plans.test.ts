@@ -79,7 +79,7 @@ describe('backup plan actions', () => {
 
     expect(result.success).toBe(true)
     expect(prisma.backupPlan.update).toHaveBeenCalledWith({
-      where: { backupPlanId: 'plan-1' },
+      where: { backupPlanId: 'plan-1', privateClaimId: null },
       data: {
         enabled: true,
         nextRunAt: expect.any(Date),
@@ -104,12 +104,34 @@ describe('backup plan actions', () => {
 
     expect(result.success).toBe(true)
     expect(prisma.backupPlan.update).toHaveBeenCalledWith({
-      where: { backupPlanId: 'plan-1' },
+      where: { backupPlanId: 'plan-1', privateClaimId: null },
       data: {
         schedule: '*/15 * * * *',
         nextRunAt: expect.any(Date),
       },
     })
+  })
+
+  it('keeps a claimed plan unchanged even for the platform admin', async () => {
+    const held = { backupPlanId: 'plan-1', privateClaimId: 'synthetic-claim' }
+    vi.mocked(prisma.backupPlan.findFirst).mockResolvedValue(held as never)
+    vi.mocked(prisma.backupPlan.findUnique).mockResolvedValue(held as never)
+    const update = await updatePlanAction({ planId: 'plan-1', enabled: false })
+    const remove = await deletePlanAction({ planId: 'plan-1' })
+    expect(update).toMatchObject({ success: false, error: { code: 'PRIVATE_PLAN_HELD' } })
+    expect(remove).toMatchObject({ success: false, error: { code: 'PRIVATE_PLAN_HELD' } })
+    expect(prisma.backupPlan.update).not.toHaveBeenCalled()
+    expect(prisma.backupPlan.updateMany).not.toHaveBeenCalled()
+    expect(prisma.backupPlan.delete).not.toHaveBeenCalled()
+    expect(prisma.backupPlan.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('lists only claim date, not the claim identifier', async () => {
+    vi.mocked(prisma.backupPlan.findMany).mockResolvedValue([] as never)
+    await getPlansAction()
+    const select = vi.mocked(prisma.backupPlan.findMany).mock.calls[0][0]?.select
+    expect(select).toMatchObject({ privateClaimedAt: true })
+    expect(select).not.toHaveProperty('privateClaimId')
   })
 
   it('denies tenant users global and foreign plan creation', async () => {
@@ -178,7 +200,7 @@ describe('backup plan actions', () => {
 
     expect(result.success).toBe(true)
     expect(prisma.backupPlan.updateMany).toHaveBeenCalledWith({
-      where: { backupPlanId: 'plan-own', tenantId: 'tenant-1', type: 'tenant' },
+      where: { backupPlanId: 'plan-own', tenantId: 'tenant-1', type: 'tenant', privateClaimId: null },
       data: { enabled: true, nextRunAt: expect.any(Date) },
     })
   })
@@ -191,7 +213,7 @@ describe('backup plan actions', () => {
 
     expect(result.success).toBe(false)
     expect(prisma.backupPlan.deleteMany).toHaveBeenCalledWith({
-      where: { backupPlanId: 'foreign-plan', tenantId: 'tenant-1', type: 'tenant' },
+      where: { backupPlanId: 'foreign-plan', tenantId: 'tenant-1', type: 'tenant', privateClaimId: null },
     })
     expect(prisma.backupPlan.delete).not.toHaveBeenCalled()
   })
