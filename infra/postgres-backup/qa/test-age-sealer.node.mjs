@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createAgeSealer } from '../../../src/features/backups/storage/age-sealer.ts'
 import { writePrivateBackup } from '../../../src/features/backups/storage/private-backup-writer.ts'
+import { readVerifiedPrivateGlobalArchive } from '../../../src/features/backups/storage/private-backup-reader.ts'
 
 function withSyntheticIdentity(run) {
   const dir = mkdtempSync(join(tmpdir(), 'age-provider-qa-'))
@@ -73,4 +75,71 @@ test('invalid recipient and empty or oversized payload fail before starting age'
   const seal = createAgeSealer('age1' + 'q'.repeat(58))
   await assert.rejects(seal(Buffer.alloc(0)), /Invalid age payload size/)
   await assert.rejects(seal(Buffer.alloc(64 * 1024 * 1024 + 1)), /Invalid age payload size/)
+})
+
+test('opens the exact verified synthetic global archive only after bounded byte and digest checks', async () => {
+  await withSyntheticIdentity(async (recipient, identity) => {
+    const fixture = gzipSync(Buffer.from('-- synthetic QA archive only\nCREATE TABLE qa_example (id integer);\nINSERT INTO qa_example VALUES (7);'))
+    let object
+    let openCalls = 0
+    const reads = []
+    const input = { backupId: 'qa-global-reader', scope: { kind: 'global' }, payload: fixture }
+    const receipt = await writePrivateBackup(input, {
+      sealAge: createAgeSealer(recipient),
+      putNew: async (key, bytes) => { assert.equal(key, 'app-backups/v1/global/qa-global-reader.age'); object = Buffer.from(bytes) },
+      readback: async () => (async function* () { yield object })(),
+      record: async () => {},
+    })
+    const ports = {
+      readback: async key => {
+        reads.push(key)
+        return (async function* () { yield object.subarray(0, 20); yield object.subarray(20) })()
+      },
+      openAge: async bytes => { openCalls++; return decrypt(bytes, identity) },
+    }
+    const exact = await readVerifiedPrivateGlobalArchive(input.backupId, receipt, ports)
+    assert.deepEqual(exact, fixture)
+    assert.deepEqual(reads, [receipt.objectKey])
+    assert.equal(openCalls, 1)
+
+    for (const invalid of [
+      { ...receipt, objectKey: 'app-backups/v1/global/other.age' },
+      { ...receipt, scope: { kind: 'visual-config' } },
+      { ...receipt, ciphertextBytes: 65 * 1024 * 1024 + 1 },
+      { ...receipt, ciphertextSha256: 'invalid' },
+    ]) {
+      await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, invalid, ports), /Invalid private global receipt/)
+    }
+    assert.equal(reads.length, 1)
+    assert.equal(openCalls, 1)
+
+    await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, {
+      ...receipt, ciphertextSha256: 'a'.repeat(64),
+    }, ports), /evidence mismatch/)
+    await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, {
+      ...receipt, ciphertextBytes: receipt.ciphertextBytes + 1,
+    }, ports), /evidence mismatch/)
+    await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, {
+      ...receipt, ciphertextBytes: receipt.ciphertextBytes - 1,
+    }, ports), /archive read failed/)
+    const corrupted = Buffer.from(object)
+    corrupted[corrupted.length - 1] ^= 1
+    await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, receipt, {
+      ...ports, readback: async () => (async function* () { yield corrupted })(),
+    }), /evidence mismatch/)
+    assert.equal(openCalls, 1)
+
+    await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, receipt, {
+      ...ports, openAge: async () => { throw new Error('synthetic wrong identity') },
+    }), /opening failed/)
+    await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, receipt, {
+      ...ports, openAge: async () => Buffer.from('not gzip'),
+    }), /Invalid private archive payload/)
+    await withSyntheticIdentity(async (_otherRecipient, wrongIdentity) => {
+      await assert.rejects(readVerifiedPrivateGlobalArchive(input.backupId, receipt, {
+        ...ports, openAge: async bytes => decrypt(bytes, wrongIdentity),
+      }), /opening failed/)
+    })
+    assert.deepEqual(decrypt(object, identity), fixture)
+  })
 })

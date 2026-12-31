@@ -9,6 +9,7 @@ on:
       - '.github/workflows/backup-qa.yml'
       - 'src/features/backups/storage/age-sealer.ts'
       - 'src/features/backups/storage/private-backup-writer.ts'
+      - 'src/features/backups/storage/private-backup-reader.ts'
 
 permissions:
   contents: read
