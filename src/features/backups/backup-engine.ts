@@ -219,24 +219,36 @@ export class BackupEngine {
       const compressed = gzipSync(Buffer.from(sqlContent, 'utf-8'))
       fileSize = compressed.length
 
-      // 5. Save to storage
-      let fileName: string
+      // 5. Private writer records completion atomically with the receipt.
       if (this.privateWriter) {
-        // Only explicitly supplied private ports; no legacy fallback or public URL.
         const receipt = await writePrivateBackup(
           { backupId: backupLogId, scope: { kind: 'global' }, payload: compressed },
           this.privateWriter,
         )
-        fileName = `${backupLogId}.age`
-        fileUrl = receipt.objectKey
-        fileSize = receipt.ciphertextBytes
-      } else {
-        if (!this.storage) throw new Error('Missing legacy storage')
-        fileName = this.buildFileName(options, startedAt)
-        fileUrl = await this.storage.save(fileName, compressed)
+        // Never return success merely because an injected recorder resolved.
+        const persisted = await this.prisma.backupLog.findFirst({
+          where: {
+            backupLogId, type: 'full', tenantId: null, status: 'completed',
+            fileUrl: receipt.objectKey, fileName: `${backupLogId}.age`, fileSize: receipt.ciphertextBytes,
+            privateObjectKey: receipt.objectKey, privateFormat: receipt.format,
+            privateCiphertextBytes: receipt.ciphertextBytes, privateCiphertextSha256: receipt.ciphertextSha256,
+            privateReadbackAt: { not: null }, completedAt: { not: null },
+          },
+          select: { backupLogId: true },
+        })
+        if (!persisted) throw new Error('Private receipt not persisted')
+        return {
+          backupLogId, fileUrl: receipt.objectKey, fileSize: receipt.ciphertextBytes,
+          durationMs: Date.now() - startedAt.getTime(),
+        }
       }
 
-      // 6. Update BackupLog as completed
+      // Legacy storage lifecycle remains unchanged.
+      if (!this.storage) throw new Error('Missing legacy storage')
+      const fileName = this.buildFileName(options, startedAt)
+      fileUrl = await this.storage.save(fileName, compressed)
+
+      // 6. Update legacy BackupLog as completed
       const completedAt = new Date()
       const durationMs = completedAt.getTime() - startedAt.getTime()
       await this.prisma.backupLog.update({
@@ -257,13 +269,20 @@ export class BackupEngine {
         durationMs,
       }
     } catch (err) {
+      if (this.privateWriter) {
+        // If a commit succeeded but its response was lost, never downgrade its completed receipt.
+        await this.prisma.backupLog.updateMany({
+          where: { backupLogId, status: 'running' },
+          data: { status: 'failed', errorMessage: 'Private backup failed', completedAt: new Date() },
+        }).catch(() => { /* preserve any private object for reconciliation */ })
+        throw new Error('Private backup failed')
+      }
       // Mark as failed, clean up partial file
       await this.prisma.backupLog.update({
         where: { backupLogId: log.backupLogId },
         data: {
           status: 'failed',
-          errorMessage: this.privateWriter ? 'Private backup failed' :
-            err instanceof Error ? err.message : String(err),
+          errorMessage: err instanceof Error ? err.message : String(err),
           completedAt: new Date(),
         },
       }).catch(() => {
@@ -271,7 +290,7 @@ export class BackupEngine {
       })
 
       // Clean up partial file if any
-      if (!this.privateWriter && this.storage && fileUrl) {
+      if (this.storage && fileUrl) {
         try {
           const fileName = this.storage.getFileName(fileUrl)
           await this.storage.delete(fileName)
@@ -280,7 +299,6 @@ export class BackupEngine {
         }
       }
 
-      if (this.privateWriter) throw new Error('Private backup failed')
       throw err
     }
   }

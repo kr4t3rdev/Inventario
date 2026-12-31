@@ -64,6 +64,8 @@ describe('BackupEngine', () => {
           createdBy: 'user_1',
         }),
         update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findFirst: vi.fn().mockResolvedValue({ backupLogId: TEST_LOG_ID }),
       },
     }
 
@@ -252,10 +254,17 @@ describe('BackupEngine', () => {
       objectKey: key, evidence: 'readback_ok', scope: { kind: 'global' }, ciphertextBytes: sealed.length,
       ciphertextSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
     }))
-    expect(mockPrisma.backupLog.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'completed', fileUrl: key, fileSize: sealed.length }),
-    }))
-    expect(ports.record.mock.invocationCallOrder[0]).toBeLessThan(mockPrisma.backupLog.update.mock.invocationCallOrder[0])
+    expect(mockPrisma.backupLog.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        backupLogId: TEST_LOG_ID, status: 'completed', type: 'full', tenantId: null, fileUrl: key,
+        privateObjectKey: key, privateCiphertextBytes: sealed.length,
+        privateCiphertextSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      }),
+      select: { backupLogId: true },
+    })
+    expect(ports.record.mock.invocationCallOrder[0]).toBeLessThan(mockPrisma.backupLog.findFirst.mock.invocationCallOrder[0])
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).not.toHaveBeenCalled()
     expect(result.fileUrl).toBe(key)
     expect(mockStorage.save).not.toHaveBeenCalled()
     expect(mockStorage.delete).not.toHaveBeenCalled()
@@ -269,21 +278,49 @@ describe('BackupEngine', () => {
     expect(ports.putNew).toHaveBeenCalledOnce()
     expect(ports.readback).toHaveBeenCalledTimes(stage === 'putNew' ? 0 : 1)
     expect(ports.record).toHaveBeenCalledTimes(stage === 'record' ? 1 : 0)
-    expect(mockPrisma.backupLog.update).toHaveBeenCalledTimes(1)
-    expect(mockPrisma.backupLog.update).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledOnce()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledWith({
+      where: { backupLogId: TEST_LOG_ID, status: 'running' },
       data: expect.objectContaining({ status: 'failed' }),
-    }))
+    })
     expect(mockStorage.save).not.toHaveBeenCalled()
     expect(mockStorage.delete).not.toHaveBeenCalled()
   })
 
-  it('preserves verified ciphertext when final log update fails', async () => {
+  it('preserves ciphertext and never downgrades a completed receipt if the record response is lost', async () => {
     const { privateEngine, ports, objects } = privateFixture()
-    mockPrisma.backupLog.update.mockRejectedValueOnce(new Error('synthetic log failure'))
+    ports.record.mockRejectedValueOnce(new Error('synthetic lost commit response'))
+    mockPrisma.backupLog.updateMany.mockResolvedValueOnce({ count: 0 })
     await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
     expect(ports.record).toHaveBeenCalledOnce()
     expect(objects.size).toBe(1)
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { backupLogId: TEST_LOG_ID, status: 'running' },
+    }))
     expect(mockStorage.delete).not.toHaveBeenCalled()
+  })
+
+  it('rejects a recorder that resolves without a persisted completed receipt', async () => {
+    const { privateEngine, ports, objects } = privateFixture()
+    mockPrisma.backupLog.findFirst.mockResolvedValueOnce(null)
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow()
+    expect(ports.record).toHaveBeenCalledOnce()
+    expect(objects.size).toBe(1)
+    expect(mockPrisma.backupLog.update).not.toHaveBeenCalled()
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { backupLogId: TEST_LOG_ID, status: 'running' },
+    }))
+    expect(mockStorage.delete).not.toHaveBeenCalled()
+  })
+
+  it('retains existing legacy cleanup on failed completion', async () => {
+    mockPrisma.backupLog.update.mockRejectedValueOnce(new Error('synthetic legacy log failure'))
+    await expect(engine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')).rejects.toThrow('synthetic legacy log failure')
+    expect(mockStorage.save).toHaveBeenCalledOnce()
+    expect(mockStorage.delete).toHaveBeenCalledOnce()
+    expect(mockPrisma.backupLog.updateMany).not.toHaveBeenCalled()
   })
 
   it.each([{ type: 'tenant', tenantId: 'tenant_qa' }, { type: 'config' }, { type: 'full', tenantId: 'tenant_qa' }] as const)(
