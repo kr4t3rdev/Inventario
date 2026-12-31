@@ -47,6 +47,10 @@ export const createBackupAction = withAction(
     if (scope.kind === 'tenant' && (parsed.type !== 'tenant' || parsed.tenantId !== scope.tenantId)) {
       throw new ActionError('No tienes autorización para crear esta copia', 'FORBIDDEN')
     }
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const tenantId = scope.kind === 'tenant' ? scope.tenantId : parsed.tenantId
 
     // For per-tenant backup, verify tenant exists
@@ -227,6 +231,10 @@ export const importBackupAction = withAction(
       throw new ActionError('No tienes autorización para importar copias', 'FORBIDDEN')
     }
 
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const parsed = importBackupSchema.parse(input)
 
     if (!parsed.url) {
@@ -306,6 +314,10 @@ export const deleteBackupAction = withAction(
   async (input: { backupLogId: string }, user: AuthenticatedUser) => {
     const scope = resolveBackupActorScope(user)
 
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
+
     const parsed = deleteBackupSchema.parse(input)
 
     const log = await prismaPlatform.backupLog.findFirst({
@@ -354,6 +366,10 @@ export const deleteBackupAction = withAction(
 export const downloadBackupAction = withAction(
   async (input: { backupLogId: string }, user: AuthenticatedUser) => {
     const scope = resolveBackupActorScope(user)
+
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
 
     const log = await prismaPlatform.backupLog.findFirst({
       where: backupLogWhere(scope, { backupLogId: input.backupLogId }),
@@ -410,6 +426,10 @@ export const downloadBackupAction = withAction(
 export const restoreBackupAction = withAction(
   async (input: RestoreBackupInput, user: AuthenticatedUser) => {
     const scope = resolveBackupActorScope(user)
+
+    if (process.env.BACKUP_STORAGE === 'private-r2') {
+      throw new ActionError('Operación manual no disponible en modo privado', 'UNSUPPORTED_PRIVATE_MODE')
+    }
 
     const parsed = restoreBackupSchema.parse(input)
 

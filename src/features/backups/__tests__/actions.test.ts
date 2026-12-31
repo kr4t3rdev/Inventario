@@ -220,6 +220,31 @@ describe('Backups Server Actions', () => {
     expect(prisma.backupLog.create).not.toHaveBeenCalled();
   });
 
+  it('rejects manual operations in explicitly private mode before any I/O', async () => {
+    vi.stubEnv('BACKUP_STORAGE', 'private-r2');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const results = await Promise.all([
+        createBackupAction({ type: 'full' }),
+        importBackupAction({ url: 'https://example.test/backup.gz' }),
+        deleteBackupAction({ backupLogId: 'legacy-log' }),
+        downloadBackupAction({ backupLogId: 'legacy-log' }),
+        restoreBackupAction({ backupLogId: 'legacy-log', confirmation: 'FULL RESTORE' }),
+      ]);
+      for (const result of results) {
+        expect(expectActionFailure(result).error?.code).toBe('UNSUPPORTED_PRIVATE_MODE');
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(prisma.backupLog.findFirst).not.toHaveBeenCalled();
+      expect(prisma.backupLog.create).not.toHaveBeenCalled();
+      expect(prisma.backupLog.updateMany).not.toHaveBeenCalled();
+      expect(createStorage).not.toHaveBeenCalled();
+      expect(backupEngineCtor).not.toHaveBeenCalled();
+      expect(restoreEngineCtor).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
+  });
+
   it('does not report deletion when a receipt was persisted concurrently', async () => {
     vi.mocked(prisma.backupLog.findFirst).mockResolvedValue({
       backupLogId: 'private-log', fileName: null, privateObjectKey: null,

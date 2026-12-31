@@ -18,6 +18,10 @@ export const GET = withAuthGet(async (request, _context, user) => {
     return NextResponse.json({ error: 'Acceso restringido' }, { status: 403 })
   }
 
+  if (process.env.BACKUP_STORAGE === 'private-r2') {
+    return NextResponse.json({ error: 'Descarga manual no disponible en modo privado' }, { status: 409 })
+  }
+
   const { searchParams } = new URL(request.url)
   const backupLogId = searchParams.get('backupLogId')
 

@@ -31,6 +31,17 @@ describe('GET backup download', () => {
     expect(createReadStream).not.toHaveBeenCalled()
   })
 
+  it('blocks manual download in private mode before looking up a log', async () => {
+    vi.stubEnv('BACKUP_STORAGE', 'private-r2')
+    try {
+      const { GET } = await import('../route')
+      const response = await GET(new NextRequest('http://localhost/api/backups/download?backupLogId=legacy'), {})
+      expect(response.status).toBe(409)
+      expect(findUnique).not.toHaveBeenCalled()
+      expect(stat).not.toHaveBeenCalled()
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('retains the legacy missing-file response', async () => {
     findUnique.mockResolvedValue({ status: 'completed', fileName: 'legacy.sql.gz', privateObjectKey: null })
     stat.mockRejectedValueOnce(new Error('synthetic missing file'))
