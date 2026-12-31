@@ -24,6 +24,22 @@ function selectHistoricalMigrations(rows) {
   });
 }
 
+// Prisma 7 resolves migrations.path from the CONFIG file, not from --schema.
+function runSnapshotMigrationStatus(temp, connectionString, stdio = 'inherit') {
+  const config = path.join(temp, 'prisma.config.mjs');
+  fs.writeFileSync(config, [
+    'export default {',
+    '  schema: "prisma/schema.prisma",',
+    '  migrations: { path: "prisma/migrations" },',
+    '  datasource: { url: process.env.TCP_PRISMA_STATUS_DATABASE_URL },',
+    '};',
+  ].join('\n') + '\n', { mode: 0o600 });
+  return spawnSync('pnpm', ['exec', 'prisma', 'migrate', 'status', '--config', config], {
+    cwd: appRoot, stdio, encoding: 'utf8',
+    env: { ...process.env, TCP_PRISMA_STATUS_DATABASE_URL: connectionString },
+  });
+}
+
 async function main() {
   const hasPrismaConfig = fs.existsSync(path.join(appRoot, 'prisma.config.ts'));
   const connectionString = (hasPrismaConfig && process.env.DIRECT_URL) || process.env.DATABASE_URL;
@@ -56,7 +72,7 @@ async function main() {
       fs.mkdirSync(target);
       fs.writeFileSync(path.join(target, 'migration.sql'), sql);
     }
-    const result = spawnSync('pnpm', ['exec', 'prisma', 'migrate', 'status', '--schema', path.join(prisma, 'schema.prisma')], { cwd: appRoot, stdio: 'inherit' });
+    const result = runSnapshotMigrationStatus(temp, connectionString);
     if (result.error) throw result.error;
     return result.status ?? 1;
   } finally {
@@ -64,7 +80,7 @@ async function main() {
   }
 }
 
-module.exports = { historicalMigrations, selectHistoricalMigrations };
+module.exports = { historicalMigrations, selectHistoricalMigrations, runSnapshotMigrationStatus };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; }).catch((error) => {
