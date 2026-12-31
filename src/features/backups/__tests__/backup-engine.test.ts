@@ -8,6 +8,8 @@
  * receives an existing backupLogId and updates it as it progresses.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { S3ServiceException } from '@aws-sdk/client-s3'
+import { createPrivateS3Transport } from '../storage/private-s3-transport'
 import { BackupEngine } from '../backup-engine'
 import { SQLBuilder } from '../sql-builder'
 import type { BackupStorage } from '../storage/types'
@@ -243,6 +245,40 @@ describe('BackupEngine', () => {
     }
     return { objects, sealed, ports, opts, privateEngine: new BackupEngine({ ...opts, privateWriter: ports }) }
   }
+
+  it('preserves safe transport diagnostics through the private engine without leaking the cause', async () => {
+    const { ports, opts } = privateFixture()
+    const rejected = new S3ServiceException({
+      name: 'AccessDenied', $fault: 'client', $metadata: { httpStatusCode: 403, attempts: 1 },
+      message: 'synthetic-secret',
+    })
+    const transport = createPrivateS3Transport('qa-private-bucket', {
+      putObject: vi.fn().mockRejectedValue(rejected), getObject: vi.fn(),
+    })
+    const privateEngine = new BackupEngine({ ...opts, privateWriter: { ...ports, ...transport } })
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1'))
+      .rejects.toMatchObject({ message: 'Private backup failed', phase: 'put', reason: 'provider_403' })
+    expect(mockPrisma.backupLog.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ errorMessage: 'Private backup failed' }),
+    }))
+    expect(ports.record).not.toHaveBeenCalled()
+  })
+
+  it('reports schema discovery failure as a fixed phase and reason', async () => {
+    const { privateEngine } = privateFixture()
+    mockSchemaReader.discover.mockRejectedValueOnce(new Error('synthetic-secret'))
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1'))
+      .rejects.toMatchObject({ message: 'Private backup failed', phase: 'discover', reason: 'failed' })
+  })
+
+  it('maps an allowlisted database error without exposing its raw query or metadata', async () => {
+    const { privateEngine } = privateFixture()
+    mockSchemaReader.discover.mockRejectedValueOnce(Object.assign(new Error('synthetic SQL'), {
+      name: 'PrismaClientKnownRequestError', code: 'P2010', meta: { code: '42703', message: 'synthetic-secret' },
+    }))
+    await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1'))
+      .rejects.toMatchObject({ message: 'Private backup failed', phase: 'discover', reason: 'db_missing_column' })
+  })
 
   it('completes private full backup only after readback evidence recording', async () => {
     const { privateEngine, ports, sealed } = privateFixture()
