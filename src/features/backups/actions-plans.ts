@@ -14,6 +14,8 @@ import { prismaPlatform } from '@/lib/db/platform-prisma'
 import { backupPlanWhere, resolveBackupActorScope } from './actor-scope'
 import { createPlanSchema, updatePlanSchema } from './schemas'
 import { calculateNextRun } from './cron-utils'
+import { createPrivateR2AbsenceProbe } from './storage/private-r2-absence-probe'
+import { reconcileFailedPrivatePlan } from './storage/private-plan-claim'
 import type { CreatePlanInput, UpdatePlanInput } from './schemas'
 import type { AuthenticatedUser } from '@/lib/auth-middleware'
 
@@ -182,8 +184,34 @@ export const getPlansAction = withAction(
 
   // ═══ Cron Helpers — moved to cron-utils.ts ═══
 
+/** Platform-only reconciliation; never schedules another attempt. */
 export const reconcilePlanAction = withAction(
-  async (_input: { planId: string; claimedAt: string; quiesced: true }, _user: AuthenticatedUser) => {
-    throw new ActionError('No se pudo acreditar una reserva fallida sin objeto; requiere revisión', 'PRIVATE_PLAN_HELD')
+  async (input: { planId: string; claimedAt: string; quiesced: true }, user: AuthenticatedUser) => {
+    if (user.role !== 'admin' || !user.isActive) {
+      throw new ActionError('No tienes autorización para reconciliar este plan', 'FORBIDDEN')
+    }
+    if (!input || typeof input.planId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(input.planId) ||
+        typeof input.claimedAt !== 'string' || input.quiesced !== true) {
+      throw new ActionError('Confirma que no hay ejecutores activos', 'VALIDATION_ERROR')
+    }
+    const claimedAt = new Date(input.claimedAt)
+    if (!Number.isFinite(claimedAt.getTime()) || claimedAt.toISOString() !== input.claimedAt) {
+      throw new ActionError('Fecha de reserva inválida', 'VALIDATION_ERROR')
+    }
+    if (process.env.BACKUP_STORAGE !== 'private-r2') {
+      throw new ActionError('Almacenamiento privado no configurado', 'PRIVATE_PLAN_HELD')
+    }
+    try {
+      const proveAbsent = createPrivateR2AbsenceProbe({
+        mode: 'private-r2', accountId: process.env.BACKUP_R2_ACCOUNT_ID ?? '',
+        bucket: process.env.BACKUP_R2_BUCKET ?? '', accessKeyId: process.env.BACKUP_R2_ACCESS_KEY_ID ?? '',
+        secretAccessKey: process.env.BACKUP_R2_SECRET_ACCESS_KEY ?? '',
+      })
+      await reconcileFailedPrivatePlan(prismaPlatform, { planId: input.planId, claimedAt, actorId: user.userId }, proveAbsent)
+    } catch {
+      throw new ActionError('No se pudo acreditar una reserva fallida sin objeto; requiere revisión', 'PRIVATE_PLAN_HELD')
+    }
+    revalidatePath('/admin/backups')
+    return { success: true }
   },
 )
