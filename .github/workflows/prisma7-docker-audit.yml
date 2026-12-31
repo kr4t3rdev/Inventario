@@ -24,6 +24,8 @@ jobs:
           --tag tcp-prisma7-audit:ci .
       - name: Verificar configuración Prisma en la imagen
         run: docker run --rm --entrypoint sh tcp-prisma7-audit:ci -c 'test -f /app/prisma.config.ts && test -f /app/prisma/schema.prisma'
+      - name: Verificar age oficial en la imagen runtime
+        run: docker run --rm --entrypoint age tcp-prisma7-audit:ci --version
       - name: Probar migraciones y arranque con PostgreSQL aislado
         shell: bash
         run: |
