@@ -4591,6 +4591,8 @@ model BackupPlan {
   schedule     String
   enabled      Boolean    @default(true)
   retention    Int        @default(30)
+  privateClaimId String?
+  privateClaimedAt DateTime?
   lastRunAt    DateTime?
   nextRunAt    DateTime?
   createdBy    String
