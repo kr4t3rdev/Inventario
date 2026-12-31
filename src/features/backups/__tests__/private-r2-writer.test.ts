@@ -52,6 +52,7 @@ describe('explicit private R2 writer factory (SDK intercepted, no network)', () 
       expect(doubles.construct).toHaveBeenCalledWith({
         endpoint: 'https://' + fixture.accountId + '.r2.cloudflarestorage.com',
         region: 'auto', forcePathStyle: true, maxAttempts: 1, followRegionRedirects: false,
+        requestChecksumCalculation: 'WHEN_REQUIRED',
         credentials: { accessKeyId: fixture.accessKeyId, secretAccessKey: fixture.secretAccessKey },
       })
       expect(Object.keys(writer.ports).sort()).toEqual(['putNew', 'readback', 'record', 'sealAge'])
@@ -71,6 +72,34 @@ describe('explicit private R2 writer factory (SDK intercepted, no network)', () 
       expect(record).toHaveBeenCalledWith(receipt)
     } finally { writer.close() }
     expect(doubles.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('serializes a conditional PUT without unsupported automatic checksum headers', async () => {
+    const real = await vi.importActual<typeof import('@aws-sdk/client-s3')>('@aws-sdk/client-s3')
+    const writer = createPrivateR2Writer(fixture, record)
+    const config = doubles.construct.mock.calls[0][0] as import('@aws-sdk/client-s3').S3ClientConfig
+    const headers: Record<string, string>[] = []
+    const client = new real.S3Client({
+      ...config, endpoint: 'https://qa.invalid',
+      requestHandler: {
+        async handle(request) {
+          headers.push(request.headers)
+          return { response: { statusCode: 200, headers: {}, body: Buffer.alloc(0) } }
+        },
+      },
+    })
+    try {
+      await client.send(new real.PutObjectCommand({
+        Bucket: fixture.bucket, Key: key, Body: sealed, ContentLength: sealed.length,
+        ContentType: 'application/octet-stream', IfNoneMatch: '*',
+      }))
+      expect(headers).toHaveLength(1)
+      expect(headers[0]['if-none-match']).toBe('*')
+      expect(Object.keys(headers[0]).filter(name => name.includes('checksum'))).toEqual([])
+    } finally {
+      client.destroy()
+      writer.close()
+    }
   })
 
   it.each([
