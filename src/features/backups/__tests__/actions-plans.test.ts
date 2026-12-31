@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/server-actions/get-current-user')
+vi.mock('../storage/private-r2-absence-probe', () => ({ createPrivateR2AbsenceProbe: vi.fn() }))
+vi.mock('../storage/private-plan-claim', () => ({ reconcileFailedPrivatePlan: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/services/tenant-scope', () => ({
   requireFeature: vi.fn(),
@@ -21,7 +23,9 @@ vi.mock('@/lib/db/platform-prisma', () => ({ prismaPlatform: mockPrisma }))
 
 import { getCurrentUser } from '@/lib/server-actions/get-current-user'
 import { prisma } from '@/lib/prisma'
-import { createPlanAction, deletePlanAction, getPlansAction, updatePlanAction } from '../actions-plans'
+import { createPlanAction, deletePlanAction, getPlansAction, updatePlanAction, reconcilePlanAction } from '../actions-plans'
+import { createPrivateR2AbsenceProbe } from '../storage/private-r2-absence-probe'
+import { reconcileFailedPrivatePlan } from '../storage/private-plan-claim'
 import type { AuthenticatedUser } from '@/lib/auth-middleware'
 
 const mockUser: AuthenticatedUser = {
@@ -216,5 +220,57 @@ describe('backup plan actions', () => {
       where: { backupPlanId: 'foreign-plan', tenantId: 'tenant-1', type: 'tenant', privateClaimId: null },
     })
     expect(prisma.backupPlan.delete).not.toHaveBeenCalled()
+  })
+})
+
+describe('private failed plan reconciliation action', () => {
+  const input = { planId: 'plan-1', claimedAt: '2026-05-24T10:00:00.000Z', quiesced: true as const }
+  const probe = vi.fn(async () => true)
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getCurrentUser).mockResolvedValue(mockUser)
+    vi.stubEnv('BACKUP_STORAGE', 'private-r2')
+    vi.stubEnv('BACKUP_R2_ACCOUNT_ID', 'a'.repeat(32))
+    vi.stubEnv('BACKUP_R2_BUCKET', 'synthetic-bucket')
+    vi.stubEnv('BACKUP_R2_ACCESS_KEY_ID', 'synthetic-key')
+    vi.stubEnv('BACKUP_R2_SECRET_ACCESS_KEY', 'synthetic-secret')
+    vi.mocked(createPrivateR2AbsenceProbe).mockReturnValue(probe)
+    vi.mocked(reconcileFailedPrivatePlan).mockResolvedValue(undefined)
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('denies tenant, unauthenticated or inactive actors before probing', async () => {
+    for (const user of [tenantUser, { ...mockUser, isActive: false }, null]) {
+      vi.mocked(getCurrentUser).mockResolvedValue(user)
+      expect((await reconcilePlanAction(input)).success).toBe(false)
+    }
+    expect(createPrivateR2AbsenceProbe).not.toHaveBeenCalled()
+    expect(reconcileFailedPrivatePlan).not.toHaveBeenCalled()
+  })
+
+  it('requires canonical date, explicit quiescence and private mode', async () => {
+    for (const bad of [{ ...input, quiesced: false }, { ...input, claimedAt: 'invalid' },
+      { ...input, claimedAt: '2026-05-24T10:00:00Z' }, { ...input, planId: '../other' }]) {
+      expect((await reconcilePlanAction(bad as typeof input)).success).toBe(false)
+    }
+    vi.stubEnv('BACKUP_STORAGE', 'localfs')
+    expect((await reconcilePlanAction(input)).success).toBe(false)
+    expect(createPrivateR2AbsenceProbe).not.toHaveBeenCalled()
+  })
+
+  it('uses the authenticated actor and configured probe, not client-supplied key or actor', async () => {
+    const result = await reconcilePlanAction({ ...input, actorId: 'other', objectKey: 'forged' } as typeof input)
+    expect(result.success).toBe(true)
+    expect(createPrivateR2AbsenceProbe).toHaveBeenCalledWith({
+      mode: 'private-r2', accountId: 'a'.repeat(32), bucket: 'synthetic-bucket',
+      accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret',
+    })
+    expect(reconcileFailedPrivatePlan).toHaveBeenCalledWith(prisma,
+      { planId: 'plan-1', claimedAt: new Date(input.claimedAt), actorId: mockUser.userId }, probe)
+  })
+
+  it('returns a safe held response when the exact absence is not established', async () => {
+    vi.mocked(reconcileFailedPrivatePlan).mockRejectedValueOnce(new Error('provider details'))
+    expect(await reconcilePlanAction(input)).toMatchObject({ success: false, error: { code: 'PRIVATE_PLAN_HELD' } })
   })
 })
