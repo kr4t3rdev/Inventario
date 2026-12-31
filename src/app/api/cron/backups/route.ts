@@ -15,9 +15,12 @@
  * @module app/api/cron/backups
  */
 import { NextResponse } from 'next/server'
+import { randomUUID } from 'node:crypto'
 import { prismaPlatform as prisma } from '@/lib/db/platform-prisma'
 import { BackupEngine } from '@/features/backups/backup-engine'
 import { createStorage } from '@/features/backups/storage'
+import { createPrivateR2Writer } from '@/features/backups/storage/private-r2-writer'
+import { createPrivateReceiptRecorder } from '@/features/backups/storage/private-receipt-recorder'
 import { calculateNextRun } from '@/features/backups/cron-utils'
 import { resolveTenantContext } from '@/lib/auth-middleware'
 import type { BackupType } from '@/generated/prisma/client'
@@ -142,9 +145,12 @@ export async function GET(request: Request): Promise<NextResponse> {
   let executed = 0
   let failed = 0
   let storage: ReturnType<typeof createStorage> | undefined
+  const privateMode = process.env.BACKUP_STORAGE === 'private-r2'
   const errors: Array<{ planId: string; error: string }> = []
 
   for (const plan of plans) {
+    let privateWriter: ReturnType<typeof createPrivateR2Writer> | undefined
+    let privateLogId: string | undefined
     try {
       const authorizedScope = await authorizePersistedPlan(plan)
       if (!authorizedScope) {
@@ -153,10 +159,25 @@ export async function GET(request: Request): Promise<NextResponse> {
         continue
       }
 
-      storage ??= createStorage()
+      let privateId: string | undefined
+      if (privateMode) {
+        privateId = randomUUID()
+        if (authorizedScope.kind !== 'global' || authorizedScope.type !== 'full') {
+          throw new Error('Private backup scope unavailable')
+        }
+        privateWriter = createPrivateR2Writer({
+          mode: 'private-r2', accountId: process.env.BACKUP_R2_ACCOUNT_ID ?? '',
+          bucket: process.env.BACKUP_R2_BUCKET ?? '', ageRecipient: process.env.BACKUP_AGE_RECIPIENT ?? '',
+          accessKeyId: process.env.BACKUP_R2_ACCESS_KEY_ID ?? '',
+          secretAccessKey: process.env.BACKUP_R2_SECRET_ACCESS_KEY ?? '',
+        }, createPrivateReceiptRecorder(prisma, privateId, plan.backupPlanId))
+      } else {
+        storage ??= createStorage()
+      }
       // Create BackupLog entry first, then pass it to the engine
       const cronLog = await prisma.backupLog.create({
         data: {
+          ...(privateId ? { backupLogId: privateId } : {}),
           originPlanId: plan.backupPlanId,
           type: plan.type,
           tenantId: plan.tenantId ?? undefined,
@@ -166,10 +187,15 @@ export async function GET(request: Request): Promise<NextResponse> {
         select: { backupLogId: true },
       })
 
-      const engine = new BackupEngine({
-        storage,
-        prisma,
-      })
+      let engine: BackupEngine
+      if (privateMode) {
+        privateLogId = cronLog.backupLogId
+        if (!privateWriter) throw new Error('Private writer unavailable')
+        engine = new BackupEngine({ privateWriter: privateWriter.ports, prisma })
+      } else {
+        if (!storage) throw new Error('Legacy writer unavailable')
+        engine = new BackupEngine({ storage, prisma })
+      }
 
       await engine.run(
         { type: plan.type, tenantId: plan.tenantId ?? undefined },
@@ -199,9 +225,17 @@ export async function GET(request: Request): Promise<NextResponse> {
       executed++
     } catch (err) {
       failed++
-      const msg = err instanceof Error ? err.message : String(err)
+      if (privateMode && privateLogId) {
+        await prisma.backupLog.updateMany({
+          where: { backupLogId: privateLogId, status: 'running' },
+          data: { status: 'failed', errorMessage: 'Private backup failed', completedAt: new Date() },
+        }).catch(() => { /* preserve any private object and existing completed receipt */ })
+      }
+      const msg = privateMode ? 'Private backup failed' : err instanceof Error ? err.message : String(err)
       errors.push({ planId: plan.backupPlanId, error: msg })
       console.error(`[cron/backups] Plan ${plan.backupPlanId} failed:`, msg)
+    } finally {
+      try { privateWriter?.close() } catch { console.error('[cron/backups] Private writer close failed') }
     }
   }
 
