@@ -10,6 +10,7 @@ on:
       - 'src/features/backups/storage/age-sealer.ts'
       - 'src/features/backups/storage/private-backup-writer.ts'
       - 'src/features/backups/storage/private-backup-reader.ts'
+      - 'src/features/backups/storage/pg-dump-global.ts'
 
 permissions:
   contents: read
