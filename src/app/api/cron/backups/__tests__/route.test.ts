@@ -1,3 +1,4 @@
+import { PrivateBackupDiagnosticError } from '@/features/backups/storage/private-backup-writer'
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -241,6 +242,21 @@ describe('backup cron route', () => {
       expect(JSON.stringify(log.mock.calls)).not.toContain('synthetic-secret')
       expect(prisma.backupLog.create).not.toHaveBeenCalled()
       expect(createStorage).not.toHaveBeenCalled()
+    } finally { log.mockRestore() }
+  })
+
+  it('logs only fixed phase/reason for the private failure and keeps the response generic', async () => {
+    const request = privatePlan()
+    backupEngineRun.mockRejectedValueOnce(new PrivateBackupDiagnosticError('Private backup failed', 'put', 'provider_403'))
+    vi.mocked(prisma.backupLog.updateMany).mockResolvedValueOnce({ count: 1 } as never)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const response = await GET(request)
+      expect(await response.json()).toMatchObject({ executed: 0, failed: 1, errors: [{ error: 'Private backup held for reconciliation' }] })
+      expect(log).toHaveBeenCalledWith('[cron/backups] Private backup diagnostic:', expect.objectContaining({
+        attemptId: expect.stringMatching(/^[0-9a-f-]{36}$/), phase: 'put', reason: 'provider_403',
+      }))
+      expect(completePrivatePlan).not.toHaveBeenCalled()
     } finally { log.mockRestore() }
   })
 

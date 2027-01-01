@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { Readable } from 'node:stream'
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { GetObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3'
 import { describe, expect, it, vi } from 'vitest'
 import { createPrivateS3SdkTransport } from '../storage/private-s3-sdk-transport'
 
@@ -40,6 +40,22 @@ describe('official S3 SDK command adapter (send intercepted, no network)', () =>
       client.destroy()
     }
   })
+
+  it.each([[412, 1, 'conflict'], [400, 1, 'provider_400'], [403, 1, 'provider_403'],
+    [503, 1, 'ambiguous_put'], [403, 2, 'ambiguous_put']] as const)(
+    'classifies PUT status %s with %s attempt(s) conservatively', async (status, attempts, reason) => {
+      const client = new S3Client({ region: 'auto' })
+      const send = vi.spyOn(client, 'send').mockRejectedValue(new S3ServiceException({
+        name: 'Synthetic', $fault: 'client', $metadata: { httpStatusCode: status, attempts },
+        message: 'synthetic-secret',
+      }))
+      try {
+        await expect(createPrivateS3SdkTransport(bucket, client).putNew(key, sealed))
+          .rejects.toMatchObject({ phase: 'put', reason, message: 'Private S3 conditional put failed' })
+        expect(send).toHaveBeenCalledOnce()
+      } finally { client.destroy() }
+    },
+  )
 
   it('never falls back to unconditional PUT after SDK rejection', async () => {
     const client = new S3Client({

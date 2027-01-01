@@ -10,7 +10,7 @@ import { gzipSync, gunzipSync } from 'zlib'
 import { PrismaClient } from '@/generated/prisma/client'
 import { prismaPlatform } from '@/lib/db/platform-prisma'
 import type { BackupStorage } from './storage/types'
-import { writePrivateBackup, type PrivateBackupWriterPorts } from './storage/private-backup-writer'
+import { writePrivateBackup, privateBackupDiagnostic, PrivateBackupDiagnosticError, type PrivateBackupPhase, type PrivateBackupWriterPorts } from './storage/private-backup-writer'
 import { SchemaReader } from './schema-reader'
 import { DataExporter } from './data-exporter'
 import { SQLBuilder } from './sql-builder'
@@ -131,6 +131,7 @@ export class BackupEngine {
 
     let fileUrl: string | undefined
     let fileSize = 0
+    let phase: PrivateBackupPhase = 'validate'
 
     try {
       // The legacy tenant/config SQL exports are not documentary/visual archives.
@@ -138,6 +139,7 @@ export class BackupEngine {
           typeof backupLogId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(backupLogId))) {
         throw new Error('Unsupported private backup scope or identifier')
       }
+      phase = 'discover'
       // 1. Discover schema
       if (signal?.aborted) throw Object.assign(new Error('Backup cancelled'), { code: 'ABORT_ERR' })
       const schema = await this.schemaReader.discover()
@@ -146,6 +148,7 @@ export class BackupEngine {
       // Filter tables based on backup type
       const tablesToExport = this.filterTables(schema.tables, options)
 
+      phase = 'export'
       // 2. Generate SQL content
       const sqlParts: string[] = []
 
@@ -213,6 +216,7 @@ export class BackupEngine {
       sqlParts.push(this.sqlBuilder.generateForeignKeyEnable())
       sqlParts.push(this.sqlBuilder.generateComment('Backup complete'))
 
+      phase = 'compress'
       // 4. Compress with gzip
       if (signal?.aborted) throw Object.assign(new Error('Backup cancelled'), { code: 'ABORT_ERR' })
       const sqlContent = sqlParts.join('\n')
@@ -221,10 +225,12 @@ export class BackupEngine {
 
       // 5. Private writer records completion atomically with the receipt.
       if (this.privateWriter) {
+        phase = 'seal'
         const receipt = await writePrivateBackup(
           { backupId: backupLogId, scope: { kind: 'global' }, payload: compressed },
           this.privateWriter,
         )
+        phase = 'receipt_verify'
         // Never return success merely because an injected recorder resolved.
         const persisted = await this.prisma.backupLog.findFirst({
           where: {
@@ -275,7 +281,8 @@ export class BackupEngine {
           where: { backupLogId, status: 'running' },
           data: { status: 'failed', errorMessage: 'Private backup failed', completedAt: new Date() },
         }).catch(() => { /* preserve any private object for reconciliation */ })
-        throw new Error('Private backup failed')
+        const diagnostic = privateBackupDiagnostic(err, phase)
+        throw new PrivateBackupDiagnosticError('Private backup failed', diagnostic.phase, diagnostic.reason)
       }
       // Mark as failed, clean up partial file
       await this.prisma.backupLog.update({

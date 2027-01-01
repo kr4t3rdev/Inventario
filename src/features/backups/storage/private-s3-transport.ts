@@ -1,4 +1,5 @@
-import type { PrivateBackupWriterPorts } from './private-backup-writer'
+import { S3ServiceException } from '@aws-sdk/client-s3'
+import { PrivateBackupDiagnosticError, type PrivateBackupReason, type PrivateBackupWriterPorts } from './private-backup-writer'
 
 type PutPrivateObject = {
   Bucket: string
@@ -41,6 +42,24 @@ async function* rawBytes(body: AsyncIterable<unknown>): AsyncIterable<Uint8Array
   }
 }
 
+function putReason(error: unknown): PrivateBackupReason {
+  // A prior attempt may have succeeded even when the final response rejects the write.
+  if (!(error instanceof S3ServiceException) || error.$metadata.attempts !== 1) return 'ambiguous_put'
+  switch (error.$metadata.httpStatusCode) {
+    case 409: case 412: return 'conflict'
+    case 400: return error.name === 'InvalidRequest' ? 'provider_invalid_request' :
+      error.name === 'BadDigest' ? 'provider_bad_digest' : 'provider_400'
+    case 401: return 'provider_401'
+    case 403: return 'provider_403'
+    case 404: return 'provider_404'
+    case 405: return 'provider_405'
+    case 413: return 'provider_413'
+    case 422: return 'provider_rejected'
+    case 501: return 'provider_not_implemented'
+    default: return 'ambiguous_put'
+  }
+}
+
 /** Single-object conditional transport; the writer, not ETag, verifies the bytes. */
 export function createPrivateS3Transport(
   bucket: string, client: PrivateS3ObjectClient,
@@ -50,7 +69,7 @@ export function createPrivateS3Transport(
     async putNew(key, ciphertext) {
       if (!validKey(key) || !Buffer.isBuffer(ciphertext) || ciphertext.length <= AGE_HEADER.length ||
           ciphertext.length > MAX_CIPHERTEXT || !ciphertext.subarray(0, AGE_HEADER.length).equals(AGE_HEADER)) {
-        throw new Error('Invalid private S3 write')
+        throw new PrivateBackupDiagnosticError('Invalid private S3 write', 'put', 'invalid_input')
       }
       try {
         // A preflight HEAD is not atomic. The server must evaluate this condition.
@@ -58,9 +77,9 @@ export function createPrivateS3Transport(
           Bucket: bucket, Key: key, Body: ciphertext, ContentLength: ciphertext.length,
           ContentType: 'application/octet-stream', IfNoneMatch: '*',
         })
-      } catch {
+      } catch (error) {
         // Conflict or uncertain completion: never overwrite, downgrade or delete.
-        throw new Error('Private S3 conditional put failed')
+        throw new PrivateBackupDiagnosticError('Private S3 conditional put failed', 'put', putReason(error))
       }
     },
     async readback(key) {
