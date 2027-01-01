@@ -25,7 +25,7 @@ function connectionEnv(databaseUrl: string): NodeJS.ProcessEnv {
       throw new Error()
     }
     // Preserve the database and TLS choice, not Prisma pool parameters or ambient secrets.
-    return { PATH: '/usr/bin:/bin', LC_ALL: 'C', PGHOST: host, PGPORT: url.port || '5432',
+    return { NODE_ENV: 'production', PATH: '/usr/bin:/bin', LC_ALL: 'C', PGHOST: host, PGPORT: url.port || '5432',
       PGDATABASE: database, PGUSER: user, PGPASSWORD: password, PGSSLMODE: sslMode, PGCONNECT_TIMEOUT: '10' }
   } catch {
     throw new PrivateBackupDiagnosticError('Invalid native backup connection', 'export', 'invalid_input')

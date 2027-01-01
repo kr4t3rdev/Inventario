@@ -14,7 +14,7 @@ describe('native global dump process contract', () => {
       ['--format=custom', '--no-password', '--lock-wait-timeout=30s'],
       expect.objectContaining({ encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 90_000, signal,
         killSignal: 'SIGKILL', env: {
-          PATH: '/usr/bin:/bin', LC_ALL: 'C', PGHOST: 'db.example.invalid', PGPORT: '5433',
+          NODE_ENV: 'production', PATH: '/usr/bin:/bin', LC_ALL: 'C', PGHOST: 'db.example.invalid', PGPORT: '5433',
           PGDATABASE: 'tcp_test', PGUSER: 'qa', PGPASSWORD: 'synthetic@password',
           PGSSLMODE: 'require', PGCONNECT_TIMEOUT: '10',
         } }))
