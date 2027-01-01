@@ -56,6 +56,15 @@ describe('private S3 transport (simulated S3 API, no R2 connection)', () => {
     expect(observed.closed).toBe(true)
   })
 
+  it('accepts only global v2 keys for native archives', async () => {
+    const { transport, objects } = fixture()
+    const native = 'app-backups/v2/global/qa-copy.age'
+    await transport.putNew(native, sealed)
+    expect(await consume(await transport.readback(native))).toEqual(sealed)
+    await expect(transport.putNew('app-backups/v2/tenant-documental/qa-copy.age', sealed)).rejects.toThrow()
+    expect(objects.size).toBe(1)
+  })
+
   it('conditional conflict never overwrites or retries without a condition', async () => {
     const { transport, client, objects } = fixture()
     const prior = Buffer.from('age-encryption.org/v1\nprevious')

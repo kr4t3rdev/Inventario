@@ -53,6 +53,17 @@ describe('private backup write contract (simulated provider, not R2/age certific
     expect(receipt.scope).toEqual(scope)
   })
 
+  it('separates native global dumps and rejects format/scope mismatches before sealing', async () => {
+    const { ports } = fixture()
+    const native = { ...input, scope: { kind: 'global' } as const, payload: Buffer.from('PGDMPfixture'), payloadFormat: 'pgdump' as const }
+    const receipt = await writePrivateBackup(native, ports)
+    expect(receipt).toMatchObject({ objectKey: 'app-backups/v2/global/qa-copy.age', format: 'age-pgdump-v1' })
+    expect(ports.sealAge).toHaveBeenCalledWith(native.payload)
+    await expect(writePrivateBackup({ ...native, payload }, ports)).rejects.toThrow('Invalid private backup input')
+    await expect(writePrivateBackup({ ...native, scope: tenantScope }, ports)).rejects.toThrow('Invalid private backup input')
+    expect(ports.putNew).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects invalid identifiers before sealing or writing', async () => {
     const { ports } = fixture()
     await expect(writePrivateBackup({ ...input, backupId: '../bad' }, ports)).rejects.toThrow('Invalid private backup input')

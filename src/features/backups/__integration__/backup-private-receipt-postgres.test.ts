@@ -81,6 +81,15 @@ describe('private backup readback receipt DDL (disposable database)', () => {
         expect((await client.query(`SELECT "privateObjectKey", "privateCiphertextSha256", "status"
           FROM pg_temp.backup_logs WHERE "backupLogId"='qa-receipt'`)).rows)
           .toEqual([{ privateObjectKey: key, privateCiphertextSha256: digest, status: 'completed' }])
+        const originalReceipt = await client.query('SELECT * FROM pg_temp.backup_logs ORDER BY "backupLogId"')
+        await client.query(readFileSync('prisma/migrations/20270101163500_backup_native_global_receipt/migration.sql', 'utf8'))
+        expect((await client.query('SELECT * FROM pg_temp.backup_logs ORDER BY "backupLogId"')).rows).toEqual(originalReceipt.rows)
+        await reject(`UPDATE pg_temp.backup_logs SET "fileUrl"='app-backups/v2/global/qa-legacy.age' WHERE "backupLogId"='qa-legacy'`)
+        await reject(`UPDATE pg_temp.backup_logs SET "privateFormat"='age-pgdump-v1' WHERE "backupLogId"='qa-receipt'`)
+        await client.query(`UPDATE pg_temp.backup_logs SET "privateFormat"='age-pgdump-v1',
+          "privateObjectKey"='app-backups/v2/global/qa-receipt.age', "fileUrl"='app-backups/v2/global/qa-receipt.age'
+          WHERE "backupLogId"='qa-receipt'`)
+        await reject(`UPDATE pg_temp.backup_logs SET "privateFormat"='age-v1' WHERE "backupLogId"='qa-receipt'`)
       } finally {
         await client.query('ROLLBACK')
       }

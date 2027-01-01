@@ -4,7 +4,7 @@ import type { PrivateR2Config } from './private-r2-writer'
 type PrivateR2AbsenceConfig = Pick<PrivateR2Config, 'mode' | 'accountId' | 'bucket' | 'accessKeyId' | 'secretAccessKey'>
 
 const CONFIG_KEYS = ['mode', 'accountId', 'bucket', 'accessKeyId', 'secretAccessKey']
-const KEY = /^app-backups\/v1\/global\/[A-Za-z0-9_-]{1,80}\.age$/
+const KEY = /^app-backups\/v[12]\/global\/[A-Za-z0-9_-]{1,80}\.age$/
 const validCredential = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() === value && /^[!-~]{1,256}$/.test(value)
 
