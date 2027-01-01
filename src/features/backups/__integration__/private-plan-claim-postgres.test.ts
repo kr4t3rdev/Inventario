@@ -80,7 +80,9 @@ it('reconciles only a terminal failed claim with exact absence evidence, atomica
   const input = { planId: plan.backupPlanId, claimedAt: now, actorId: user.userId }
   const where = { backupLogId: claim }
   const auditWhere = { entidad: 'BackupPlan', entidadId: plan.backupPlanId, accion: 'PRIVATE_FAILED_CLAIM_RECONCILED' }
-  const missing = async (key: string) => key === 'app-backups/v1/global/' + claim + '.age'
+  const legacyKey = 'app-backups/v1/global/' + claim + '.age'
+  const nativeKey = 'app-backups/v2/global/' + claim + '.age'
+  const missing = async (key: string) => [legacyKey, nativeKey].includes(key)
   const run = (probe = missing) => reconcileFailedPrivatePlan(prisma, input, probe)
   await expect(run()).rejects.toThrow('Failed private claim unavailable')
   await prisma.backupLog.create({ data: {
@@ -92,6 +94,8 @@ it('reconciles only a terminal failed claim with exact absence evidence, atomica
   await expect(reconcileFailedPrivatePlan(prisma, { ...input, claimedAt: failedAt }, missing))
     .rejects.toThrow('Private plan claim changed')
   await expect(run(async () => false)).rejects.toThrow('Private object absence not verified')
+  await expect(run(async key => key === legacyKey)).rejects.toThrow('Private object absence not verified')
+  await expect(run(async key => key === nativeKey)).rejects.toThrow('Private object absence not verified')
   await expect(run(async () => { throw new Error('ambiguous probe') })).rejects.toThrow('ambiguous probe')
   await prisma.backupLog.update({ where, data: { fileName: 'unexpected-existing-name' } })
   await expect(run()).rejects.toThrow('Failed private claim unavailable')
@@ -110,9 +114,9 @@ it('reconciles only a terminal failed claim with exact absence evidence, atomica
   const audits = await prisma.auditLog.findMany({ where: auditWhere })
   expect(audits).toHaveLength(1)
   expect(audits[0]).toMatchObject({ usuarioId: user.userId, detalles: {
-    claimId: claim, objectKey: 'app-backups/v1/global/' + claim + '.age',
+    claimId: claim, objectKeys: [legacyKey, nativeKey],
     failedAt: failedAt.toISOString(), checkedAt: expect.any(String),
-    evidence: 'head_object_404', disabled: true,
+    evidence: 'both_head_object_404', disabled: true,
   } })
   await expect(run()).rejects.toThrow('Private plan claim changed')
   expect(await prisma.auditLog.count({ where: auditWhere })).toBe(1)

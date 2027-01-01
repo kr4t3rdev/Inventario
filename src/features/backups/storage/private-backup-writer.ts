@@ -55,7 +55,7 @@ export type PrivateBackupScope =
 export interface PrivateBackupReceipt {
   objectKey: string
   scope: PrivateBackupScope
-  format: 'age-v1'
+  format: 'age-v1' | 'age-pgdump-v1'
   evidence: 'readback_ok'
   ciphertextBytes: number
   ciphertextSha256: string
@@ -74,20 +74,24 @@ const AGE_HEADER = Buffer.from('age-encryption.org/v1\n')
 
 /** Only the injected provider can attest actual age encryption; the header is a format check. */
 export async function writePrivateBackup(
-  input: { backupId: string; scope: PrivateBackupScope; payload: Buffer },
+  input: { backupId: string; scope: PrivateBackupScope; payload: Buffer; payloadFormat?: 'pgdump' },
   ports: PrivateBackupWriterPorts,
 ): Promise<PrivateBackupReceipt> {
-  const { backupId, scope, payload } = input
+  const { backupId, scope, payload, payloadFormat } = input
+  const native = payloadFormat === 'pgdump'
   const knownScope = scope && typeof scope === 'object' && (scope.kind === 'tenant-documental'
     ? typeof scope.tenantId === 'string' && ID.test(scope.tenantId)
     : (scope.kind === 'global' || scope.kind === 'visual-config') && !('tenantId' in scope))
-  if (typeof backupId !== 'string' || !ID.test(backupId) || !knownScope || !Buffer.isBuffer(payload) || payload.length === 0) {
+  if (typeof backupId !== 'string' || !ID.test(backupId) || !knownScope || !Buffer.isBuffer(payload) || payload.length === 0 ||
+      (payloadFormat !== undefined && (!native || scope.kind !== 'global' ||
+        payload.length <= 5 || !payload.subarray(0, 5).equals(Buffer.from('PGDMP'))))) {
     throw new PrivateBackupDiagnosticError('Invalid private backup input', 'validate', 'invalid_input')
   }
   const stableScope: PrivateBackupScope = scope.kind === 'tenant-documental'
     ? { kind: scope.kind, tenantId: scope.tenantId } : { kind: scope.kind }
-  // Private identifier; not a URL. Namespaces do not mix with pg_dump archives.
-  const objectKey = `app-backups/v1/${stableScope.kind}/${backupId}.age`
+  // Native archives have a distinct namespace and receipt format; v1 is unchanged.
+  const format = native ? 'age-pgdump-v1' : 'age-v1'
+  const objectKey = `app-backups/${native ? 'v2' : 'v1'}/${stableScope.kind}/${backupId}.age`
   let ciphertext: Buffer
   try {
     ciphertext = await ports.sealAge(payload)
@@ -125,7 +129,7 @@ export async function writePrivateBackup(
     throw new PrivateBackupDiagnosticError('Private backup readback mismatch', 'readback', 'mismatch')
   }
   const receipt: PrivateBackupReceipt = {
-    objectKey, scope: stableScope, format: 'age-v1', evidence: 'readback_ok', ciphertextBytes, ciphertextSha256,
+    objectKey, scope: stableScope, format, evidence: 'readback_ok', ciphertextBytes, ciphertextSha256,
   }
   try {
     await ports.record(receipt)

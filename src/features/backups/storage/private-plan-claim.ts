@@ -74,8 +74,11 @@ export async function reconcileFailedPrivatePlan(
       fileName: null, fileUrl: null, fileSize: null,
     } })
     if (!failed?.completedAt || failed.completedAt < input.claimedAt) throw new Error('Failed private claim unavailable')
-    const objectKey = `app-backups/v1/global/${claim}.age`
-    if (!await proveAbsent(objectKey)) throw new Error('Private object absence not verified')
+    // A failed claim may belong to either release; neither object may exist.
+    const objectKeys = ['v1', 'v2'].map(version => `app-backups/${version}/global/${claim}.age`)
+    if (!(await Promise.all(objectKeys.map(proveAbsent))).every(value => value === true)) {
+      throw new Error('Private object absence not verified')
+    }
     const checkedAt = new Date()
     const updated = await tx.backupPlan.updateMany({ where: {
       ...planIdentity(plan), privateClaimId: claim, privateClaimedAt: input.claimedAt,
@@ -85,8 +88,8 @@ export async function reconcileFailedPrivatePlan(
     await tx.auditLog.create({ data: {
       entidad: 'BackupPlan', entidadId: plan.backupPlanId, accion: 'PRIVATE_FAILED_CLAIM_RECONCILED',
       usuarioId: input.actorId, detalles: {
-        claimId: claim, objectKey, failedAt: failed.completedAt.toISOString(),
-        checkedAt: checkedAt.toISOString(), evidence: 'head_object_404', disabled: true,
+        claimId: claim, objectKeys, failedAt: failed.completedAt.toISOString(),
+        checkedAt: checkedAt.toISOString(), evidence: 'both_head_object_404', disabled: true,
       },
     } })
   }, { isolationLevel: 'Serializable', timeout: 20_000 })

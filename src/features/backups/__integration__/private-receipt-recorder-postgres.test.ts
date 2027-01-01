@@ -60,6 +60,16 @@ it('records a private receipt once, with exact plan/scope and conflict-safe conc
   expect(bPersisted).toMatchObject({ status: 'completed', originPlanId: null, privateObjectKey: bReceipt.objectKey })
   expect(['a'.repeat(64), 'b'.repeat(64)]).toContain(bPersisted.privateCiphertextSha256)
 
+  const native = await create(plan)
+  const nativeRecord = createPrivateReceiptRecorder(prisma, native.backupLogId, plan)
+  const nativeReceipt = { ...receiptFor(native.backupLogId), format: 'age-pgdump-v1' as const,
+    objectKey: 'app-backups/v2/global/' + native.backupLogId + '.age' }
+  await expect(nativeRecord({ ...nativeReceipt, format: 'age-v1' })).rejects.toThrow('Invalid private receipt')
+  await nativeRecord(nativeReceipt)
+  await nativeRecord(nativeReceipt)
+  expect(await prisma.backupLog.findUniqueOrThrow({ where: { backupLogId: native.backupLogId } }))
+    .toMatchObject({ privateFormat: nativeReceipt.format, privateObjectKey: nativeReceipt.objectKey, status: 'completed' })
+
   const legacy = await prisma.backupLog.create({ data: {
     type: 'full', status: 'completed', fileUrl: 'qa-legacy.gz', createdBy: user.userId,
   } })

@@ -18,12 +18,12 @@ export interface PrivateS3ObjectClient {
 }
 
 const BUCKET = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/
-const KEY = /^app-backups\/v1\/(tenant-documental|global|visual-config)\/[A-Za-z0-9_-]{1,80}\.age$/
+const KEY = /^app-backups\/(?:v1\/(?:tenant-documental|global|visual-config)|v2\/global)\/[A-Za-z0-9_-]{1,80}\.age$/
 const AGE_HEADER = Buffer.from('age-encryption.org/v1\n')
 const MAX_CIPHERTEXT = 65 * 1024 * 1024
 
 function validKey(key: string): boolean {
-  return typeof key === 'string' && KEY.test(key)
+  return typeof key === 'string' && key.trim() === key && KEY.test(key)
 }
 
 function isAsyncStream(body: unknown): body is AsyncIterable<unknown> {

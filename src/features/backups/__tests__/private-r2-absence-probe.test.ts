@@ -50,6 +50,13 @@ describe('private R2 absence proof (SDK intercepted, no network)', () => {
     expect(doubles.destroy).toHaveBeenCalledOnce()
   })
 
+  it('checks native global v2 with the same exact absence proof', async () => {
+    const native = 'app-backups/v2/global/qa-copy.age'
+    doubles.send.mockResolvedValueOnce(ok).mockRejectedValueOnce(error('NotFound', 404)).mockResolvedValueOnce(ok)
+    await expect(createPrivateR2AbsenceProbe(config)(native)).resolves.toBe(true)
+    expect(doubles.send.mock.calls[1][0].input).toEqual({ Bucket: config.bucket, Key: native })
+  })
+
   it('holds a present object and closes without further requests', async () => {
     doubles.send.mockResolvedValueOnce(ok).mockResolvedValueOnce(ok)
     await expect(createPrivateR2AbsenceProbe(config)(key)).resolves.toBe(false)

@@ -16,10 +16,11 @@ export function createPrivateReceiptRecorder(
   if (!validId(backupLogId) || (originPlanId !== null && !validId(originPlanId))) {
     throw new Error('Invalid private receipt context')
   }
-  const key = `app-backups/v1/global/${backupLogId}.age`
   return async receipt => {
+    const format = receipt?.format
+    const key = `app-backups/${format === 'age-pgdump-v1' ? 'v2' : 'v1'}/global/${backupLogId}.age`
     if (!receipt || receipt.scope?.kind !== 'global' || 'tenantId' in receipt.scope ||
-        receipt.objectKey !== key || receipt.format !== 'age-v1' || receipt.evidence !== 'readback_ok' ||
+        receipt.objectKey !== key || (format !== 'age-v1' && format !== 'age-pgdump-v1') || receipt.evidence !== 'readback_ok' ||
         !Number.isSafeInteger(receipt.ciphertextBytes) || receipt.ciphertextBytes < 1 ||
         receipt.ciphertextBytes > 65 * 1024 * 1024 ||
         typeof receipt.ciphertextSha256 !== 'string' || receipt.ciphertextSha256.length !== 64 ||
@@ -29,7 +30,7 @@ export function createPrivateReceiptRecorder(
     const identity = { backupLogId, originPlanId, type: 'full' as const, tenantId: null }
     const evidence = {
       fileUrl: key, fileName: `${backupLogId}.age`, fileSize: receipt.ciphertextBytes,
-      privateObjectKey: key, privateFormat: 'age-v1', privateCiphertextBytes: receipt.ciphertextBytes,
+      privateObjectKey: key, privateFormat: format, privateCiphertextBytes: receipt.ciphertextBytes,
       privateCiphertextSha256: receipt.ciphertextSha256,
     }
     await prisma.$transaction(async tx => {
