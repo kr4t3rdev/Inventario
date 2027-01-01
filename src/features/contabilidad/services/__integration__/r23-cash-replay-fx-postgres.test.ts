@@ -15,6 +15,15 @@ const suffix = randomUUID().replaceAll('-', ''), tenantId = 'r23_fx_' + suffix, 
 let clientId = '', vendorId = '', cupId = '', usdId = '', paymentTypeId = '';
 const originalMode = process.env.CONTABILIDAD_FORMAL_MODE;
 const now = new Date();
+const previousDay = (date: Date) => new Date(date.getTime() - 86400000);
+function fixturePeriods(date: Date) {
+  const starts = [previousDay(date), date].map(day => Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1));
+  return [...new Set(starts)].map(start => {
+    const fechaInicio = new Date(start);
+    const fechaFin = new Date(Date.UTC(fechaInicio.getUTCFullYear(), fechaInicio.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    return { fechaInicio, fechaFin };
+  });
+}
 const user: AuthenticatedUser = { userId, name: suffix, email: userId + '@test.local', role: 'admin', isActive: true, tenantId, tenantRole: 'manager', planFeatures: { 'prestamos-cash': true, 'deudas-cash': true, contabilidad: true } };
 const scoped = <T>(fn: () => Promise<T>) => withTestTenant(tenantId, fn);
 type Kind = 'loan' | 'debt';
@@ -44,7 +53,9 @@ beforeAll(async () => {
   await prisma.user.create({ data: { userId, name: suffix, email: user.email, password: 'synthetic-only' } });
   await prisma.moneda.createMany({ data: [{ codigo: 'CUP', nombre: 'CUP', simbolo: 'CUP' }, { codigo: 'USD', nombre: 'USD', simbolo: 'USD' }], skipDuplicates: true });
   await scoped(async () => {
-    await prisma.periodoContable.create({ data: { tenantId, tipo: 'MENSUAL', estado: 'ABIERTO', fechaInicio: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), fechaFin: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999)) } });
+    for (const periodo of fixturePeriods(now)) {
+      await prisma.periodoContable.create({ data: { tenantId, tipo: 'MENSUAL', estado: 'ABIERTO', ...periodo } });
+    }
     await prisma.tenantAccountingPolicy.create({ data: { tenantId, functionalCurrencyCode: 'CUP', updatedBy: userId } });
     await prisma.$transaction(tx => seedPlanContable(tx as never, tenantId));
     await seedPlantillasGlobales(prisma as never);
@@ -59,6 +70,13 @@ beforeAll(async () => {
 afterAll(() => { if (originalMode === undefined) delete process.env.CONTABILIDAD_FORMAL_MODE; else process.env.CONTABILIDAD_FORMAL_MODE = originalMode; });
 
 describe('R23 cash replay and FX', () => {
+  it('prepares both calendar months at the UTC year boundary without duplicates within a month', () => {
+    expect(fixturePeriods(new Date('2027-01-01T00:00:00.000Z'))).toEqual([
+      { fechaInicio: new Date('2026-12-01T00:00:00.000Z'), fechaFin: new Date('2026-12-31T23:59:59.999Z') },
+      { fechaInicio: new Date('2027-01-01T00:00:00.000Z'), fechaFin: new Date('2027-01-31T23:59:59.999Z') },
+    ]);
+    expect(fixturePeriods(new Date('2027-01-02T00:00:00.000Z'))).toHaveLength(1);
+  });
   it.each(['loan','debt'] as const)('104 %s liquida a tasas distintas sin residuo y con asiento verificable', async kind => {
     const created = await create(kind, 'USD');
     const before = await obligation(kind, created.id);
@@ -85,7 +103,7 @@ describe('R23 cash replay and FX', () => {
     }
   });
   it.each(['loan','debt'] as const)('104 %s separa interés funcional del capital histórico', async kind => {
-    const yesterday = new Date(now.getTime() - 86400000);
+    const yesterday = previousDay(now);
     const created = await create(kind, 'USD', undefined, 365, yesterday);
     const payment = await register(kind, created.id, 20, 101);
     expect(await obligation(kind, created.id)).toMatchObject({ original: 0, functional: 0, estado: 'PAGADO' });
