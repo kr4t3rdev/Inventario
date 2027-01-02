@@ -59,6 +59,7 @@ vi.mock('@/features/backups/storage', () => ({
 }))
 
 vi.mock('@/features/backups/storage/private-r2-writer', () => ({ createPrivateR2Writer }))
+vi.mock('@/features/backups/storage/pg-dump-global', () => ({ dumpGlobalPostgres: vi.fn() }))
 vi.mock('@/features/backups/storage/private-receipt-recorder', () => ({ createPrivateReceiptRecorder }))
 vi.mock('@/features/backups/storage/private-plan-claim', () => ({ claimPrivatePlan, completePrivatePlan }))
 
@@ -73,6 +74,7 @@ vi.mock('@/features/backups/cron-utils', () => ({
 import { prisma } from '@/lib/prisma'
 import { pruneBackups } from '@/features/backups/prune'
 import { createStorage } from '@/features/backups/storage'
+import { dumpGlobalPostgres } from '@/features/backups/storage/pg-dump-global'
 import { GET } from '../route'
 
 describe('backup cron route', () => {
@@ -213,7 +215,11 @@ describe('backup cron route', () => {
     }, privateRecord)
     expect(createPrivateR2Writer.mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(prisma.backupLog.create).mock.invocationCallOrder[0])
-    expect(backupEngineCtor).toHaveBeenCalledWith({ prisma, privateWriter: privatePorts })
+    expect(backupEngineCtor).toHaveBeenCalledWith({ prisma, privateWriter: privatePorts, nativeDump: expect.any(Function) })
+    vi.stubEnv('DATABASE_URL', 'postgresql://qa:qa@localhost/native_test')
+    const signal = new AbortController().signal
+    await backupEngineCtor.mock.calls[0][0].nativeDump(signal)
+    expect(dumpGlobalPostgres).toHaveBeenCalledWith('postgresql://qa:qa@localhost/native_test', signal)
     expect(backupEngineRun).toHaveBeenCalledWith({ type: 'full', tenantId: undefined }, id, undefined, 'admin-1')
     expect(claimPrivatePlan).toHaveBeenCalledWith(prisma, expect.objectContaining({ backupPlanId: 'plan-1' }), id, expect.any(Date))
     expect(completePrivatePlan).toHaveBeenCalledWith(prisma, expect.objectContaining({ backupPlanId: 'plan-1' }), id, expect.any(Date), expect.any(Date))

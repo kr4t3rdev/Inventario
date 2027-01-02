@@ -21,6 +21,7 @@ import { BackupEngine } from '@/features/backups/backup-engine'
 import { createStorage } from '@/features/backups/storage'
 import { privateBackupDiagnostic, type PrivateBackupPhase } from '@/features/backups/storage/private-backup-writer'
 import { createPrivateR2Writer } from '@/features/backups/storage/private-r2-writer'
+import { dumpGlobalPostgres } from '@/features/backups/storage/pg-dump-global'
 import { createPrivateReceiptRecorder } from '@/features/backups/storage/private-receipt-recorder'
 import { claimPrivatePlan, completePrivatePlan } from '@/features/backups/storage/private-plan-claim'
 import { calculateNextRun } from '@/features/backups/cron-utils'
@@ -215,7 +216,8 @@ export async function GET(request: Request): Promise<NextResponse> {
       if (privateMode) {
         privateLogId = cronLog.backupLogId
         if (!privateWriter) throw new Error('Private writer unavailable')
-        engine = new BackupEngine({ privateWriter: privateWriter.ports, prisma })
+        engine = new BackupEngine({ privateWriter: privateWriter.ports, prisma,
+          nativeDump: signal => dumpGlobalPostgres(process.env.DATABASE_URL ?? '', signal) })
       } else {
         if (!storage) throw new Error('Legacy writer unavailable')
         engine = new BackupEngine({ storage, prisma })

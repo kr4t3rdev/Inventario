@@ -20,6 +20,9 @@ on:
       - 'src/features/backups/storage/private-backup-writer.ts'
       - 'src/features/backups/storage/private-backup-reader.ts'
       - 'src/features/backups/storage/pg-dump-global.ts'
+      - 'Dockerfile'
+      - 'src/features/backups/backup-engine.ts'
+      - 'src/app/api/cron/backups/route.ts'
 YAML
 )
 actual_trigger=$(awk '/^on:/{p=1} /^permissions:/{p=0} p && NF' "$workflow")
