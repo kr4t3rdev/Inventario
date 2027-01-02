@@ -241,7 +241,7 @@ describe('BackupEngine', () => {
     }
     const opts = {
       prisma: mockPrisma, schemaReader: mockSchemaReader,
-      dataExporter: mockDataExporter, sqlBuilder: new SQLBuilder(),
+      dataExporter: mockDataExporter, sqlBuilder: new SQLBuilder(), nativeDump: vi.fn(async () => Buffer.from('PGDMPsynthetic')),
     }
     return { objects, sealed, ports, opts, privateEngine: new BackupEngine({ ...opts, privateWriter: ports }) }
   }
@@ -264,36 +264,40 @@ describe('BackupEngine', () => {
     expect(ports.record).not.toHaveBeenCalled()
   })
 
-  it('reports schema discovery failure as a fixed phase and reason', async () => {
-    const { privateEngine } = privateFixture()
-    mockSchemaReader.discover.mockRejectedValueOnce(new Error('synthetic-secret'))
+  it('reports a native dump failure without falling back to the legacy exporter', async () => {
+    const { privateEngine, opts, ports } = privateFixture()
+    opts.nativeDump.mockRejectedValueOnce(new Error('synthetic-secret'))
     await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1'))
-      .rejects.toMatchObject({ message: 'Private backup failed', phase: 'discover', reason: 'failed' })
+      .rejects.toMatchObject({ message: 'Private backup failed', phase: 'export', reason: 'failed' })
+    expect(mockSchemaReader.discover).not.toHaveBeenCalled()
+    expect(ports.putNew).not.toHaveBeenCalled()
   })
 
   it('maps an allowlisted database error without exposing its raw query or metadata', async () => {
-    const { privateEngine } = privateFixture()
-    mockSchemaReader.discover.mockRejectedValueOnce(Object.assign(new Error('synthetic SQL'), {
+    const { privateEngine, opts } = privateFixture()
+    opts.nativeDump.mockRejectedValueOnce(Object.assign(new Error('synthetic SQL'), {
       name: 'PrismaClientKnownRequestError', code: 'P2010', meta: { code: '42703', message: 'synthetic-secret' },
     }))
     await expect(privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1'))
-      .rejects.toMatchObject({ message: 'Private backup failed', phase: 'discover', reason: 'db_missing_column' })
+      .rejects.toMatchObject({ message: 'Private backup failed', phase: 'export', reason: 'db_missing_column' })
   })
 
   it('completes private full backup only after readback evidence recording', async () => {
-    const { privateEngine, ports, sealed } = privateFixture()
-    const key = 'app-backups/v1/global/' + TEST_LOG_ID + '.age'
+    const { privateEngine, ports, sealed, opts } = privateFixture()
+    const key = 'app-backups/v2/global/' + TEST_LOG_ID + '.age'
     const result = await privateEngine.run({ type: 'full' }, TEST_LOG_ID, undefined, 'user_1')
-    expect(ports.sealAge.mock.calls[0][0].subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]))
+    expect(opts.nativeDump).toHaveBeenCalledOnce()
+    expect(mockSchemaReader.discover).not.toHaveBeenCalled()
+    expect(ports.sealAge.mock.calls[0][0]).toEqual(Buffer.from('PGDMPsynthetic'))
     expect(ports.putNew).toHaveBeenCalledWith(key, sealed)
     expect(ports.record).toHaveBeenCalledWith(expect.objectContaining({
-      objectKey: key, evidence: 'readback_ok', scope: { kind: 'global' }, ciphertextBytes: sealed.length,
+      objectKey: key, format: 'age-pgdump-v1', evidence: 'readback_ok', scope: { kind: 'global' }, ciphertextBytes: sealed.length,
       ciphertextSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
     }))
     expect(mockPrisma.backupLog.findFirst).toHaveBeenCalledWith({
       where: expect.objectContaining({
         backupLogId: TEST_LOG_ID, status: 'completed', type: 'full', tenantId: null, fileUrl: key,
-        privateObjectKey: key, privateCiphertextBytes: sealed.length,
+        privateObjectKey: key, privateFormat: 'age-pgdump-v1', privateCiphertextBytes: sealed.length,
         privateCiphertextSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       }),
       select: { backupLogId: true },
@@ -373,6 +377,7 @@ describe('BackupEngine', () => {
     const { ports, opts } = privateFixture()
     expect(() => new BackupEngine({ ...opts, storage: mockStorage, privateWriter: ports } as never)).toThrow()
     expect(() => new BackupEngine({ ...opts, privateWriter: { ...ports, record: undefined } } as never)).toThrow()
+    expect(() => new BackupEngine({ ...opts, privateWriter: ports, nativeDump: undefined } as never)).toThrow()
   })
 
   it('preserves an uncertain successful upload and never records it as verified', async () => {

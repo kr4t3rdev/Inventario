@@ -77,8 +77,8 @@ interface CommonBackupEngineOptions {
 }
 
 export type BackupEngineOptions = CommonBackupEngineOptions & (
-  { storage: BackupStorage; privateWriter?: never } |
-  { storage?: never; privateWriter: PrivateBackupWriterPorts }
+  { storage: BackupStorage; privateWriter?: never; nativeDump?: never } |
+  { storage?: never; privateWriter: PrivateBackupWriterPorts; nativeDump: (signal?: AbortSignal) => Promise<Buffer> }
 )
 
 /**
@@ -88,8 +88,9 @@ export class BackupEngine {
   private prisma: PrismaClient
   private storage?: BackupStorage
   private privateWriter?: PrivateBackupWriterPorts
-  private schemaReader: SchemaReader
-  private dataExporter: DataExporter
+  private nativeDump?: (signal?: AbortSignal) => Promise<Buffer>
+  private schemaReader?: SchemaReader
+  private dataExporter?: DataExporter
   private sqlBuilder: SQLBuilder
 
   constructor(opts: BackupEngineOptions) {
@@ -97,16 +98,19 @@ export class BackupEngine {
       throw new Error('Select exactly one backup writer')
     }
     if (opts.privateWriter && [opts.privateWriter.sealAge, opts.privateWriter.putNew,
-      opts.privateWriter.readback, opts.privateWriter.record].some(port => typeof port !== 'function')) {
+      opts.privateWriter.readback, opts.privateWriter.record, opts.nativeDump].some(port => typeof port !== 'function')) {
       throw new Error('Incomplete private backup writer')
     }
     this.privateWriter = opts.privateWriter
+    this.nativeDump = opts.nativeDump
     this.prisma = opts.prisma ?? DEFAULT_PRISMA
     this.storage = opts.storage
-    this.schemaReader = opts.schemaReader ?? new SchemaReader(opts.pool)
-    this.dataExporter = opts.dataExporter ?? new DataExporter(
-      opts.pool ?? new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL }),
-    )
+    if (!opts.privateWriter) {
+      this.schemaReader = opts.schemaReader ?? new SchemaReader(opts.pool)
+      this.dataExporter = opts.dataExporter ?? new DataExporter(
+        opts.pool ?? new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL }),
+      )
+    }
     this.sqlBuilder = opts.sqlBuilder ?? new SQLBuilder()
   }
 
@@ -139,6 +143,38 @@ export class BackupEngine {
           typeof backupLogId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(backupLogId))) {
         throw new Error('Unsupported private backup scope or identifier')
       }
+      // Global private backups use PostgreSQL's own snapshot, never the legacy SQL exporter.
+      if (this.privateWriter) {
+        if (!this.nativeDump) throw new Error('Native backup unavailable')
+        phase = 'export'
+        if (signal?.aborted) throw new Error('Backup cancelled')
+        const payload = await this.nativeDump(signal)
+        if (signal?.aborted) throw new Error('Backup cancelled')
+        phase = 'seal'
+        const receipt = await writePrivateBackup(
+          { backupId: backupLogId, scope: { kind: 'global' }, payload, payloadFormat: 'pgdump' },
+          this.privateWriter,
+        )
+        phase = 'receipt_verify'
+        // Never return success merely because an injected recorder resolved.
+        const persisted = await this.prisma.backupLog.findFirst({
+          where: {
+            backupLogId, type: 'full', tenantId: null, status: 'completed',
+            fileUrl: receipt.objectKey, fileName: `${backupLogId}.age`, fileSize: receipt.ciphertextBytes,
+            privateObjectKey: receipt.objectKey, privateFormat: receipt.format,
+            privateCiphertextBytes: receipt.ciphertextBytes, privateCiphertextSha256: receipt.ciphertextSha256,
+            privateReadbackAt: { not: null }, completedAt: { not: null },
+          },
+          select: { backupLogId: true },
+        })
+        if (!persisted) throw new Error('Private receipt not persisted')
+        return {
+          backupLogId, fileUrl: receipt.objectKey, fileSize: receipt.ciphertextBytes,
+          durationMs: Date.now() - startedAt.getTime(),
+        }
+      }
+
+      if (!this.schemaReader || !this.dataExporter) throw new Error('Legacy backup unavailable')
       phase = 'discover'
       // 1. Discover schema
       if (signal?.aborted) throw Object.assign(new Error('Backup cancelled'), { code: 'ABORT_ERR' })
@@ -222,32 +258,6 @@ export class BackupEngine {
       const sqlContent = sqlParts.join('\n')
       const compressed = gzipSync(Buffer.from(sqlContent, 'utf-8'))
       fileSize = compressed.length
-
-      // 5. Private writer records completion atomically with the receipt.
-      if (this.privateWriter) {
-        phase = 'seal'
-        const receipt = await writePrivateBackup(
-          { backupId: backupLogId, scope: { kind: 'global' }, payload: compressed },
-          this.privateWriter,
-        )
-        phase = 'receipt_verify'
-        // Never return success merely because an injected recorder resolved.
-        const persisted = await this.prisma.backupLog.findFirst({
-          where: {
-            backupLogId, type: 'full', tenantId: null, status: 'completed',
-            fileUrl: receipt.objectKey, fileName: `${backupLogId}.age`, fileSize: receipt.ciphertextBytes,
-            privateObjectKey: receipt.objectKey, privateFormat: receipt.format,
-            privateCiphertextBytes: receipt.ciphertextBytes, privateCiphertextSha256: receipt.ciphertextSha256,
-            privateReadbackAt: { not: null }, completedAt: { not: null },
-          },
-          select: { backupLogId: true },
-        })
-        if (!persisted) throw new Error('Private receipt not persisted')
-        return {
-          backupLogId, fileUrl: receipt.objectKey, fileSize: receipt.ciphertextBytes,
-          durationMs: Date.now() - startedAt.getTime(),
-        }
-      }
 
       // Legacy storage lifecycle remains unchanged.
       if (!this.storage) throw new Error('Missing legacy storage')
