@@ -38,6 +38,12 @@ pg_ctl -D "$dir/db" -o "-h '' -k $dir" -w start >/dev/null
 # Fixed 21-row relational QA fixture: not the application schema.
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE _prisma_migrations(id int);
+CREATE TABLE native_precision (tenant text, ordinal integer, at timestamp(6), tags text[], details jsonb, raw bytea,
+  PRIMARY KEY (tenant, ordinal));
+INSERT INTO native_precision VALUES
+  ('T-A',1,'2026-01-02 03:04:05.123456',ARRAY['comma,value','back' || chr(92) || 'slash'],
+    jsonb_build_object('literal','back' || chr(92) || 'slash'),decode('00ff','hex')),
+  ('T-A',2,'2026-01-02 03:04:05.654321',ARRAY[NULL,''],NULL,decode('ab','hex'));
 CREATE TABLE tenants(id text PRIMARY KEY);
 CREATE TABLE companies(id text PRIMARY KEY, tenant text NOT NULL REFERENCES tenants);
 CREATE TABLE products(id text PRIMARY KEY, company text NOT NULL REFERENCES companies);
@@ -98,7 +104,7 @@ SELECT rows = '{
 }'::jsonb
 AND (SELECT count(*) = 0 FROM _prisma_migrations)
 AND (SELECT array_agg(tablename::text ORDER BY tablename::text COLLATE "C") FROM pg_tables WHERE schemaname='public') =
-    ARRAY['_prisma_migrations','companies','journal_lines','journals','products','sale_lines','sales','stock','tenants']::text[]
+    ARRAY['_prisma_migrations','companies','journal_lines','journals','native_precision','products','sale_lines','sales','stock','tenants']::text[]
 AND (SELECT jsonb_object_agg(table_name, types) FROM (
        SELECT table_name, jsonb_object_agg(column_name, data_type) AS types
        FROM information_schema.columns WHERE table_schema='public' GROUP BY table_name
@@ -111,14 +117,27 @@ AND (SELECT jsonb_object_agg(table_name, types) FROM (
     "sales":{"id":"text","company":"text","currency":"text","cents":"integer"},
     "sale_lines":{"id":"text","sale":"text","product":"text","units":"integer","unit_cents":"integer"},
     "journals":{"id":"text","sale":"text","company":"text"},
+    "native_precision":{"tenant":"text","ordinal":"integer","at":"timestamp without time zone","tags":"ARRAY","details":"jsonb","raw":"bytea"},
     "journal_lines":{"id":"text","journal":"text","debit":"integer","credit":"integer"}
   }'::jsonb
-AND (SELECT count(*) = 8 FROM pg_constraint WHERE connamespace='public'::regnamespace AND contype='p')
+AND (SELECT count(*) = 9 FROM pg_constraint WHERE connamespace='public'::regnamespace AND contype='p')
 AND (SELECT count(*) = 9 FROM pg_constraint WHERE connamespace='public'::regnamespace AND contype='f' AND convalidated)
 FROM actual;
 SQL
 )
 [[ "$equal" = t ]] || { echo 'global QA correspondence not certified' >&2; exit 1; }
+precision=$(psql -X -A -t -h "$dir" -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SELECT count(*)=2 AND bool_and(tenant='T-A' AND
+  CASE ordinal WHEN 1 THEN at='2026-01-02 03:04:05.123456'::timestamp
+    AND tags=ARRAY['comma,value','back' || chr(92) || 'slash']
+    AND details=jsonb_build_object('literal','back' || chr(92) || 'slash') AND raw=decode('00ff','hex')
+  WHEN 2 THEN at='2026-01-02 03:04:05.654321'::timestamp
+    AND tags IS NOT DISTINCT FROM ARRAY[NULL,''] AND details IS NULL AND raw=decode('ab','hex')
+  ELSE false END) FROM native_precision;
+SQL
+)
+[[ "$precision" = t ]] || { echo 'native precision not certified' >&2; exit 1; }
+echo 'backup status=native_precision_ok rows=2'
 # Independent app-format evidence: fixed fabricated SQLBuilder fixture only.
 # The CI pipe is bounded and compared byte-for-byte before any SQL is executed.
 if [[ ${BACKUP_APP_QA_REQUIRED:-no} == yes ]]; then
